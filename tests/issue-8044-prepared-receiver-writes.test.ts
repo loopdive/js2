@@ -141,20 +141,32 @@ const driver =
 
 function instrument(original: WasmModule, wrongKey = false) {
   const mod = structuredClone(original);
-  const writer = mod.functions.find((fn) => fn.name === "__set_layout_own");
-  const [fast] = writer?.body ?? [];
-  const slow = writer?.body.at(-1);
-  if (!writer || fast?.op !== "block" || slow?.op !== "call") throw Error("Missing guarded own writer");
-  expect(mod.functions[absoluteFuncIndex(mod, slow.funcIdx)]!.name).toMatch(/js\.object\.set$/);
-  const store = fast.body.findIndex((op) => op.op === "struct.set" && op.fieldIdx === PROP_ENTRY_FIELD.value);
-  expect(store).toBeGreaterThan(0);
-  // Count completed stores, not entry into the wrapper or a successful lookup.
-  fast.body.splice(store + 1, 0, ...counter(mod, "stored"));
-  writer.body.splice(1, 0, ...counter(mod, "fallback"));
-  if (wrongKey) {
-    const sig = indexPhysicalTypes(mod.types).entries[writer.typeIdx]!.definition;
-    if (sig.kind !== "func" || sig.params[4]?.kind !== "ref_null") throw Error("Missing literal key parameter");
-    writer.body.unshift({ op: "ref.null", typeIdx: sig.params[4].typeIdx }, { op: "local.set", index: 4 });
+  const shared = mod.functions.find((fn) => fn.name === "__set_layout_own");
+  if (!shared) throw Error("Missing shared own writer");
+  const stored = counter(mod, "stored");
+  const fallback = counter(mod, "fallback");
+  for (const writer of mod.functions) {
+    if (writer !== shared && !/^__set_layout_own_slot_\d+$/.test(writer.name)) continue;
+    const fast = writer.body[0];
+    const slow = writer.body.at(-1);
+    if (fast?.op !== "block" || slow?.op !== "call") throw Error("Missing guarded own writer");
+    const target = mod.functions[absoluteFuncIndex(mod, slow.funcIdx)]!;
+    // A slot miss can still refill and store through the shared writer. Only
+    // the shared writer's slow arm executes the ordinary Set.
+    if (writer === shared) {
+      expect(target.name).toMatch(/js\.object\.set$/);
+      writer.body.splice(1, 0, ...fallback);
+    } else {
+      expect(target).toBe(shared);
+    }
+    const store = fast.body.findIndex((op) => op.op === "struct.set" && op.fieldIdx === PROP_ENTRY_FIELD.value);
+    expect(store).toBeGreaterThan(0);
+    fast.body.splice(store + 1, 0, ...stored);
+    if (wrongKey) {
+      const sig = indexPhysicalTypes(mod.types).entries[writer.typeIdx]!.definition;
+      if (sig.kind !== "func" || sig.params[4]?.kind !== "ref_null") throw Error("Missing literal key parameter");
+      writer.body.unshift({ op: "ref.null", typeIdx: sig.params[4].typeIdx }, { op: "local.set", index: 4 });
+    }
   }
   return new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
 }

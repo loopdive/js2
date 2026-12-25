@@ -3,7 +3,7 @@ import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contrac
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
@@ -16,7 +16,8 @@ import { iteratorConcat } from "./dynamic-iterator-concat.js";
 import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
 import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
-import { helperKinds, reachesLazyIterator } from "./dynamic-iterator-helper-object.js";
+import { helperKinds, reachesIteratorMethod } from "./dynamic-iterator-helper-object.js";
+import { ARRAY_NAMED_HELPERS } from "../../shared/contracts/iterator-members.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { LAZY_HELPERS } from "./dynamic-lazy-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
@@ -49,7 +50,7 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
-import { numberPredicate } from "./dynamic-number-predicates.js";
+import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -94,7 +95,6 @@ import {
   isError,
   isView,
   heldStringFunction,
-  jsonParse,
   mathFixed,
   mathRandom,
   mathExtrema,
@@ -104,7 +104,9 @@ import {
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { jsonParse } from "./dynamic-json-parse.js";
 import { stringMethod } from "./string-method-algorithms.js";
+import { charCodeSiteTests } from "./dynamic-string-statics.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -117,13 +119,15 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
+import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
+import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
 import {
+  MATH_HYPOT,
   MATH_RANDOM,
   MATH_SUM_PRECISE,
   NUMERIC_MATH_METHODS,
@@ -133,9 +137,10 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
+  canMakeWrapper,
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
@@ -187,8 +192,14 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
-import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_NUMBER_PREDICATES,
+  REGEXP_ESCAPE_ID,
+  REGEXP_ESCAPE_METHOD,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { regexpEscape } from "./regexp-escape.js";
 
 /**
@@ -224,12 +235,13 @@ const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
 };
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
- * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has
- * a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions and (#8540) the
- * Atomics functions. A method without one has no rung: a call of it is the run-time abort.
+ * natively, (#9126) `Math.hypot`, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions
+ * (`JSON.stringify` has a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions
+ * and (#8540) the Atomics functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
+  [realmMethodId("Math", MATH_HYPOT), mathHypot],
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   [realmMethodId("JSON", "rawJSON"), rawJson],
@@ -254,7 +266,7 @@ const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRun
  * often an Array's, whose sites would each hold one.
  */
 function lazyIteratorRungs(objects: ProgramObjects): BuiltinRung[] {
-  const [kinds, wraps] = [helperKinds(objects), reachesLazyIterator(objects, "from")];
+  const [kinds, wraps] = [helperKinds(objects), reachesIteratorMethod(objects, "from")];
   const methodsOf = (kind: LazyIteratorKind, algorithms: Readonly<Record<LazyIteratorMethod, Algorithm>>) =>
     LAZY_ITERATOR_METHODS.map((name) => identityRung(lazyIteratorMethodId(kind, name), algorithms[name], {}));
   return [
@@ -532,11 +544,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
     ...(holdsFamily(program, "globalFunction")
-      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
-          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
-        )
+      ? [
+          ...HELD_STRING_FUNCTION_NAMES.map((name) =>
+            identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+          ),
+          ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
+          ),
+        ]
       : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
@@ -545,6 +562,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
+          // (#8994) The conversion of a Symbol object calls it.
+          ...(canMakeWrapper(objects, "Symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
           ...SYMBOL_STATICS.map((name) =>
             identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
               name,
@@ -640,7 +659,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(reachesIteratorPrototype(program)
-      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
+      ? Object.entries(EAGER_HELPERS).flatMap(([name, helper]) =>
+          // (#9039) Without a name, like the lazy ones: an Array's sites would each hold the body.
+          !ARRAY_NAMED_HELPERS.has(name)
+            ? [iteratorHelperRung(name, helper, { name })]
+            : reachesIteratorMethod(objects, name)
+              ? [iteratorHelperRung(name, helper, {})]
+              : [],
+        )
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
@@ -664,16 +690,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
       : []),
-    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
-    ...(holdsFamily(program, "disposableStack")
-      ? DISPOSABLE_STACK_METHODS.map((name) =>
-          identityRung(
-            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
-            (b, call, r) => disposableStackMethod(b, name, call, r),
-            { name, realmCalls: name === "dispose" },
-          ),
-        )
-      : []),
+    // (#8565) A stack's disposal calls the disposer of a resource that is another stack.
+    ...DISPOSABLE_STACK_FAMILIES.filter((family) => holdsFamily(program, family)).flatMap((family) => {
+      const { prototype, methods, disposer } = DISPOSABLE_STACKS[family];
+      return methods.map((name) =>
+        identityRung(realmMethodId(prototype, name), (b, call, r) => disposableStackMethod(b, family, name, call, r), {
+          name,
+          realmCalls: name === disposer,
+        }),
+      );
+    }),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
@@ -733,9 +759,12 @@ export function dynamicPrototypeMethodCall(
     b.kinds.kindsOf(receiver).includes("string") ||
     b.program.objects.mayHoldStringObjects;
   const held = heldBuiltinRungs(b.program).filter(atSite);
-  const tests = held
-    .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
-    .map((rung) => () => rung.test(b, call));
+  const tests = [
+    ...charCodeSiteTests(b, call, name),
+    ...held
+      .filter((rung) => rung.ofString !== true || readsStringMethod || heldAsValue(b.program, rung))
+      .map((rung) => () => rung.test(b, call)),
+  ];
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {

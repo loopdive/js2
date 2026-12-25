@@ -99,8 +99,6 @@ export interface NativeBuiltinFunctionRequirement {
   readonly properties?: readonly NativeBuiltinProperty[];
   /** (#7350 B3a) A family member the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
-  /** (#8812) With `identityOnly`: string keys the program names that the member is known not to own initially. */
-  readonly ownMisses?: readonly string[];
   /** (#7580) A family member holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
 }
@@ -232,7 +230,6 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
             "aliases",
             "properties",
             "identityOnly",
-            "ownMisses",
             "fixed",
           ].includes(key),
       )
@@ -573,6 +570,8 @@ function partialOwnKeyRows(
     );
     if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
     if (holdsCompleteRow(held, row)) return [];
+    // (#9011) Its names are the table's (`globalKeys`), whatever the storage holds of them.
+    if (!allKeys && held.id === GLOBAL_OBJECT_ID) return [];
     if (allKeys && (held.identityOnly || held.fixed)) return [held.id];
     // (#7816) A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
     // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.

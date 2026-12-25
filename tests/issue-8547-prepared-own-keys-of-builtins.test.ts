@@ -14,6 +14,8 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 600_000;
 /** Members of ECMA-262 2026 (and `toTemporalInstant` of Temporal, `allKeyed` of await-dictionary) that a supported Node may not have. */
 const NEWER = [
+  // (#9039) %IteratorPrototype%'s, of the proposals on searching, joining and chunking an iterator.
+  ...["chunks", "includes", "join", "windows"],
   ...["escape", "f16round", "fromBase64", "fromHex", "getFloat16", "getOrInsert", "getOrInsertComputed", "setFloat16"],
   ...[
     "setFromBase64",
@@ -28,6 +30,7 @@ const NEWER = [
     "isError",
     "Symbol.dispose",
     "dispose",
+    "Symbol.asyncDispose",
     "asyncDispose",
     "allKeyed",
     "allSettledKeyed",
@@ -44,6 +47,10 @@ const GeneratorPrototype = GeneratorFunction.prototype.prototype;
 const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
   [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+const AsyncFunction = getPrototypeOf(async () => {}).constructor;
+const AsyncGeneratorFunction = getPrototypeOf(async function* () {}).constructor;
+const AsyncGeneratorPrototype = AsyncGeneratorFunction.prototype.prototype;
+const AsyncIteratorPrototype = getPrototypeOf(AsyncGeneratorPrototype);
 const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 const IteratorHelperPrototype = getPrototypeOf([].values().map(String));
 const WrapForValidIteratorPrototype = getPrototypeOf(Iterator.from({ next() {} }));

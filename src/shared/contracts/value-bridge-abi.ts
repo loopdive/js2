@@ -7,8 +7,16 @@ export const VALUE_BRIDGE_PREFIX = "__js2b_";
 /** `<this><public name>`: the form of an untyped function that takes and returns numbers; it gets the public name. */
 export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 
+/** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
+export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
+
 export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);
+}
+
+/** Whether a file is one that the compiler joins to the program for the bridge (`value-bridge-handles.ts`). */
+export function isValueBridgeFile(fileName: string): boolean {
+  return isValueBridgeName(fileName.slice(fileName.lastIndexOf("/") + 1));
 }
 
 /** Answers of the module's `kind(value)`. */

@@ -7,17 +7,28 @@
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
  */
 import { moduleFile } from "../../shared/contracts/typed-module.js";
+import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { evaluationOrder } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
-import { moduleRequests } from "./module-requests.js";
+import { moduleRequests } from "../../shared/module-requests.js";
 
 export type ImportCall = ts.CallExpression & { readonly expression: ts.ImportExpression };
 
-export const isImportCall = (node: ts.Node): node is ImportCall =>
+const isImportExpression = (node: ts.Node): node is ImportCall =>
   ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
+
+/** (#9094) What `node` stands for, if it is the call a rewrite writes for something the compiler does not give. */
+export function unsupportedUseAt(node: ts.Node): string | undefined {
+  const specifier = isImportExpression(node) ? node.arguments[0] : undefined;
+  return specifier && ts.isStringLiteral(specifier) ? unsupportedUse(specifier.text) : undefined;
+}
+
+/** Whether `node` is an import, so not such a call. */
+export const isImportCall = (node: ts.Node): node is ImportCall =>
+  isImportExpression(node) && unsupportedUseAt(node) === undefined;
 
 /** A module and each specifier that names it in the source that holds the `import()`. */
 export interface ImportTarget {
@@ -28,6 +39,8 @@ export interface ImportTarget {
 /** The `import()` calls of one source. */
 export interface ImportSites {
   readonly targets: readonly ImportTarget[];
+  /** (#9089) The modules a computed specifier may name and cannot load (`foreignModules`). */
+  readonly unloadable: readonly ImportTarget[];
   /** Some call has a second argument. */
   readonly takeOptions: boolean;
 }
@@ -73,18 +86,23 @@ export function programDynamicImports({
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
+  const named = new Map([...calls].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]));
+  const imported = new Set([...named.values()].flatMap((specifiers) => [...specifiers.keys()]));
   const sitesOf = new Map<ts.SourceFile, ImportSites>();
   for (const [source, held] of calls)
-    if (held.length > 0)
+    if (held.length > 0) {
+      const specifiers = named.get(source)!;
+      const unloadable = held.some(isComputed) ? foreignModules(source, specifiers, modules, imported) : [];
       sitesOf.set(source, {
-        targets: targets(source, held, modules, moduleOf),
+        targets: [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] })),
+        unloadable,
         takeOptions: held.some(({ arguments: { length } }) => length > 1),
       });
+    }
 
   const requests = moduleRequests(checker);
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
     source.statements.flatMap((statement) => importedModule(moduleOf, requests, statement) ?? []);
-  const imported = new Set([...sitesOf.values()].flatMap(({ targets }) => targets.map(({ module }) => module)));
   const startup = new Set(evaluationOrder([entrySource], requested));
   const deferred = new Set(modules.filter((source) => !startup.has(source)));
   const importable = new Set(
@@ -120,36 +138,68 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
   return calls;
 }
 
+/** Each module and the specifiers that name it in one source. */
+type NamedModules = Map<ts.SourceFile, Set<string>>;
+
+const isComputed = ({ arguments: [specifier] }: ImportCall): boolean =>
+  !specifier || !ts.isStringLiteralLike(specifier);
+
+function addName(named: NamedModules, module: ts.SourceFile, specifier: string): void {
+  named.set(module, (named.get(module) ?? new Set()).add(specifier));
+}
+
 /**
  * The modules `held`, the import calls of `source`, name; every module where a specifier is computed, and its file under
- * every type where the attributes are.
+ * every type where the attributes are. (#9089) In an installed package, a computed one names the package's modules here:
+ * it is the package's own file, or the URL of a file the user names.
  */
-function targets(
+function namedModules(
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
-): readonly ImportTarget[] {
-  const specifiers = new Map<ts.SourceFile, Set<string>>();
-  const add = (module: ts.SourceFile, specifier: string) =>
-    void specifiers.set(module, (specifiers.get(module) ?? new Set()).add(specifier));
-  let computed = false;
+): NamedModules {
+  const named: NamedModules = new Map();
   for (const {
     arguments: [specifier],
   } of held) {
-    if (!specifier || !ts.isStringLiteralLike(specifier)) computed = true;
-    else {
-      const named = moduleOf(specifier);
-      const anyType = requestedType(specifier) === "other";
-      const names = (module: ts.SourceFile): boolean =>
-        module === named || (anyType && moduleFile(module.fileName) === moduleFile(named!.fileName));
-      if (named) for (const module of modules.filter(names)) add(module, specifier.text);
-    }
+    if (!specifier || !ts.isStringLiteralLike(specifier)) continue;
+    const target = moduleOf(specifier);
+    const anyType = requestedType(specifier) === "other";
+    const names = (module: ts.SourceFile): boolean =>
+      module === target || (anyType && moduleFile(module.fileName) === moduleFile(target!.fileName));
+    if (target) for (const module of modules.filter(names)) addName(named, module, specifier.text);
   }
-  if (computed)
-    for (const module of modules) add(module, relativeSpecifier(source.fileName, moduleFile(module.fileName)));
-  return [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] }));
+  const directory = packageDirectory(source.fileName);
+  if (held.some(isComputed))
+    for (const module of modules)
+      if (directory === "" || packageDirectory(module.fileName) === directory)
+        addName(named, module, spelledFrom(source, module));
+  return named;
 }
+
+/**
+ * (#9089) The other modules a computed specifier of `source`, a file of a package, may name. Those of `imported`, which
+ * have a namespace for another `import()`, join `named`. The rest cannot be loaded: to prepare the exports of every
+ * package for the call would refuse the program where one has no value.
+ */
+function foreignModules(
+  source: ts.SourceFile,
+  named: NamedModules,
+  modules: readonly ts.SourceFile[],
+  imported: ReadonlySet<ts.SourceFile>,
+): readonly ImportTarget[] {
+  for (const module of imported) addName(named, module, spelledFrom(source, module));
+  return modules
+    .filter((module) => !imported.has(module))
+    .map((module) => ({ module, specifiers: [spelledFrom(source, module)] }));
+}
+
+const spelledFrom = (source: ts.SourceFile, module: ts.SourceFile): string =>
+  relativeSpecifier(source.fileName, moduleFile(module.fileName));
+
+/** The directory of the installed package that holds `file`; empty for the program's own files. */
+const packageDirectory = (file: string): string => /^.*\bnode_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0] ?? "";
 
 /** How a specifier in the file `from` spells the file `to`: `./name` or `../name`. */
 function relativeSpecifier(from: string, to: string): string {

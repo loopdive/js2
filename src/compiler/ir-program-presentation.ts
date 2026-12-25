@@ -20,7 +20,7 @@ import { primitiveKind, primitiveSignature } from "../frontend/function-export-s
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
-import type { CompileResult } from "../index.js";
+import type { CompileOptions, CompileResult } from "../index.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
@@ -29,6 +29,7 @@ import {
   type EmittedPreparedIrProgram,
 } from "../ir/prepared-program/program.js";
 import {
+  emittedLibraryStart,
   emittedModuleBoundary,
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
@@ -39,8 +40,8 @@ import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
-import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
-import { abiEntryIndex } from "../ir/program/abi-entry-index.js";
+import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
+import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
@@ -49,10 +50,17 @@ import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
+import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots } from "./prepared-provider-census.js";
+import {
+  preparedNumberFormatOptions,
+  callableCarried,
+  runtimeCensus,
+  unjoinedSupport,
+  type NativeSetupSlots,
+} from "./prepared-provider-census.js";
 import {
   finalizationFailure,
   observedWideningMembership,
@@ -62,7 +70,20 @@ import {
 } from "./prepared-finalization-observations.js";
 import { copyNumberSlots, registerNumberSlots } from "../backend/wasmgc/program/number-projection.js";
 import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/wasmgc/program/fused-property-read.js";
+import {
+  copyBuiltinSingletonReads,
+  registerBuiltinSingletonReads,
+} from "../backend/wasmgc/program/builtin-singleton-reads.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
+import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/wasmgc/program/truthiness-profile.js";
+import { bundleArtifactHash } from "../bundle-manifest.js";
+import {
+  copyCallTargetProfile,
+  guardedCallFacts,
+  registerCallTargetProfile,
+} from "../backend/wasmgc/program/call-target-profile.js";
+import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
+import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
   moduleGuardHolds,
@@ -70,10 +91,54 @@ import {
   type ModuleBoundaryReceipt,
 } from "../backend/wasmgc/program/module-boundary.js";
 
+export interface PreparedProfileOptions {
+  /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
+  truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
+  /** Profiled source targets for the guarded native Function.prototype.call path. */
+  callTargetProfiling?: import("../backend/wasmgc/program/call-target-profile.js").CallTargetProfile;
+  /** Train or consume a profile of guarded own data reads of a Prepared program without WASI. */
+  propertyReadProfiling?: import("../backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
+  /** Outline closed arms observed cold in every replay of an exact raw Prepared WasmGC build. */
+  coldRegionProfile?: import("../backend/wasmgc/program/outline-cold-regions.js").ColdRegionProfile;
+  /** Order private fields after cold outlining in closed Prepared executables without WASI. */
+  fieldOrderProfile?: import("../backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
+  /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
+   * Compilation does not train the profile or instantiate the module. */
+  wasmBranchProfile?: import("../emit/branch-hints.js").WasmBranchProfile;
+  /**
+   * Enable the two-prototype absence cache for eligible records of a Prepared program without WASI.
+   * Enabled by default. Set to false to compile without the cache.
+   */
+  experimentalCompactRecordParentCache?: boolean;
+}
+
+export function preparedBackendOptions(
+  options: CompileOptions,
+  backend: PreparedIrBackendOptions["backend"],
+  target: PreparedIrBackendOptions["target"],
+): PreparedIrBackendOptions {
+  const native = backend === "wasmgc" && target === "standalone";
+  return {
+    ...(options.exceptionKindExport === true && native ? { exceptionKindExport: true as const } : {}),
+    backend,
+    target,
+    sharedExceptionTag: options.sharedExceptionTag === true,
+    utf8Storage: options.utf8Storage === true,
+    sourceMap: options.sourceMap === true,
+    moduleName: options.moduleName ?? "module",
+    ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
+    ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
+    ...preparedNumberFormatOptions(target),
+    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
+  };
+}
+
 export interface IrProgramPresentationRequest {
   readonly preparation: IrWholeProgramPreparationInput;
   readonly backendOptions: PreparedIrBackendOptions;
   readonly output: PipelineOutputContext;
+  /** (#8635) The compiled library the program is on top of. */
+  readonly library?: PhysicalModulePrefix;
 }
 export interface IrProgramPresentationGap {
   readonly field: string;
@@ -87,7 +152,8 @@ export type IrProgramPresentationStartup =
   | { readonly kind: "none"; readonly hasTopLevelStatements: false }
   | {
       readonly kind: "wasm-start";
-      readonly hasTopLevelStatements: true;
+      /** False for a program that only starts its library. */
+      readonly hasTopLevelStatements: boolean;
       readonly adapterIndex: number;
       readonly unitIds: readonly IrUnitId[];
     }
@@ -263,6 +329,15 @@ function bodyNeedsWidening(
     }
   }
   return false;
+}
+/** (#8635) What a library carries was compiled with it, so the program does not have to answer for it. */
+function withLibrarySlots(native: NativeSetupSlots, library: PhysicalModulePrefix | undefined): NativeSetupSlots {
+  if (!library) return native;
+  const globals = library.resources.filter(({ kind }) => kind === "global");
+  return {
+    types: new Set([...native.types, ...library.types.keys()]),
+    globals: new Set([...native.globals, ...globals.keys()]),
+  };
 }
 /**
  * Whether the module carries a reference value the presentation cannot authenticate. Without a native setup that is
@@ -722,6 +797,7 @@ function checkResourceDemand(
   program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   backend: PreparedIrBackendOptions,
+  library: PhysicalModulePrefix | undefined,
   gap: GapRecorder,
 ): boolean {
   const mod = emission.module;
@@ -761,7 +837,7 @@ function checkResourceDemand(
       "boundary-metadata",
       "numeric boundary absence must be preserved, not filled with all-other rows",
     );
-  if (referenceDemand(mod, native))
+  if (referenceDemand(mod, native && withLibrarySlots(native, library)))
     gap(
       "physical",
       "widening-demand",
@@ -794,12 +870,13 @@ function joinStartup(
     );
   const boundary = emittedModuleBoundary(emission);
   const adapterIndex = boundary?.startup;
+  const libraryStart = emittedLibraryStart(emission);
   if (Boolean(boundary?.guard) !== executable.some((row) => moduleEnforcesStartup(row.invocation)))
     gap("startup", "startup-guard", "start-up and exports are guarded exactly when the host calls start-up itself");
   if (preparedValidationEnabled() && boundary?.guard && !moduleGuardHolds(mod, boundary))
     gap("startup", "startup-guard", "the module state must be private, start fresh and be set only by start-up");
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
-  if (executable.length === 0) {
+  if (executable.length === 0 && libraryStart.length === 0) {
     if (
       adapterIndex !== undefined ||
       mod.startFuncIdx !== undefined ||
@@ -825,12 +902,13 @@ function joinStartup(
         return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
       const calls = adapter && startupAdapterCalls(mod, adapter, boundary?.guard);
+      slots.unshift(...libraryStart.map((index) => ({ space: "function" as const, index })));
       if (
         !signature ||
         signature.kind !== "func" ||
         signature.params.length ||
         signature.results.length ||
-        calls?.length !== unitIds.length ||
+        calls?.length !== slots.length ||
         calls.some((index, at) => slots[at]?.space !== "function" || index !== slots[at]?.index)
       )
         gap(
@@ -850,7 +928,12 @@ function joinStartup(
       executable.every((row) => row.invocation.kind === "wasm-start") &&
       mod.startFuncIdx === adapterIndex
     )
-      startup = Object.freeze({ kind: "wasm-start", hasTopLevelStatements: true, adapterIndex, unitIds });
+      startup = Object.freeze({
+        kind: "wasm-start",
+        hasTopLevelStatements: executable.length > 0,
+        adapterIndex,
+        unitIds,
+      });
     else if (
       input.deferTopLevelInit &&
       executable.every((row) => row.invocation.kind === "deferred-export") &&
@@ -888,10 +971,39 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   };
   const capture = capturePresentation(request, gap);
   if (gaps.length) return unsupported(gaps);
-  const result = runIrProgramDriver(capture.input, capture.backend);
+  const { callTargetProfiling: callTargets, truthinessProfiling: truthiness } = capture.context.options;
+  const hashesByFile = new Map(
+    capture.backend.mapCallTargetSites || capture.backend.mapTruthinessSites
+      ? [...capture.context.sourcesContent].map(([file, text]) => [
+          file,
+          bundleArtifactHash(new TextEncoder().encode(text)),
+        ])
+      : [],
+  );
+  const input =
+    callTargets && capture.backend.mapCallTargetSites && callTargets.sites.some((site) => site.kind === "unit")
+      ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
+      : capture.input;
+  const result = runIrProgramDriver(input, capture.backend, request.library);
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
+  if ((truthiness && capture.backend.mapTruthinessSites) || (callTargets && capture.backend.mapCallTargetSites)) {
+    const sourceHashes = new Map(
+      program.inventory.sources.map((source) => [source.id, hashesByFile.get(source.originalFileName)]),
+    );
+    const sites = new Map(
+      [...program.inventory.allUnits, ...program.derivedUnits].flatMap((unit) => {
+        const sourceSha256 = sourceHashes.get(unit.sourceId);
+        return sourceSha256 === undefined ? [] : [[unit.id, { sourceId: unit.sourceId, sourceSha256 }] as const];
+      }),
+    );
+    if (truthiness && capture.backend.mapTruthinessSites) registerTruthinessProfile(mod.types, truthiness, sites);
+    if (callTargets && capture.backend.mapCallTargetSites) {
+      const facts = guardedCallFacts(callTargets, () => preparedCallPlan(program.ir.functions).edges.values());
+      registerCallTargetProfile(mod.types, callTargets, sites, facts);
+    }
+  }
   const physical = emittedPhysicalSetupPlan(emission);
   if (physical.backend !== capture.backend.backend || physical.target !== capture.backend.target)
     gap("backend", "physical-profile", "completed physical plan must belong to the selected backend and target");
@@ -915,7 +1027,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   }
   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
-  const detached = checkResourceDemand(program, emission, capture.backend, gap);
+  const detached = checkResourceDemand(program, emission, capture.backend, request.library, gap);
   if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
     gap(
       "options.standaloneAllocationOwnerExport",
@@ -923,7 +1035,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       "allocation owner stamping rewrites the types a detached finalization has already planned",
     );
   const startup = joinStartup(program, emission, capture.input, gap);
-  if (!mod.functions.length !== !program.inventory.terminalUnits.length)
+  if (!request.library && !mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
   for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
     if (
@@ -955,12 +1067,19 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   }
   if (gaps.length) return unsupported(gaps);
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
-  emittedSupportFunctionReceipts(emission);
+  const support = emittedSupportFunctionReceipts(emission);
   if (capture.backend.target === "standalone") {
     const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
     const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
     const runtime = emittedNativeRealmSlots(emission);
     if (runtime?.numericCarriers) registerNumberSlots(mod.types, runtime.numericCarriers);
+    if (runtime?.builtinSingletons) {
+      const nonProgram = new Set(support.map(({ index }) => index));
+      const startupAdapter = emittedModuleBoundary(emission)?.startup;
+      if (startupAdapter !== undefined) nonProgram.add(startupAdapter);
+      const program = new Set(mod.functions.flatMap((_, index) => (nonProgram.has(index) ? [] : [index])));
+      registerBuiltinSingletonReads(mod.types, { ...runtime.builtinSingletons, program });
+    }
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
@@ -973,12 +1092,23 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     if (get) {
       // Numeric consumers need the read identity even when no compact allocation is possible.
       const probes = slots!
-        .filter(({ feature }) => feature === "js.object.get-index" || feature === "js.object.try-element-field-read")
+        .filter(
+          ({ feature }) =>
+            feature === "js.object.get-index" ||
+            feature === "js.object.try-element-field-read" ||
+            feature === "js.object.try-read-string-prototype-data" ||
+            feature === "js.object.try-read-function-prototype-data",
+        )
         .map(({ index }) => index);
-      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
+      const globalVariables = runtime?.globalVariables;
+      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes, globalVariables };
       if (guard && normalize?.space === "function")
         registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
-      else if (probes.length || (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor)))
+      else if (
+        probes.length ||
+        globalVariables ||
+        (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor || receiverLayout.hintedLookups))
+      )
         registerPropertyReadSlots(mod.types, reads);
     }
   }
@@ -1100,6 +1230,9 @@ function copyModuleData(module: WasmModule): WasmModule {
   const output = copy(module) as WasmModule;
   copyNumberSlots(module.types, output.types);
   copyPropertyReadSlots(module.types, output.types);
+  copyBuiltinSingletonReads(module.types, output.types);
+  copyTruthinessProfile(module.types, output.types);
+  copyCallTargetProfile(module.types, output.types);
   return output;
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {

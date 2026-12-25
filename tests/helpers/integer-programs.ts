@@ -8,6 +8,9 @@ import { expected, runAll } from "./number-vector-programs.js";
 /** The body of a function by what it shows. */
 type Programs = Readonly<Record<string, string>>;
 
+/** Functions of the module, which a function inside of another is not, and the body that calls them. */
+export type ProgramWithFunctions = readonly [functions: string, body: string];
+
 const MODULE = `const BYTES = new Uint8Array(64); const WORDS = new Uint32Array(16); const INTS = new Int32Array(16);
 const K = [1116352408, 1899447441, 3049323471, 3921009573];
 const ZEROS = [0, -0]; const DEBUG = 0;
@@ -34,18 +37,27 @@ export function loopOf(body: string, others = ""): string {
 export function describeIntegerLoops(title: string, loops: Programs): void {
   describe(title, () => {
     it.each(Object.entries(loops))("needs no f64 in the loop of %s", (_, body) => {
-      expect(loopOf(body)).toMatch(/slot \$i|slot\.read \$i/);
+      expect(loopOf(body)).toMatch(/(loop\.param name=|slot\.read \$)"?[ij]\b/);
       expect(loopOf(body)).not.toContain("f64");
     });
   });
 }
 
+/** The program in a module with others, where its functions get names of their own. */
+function besideOthers(program: string | ProgramWithFunctions, i: number): string {
+  const [functions, body] = typeof program === "string" ? ["", program] : program;
+  const text = `${functions}\nexport function p${i}() { fill(); return part${i}(); }\nfunction part${i}() { ${body} }\n`;
+  const own = [...functions.matchAll(/\bfunction (\w+)/g)].map(([, name]) => name);
+  return own.reduce((renamed, name) => renamed.replace(new RegExp(`\\b${name}\\b`, "g"), `${name}${i}`), text);
+}
+
 /** Each program answers what the JS engine does, on both backends. */
-export function describeNumberPrograms(title: string, programs: Programs): void {
+export function describeNumberPrograms(
+  title: string,
+  programs: Readonly<Record<string, string | ProgramWithFunctions>>,
+): void {
   const names = Object.keys(programs);
-  const functions = Object.values(programs).map(
-    (body, i) => `export function p${i}() { fill(); return part${i}(); }\nfunction part${i}() { ${body} }\n`,
-  );
+  const functions = Object.values(programs).map(besideOthers);
   const source = MODULE + functions.join("");
   const byName = (answers: readonly number[]) => Object.fromEntries(names.map((name, i) => [name, answers[i]]));
   const entries = names.map((_, i) => `p${i}`);

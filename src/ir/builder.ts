@@ -50,6 +50,7 @@ import { freezePreparedIrRuntimeValue } from "./program/data.js";
 import type { IrSourceMapOrigin } from "../shared/contracts/ir-unit-inventory.js";
 import type { Instr, ValType } from "./types.js";
 import type { IrCountedStringAppendSiteId } from "./strings/counted-string-append-provenance.js";
+import { irBool } from "./numeric/boolean-brand.js";
 // #3954 phase 1 — the builder's payload-shape question ("does this partition
 // have a payload, and of what shape?") is a `TagDomain` question.
 // #3954 phase 3 (W5) — the builder now HOLDS its domain (constructor arg,
@@ -439,7 +440,7 @@ export class IrFunctionBuilder {
    * Wasm validator together reject other operand shapes.
    */
   emitRefIsNull(val: IrValueId): IrValueId {
-    return this.emitUnary("ref.is_null", val, irVal({ kind: "i32" }));
+    return this.emitUnary("ref.is_null", val, irBool());
   }
 
   /**
@@ -544,9 +545,8 @@ export class IrFunctionBuilder {
   }
 
   emitStringEq(lhs: IrValueId, rhs: IrValueId, negate: boolean): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "i32" } };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "string.eq", lhs, rhs, negate, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "string.eq", lhs, rhs, negate, result, resultType: irBool() });
     return result;
   }
 
@@ -751,9 +751,8 @@ export class IrFunctionBuilder {
    * numeric-class test in both backends (slice-3 note 3 in the #2949 issue).
    */
   emitTagTest(value: IrValueId, tagId: TagId): IrValueId {
-    const resultType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "tag.test", value, tagId, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "tag.test", value, tagId, result, resultType: irBool() });
     return result;
   }
 
@@ -861,7 +860,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType: IrType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.own_property", receiver, key, test, result, resultType });
     return result;
@@ -920,9 +919,8 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynInstanceOfFunction target ${target.name} is not a source unit (#7106 S3c) (func ${this.id.name})`,
       );
     }
-    const resultType: IrType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.instanceof_fn", value, target, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "dyn.instanceof_fn", value, target, result, resultType: irBool() });
     return result;
   }
 
@@ -935,7 +933,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType: IrType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.instanceof", value, target, result, resultType });
     return result;
@@ -975,9 +973,8 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynTruthy operand ${value} is not dynamic — general truthiness applies only to the boxed-any carrier (#2949 S5.1) (func ${this.id.name})`,
       );
     }
-    const resultType = irVal({ kind: "i32" });
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "dyn.truthy", value, result, resultType });
+    const result = this.freshValue(irBool());
+    this.pushInstr({ kind: "dyn.truthy", value, result, resultType: irBool() });
     return result;
   }
 
@@ -1037,7 +1034,7 @@ export class IrFunctionBuilder {
         );
       }
     }
-    const resultType: IrType = irVal({ kind: "i32", boolean: true });
+    const resultType: IrType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.eq", lhs, rhs, loose: opts.loose, negate: opts.negate, result, resultType });
     return result;
@@ -1526,10 +1523,9 @@ export class IrFunctionBuilder {
   /**
    * (#3144) Emit `class.instanceof` — `value instanceof <targetShape.className>`.
    * `value` must be an `IrType.class` SSA def (non-null class carrier).
-   * Result type: i32 (JS boolean; 0/1).
    */
   emitClassInstanceOf(value: IrValueId, targetShape: IrClassShape): IrValueId {
-    const resultType: IrType = { kind: "val", val: { kind: "i32" } };
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({
       kind: "class.instanceof",
@@ -2113,9 +2109,9 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  /** Read `.done` off an iterator-result object. Returns i32 (bool). */
+  /** Read `.done` off an iterator-result object. */
   emitIterDone(resultObj: IrValueId): IrValueId {
-    const resultType: IrType = irVal({ kind: "i32" });
+    const resultType = irBool();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "iter.done", resultObj, result, resultType });
     return result;

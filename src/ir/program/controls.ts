@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { BuildPreference } from "../../shared/contracts/build-preference.js";
 import type { IrGvnMode } from "../passes/contracts/gvn.js";
 
 export interface IrPreparationControls {
@@ -8,4 +9,6 @@ export interface IrPreparationControls {
   readonly escape: boolean;
   readonly verifyIntermediateAllocations: boolean;
   readonly verifyDominanceNaive: boolean;
+  /** (#9027) What the passes may spend on second versions of code. */
+  readonly prefer?: BuildPreference;
 }

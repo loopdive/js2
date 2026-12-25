@@ -1,4 +1,6 @@
 name: Test262 Sharded
+# The site refresh tells the two IR measurements apart by this title (#9211); empty keeps GitHub's own.
+run-name: ${{ inputs.measurement_target == 'linear' && 'Test262 IR measurement, linear memory' || '' }}
 
 on:
   # (#4153, #7551) test262 does NOT run at PR time: on a `pull_request` the two
@@ -115,7 +117,7 @@ on:
         type: boolean
         default: false
       compiler_path_measurement:
-        description: "Measure the full corpus through IR standalone, separately from legacy regression baselines."
+        description: "Measure the full corpus on the IR path, separately from legacy regression baselines."
         type: boolean
         default: false
       compiler_path:
@@ -124,9 +126,9 @@ on:
         options: [ir]
         default: ir
       measurement_target:
-        description: "New Test262 measurements are standalone only; JS Host charts are historical."
+        description: "(#9211) What compiler_path_measurement compiles for: standalone (WasmGC) or linear (linear memory, 20 shards at a time)."
         type: choice
-        options: [standalone]
+        options: [standalone, linear]
         default: standalone
       standalone_temporal:
         description: "(#5383 S3, #5407) Build the STANDALONE Temporal provider and let standalone shards link it. ON by default since 2026-09-24 (owner decision): #5407 halved the linked compile cost. Uncheck on a dispatch run to measure the unlinked lane. The wiring is always present; this only decides whether the artifact exists."
@@ -234,10 +236,29 @@ concurrency:
   # DO NOT reintroduce a single global group, set cancel-in-progress: true for
   # push/workflow_dispatch, or drop the github.sha suffix from the push group
   # key — any of those re-breaks the baseline refresh (#2178).
-  group: test262-sharded-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  # A linear measurement (#9211) runs beside the standalone one instead of holding it up.
+  group: test262-sharded-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}${{ inputs.measurement_target == 'linear' && '-linear' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # (#9060) The daily run cancels itself when nothing that can change a result landed since the last daily
+  # run that passed. Nothing needs this job, so if it fails the run measures.
+  stop-unchanged-daily-run:
+    name: stop the daily run when nothing changed
+    if: github.event_name == 'schedule' && github.repository == 'loopdive/js2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # cancel this run
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+      - run: node scripts/test262-unchanged-since.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   admit-measurement-baseline:
     # Always succeeds as a no-op outside this explicit measurement path, so
     # adding the dependency does not change legacy PR/merge-group selection.
@@ -1297,10 +1318,12 @@ jobs:
     #     `test262-ir-standalone-edition-measurement`. A queue run measures the
     #     exact tree that lands, so the push after it reuses that artifact and
     #     runs nothing.
-    #   schedule (daily) / workflow_dispatch → the full corpus, 102 shards
-    #     (~300 runner-min: a shard takes ~2 min because a file the IR does not
-    #     fully lower is refused at compile time); uploaded as
-    #     `test262-ir-standalone-measurement`.
+    #   schedule (daily) / workflow_dispatch → the full corpus, 240 shards
+    #     (1,414 runner-minutes on 2026-12-24); a dispatch can measure linear
+    #     memory instead (#9211); uploaded as
+    #     `test262-ir-standalone-measurement`. When the queue measured the same
+    #     commit, the shards run only the other editions and the merge job adds
+    #     the queue's rows (#9061).
     # The distinct artifact names are what keep an edition run from ever being
     # read as a whole-corpus measurement: the site (#7616,
     # scripts/test262-ir-site-measurements.mjs) publishes the full one, and an
@@ -1321,11 +1344,16 @@ jobs:
       deferred: ${{ steps.batch.outputs.deferred }}
       neutral: ${{ steps.batch.outputs.neutral }}
       run: ${{ steps.plan.outputs.run }}
+      target: ${{ steps.plan.outputs.target }}
       scope: ${{ steps.plan.outputs.scope }}
       edition: ${{ steps.plan.outputs.edition }}
       chunks: ${{ steps.plan.outputs.chunks }}
       matrix: ${{ steps.plan.outputs.matrix }}
       max_parallel: ${{ steps.plan.outputs.max_parallel }}
+      # The editions the shards run (`--editions`), empty for the whole corpus.
+      editions: ${{ steps.plan.outputs.editions }}
+      # (#9061) The queue run whose edition measurement a full run completes itself with, or empty.
+      reuse_run: ${{ steps.plan.outputs.reuse_run }}
       artifact: ${{ steps.plan.outputs.artifact }}
       # (#7537) The legacy lane's scope: the completed editions on push, the
       # full corpus on schedule and dispatch.
@@ -1352,17 +1380,17 @@ jobs:
         run: node scripts/queue-test262-batch.mjs plan
       - name: Did the merge queue already measure this commit?
         id: probe
-        if: github.event_name == 'push'
+        if: github.event_name != 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
           # The edition artifact name the plan below assigns.
           ART_NAME: test262-ir-standalone-edition-measurement
         run: |
           # A miss (or an API error) measures again: running twice is cheap, not measuring is not.
-          FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${ART_NAME}&per_page=100" \
-            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_sha == \"${GITHUB_SHA}\")] | length" \
-            2>/dev/null || echo 0)
-          echo "measured=$([ "${FOUND:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${ART_NAME}&per_page=100" \
+            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_sha == \"${GITHUB_SHA}\")][0].workflow_run.id // empty" \
+            2>/dev/null || true)
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
       - name: Select automatic or explicit measurement
         id: plan
         env:
@@ -1373,7 +1401,9 @@ jobs:
           COMPILER_PATH: ${{ inputs.compiler_path }}
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
           RUN_SHARDS: ${{ steps.batch.outputs.neutral == 'true' && 'false' || needs.changes.outputs.run_shards }}
-          QUEUE_MEASURED: ${{ steps.probe.outputs.measured }}
+          QUEUE_RUN: ${{ steps.probe.outputs.run }}
+          # What the queue measures; a full run with other inputs reuses none of it.
+          QUEUE_INPUTS: ${{ github.event_name != 'workflow_dispatch' || (inputs.include_proposals && inputs.eval_engine == 'quickjs') }}
         run: |
           export CURRENT_EDITION="$(cat scripts/test262-current-edition.json)"
           node --input-type=module <<'NODE'
@@ -1382,33 +1412,42 @@ jobs:
           // A queue group that cannot move test262 (proven by `changes`) measures nothing.
           const queued = process.env.EVENT_NAME === 'merge_group' && process.env.RUN_SHARDS !== 'false';
           const merged = process.env.EVENT_NAME === 'push' && process.env.ACTOR !== 'github-actions[bot]' &&
-            process.env.QUEUE_MEASURED !== 'true';
+            !process.env.QUEUE_RUN;
           // A full_run dispatch measures what the daily schedule does (the legacy jobs key on
           // !compiler_path_measurement, so they run too); compiler_path_measurement alone is IR only.
           const fullRun = process.env.EVENT_NAME === 'workflow_dispatch' && process.env.FULL_RUN === 'true';
           if (fullRun && process.env.MEASUREMENT === 'true')
             throw new Error('full_run already includes the full IR measurement; compiler_path_measurement would skip the legacy matrix');
           const manual = process.env.EVENT_NAME === 'workflow_dispatch' && (process.env.MEASUREMENT === 'true' || fullRun);
-          if (manual && (process.env.COMPILER_PATH !== 'ir' || process.env.MEASUREMENT_TARGET !== 'standalone'))
-            throw new Error('Only IR standalone is supported; JS Host results are historical');
+          const target = manual ? process.env.MEASUREMENT_TARGET : 'standalone';
+          if (process.env.COMPILER_PATH !== 'ir' && manual || !['standalone', 'linear'].includes(target))
+            throw new Error('Only IR standalone and linear are supported; JS Host results are historical');
+          const linear = target === 'linear';
+          if (linear && fullRun) throw new Error('full_run measures what the daily run does, which is standalone');
           const run = scheduled || queued || merged || manual;
           const current = JSON.parse(process.env.CURRENT_EDITION);
           const perMerge = queued || merged;
           if (perMerge && !(typeof current.edition === 'string' && Number.isInteger(current.chunks) && current.chunks > 0))
             throw new Error('scripts/test262-current-edition.json needs an edition and a positive chunk count');
           const scope = perMerge ? 'edition' : 'full';
-          const chunks = scope === 'edition' ? current.chunks : 102;
+          // The queue measures standalone only.
+          const reuseRun = scope === 'full' && !linear && process.env.QUEUE_INPUTS === 'true' ? process.env.QUEUE_RUN ?? '' : '';
+          // (#9061) About six minutes a shard: an entry of the merge queue that starts during a full run gets its
+          // runners that soon. The gated editions are 262 of the 1,414 runner-minutes. GitHub allows 256 jobs.
+          const chunks = scope === 'edition' ? current.chunks : reuseRun ? 200 : 240;
+          const editions = scope === 'edition' ? 'gated' : reuseRun ? 'rest' : '';
           const edition = scope === 'edition' ? current.edition : '';
-          const artifact = scope === 'edition' ? 'test262-ir-standalone-edition-measurement' : 'test262-ir-standalone-measurement';
-          const cells = run ? [{ compilerPath: 'ir', target: 'standalone', scope, edition, chunks }] : [];
+          const artifact = scope === 'edition' ? 'test262-ir-standalone-edition-measurement' : `test262-ir-${target}-measurement`;
+          const cells = run ? [{ compilerPath: 'ir', target, scope, edition, chunks }] : [];
           console.log(JSON.stringify({ run, cells, promotion: false }));
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
-          // A full run gates no merge: with the legacy matrix (also 20) it leaves two thirds of
-          // the ~120 runners to the queue (#8913). The edition run is what the queue waits for.
-          const maxParallel = scope === 'full' ? 20 : chunks;
+          // A full run costs the queue the same runner-minutes at any width, so it is a short burst (#9061).
+          // It leaves 20 of the ~120 runners to the short jobs the queue also waits for.
+          // The daily linear run (#9211) is nobody's gate, so it takes 20 for longer instead.
+          const maxParallel = scope === 'edition' ? chunks : linear ? 20 : 100;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
-            `run=${run}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\nartifact=${artifact}\n`);
+            `run=${run}\ntarget=${target}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\neditions=${editions}\nreuse_run=${reuseRun}\nartifact=${artifact}\n`);
           // IR_MEASUREMENT_PLAN_END
           NODE
       - name: Select the legacy lane's scope (#7537)
@@ -1417,7 +1456,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         # max_parallel: on push 8, so the lane that follows every merge leaves the
         # ~120 runners to the merge queue (#8833). A full run starts 20 of these
-        # and 20 full IR shards together (#8913).
+        # beside its IR shards (#8913).
         run: |
           if [ "$EVENT_NAME" = push ]; then
             scope=completed
@@ -1448,13 +1487,12 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # Full scope: 20 (see the plan); edition scope: all chunks at once.
+      # Full scope: 100 (see the plan); edition scope: all chunks at once.
       max-parallel: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.max_parallel) }}
       matrix:
         chunk: ${{ fromJSON(needs.compiler-path-measurement-plan.outputs.matrix) }}
         target:
           - name: standalone
-            test262_target: standalone
             result_prefix: test262-measurement-ir-standalone
     env:
       COMPILER_POOL_SIZE: ${{ inputs.compiler_pool_size || '4' }}
@@ -1466,11 +1504,11 @@ jobs:
       TEST262_INCLUDE_PROPOSALS: ${{ github.event_name != 'workflow_dispatch' && '1' || (inputs.include_proposals && '1' || '0') }}
       TEST262_CHUNK_TOTAL: ${{ needs.compiler-path-measurement-plan.outputs.chunks }}
       RUN_TIMESTAMP: ${{ github.run_id }}-${{ github.run_attempt }}-ir-standalone-chunk${{ matrix.chunk }}
-      TEST262_TARGET: ${{ matrix.target.test262_target }}
+      TEST262_TARGET: ${{ needs.compiler-path-measurement-plan.outputs.target }}
       TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}
       TEST262_ORACLE_MODE: honest
-      JS2WASM_EVAL_ENGINE: ${{ matrix.target.test262_target == 'standalone' && (inputs.eval_engine || 'quickjs') || '' }}
-      TEST262_IT_TIMEOUT_MS: ${{ matrix.target.test262_target == 'standalone' && '300000' || '' }}
+      JS2WASM_EVAL_ENGINE: ${{ inputs.eval_engine || 'quickjs' }}
+      TEST262_IT_TIMEOUT_MS: "300000"
       TEST262_FULL_RUNTIME_EVAL: ""
       TEST262_PATH_FILTER: "" # Never a PR scope; the edition scope uses the exact file list below.
       JS2WASM_TEMPORAL_CACHE: ""
@@ -1506,12 +1544,13 @@ jobs:
         with:
           providers: "false"
 
-      - name: Select the gated editions' tests (#7551, #8864)
+      - name: Select the planned editions' tests (#7551, #8864, #9061)
         # The runner filters discovery before it partitions, so the plan's
         # chunk count splits exactly this list.
-        if: needs.compiler-path-measurement-plan.outputs.scope == 'edition'
+        if: needs.compiler-path-measurement-plan.outputs.editions != ''
         run: |
-          node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions gated \
+          node --experimental-strip-types scripts/test262-edition-scope.ts paths \
+            --editions "${{ needs.compiler-path-measurement-plan.outputs.editions }}" \
             --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
           echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/edition-paths.txt" >> "$GITHUB_ENV"
 
@@ -1565,6 +1604,7 @@ jobs:
     timeout-minutes: 60
     env:
       SCOPE: ${{ needs.compiler-path-measurement-plan.outputs.scope }}
+      TARGET: ${{ needs.compiler-path-measurement-plan.outputs.target }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -1594,6 +1634,7 @@ jobs:
       - name: Validate every planned shard before reporting any verdict
         env:
           EXPECTED_SHARDS: ${{ needs.compiler-path-measurement-plan.outputs.chunks }}
+          EDITIONS: ${{ needs.compiler-path-measurement-plan.outputs.editions }}
         run: |
           mkdir -p ir-measurement/ir/runs
           cat ir-shards/test262-measurement-ir-standalone-results-*.jsonl > ir-measurement/results.jsonl
@@ -1604,16 +1645,18 @@ jobs:
           for manifest in ir-shards/*.complete.json; do
             manifests+=(--manifest "$manifest")
           done
-          # Edition scope: the registered set must be EXACTLY the edition's
-          # file list, so a narrowed discovery cannot shrink the run unnoticed.
+          # Selected editions: the registered set must be EXACTLY their file
+          # list, so a narrowed discovery cannot shrink the run unnoticed.
           expected=()
-          if [ "$SCOPE" = edition ]; then
-            node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions gated \
+          if [ -n "$EDITIONS" ]; then
+            node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions "$EDITIONS" \
               --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
+            expected+=(--expected-paths-file "$RUNNER_TEMP/edition-paths.txt")
+          fi
+          if [ "$SCOPE" = edition ]; then
             # The site counts only the current edition's rows of this run (#8864).
             node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions current \
               --test262 test262 --out ir-measurement/edition-paths.txt
-            expected+=(--expected-paths-file "$RUNNER_TEMP/edition-paths.txt")
           fi
           node scripts/validate-test262-completeness.mjs --input ir-measurement/results.jsonl \
             "${manifests[@]}" --expected-shards "$EXPECTED_SHARDS" "${expected[@]}"
@@ -1629,9 +1672,22 @@ jobs:
           if [ -n "$EDITION" ]; then editions+=(--editions gated); fi
           # Same revision read as the regression gate's (#1081): the submodule pin, never the outer HEAD.
           node --experimental-strip-types scripts/test262-edition-scope.ts meta --scope "$SCOPE" "${editions[@]}" \
-            --compiler-path ir --target standalone \
+            --compiler-path ir --target "$TARGET" \
             --source-sha "$SOURCE_SHA" --test262-sha "$(git submodule status test262 | awk '{print $1}' | tr -d '+-')" \
             --eval-engine "$EVAL_ENGINE" --out ir-measurement/scope.json
+      - name: Download the merge queue's measurement of this commit (#9061)
+        if: needs.compiler-path-measurement-plan.outputs.reuse_run != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: test262-ir-standalone-edition-measurement
+          path: ir-queue
+          run-id: ${{ needs.compiler-path-measurement-plan.outputs.reuse_run }}
+          github-token: ${{ github.token }}
+      - name: Add the merge queue's rows (#9061)
+        if: needs.compiler-path-measurement-plan.outputs.reuse_run != ''
+        run: |
+          node --experimental-strip-types scripts/test262-edition-scope.ts add-gated \
+            --results ir-measurement/results.jsonl --meta ir-measurement/scope.json --gated-dir ir-queue --test262 test262
       # Named "Download …" on purpose: auto-park classifies a failure here as
       # infra (the verdict never ran) and lets the queue retry instead of parking.
       - name: Download the nearest earlier IR measurement (#7551)
@@ -1701,7 +1757,7 @@ jobs:
           failure_ceiling=$(node --input-type=module -e "import {readFileSync} from 'node:fs'; const rows=readFileSync('ir-measurement/results.jsonl','utf8').trim().split(/\n/).filter(Boolean).map(JSON.parse); console.log(rows.filter(row=>['fail','compile_error','compile_timeout'].includes(row.status)).length)")
           node scripts/build-test262-report.mjs --input ir-measurement/results.jsonl \
             --output ir-measurement/test262-standalone-ir-report.json --compiler-path ir \
-            --target standalone --baseline-sha "${{ github.sha }}" --max-unclassified-root-causes "$failure_ceiling" "${proposals[@]}"
+            --target "$TARGET" --baseline-sha "${{ github.sha }}" --max-unclassified-root-causes "$failure_ceiling" "${proposals[@]}"
       - name: Classify the IR results by ES edition
         if: env.SCOPE == 'full'
         # The regular lane's own generators, over the IR rows: an output named
@@ -1730,9 +1786,9 @@ jobs:
           import { readFileSync, writeFileSync } from 'node:fs';
           const report = JSON.parse(readFileSync('ir-measurement/test262-standalone-ir-report.json', 'utf8'));
           if (report.compilerPath !== 'ir' || report.requestedCompilerPath !== 'ir' ||
-              report.mode?.target !== 'standalone' || !['measured', 'unavailable'].includes(report.measurementState) ||
+              report.mode?.target !== process.env.TARGET || !['measured', 'unavailable'].includes(report.measurementState) ||
               (report.measurementState === 'measured' && report.attemptedCases <= 0))
-            throw new Error('Report is not an explicit requested IR standalone result');
+            throw new Error('Report is not the requested IR result');
           const { categories, ...metadata } = report;
           const run = { ...metadata, runId: process.env.RUN_ID, runAttempt: process.env.RUN_ATTEMPT,
             sourceSha: process.env.SOURCE_SHA, measuredAt: report.timestamp };

@@ -104,9 +104,17 @@ export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, v
  * layout has one, so a keyed read never re-hashes a literal, else a plain flat string.
  */
 function wrapNativeWtf16Literal(layout: NativeStringLayout, value: string): NeutralInstr[] {
+  return wrapNativeWtf16String(layout, layout.hashedStrTypeIdx < 0 ? 0 : nativeStringLiteralHash(value));
+}
+
+/** The first lookup computes a zero hash. The checked slot hint starts empty. */
+export function wrapNativeWtf16String(
+  layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "hashedStrTypeIdx">,
+  hash: number,
+): NeutralInstr[] {
   if (layout.hashedStrTypeIdx < 0) return [{ op: "record.new", type: layout.nativeStrTypeIdx }];
   return [
-    { op: "i32.const", value: nativeStringLiteralHash(value) },
+    { op: "i32.const", value: hash },
     { op: "i32.const", value: 0 },
     { op: "object.null" },
     { op: "object.null" },

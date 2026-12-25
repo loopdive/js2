@@ -471,7 +471,7 @@ export interface IrInstrSelect extends IrInstrBase {
  * NOT visible to the other arm or to instructions following the if.
  *
  * The carrier values are `thenValue` / `elseValue` — IrValueIds defined
- * inside the corresponding arm. The lowerer emits a Wasm
+ * inside the corresponding arm or in front of the `if`. The lowerer emits a Wasm
  * `if (result T) ... else ... end` block where each arm leaves its
  * carrier value on the stack; the post-block `local.set` binds the
  * result to the if-instr's `result` SSA value.
@@ -1426,13 +1426,34 @@ export interface IrInstrEarlyReturn extends IrInstrBase {
 // Cross-iteration mutable state lives in slots (same convention as the
 // `forof.*` family) — outer-scope `let` bindings that the source code
 // reassigns inside / through the loop are slot-bound during from-ast
-// lowering via the existing `mutatedLets` analysis. SSA values defined
+// lowering via the existing `mutatedLets` analysis. `slotsToValues` turns
+// number slots into parameters of the loop (#9053). SSA values defined
 // inside the body register against the surrounding block via the
 // recursive walks in `lower.ts::registerInstrDefs` /
 // `allocLocalForInstr`; uses inside the body are recorded against a
 // synthetic block id (-1) so any outer-defined operand crosses the
 // loop boundary and pre-materializes into a Wasm local before the
 // loop op runs.
+
+/** (#9053) A value that a loop carries from one pass to the next. It is only defined in the `params` of its loop. */
+export interface IrInstrLoopParam extends IrInstrBase {
+  readonly kind: "loop.param";
+  /** Of the variable that it holds. */
+  readonly name: string;
+}
+
+/**
+ * (#9053) What a loop carries as values. The three lists run in parallel: `params[i]` is `inits[i]` in the first pass and
+ * the `nexts[i]` of the pass before in every other one. A `continue` goes on with the next pass, so each of `nexts` has
+ * its value on every way there. The parameters keep their values behind the loop.
+ */
+export interface IrLoopCarried {
+  readonly params?: readonly IrInstrLoopParam[];
+  /** Defined in front of the loop. */
+  readonly inits?: readonly IrValueId[];
+  /** Read together at the end of a pass, before any parameter changes. */
+  readonly nexts?: readonly IrValueId[];
+}
 
 /**
  * Slice 12 (#1280) — `while (cond) body` loop.
@@ -1456,7 +1477,7 @@ export interface IrInstrEarlyReturn extends IrInstrBase {
  *
  * Result: void (`result: null`).
  */
-export interface IrInstrWhileLoop extends IrInstrBase {
+export interface IrInstrWhileLoop extends IrInstrBase, IrLoopCarried {
   readonly kind: "while.loop";
   /** Instructions that compute the condition. Re-evaluated per iteration. */
   readonly cond: readonly IrInstr[];
@@ -1512,7 +1533,7 @@ export interface IrInstrWhileLoop extends IrInstrBase {
  *
  * Result: void (`result: null`).
  */
-export interface IrInstrForLoop extends IrInstrBase {
+export interface IrInstrForLoop extends IrInstrBase, IrLoopCarried {
   readonly kind: "for.loop";
   /** Instructions that compute the condition. Re-evaluated per iteration. */
   readonly cond: readonly IrInstr[];
@@ -1843,6 +1864,7 @@ export type IrInstr =
   | IrInstrExternPropSet
   | IrInstrRegExpLiteral
   // Slice 12 (#1280) — generic structured loops.
+  | IrInstrLoopParam
   | IrInstrWhileLoop
   | IrInstrForLoop
   // #2952 slice 2 — multi-exit control flow.
@@ -2094,22 +2116,34 @@ export interface IrModule extends IrModuleDeclarations {
 
 type FieldsOf<T> = { readonly [name: string]: T };
 
+type InstrBuffer = readonly IrInstr[];
+const NO_BUFFERS: readonly InstrBuffer[] = [];
+
 /**
- * Invoke `fn` once per nested `IrInstr[]` buffer carried directly by `instr`
- * (NOT recursively — see `forEachInstrDeep` for the deep walk).
+ * The nested `IrInstr[]` buffers carried directly by `instr` (NOT recursively — see `forEachInstrDeep` for the deep
+ * walk).
  *
  * Buffer order is the lowering/evaluation order (cond before body before
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
-export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInstr[]) => void): void {
-  for (const name of bufferFields(instr.kind)) {
+function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
+  const names = bufferFields(instr.kind);
+  // Most instructions hold no buffer, and every pass walks this way.
+  if (names.length === 0) return NO_BUFFERS;
+  const buffers: InstrBuffer[] = [];
+  for (const name of names) {
     const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
     if (field === undefined) continue;
-    if (isBufferList(name, field)) field.forEach((buffer) => fn(buffer));
-    else if ("body" in field) fn(field.body);
-    else fn(field);
+    if (isBufferList(name, field)) buffers.push(...field);
+    else buffers.push("body" in field ? field.body : field);
   }
+  return buffers;
+}
+
+/** Invoke `fn` once per buffer of {@link nestedBuffers}. */
+export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: InstrBuffer) => void): void {
+  for (const buffer of nestedBuffers(instr)) fn(buffer);
 }
 
 /**
@@ -2120,11 +2154,7 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
  */
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
-  // Most instructions hold no buffer, and every pass walks this way.
-  if (bufferFields(instr.kind).length === 0) return;
-  forEachNestedBuffer(instr, (buffer) => {
-    for (const sub of buffer) forEachInstrDeep(sub, visit);
-  });
+  for (const buffer of nestedBuffers(instr)) for (const sub of buffer) forEachInstrDeep(sub, visit);
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
@@ -2167,9 +2197,7 @@ export function mapNestedBuffers(
  * use-counter's intentional double-count for Wasm-local materialisation stays
  * local to `lowering/buffer-walks.ts`.
  *
- * Three kinds list an operand that one of their own buffers defines: an `if`
- * its `thenValue` and `elseValue`, a `while.loop` and a `for.loop` their
- * `condValue`.
+ * Three kinds list operands that their own buffers define, their {@link regionResults}.
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
@@ -2179,6 +2207,32 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     else if (operand) for (const use of operand) uses.push(use);
   }
   return uses;
+}
+
+/** The operands of `instr` that it reads at the end of one of its own buffers. */
+export function regionResults(instr: IrInstr): readonly IrValueId[] {
+  switch (instr.kind) {
+    case "if":
+      return [instr.thenValue, instr.elseValue];
+    case "while.loop":
+    case "for.loop":
+      return instr.nexts ? [instr.condValue, ...instr.nexts] : [instr.condValue];
+    default:
+      return [];
+  }
+}
+
+/** The operands of `instr` that it reads before any of its own buffers runs. */
+export function entryUses(instr: IrInstr): readonly IrValueId[] {
+  switch (instr.kind) {
+    case "if":
+      return [instr.cond];
+    case "while.loop":
+    case "for.loop":
+      return instr.inits ?? [];
+    default:
+      return directUses(instr);
+  }
 }
 
 /** The SSA values a block's terminator consumes. */

@@ -96,15 +96,17 @@ export function bindNativeSourceClosureUnits(
 ): void {
   const owner = requireOwner(tx, pack);
   if (owner.bound || tx.state !== "filling") fail("source slots require one frozen binding operation");
-  const prepared = pack.requirements.demands.projection.prepared.functions;
+  const { functions } = pack.requirements.demands.projection.prepared;
+  const prepared = new Map(functions.map((fn) => [fn.unitId, fn]));
+  const shapes = new Map(pack.types.shapes.map((shape) => [shape.id, shape]));
   const rows = pack.requirements.units.map((unit) => {
-    const fn = prepared.find((candidate) => candidate.unitId === unit.unitId);
+    const fn = prepared.get(unit.unitId);
     const slot = slots.get(unit.unitId);
     if (!fn || !slot || slot.key !== irUnitCallableBindingId(unit.unitId))
       fail("source unit has no exact original ABI slot");
     tx.physicalIndex(slot);
     if (fn.asyncPlan || fn.asyncRuntime) fail("async closure body has no native canonical frame completion owner");
-    const shape = pack.types.shapes.find((candidate) => candidate.id === unit.shapeId);
+    const shape = shapes.get(unit.shapeId);
     if (!shape || !fn.closureSubtype) fail("source unit has no exact capture shape");
     const resolved = resolveNativeSourceClosureShape(
       tx,
@@ -117,13 +119,13 @@ export function bindNativeSourceClosureUnits(
     if (slot.object.typeIdx !== shape.lowering.funcTypeIdx) fail("source slot does not use its exact lifted signature");
     return { unitId: unit.unitId, fn, slot };
   });
+  for (const row of rows) owner.units.set(row.unitId, { fn: row.fn, slot: row.slot });
   const referencedSlots = [...new Set(pack.requirements.allocations.map((row) => row.liftedUnitId))].map((id) => {
-    const row = rows.find((candidate) => candidate.unitId === id);
+    const row = owner.units.get(id);
     if (!row) fail("source allocation target has no authenticated lifted unit slot");
     return row.slot;
   });
   for (const slot of referencedSlots) tx.declareFunctionReference(slot);
-  for (const row of rows) owner.units.set(row.unitId, { fn: row.fn, slot: row.slot });
   owner.bound = true;
 }
 

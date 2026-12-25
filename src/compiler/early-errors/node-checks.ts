@@ -14,8 +14,9 @@ import {
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
-import { refuseMisplacedAwait } from "./misplaced-await.js";
+import { refuseMisplacedAwait, reservesAwait } from "./misplaced-await.js";
 import { registerModuleNameChecks } from "./module-names.js";
+import { registerLegacyOctalChecks } from "./legacy-octals.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
   collectBindingNames,
@@ -43,6 +44,7 @@ import {
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
+  LINE_TERMINATOR,
   isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
@@ -64,31 +66,6 @@ import {
 import { checkDuplicateLabelsInBlock } from "./labels.js";
 import { checkTDZInStatements } from "./tdz.js";
 
-/**
- * #2708 — detect a legacy escape sequence in a string literal's RAW source text.
- *
- * Returns true when `raw` contains a LegacyOctalEscapeSequence (`\1`–`\7`, or
- * `\0` immediately followed by a decimal digit) or a NonOctalDecimalEscapeSequence
- * (`\8`, `\9`) — the escapes ES Annex B §12.9.4 permits only in non-strict code.
- * The lone `\0` NUL escape (not followed by a decimal digit) is intentionally NOT
- * flagged. Consecutive backslashes are handled so an escaped backslash (`\\8`)
- * is not misread as a legacy escape.
- */
-function hasLegacyStringEscape(raw: string): boolean {
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] !== "\\") continue;
-    const next = raw[i + 1];
-    // \1–\9 : LegacyOctal (1–7) or NonOctalDecimal (8,9)
-    if (next >= "1" && next <= "9") return true;
-    // \0 followed by a decimal digit → LegacyOctalEscapeSequence (e.g. \05, \012)
-    if (next === "0") {
-      const after = raw[i + 2];
-      if (after >= "0" && after <= "9") return true;
-    }
-    i++; // consume the escaped character (so "\\8" skips the second backslash)
-  }
-  return false;
-}
 type NodeCheck = (ctx: EarlyErrorContext, node: ts.Node) => void;
 
 /**
@@ -342,7 +319,7 @@ on([ts.SyntaxKind.ArrowFunction], (ctx, node) => {
       let textBetween = ctx.sourceFile.text.substring(paramsEnd, arrowStart);
       const closeParen = textBetween.lastIndexOf(")");
       if (closeParen !== -1) textBetween = textBetween.slice(closeParen + 1);
-      if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+      if (LINE_TERMINATOR.test(textBetween)) {
         ctx.addError(node, "Arrow function parameters and '=>' must be on the same line");
       }
     }
@@ -535,47 +512,13 @@ on([ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block], (ctx, node) => {
 });
 
 registerRequiredSyntaxChecks(on);
+registerLegacyOctalChecks(on);
 registerModuleNameChecks(on);
 
 // Check 'with' statement — SyntaxError in strict mode (all modules are strict)
 on([ts.SyntaxKind.WithStatement], (ctx, node) => {
   if (ts.isWithStatement(node) && isStrictMode(node)) {
     ctx.addError(node, "Strict mode code may not include a with statement");
-  }
-});
-
-// Check legacy octal literals (e.g. 077) and non-octal decimal integers (e.g. 08, 09)
-// — SyntaxError in strict mode
-// ES2015+ octal (0o77) is fine; only legacy forms are illegal
-on([ts.SyntaxKind.NumericLiteral], (ctx, node) => {
-  if (ts.isNumericLiteral(node) && isStrictMode(node)) {
-    const text = node.getText(ctx.sourceFile);
-    // Legacy octal: starts with 0, followed by digits 0-7
-    if (/^0[0-7]+$/.test(text) && text.length > 1) {
-      ctx.addError(node, "Octal literals are not allowed in strict mode");
-    }
-    // Non-octal decimal integer: starts with 0, followed by digits 0-9 (containing 8 or 9)
-    // e.g. 08, 09, 089 — these are "NonOctalDecimalIntegerLiteral" per ES spec
-    if (/^0\d+$/.test(text) && text.length > 1 && !/^0[oOxXbB]/.test(text)) {
-      if (/[89]/.test(text)) {
-        ctx.addError(node, "Decimals with leading zeros are not allowed in strict mode");
-      }
-    }
-  }
-});
-
-// #2708 — Legacy string-literal escapes are a SyntaxError in strict mode
-// (ES Annex B §12.9.4 only enables them in non-strict code). The TS scanner's
-// 1487/1488 errors are downgraded in compiler.ts so sloppy code compiles, so we
-// re-raise them here for strict code — mirroring the numeric-octal check above.
-//   • LegacyOctalEscapeSequence:    \1–\7, \0 followed by an octal/decimal digit
-//   • NonOctalDecimalEscapeSequence: \8 \9
-// The lone `\0` NUL escape (not followed by a decimal digit) stays legal.
-on([ts.SyntaxKind.StringLiteral], (ctx, node) => {
-  if (ts.isStringLiteral(node) && isStrictMode(node)) {
-    if (hasLegacyStringEscape(node.getText(ctx.sourceFile))) {
-      ctx.addError(node, "Octal escape sequences are not allowed in strict mode");
-    }
   }
 });
 
@@ -1642,16 +1585,15 @@ on([ts.SyntaxKind.ClassStaticBlockDeclaration], (ctx, node) => {
 on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
   if (ts.isAwaitExpression(node)) {
     const operand = node.expression;
-    if (ts.isIdentifier(operand) && operand.text === "") {
-      if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
-        ctx.addError(node, "'await' is not allowed as an identifier in this context");
-      }
+    const isReserved = reservesAwait(node);
+    if (isReserved && ts.isIdentifier(operand) && operand.text === "") {
+      ctx.addError(node, "'await' is not allowed as an identifier in this context");
     }
     // Also check await: label pattern (TS parses await: as AwaitExpression + colon).
     // Don't flag if the await is inside a ConditionalExpression (ternary ? await x : y)
     // — the trailing colon there is the ternary's, not a label colon (mirrors the
     // identical yield-as-label guard below).
-    if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
+    if (isReserved) {
       const endPos = node.end;
       const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
       if (afterText.startsWith(":")) {
@@ -1688,8 +1630,7 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
   if (ts.isYieldExpression(node) && node.asteriskToken && isInsideGeneratorFunction(node)) {
     const yieldEnd = node.getStart(ctx.sourceFile) + 5; // length of "yield"
     const starStart = node.asteriskToken.getStart(ctx.sourceFile);
-    const textBetween = ctx.sourceFile.text.substring(yieldEnd, starStart);
-    if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+    if (LINE_TERMINATOR.test(ctx.sourceFile.text.substring(yieldEnd, starStart))) {
       ctx.addError(node, "A newline may not precede the '*' token in a yield expression");
     }
   }

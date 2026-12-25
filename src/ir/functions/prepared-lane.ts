@@ -3,7 +3,9 @@
  * What the front end asks about the Prepared dynamic-value lane before it lowers anything. A leaf module, so that both
  * the function lowerings and the member keys, which they reach through the iteration helpers, can ask.
  */
+import type { IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import type { ScopeBinding } from "../from-ast.js";
 
 /** The resolver (or host) answer the lane predicates read. */
 export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
@@ -24,6 +26,25 @@ export function createsFunctionObjects(resolver: LaneResolver): boolean {
  */
 export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
+}
+
+/** What a native probe ahead of the source statements asks about the function it is emitted into. */
+export interface SpeculativeHost {
+  readonly resolver?: LaneResolver;
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly sourceMap?: unknown;
+  readonly noEarlyReturn?: boolean;
+  readonly objectEnvironment?: unknown;
+}
+
+/**
+ * The dynamic `this` such a probe may read before the statements it stands for. Each probe decides for itself whether
+ * a `with` object environment rules it out.
+ */
+export function speculativeReceiver(host: SpeculativeHost): IrValueId | undefined {
+  if (host.sourceMap || host.noEarlyReturn || !onPreparedDynamicLane(host.resolver)) return;
+  const receiver = host.scope.get("this");
+  if (receiver?.kind === "local" && receiver.type.kind === "dynamic") return receiver.value;
 }
 
 /**

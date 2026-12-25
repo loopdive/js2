@@ -6,20 +6,24 @@
  * chains (`dynamic-function-operations.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { callWithList, realmCall } from "./dynamic-realm-calls.js";
+import { operand, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
-import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-construction.js";
+import { builtinSuperTests, mayExtendBuiltin, type SuperOperands } from "./dynamic-builtin-construction.js";
 import {
+  callWith,
+  callWithVector,
+  constructOn,
   getPrototype,
-  ordinaryConstruct,
+  ordinaryCreate,
   throwing,
   whereConstructor,
   whereFunction,
   whereSourceClosure,
   type FunctionOperationBuilders,
+  type Invoke,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessRevoked } from "./dynamic-proxy.js";
@@ -87,7 +91,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   );
 }
 
-/** The new object of a `super(…)` whose parent is a built-in the program names; any other is the abort. */
+/** The new object of a `super(…)` whose parent is a TypedArray or one of `newTargetConstructors`; any other is the abort. */
 function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   const f = b.functionOperations;
   const unnamed = "super() of a realm built-in constructor no class names as its heritage";
@@ -97,12 +101,10 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`), unless it names no built-in as a heritage or as
- * a `Reflect.construct`'s target, which leaves no such construction to share.
+ * writes it once, as a shared function (`objects/shared-functions.ts`), unless there is none ({@link mayExtendBuiltin}).
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
-  if (b.program.objects.newTargetConstructors === undefined || !sharesConverting(b.program))
-    return builtinSuper(b, operands);
+  if (!mayExtendBuiltin(b) || !sharesConverting(b.program)) return builtinSuper(b, operands);
   const { instr, parent, prototype, list } = operands;
   return (r) => [sharedCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
 }
@@ -113,50 +115,76 @@ export function superBuiltinFunction(b: ObjectStaticBuilders, call: Call): IrIns
   return builtinSuper(b, { instr: call, parent, prototype, list })(call.result!);
 }
 
+/** The arguments of a `super(…)`: how a source parent is called with them, and the vector any other takes. */
+interface SuperArguments {
+  readonly invoke: Invoke;
+  readonly list: Arm;
+}
+
 /**
- * `__ir_super_construct(parent, receiver, newTarget, arguments)`: Construct(parent, arguments, newTarget) of a derived
- * constructor's `super(…)`. `receiver` is the object its own [[Construct]] made from newTarget's `prototype`, and no
- * program code sees it: (#8471) each `super(…)` makes a new object with its [[Prototype]]. (#8470) A bound parent's
- * construction is its target's, which also takes the place of a newTarget that is the bound parent (§10.4.1.2). A
- * source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its object
- * (`dynamic-builtin-construction.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
- * class that `extends null`) is a TypeError.
+ * `__ir_super_construct(parent, object, newTarget, ...arguments)`: Construct(parent, arguments, newTarget) of a derived
+ * constructor's `super(…)`. `object` is the one a constructor that runs on it takes, new from newTarget's `prototype`.
+ * (#8470) A bound parent's construction is its target's, which also takes the place of a newTarget that is the bound
+ * parent (§10.4.1.2). A source parent's is `new`'s (`constructOn`); a built-in the program names as a heritage makes its
+ * object (`dynamic-builtin-construction.ts`) with the [[Prototype]] of `object`, and any other built-in parent is the
+ * run-time abort. A parent that is no function (a class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const args = instr.args.slice(SUPER_FRAME);
+  const list: Arm = (r) => {
+    const none = operand(b, instr, args[0]);
+    return [...none.instrs, ...vectorOf(b, args.length ? args : [none.value], r, args.length)];
+  };
+  return constructSuper(b, instr, { invoke: callWith(args), list });
+}
+
+/** `__ir_super_construct_list(parent, object, newTarget, vector)`: {@link superConstruct} with a vector of arguments. */
+export function superConstructList(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const vector = instr.args[SUPER_FRAME]!;
+  return constructSuper(b, instr, { invoke: callWithVector(vector), list: (r) => [carried(vector, r)] });
+}
+
+/** The operands of a `super(…)` before its arguments: the parent, the new object and newTarget. */
+const SUPER_FRAME = 3;
+
+function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: SuperArguments): IrInstr[] {
   const f = b.functionOperations;
-  const [parent, receiver, newTarget, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId, IrValueId];
+  const [parent, object, newTarget] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
   f.kinds.learn(instr.result!, f.objects);
-  const own = f.fresh();
-  f.kinds.learn(own, ["object"]);
-  const construct = (fn: IrValueId, args: IrValueId, target: IrValueId, prototype: IrValueId): Arm => {
-    const invoke = (callee: IrValueId, object: IrValueId, answer: IrValueId) =>
-      callWithList(callee, object)(args)(answer);
-    const source = ordinaryConstruct(f, instr, fn, invoke, target, (r) => [carried(prototype, r)]);
-    return whereSourceClosure(f, fn, source, superOfBuiltin(b, { instr, parent: fn, prototype, list: args }));
+  const construct = (fn: IrValueId, target: IrValueId, made: IrValueId, call: SuperArguments): Arm => {
+    const builtin: Arm = (r) => {
+      const [prototype, vector] = [f.fresh(), f.fresh()];
+      f.kinds.learn(prototype, ["object"]);
+      return [
+        realmCall("js.object.get-prototype-of", [made], prototype),
+        ...call.list(vector),
+        ...superOfBuiltin(b, { instr, parent: fn, prototype, list: vector })(r),
+      ];
+    };
+    return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), builtin);
   };
   const constructed: Arm = (r) => {
-    if (!bindsFunctions(b.program)) return construct(parent, list, newTarget, own)(r);
-    const walk = unwrapConstructor(f, instr, parent, { list, newTarget });
+    if (!bindsFunctions(b.program)) return construct(parent, newTarget, object, { invoke, list })(r);
+    const [vector, same, made] = [f.fresh(), f.fresh(), f.fresh()];
+    const walk = unwrapConstructor(f, instr, parent, { list: vector, newTarget });
     const args = walk.args!;
-    const [same, prototype] = [f.fresh(), f.fresh()];
+    const unbound = { invoke: callWithVector(args.list), list: (s: IrValueId) => [carried(args.list, s)] };
     return [
+      ...list(vector),
       ...walk.instrs,
       f.intrinsic(instr, "js.value.strict_eq", [args.newTarget, newTarget], same),
       f.branch(
         same,
-        (s) => [carried(own, s)],
-        (s) => getPrototype(f, args.newTarget, s),
-        prototype,
+        (s) => [carried(object, s)],
+        ordinaryCreate(f, instr, (s) => getPrototype(f, args.newTarget, s)),
+        made,
         CARRIER,
       ),
-      ...construct(walk.target, args.list, args.newTarget, prototype)(r),
+      ...construct(walk.target, args.newTarget, made, unbound)(r),
     ];
   };
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
-  return [
-    realmCall("js.object.get-prototype-of", [receiver], own),
-    ...whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!),
-  ];
+  return whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!);
 }
 
 /**

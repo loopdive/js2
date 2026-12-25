@@ -8,8 +8,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import vm from "node:vm";
-import { afterEach, describe, expect, it } from "vitest";
+import { types as nodeTypes } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
@@ -179,6 +181,9 @@ describe("#8802 generated primordials", () => {
   });
 });
 
+/** What a program with `util` also holds: the files a deprecated function loads (#9079). */
+const WARNING_FILES = { events: "", path: "", "internal/process/warning": "" };
+
 describe("#8802 Node's modules behind js2's loader", () => {
   it("runs each file once in Node's wrapper, also through a cycle", () => {
     const { require, gaps } = load(
@@ -197,18 +202,70 @@ describe("#8802 Node's modules behind js2's loader", () => {
   it.each([
     ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
-    ["a function of a binding", "internalBinding('util').getProxyDetails", "internalBinding('util').getProxyDetails"],
+    ["a function of a binding", "internalBinding('util').getCallSites", "internalBinding('util').getCallSites"],
     ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
     ["a value of process", "() => process.version", "process.version"],
     ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
     ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
-    ["a method of process", "() => process.nextTick()", "process.nextTick"],
+    ["a method of process", "() => process.hrtime()", "process.hrtime"],
   ])("throws for %s, and records it", (_what, use, name) => {
     const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
     const ask = require("a");
     expect(gaps).toEqual([]);
     expect(() => ask()).toThrow(`js2 does not provide ${name}`);
     expect(gaps).toEqual([name]);
+  });
+
+  it("puts js2's own file in the place of one that needs more than there is", () => {
+    const files = {
+      a: `const { isURL } = require("internal/url"); module.exports = [isURL({}), isURL({ href: "h", protocol: "p" })];`,
+      b: `module.exports = require("internal/url").URL;`,
+      "internal/url": `internalBinding("nope"); require("nowhere");`,
+    };
+    expect(missingParts(library(files), "a")).toEqual([]);
+    expect(load(files, "a").require("a")).toEqual([false, true]);
+    const { gaps, require } = load(files, "b");
+    expect(() => require("b")).toThrow("js2 does not provide internal/url.URL");
+    expect(gaps).toEqual(["internal/url.URL"]);
+  });
+
+  it("holds what a module of the program loads at its first use, and starts `debuglog` as Node does", () => {
+    const files = {
+      ...WARNING_FILES,
+      "a/strict": `module.exports = require("util").equal();`,
+      util: `exports.equal = () => require("internal/util/comparisons").equal;`,
+      "internal/util/comparisons": `exports.equal = require("internal/util/debuglog").enabled();`,
+      "internal/util/debuglog": `let on; exports.initializeDebugEnv = (v) => { on = v; }; exports.enabled = () => String(on);`,
+    };
+    expect(load(files, "a/strict").require("a/strict")).toBe("undefined");
+    const { "internal/util/comparisons": _comparisons, ...without } = files;
+    expect(missingParts(library(without), "a/strict")).toEqual(["internal/util/comparisons"]);
+  });
+
+  it("makes `process` an emitter at its first listener, and warns through Node's own file", async () => {
+    const files = {
+      a: `module.exports = { warn: () => process.emitWarning("old"), hear: (f) => process.on("warning", f), process };`,
+      events: `const E = module.exports = function EventEmitter() { this.heard = {}; };
+E.prototype.on = function (name, f) { (this.heard[name] ??= []).push(f); return this; };
+E.prototype.emit = function (name, ...args) { for (const f of this.heard[name] ?? []) f(...args); };`,
+      path: "",
+      "internal/process/warning": `const { error } = require("internal/console/global");
+exports.onWarning = (warning) => error("shown " + warning);
+exports.emitWarning = (warning) => process.nextTick((...args) => process.emit("warning", ...args), warning);`,
+    };
+    const shown = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { require, gaps } = load(files, "a");
+    const { warn, hear, process: own } = require("a");
+    expect(Object.hasOwn(own, "on")).toBe(true);
+    const heard: unknown[] = [];
+    expect(hear((warning: unknown) => heard.push(warning))).toBe(own);
+    expect(Object.hasOwn(own, "on")).toBe(false);
+    warn();
+    expect(heard).toEqual([]);
+    await Promise.resolve();
+    expect(heard).toEqual(["old"]);
+    expect(shown.mock.calls).toEqual([["shown old"]]);
+    expect(gaps).toEqual([]);
   });
 
   it("does not build a module that would read an undefined member or option", () => {
@@ -225,6 +282,44 @@ describe("#8802 Node's modules behind js2's loader", () => {
 
 describe("#8802 js2's bindings", () => {
   const binding = (name: string) => load({ a: `module.exports = internalBinding('${name}');` }, "a").require("a");
+
+  // js2's own two functions, as Node can answer them.
+  const { isPromise, isProxy } = nodeTypes;
+  beforeEach(() => {
+    vi.stubGlobal("__js2wasm_has_slot", (value: unknown, slot: string) =>
+      slot === "promise" ? isPromise(value) : slot === "proxy" && isProxy(value),
+    );
+    vi.stubGlobal("__js2wasm_slot", (value: { slots?: Record<string, unknown> }, slot: string) => value.slots?.[slot]);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("tells the kind of a function, a namespace object and a promise", async () => {
+    const types = binding("types");
+    // Vitest hands a test a copy of a namespace object.
+    const importModuleDynamically = vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER;
+    const namespace = await vm.runInThisContext("import('node:path')", { importModuleDynamically });
+    const functions = [() => 0, async () => 0, function* () {}, async function* () {}, (async () => 0).bind(null)];
+    expect(functions.map(types.isAsyncFunction)).toEqual([false, true, false, true, false]);
+    expect(functions.map(types.isGeneratorFunction)).toEqual([false, false, true, true, false]);
+    const objects = [namespace, { __proto__: null }, {}, 1];
+    expect(objects.map(types.isModuleNamespaceObject)).toEqual([true, false, false, false]);
+    expect([Promise.resolve(), Object.create(Promise.prototype)].map(types.isPromise)).toEqual([true, false]);
+  });
+
+  it("gives the details of proxies and promises as Node's C++ does", () => {
+    const { getProxyDetails, getPromiseDetails } = binding("util");
+    // The slots of the stubbed `__js2wasm_slot` come through the proxy from its target.
+    const proxy = (slots: object) => new Proxy({ slots }, {});
+    expect(getProxyDetails({}, true)).toBe(undefined);
+    expect(getProxyDetails(proxy({ proxyTarget: "t", proxyHandler: "h" }))).toEqual(["t", "h"]);
+    expect(getProxyDetails(proxy({ proxyTarget: "t", proxyHandler: "h" }), false)).toBe("t");
+    expect(getProxyDetails(proxy({ proxyTarget: "t" }), true)).toEqual([null, null]);
+    expect(getProxyDetails(proxy({ proxyTarget: "t" }), false)).toBe(null);
+    const promise = (slots: object) => Object.assign(Promise.resolve(), { slots });
+    expect(getPromiseDetails(1)).toBe(undefined);
+    expect(getPromiseDetails(promise({ promiseState: 0, promiseResult: "r" }))).toEqual([0]);
+    expect(getPromiseDetails(promise({ promiseState: 2, promiseResult: "r" }))).toEqual([2, "r"]);
+  });
 
   it("tells objects by their internal slots", () => {
     const types = binding("types");
@@ -247,6 +342,14 @@ describe("#8802 js2's bindings", () => {
     } finally {
       WeakMap.prototype.has = has;
     }
+  });
+
+  it("answers for the system what `process` names, and nothing it cannot know", () => {
+    const os = binding("os");
+    const [type, version, release, machine] = os.getOSInformation({});
+    expect([type, version, release, machine]).toEqual(["Linux", "", "", "x86_64"]);
+    expect([os.isBigEndian, os.getAvailableParallelism(), os.getCPUs()]).toEqual([false, 1, undefined]);
+    expect(binding("credentials").getTempDir()).toBe("/tmp");
   });
 
   it("leaves array indices out of own keys", () => {
@@ -273,6 +376,26 @@ describe("#8802 js2's bindings", () => {
         expect(buffer.indexOfString(view, "cab", offset, 1, forward, view.length)).toBe(real);
       }
   });
+
+  it("decodes characters that a chunk cuts, in every encoding, as Node's string_decoder does", () => {
+    const files = { a: `internalBinding('buffer'); module.exports = internalBinding('string_decoder');` };
+    const { decode, flush, encodings, kSize, kEncodingField, kMissingBytes } = load(files, "a").require("a");
+    const bytes = [0x61, 0x80, 0xc2, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0xd8, 0x3d, 0xde, 0xff, 0x00];
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % n;
+    for (const encoding of ["utf8", "utf16le", "base64", "base64url", "hex", "latin1", "ascii"] as const)
+      for (let round = 0; round < 200; round++) {
+        const node = new StringDecoder(encoding);
+        const state = Buffer.alloc(kSize);
+        state[kEncodingField] = encodings.indexOf(encoding);
+        for (let chunks = 1 + random(5); chunks > 0; chunks--) {
+          const chunk = Buffer.from(Array.from({ length: random(7) }, () => bytes[random(bytes.length)]!));
+          expect(decode(state, chunk)).toBe(node.write(chunk));
+          expect(state[kMissingBytes]).toBe((node as unknown as { lastNeed: number }).lastNeed);
+        }
+        expect(flush(state)).toBe(node.end());
+      }
+  });
 });
 
 describe("#8802 a CommonJS program as one script", () => {
@@ -291,7 +414,7 @@ describe("#8802 a CommonJS program as one script", () => {
       ]),
     );
     const lib = library({
-      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.on();",
+      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.hrtime();",
     });
     const context = vm.createContext({ out: [] as unknown[] });
     const program = commonJsProgram(lib, graph, join(root, "main.js"), "/w/");
@@ -342,7 +465,7 @@ out.push(dep.main, require('./dep') === dep, require('./d.json').a, require('nod
       { "main.js": { greet: { builtin: "greet" } } },
     );
     expect([...out]).toEqual(["end"]);
-    expect(message).toBe("not provided: process.on, the module 'fs'");
+    expect(message).toBe("not provided: process.hrtime, the module 'fs'");
   });
 });
 

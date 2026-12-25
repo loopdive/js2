@@ -7,9 +7,10 @@ import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
+import { allowsChange } from "./descriptor-compatibility.js";
 import { constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { dataObject, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { unlessStringObject, unlessUnheldOwnKey, type OwnPropertyKey } from "./own-property-guards.js";
@@ -18,6 +19,21 @@ import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-e
 
 /** The TypeError message of a proxy whose `trap` answers false. */
 export const falsish = (trap: ObjectTrap): string => `'${trap}' on proxy: trap returned falsish`;
+
+/** The attributes of CreateDataProperty(`value`) (§7.3.5), into `result`. */
+export function dataPropertyAttributes(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const on = b.fresh();
+  const flags = ["writable", "enumerable", "configurable"].map((name) => [name, on] as const);
+  return [
+    ...boxedBoolean(b, instr, (r) => [booleanConst(true, r)], on),
+    ...dataObject(b, [["value", value], ...flags], result, "js.object.create-null"),
+  ];
+}
 
 /** DefinePropertyOrThrow(`proxy`, `key`, ToPropertyDescriptor(`attributes`)) (§7.3.8), then `proxy`. */
 export const defineOnProxy = (
@@ -111,19 +127,15 @@ function isLengthKey(b: ObjectStaticBuilders, key: IrValueId, result: IrValueId)
   return [...length.instrs, realmCall("js.object.same-value", [key, length.key], result)];
 }
 
-/** An array defines a key that is not `length` while its `length` is writable (§10.4.2.1). */
-const arrayTakesKey =
-  (b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, key: IrValueId): Arm =>
+/** Whether the `length` of `array` is writable, so that it takes any new element (§10.4.2.1). */
+const arrayGrows =
+  (b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId): Arm =>
   (result) => {
-    const [length, isLength, own] = [namedKey(b, "length"), b.fresh(), b.fresh()];
-    const writable: Arm = (r) => [
+    const [length, own] = [namedKey(b, "length"), b.fresh()];
+    return [
       ...length.instrs,
       realmCall("js.object.own-descriptor", [array, length.key], own),
-      ...descriptorFlag(b, instr, own, "writable", r),
-    ];
-    return [
-      ...isLengthKey(b, key, isLength),
-      b.branch(isLength, (r) => [booleanConst(false, r)], writable, result, BOOLEAN),
+      ...descriptorFlag(b, instr, own, "writable", result),
     ];
   };
 
@@ -155,25 +167,19 @@ export const ordinaryDefine = (
       realmCall("js.object.own-descriptor", [object, key], descriptor),
       ...b.kindTest(instr, "undefined", descriptor, absent),
       { kind: "binary", op: "i32.and", lhs: absent, rhs: fixed, result: refused, resultType: BOOLEAN },
-      b.branch(
-        refused,
-        boxed((s) => [booleanConst(false, s)]),
-        possible,
-        r,
-        CARRIER,
-      ),
+      b.branch(refused, (s) => [booleanConst(false, s)], possible, r, BOOLEAN),
     ];
   };
   const element = boxed(defineTypedArrayElement(object, key, fields));
-  const defined = whereTypedArrayElement(b, object, property, () => element, define, CARRIER);
+  const defined = whereTypedArrayElement(b, object, property, () => element, boxed(define), CARRIER);
   return unlessUnheldOwnKey(b, instr, b.program, object, property, defined);
 };
 
 /**
  * The define of {@link ordinaryDefine} where the object's own property `key`, whose descriptor object is `descriptor`,
- * exists or may be added. The realm's define throws where the operation fails. So it runs where it cannot fail; an
- * array's `length` has a define that answers (#8559). What is left may answer `false` and is the run-time abort: a
- * property that is not configurable, or an element of an array whose `length` is read-only.
+ * exists or may be added. The realm's define throws where the operation fails, so it runs only where it cannot; an
+ * array's `length` has a define that answers (#8559). A new property of an array whose `length` is read-only is the
+ * run-time abort.
  */
 const definePossible =
   (
@@ -183,32 +189,31 @@ const definePossible =
     { descriptor, absent }: { readonly descriptor: IrValueId; readonly absent: IrValueId },
   ): Arm =>
   (r) => {
-    const [array, accepts, open, certain, isLength] = Array.from({ length: 5 }, b.fresh);
+    const [array, isLength] = [b.fresh(), b.fresh()];
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
-    const unsupported: Arm = (s) =>
-      b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
-    const define: Arm = (s) => [
-      realmCall("js.object.descriptor-define", [object, key, fields]),
-      ...boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s),
-    ];
-    const defineLength: Arm = (s) =>
-      boxedBoolean(b, instr, (t) => [realmCall("js.object.reflect-array-length", [object, key, fields], t)], s);
-    const ofArray: Arm = (s) => [
-      ...isLengthKey(b, key, isLength),
-      b.branch(isLength, defineLength, unsupported, s, CARRIER),
-    ];
+    const define: Arm = (s) => [realmCall("js.object.descriptor-define", [object, key, fields]), booleanConst(true, s)];
+    const where =
+      (allowed: Arm, otherwise: Arm): Arm =>
+      (s) => {
+        const allows = b.fresh();
+        return [...allowed(allows), b.branch(allows, define, otherwise, s, BOOLEAN)];
+      };
+    const change = where(allowsChange(b, instr, descriptor, fields), (s) => [booleanConst(false, s)]);
+    const readOnlyLength: Arm = (s) =>
+      b.abortAs(instr, "Reflect.defineProperty of a new property of an array whose length is read-only", s, BOOLEAN);
+    const add: Arm = (s) => [b.branch(array, where(arrayGrows(b, instr, object), readOnlyLength), define, s, BOOLEAN)];
+    const other: Arm = (s) => [b.branch(absent, add, change, s, BOOLEAN)];
+    const defineLength: Arm = (s) => [realmCall("js.object.reflect-array-length", [object, key, fields], s)];
     return [
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
-      b.branch(array, arrayTakesKey(b, instr, object, key), (s) => [booleanConst(true, s)], accepts, BOOLEAN),
       b.branch(
-        absent,
-        (s) => [booleanConst(true, s)],
-        (s) => descriptorFlag(b, instr, descriptor, "configurable", s),
-        open,
+        array,
+        (s) => isLengthKey(b, key, s),
+        (s) => [booleanConst(false, s)],
+        isLength,
         BOOLEAN,
       ),
-      { kind: "binary", op: "i32.and", lhs: accepts, rhs: open, result: certain, resultType: BOOLEAN },
-      b.branch(certain, define, (s) => [b.branch(array, ofArray, unsupported, s, CARRIER)], r, CARRIER),
+      b.branch(isLength, defineLength, other, r, BOOLEAN),
     ];
   };
 

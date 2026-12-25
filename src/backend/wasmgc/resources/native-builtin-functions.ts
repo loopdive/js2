@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { absentSymbolIds } from "../../../runtime/contracts/absent-symbols.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
@@ -48,6 +49,7 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type OwnMissKeys,
   type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -71,9 +73,11 @@ import {
   NATIVE_BUILTIN_FUNCTION_LITERALS,
   type NativeBuiltinFunctionRequests,
   type NativeBuiltinFunctionRequirements,
+  type NativeBuiltinFunctionRequirement,
   type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
+  nativeClosureBindings,
   nativeClosureReservationInventory,
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
@@ -99,7 +103,7 @@ import {
   initialObjectStringKeys,
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
+import { lacksOwnKey, unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -375,9 +379,10 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     fail("different closure root or string owner");
   const suffix = d.closurePlan.requirements.requests.slice(-d.requests.requests.length);
   same(suffix, d.requests.requests, "builtin requests are not the exact suffix of the shared closure pack");
+  const bindings = nativeClosureBindings(d.closures);
   for (const row of d.requests.requirements.intrinsics) {
-    const signature = d.closures.signatures.find((entry) => entry.id === row.signatureId)?.binding;
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)?.binding;
+    const signature = bindings.signatures.get(row.signatureId);
+    const metadata = bindings.metadata.get(row.metadataId);
     if (
       !signature ||
       !metadata ||
@@ -418,6 +423,27 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
   ]),
 ];
 /**
+ * What tells an own miss of the constructor `row`, held in part, each key as `literal` writes it. The bag's lookup has
+ * already missed, so a seeded key was deleted.
+ */
+function ownMissKeys<Key>(
+  row: NativeBuiltinFunctionRequirement,
+  held: readonly NativeBuiltinFunctionRequirement[],
+  literal: (key: string) => Key,
+): OwnMissKeys<Key> {
+  const seeded = row.properties ?? [];
+  const leftOut = unstoredOwnKeys(row.id, (name) => seeded.some(({ key }) => key === name));
+  if (leftOut) return { leftOut: leftOut.map(literal) };
+  const deletable = seeded.flatMap(({ key, configurable }) => (configurable && typeof key === "string" ? [key] : []));
+  const inherited = held.flatMap(({ id, behavior, initialName }) =>
+    (behavior === "object-prototype-method" || id === realmMethodId("Function.prototype", initialName)) &&
+    lacksOwnKey(row.id, initialName)
+      ? [initialName]
+      : [],
+  );
+  return { lacked: Array.from(new Set(["length", "name", ...deletable, ...inherited]), literal) };
+}
+/**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) The
  * global object's prototype is known too; (#8718) `keyState` answers for its keys.
@@ -431,9 +457,16 @@ function partialShape(
   const hidden = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
   return { hidden, whole: listsEveryOwnKey(row.id) && !hidden.length };
 }
-/** Whether a for-in walks the keys an object stores: (#8045) the global object or (#8150) a shape not seeded whole. */
+/**
+ * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
+ * whole, (#9011) a list of own names the global object's.
+ */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
-  requirements.forInKeys === true && requirements.objects?.some((row) => partialShape(row)?.whole === false) === true;
+  requirements.objects?.some(
+    (row) =>
+      (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
+      (requirements.completeOwnNames === true && row.id === GLOBAL_OBJECT_ID),
+  ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -483,8 +516,9 @@ export function reserveNativeBuiltinFunctionResources(
   const state = tx.reserveGlobal(key + ":global:state", key + ":state", i32, true);
   // Intentionally never raised by kernel completion. The actual standard realm graph is still missing.
   const realmReady = tx.reserveGlobal(key + ":global:realm-ready", key + ":realm-ready", i32, false);
+  const bindings = nativeClosureBindings(d.closures).metadata;
   const entries = d.requests.requirements.intrinsics.map((row) => {
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)!.binding;
+    const metadata = bindings.get(row.metadataId)!;
     const prefix = key + ":" + row.id;
     const type = tx.reserveType(
       prefix + ":type",
@@ -642,6 +676,8 @@ export function reserveNativeBuiltinFunctionResources(
 function current(tx: PhysicalModuleReservations, pack: NativeBuiltinFunctionReservations): Owner {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied builtin owner");
+  // Every body of the realm asks here. What follows re-proves what the reservation has checked.
+  if (!preparedValidationEnabled()) return owner;
   assertBuiltinFunctionDataRecord(owner.dependencies);
   for (const key of Object.keys(owner.identities) as (keyof NativeBuiltinFunctionDependencies)[])
     if (owner.dependencies[key] !== owner.identities[key]) fail("substituted dependency identity");
@@ -810,28 +846,10 @@ function operands(
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
     propertySymbolType: lookup.symbols.types.symbol.typeIndex,
-    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
+    partialConstructors: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
-      // The bag lookup has already missed. A seeded key can be absent after
-      // deletion even if other properties on this singleton are unmodelled.
-      const keys = new Set(["length", "name", ...(row.ownMisses ?? [])]);
-      for (const { key, configurable } of row.properties ?? []) {
-        if (configurable && typeof key === "string") keys.add(key);
-      }
-      for (const member of pack.requests.requirements.intrinsics) {
-        if (
-          (member.behavior === "object-prototype-method" ||
-            member.id === realmMethodId("Function.prototype", member.initialName)) &&
-          lacksOwnKey(row.id, member.initialName)
-        )
-          keys.add(member.initialName);
-      }
-      return [
-        {
-          singleton: tx.physicalIndex(pack.entries[index]!.singleton),
-          keys: Array.from(keys, (key) => literal(key)),
-        },
-      ];
+      const singleton = tx.physicalIndex(pack.entries[index]!.singleton);
+      return [{ singleton, ...ownMissKeys(row, pack.requests.requirements.intrinsics, (key) => literal(key)) }];
     }),
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
@@ -924,7 +942,7 @@ function fillGlobalKeys(
   const { globalKeys } = requests.requirements;
   const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(
+  tx.fillProgramGlobal(
     table,
     globalKeyTable(layout, { ...globalKeys!, realm }, heldGlobalNames(requests.requirements), d.text),
   );
