@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { orProxyTest } from "./proxy-realm-bodies.js";
+import { builtinUndefined } from "./builtin-function-bodies.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildOrdinaryObjectDataDescriptorBody } from "./ordinary-object-descriptor-data.js";
@@ -96,9 +97,8 @@ export interface OrdinaryDescriptorCallBindings {
    */
   readonly arrayDefineIdx?: FuncHandle;
 }
-function undefinedValue(d: OrdinaryDescriptorCallBindings): NeutralInstr[] {
-  return [{ op: "global.get", index: d.undefinedGlobalIdx }, { op: "value.from_object" }];
-}
+const undefinedValue = (d: OrdinaryDescriptorCallBindings) =>
+  builtinUndefined({ undefinedGlobal: d.undefinedGlobalIdx });
 /**
  * (#7354 A1) An array target defines through the realm's ArrayDefineOwnProperty, throwing on a rejection (the pack's
  * defines are DefinePropertyOrThrow), and the boundary returns; `operands` are its value, getter and setter.

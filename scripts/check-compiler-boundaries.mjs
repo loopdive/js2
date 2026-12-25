@@ -106,6 +106,9 @@ function validatePolicy(policy, error) {
     error("policy-path", "sourceRoot and tsconfig must be relative paths");
   for (const key of ["layers", "files", "nonModules", "externalPackages", "moves", "evidence", "activationHistory"])
     if (!Array.isArray(policy[key])) error("policy-shape", key + " must be an array");
+  // Optional: the policy of an older comparison commit has neither.
+  for (const key of ["folders", "removals"])
+    if (policy[key] !== undefined && !Array.isArray(policy[key])) error("policy-shape", key + " must be an array");
   if (
     !Array.isArray(policy.moduleExtensions) ||
     ![".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"].every((extension) =>
@@ -119,6 +122,33 @@ function validatePolicy(policy, error) {
     if (!safePath(asset.path) || !asset.reason || !Array.isArray(asset.layers) || !asset.path.endsWith(".json"))
       error("external-asset-policy", "only explicitly classified JSON metadata may escape the source root");
   }
+}
+
+/** The classification of `path`: its own row in `files`, else the rule of the nearest folder above it. */
+export function classify(policy, path) {
+  const folders = new Map((policy.folders ?? []).map((rule) => [rule.path, rule]));
+  return policy.files.find((entry) => entry.path === path) ?? classifyByFolder(folders, path);
+}
+
+function classifyByFolder(folders, path) {
+  for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
+    const rule = folders.get(folder);
+    if (rule) return { ...rule, path };
+  }
+  return undefined;
+}
+
+/**
+ * Activated entries that were deleted on purpose. A `removals` row names the file and the issue that decided it, so
+ * deleting an entry without one still fails as a demotion, and so does a row for a file that still exists.
+ */
+function removedEntries(policy, error) {
+  const removed = new Set();
+  for (const { path, issue } of policy.removals ?? []) {
+    if (!safePath(path) || !Number.isInteger(issue) || issue < 1 || removed.has(path)) error("invalid-removal", path);
+    removed.add(path);
+  }
+  return removed;
 }
 
 function buildPolicyIndex(policy, error) {
@@ -143,16 +173,24 @@ function buildPolicyIndex(policy, error) {
     layers.set(layer.id, layer);
   }
   const files = new Map();
-  for (const entry of policy.files) {
-    if (!safePath(entry.path) || !entry.path.startsWith(policy.sourceRoot + "/"))
-      error("classification-path", entry.path);
-    if (files.has(entry.path)) error("duplicate-classification", entry.path);
-    if (!layers.has(entry.layer) || !["unmigrated", "clean", "compatibility-adapter"].includes(entry.state))
-      error("invalid-classification", entry.path);
-    if (entry.layer === "mixed-needs-split" && (!entry.owner || !entry.nextBoundary || !layers.has(entry.destination)))
-      error("mixed-owner-required", entry.path);
-    files.set(entry.path, entry);
-  }
+  const folders = new Map();
+  for (const [index, entries] of [
+    [files, policy.files],
+    [folders, policy.folders ?? []],
+  ])
+    for (const entry of entries) {
+      if (!safePath(entry.path) || !entry.path.startsWith(policy.sourceRoot + "/"))
+        error("classification-path", entry.path);
+      if (index.has(entry.path)) error("duplicate-classification", entry.path);
+      if (!layers.has(entry.layer) || !["unmigrated", "clean", "compatibility-adapter"].includes(entry.state))
+        error("invalid-classification", entry.path);
+      if (
+        entry.layer === "mixed-needs-split" &&
+        (!entry.owner || !entry.nextBoundary || !layers.has(entry.destination))
+      )
+        error("mixed-owner-required", entry.path);
+      index.set(entry.path, entry);
+    }
   for (const [from, targets] of Object.entries(policy.allowedEdges)) {
     if (!layers.has(from) || !Array.isArray(targets) || targets.some((target) => !layers.has(target)))
       error("invalid-allowed-edge", from);
@@ -168,16 +206,17 @@ function buildPolicyIndex(policy, error) {
       error("external-policy", entry.name);
     packages.set(entry.name, entry);
   }
+  const removed = removedEntries(policy, error);
   for (const activation of policy.activationHistory) {
     const layer = layers.get(activation.layer);
     if (
       layer?.status !== "active" ||
       layer.minModules < activation.minModules ||
-      activation.entries?.some((path) => !layer.entries.includes(path))
+      activation.entries?.some((path) => !layer.entries.includes(path) && !removed.has(path))
     )
       error("activation-demoted", activation.layer);
   }
-  return { layers, files, packages };
+  return { layers, files, folders, packages, removed };
 }
 
 function inventory(root, policy, error) {
@@ -388,7 +427,7 @@ export function checkCompilerBoundaries({
   }
   validatePolicy(policy, error);
   if (errors.length) return { report, exitCode: 2 };
-  const { layers, files, packages } = buildPolicyIndex(policy, error);
+  const { layers, files, folders, packages, removed } = buildPolicyIndex(policy, error);
   if (errors.length) return { report, exitCode: 2 };
   const requestedBase = base ?? "HEAD";
   const baseRevision = git(root, ["rev-parse", "--verify", "--end-of-options", requestedBase + "^{commit}"])?.trim();
@@ -423,7 +462,7 @@ export function checkCompilerBoundaries({
     try {
       const previous = JSON.parse(previousText);
       validatePolicy(previous, (code, detail) => error("comparison-" + code, detail));
-      // An entry may leave only for the entry that `moves` names as its new home, in the same layer.
+      // An entry may leave only for the entry that `moves` names as its new home, in the same layer, or by `removals`.
       const newHome = new Map(policy.moves.filter(({ symbols }) => !symbols).map(({ from, to }) => [from, to]));
       for (const prior of previous.layers ?? []) {
         const now = layers.get(prior.id);
@@ -431,7 +470,9 @@ export function checkCompilerBoundaries({
           prior.status === "active" &&
           (now?.status !== "active" ||
             now.minModules < prior.minModules ||
-            prior.entries.some((entry) => ![entry, newHome.get(entry)].some((home) => now.entries.includes(home))))
+            prior.entries.some(
+              (entry) => !removed.has(entry) && ![entry, newHome.get(entry)].some((home) => now.entries.includes(home)),
+            ))
         )
           error("activation-demoted", prior.id);
       }
@@ -453,8 +494,16 @@ export function checkCompilerBoundaries({
     }
   }
   const { modules, assets } = inventory(root, policy, error);
-  for (const path of modules.keys()) if (!files.has(path)) error("unclassified-module", path);
   for (const path of files.keys()) if (!modules.has(path)) error("stale-classification", path);
+  for (const folder of folders.keys())
+    if (![...modules.keys()].some((path) => path.startsWith(folder + "/"))) error("stale-classification", folder);
+  for (const path of modules.keys()) {
+    if (files.has(path)) continue;
+    const byFolder = classifyByFolder(folders, path);
+    if (byFolder) files.set(path, byFolder);
+    else error("unclassified-module", path);
+  }
+  for (const path of removed) if (modules.has(path)) error("removal-still-present", path);
   const activatedRoots = [];
   const plannedLayers = [];
   for (const layer of layers.values()) {

@@ -4,7 +4,12 @@
  * `page-abi.ts` says what it sends to the page.
  */
 import { EXCHANGE_CALL, KEPT_TEXT, NEXT, OPERATIONS, SEND, TAG, TAGS, WINDOW } from "../shared/contracts/page-abi.js";
-import { RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
+import {
+  RUN_REALM_JOBS,
+  TEXT_CALL_TYPES,
+  TEXT_CALLS,
+  VALUE_BRIDGE_PREFIX as B,
+} from "../shared/contracts/value-bridge-abi.js";
 
 /** A name that is a method on some of the page's objects only is a property: its value may be a method. */
 export type MemberKind = "method" | "property";
@@ -90,7 +95,7 @@ function readBytes(length) {
 const LINE = (parts: ReadonlySet<LibraryPart>): string => `
 /** The compiler puts the import in place of a call of this, whose argument it must see to be a number. */
 function ${EXCHANGE_CALL}(number) { return number; }
-
+${TEXT_CALL_TYPES}
 /** A value that is no primitive, list or object of the page: its tag, and its number or the value that follows. */
 class Tagged {
   constructor(tag, content) { this.tag = tag; this.content = content; }
@@ -109,7 +114,7 @@ function writeText(text) {
   const isKept = text.length <= ${KEPT_TEXT.longest} && sentTexts.size < ${KEPT_TEXT.most};
   if (isKept) sentTexts.set(text, sentTexts.size);
   writeHead(isKept ? ${TAG.keptText} : ${TAG.text}, text.length);
-  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(+text.charCodeAt(index));
+  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
 }
 
 function writeNumber(number) {
@@ -138,8 +143,8 @@ ${parts.has("bytes") ? BYTES.send : ""}  else if (value instanceof Tagged) {
 }
 
 function readText(length) {
-  let text = "";
-  for (let index = 0; index < length; index++) text += String.fromCharCode(${EXCHANGE_CALL}(${NEXT}));
+  const text = ${TEXT_CALLS.create}(length);
+  for (let index = 0; index < length; index++) ${TEXT_CALLS.put}(text, index, ${EXCHANGE_CALL}(${NEXT}));
   return text;
 }
 

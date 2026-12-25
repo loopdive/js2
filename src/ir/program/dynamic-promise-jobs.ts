@@ -22,6 +22,7 @@ import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { anonymousBuiltin } from "./dynamic-function-methods.js";
+import { reportHandled, reportUnhandled } from "./dynamic-host-callbacks.js";
 import {
   argumentCount,
   argumentOf,
@@ -39,7 +40,7 @@ const THENABLE = PROMISE_STATE.pending;
 /** A reaction's handler for the settled state `s` is its element `s + 1`, after the two resolving functions. */
 const HANDLER_OFFSET = 1;
 /** The name the Calls of the jobs report where the program has no function dispatcher. */
-const CALLER = "Promise job";
+export const CALLER = "Promise job";
 
 /** IsPromise(value) (§27.2.1.6) into `result`: whether the state of `value`, into `state`, is one of a promise. */
 export function isPromise(b: ObjectStaticBuilders, value: IrValueId, state: IrValueId, result: IrValueId): IrInstr[] {
@@ -144,6 +145,7 @@ export function settlePromise(
     realmCall("js.object.promise-settle", [promise, settled, value], reactions),
     numberConst(0, zero),
     argumentCount(reactions, count),
+    ...(state === PROMISE_STATE.rejected ? reportUnhandled(b, instr, promise, count) : []),
     ...forEachArgument(b, "promise reaction index", reactions, zero, count, (reaction) =>
       enqueueReactionJob(b, instr, settled, reaction, value),
     ),
@@ -256,6 +258,13 @@ function runJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): IrInst
   ];
 }
 
+/** (#9098) js2's own function that runs the queued jobs at once, for the callbacks of Node's timers and `nextTick`. */
+export const RUN_JOBS_ENTRY = "__js2wasm_run_jobs";
+
+/** Its legalized call: a program without promises queues none. */
+export const runJobs = (b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] =>
+  holdsFamily(b.program, "promise") ? drainJobs(b, instr) : [];
+
 /**
  * The legalized helper call `__ir_realm_drain_jobs()` that ends the initializer: the queued jobs run in order, those
  * they enqueue after them, until the queue stays empty (the script is done, §9.5: no execution context is running).
@@ -307,6 +316,7 @@ export function reactTo(
       isPending,
       [realmCall("js.object.promise-react", [promise, reaction])],
       [
+        ...reportHandled(b, instr, promise, state),
         realmCall("js.object.promise-result", [promise], settledWith),
         ...enqueueReactionJob(b, instr, state, reaction, settledWith),
       ],

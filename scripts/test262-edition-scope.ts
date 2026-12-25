@@ -48,7 +48,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "n
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { findCategoryTestFiles, TEST_CATEGORIES } from "../tests/test262-categories.ts";
+import { ALL_TEST_CATEGORIES, findCategoryTestFiles } from "../tests/test262-categories.ts";
 import { classifyTest262File, editionStringToYear } from "./generate-editions.ts";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 import { readEvergreen } from "./test262-evergreen.ts";
@@ -126,7 +126,7 @@ export interface Scope {
  */
 export function scopePaths(test262Root: string, scope: Scope): string[] {
   const out = new Set<string>();
-  for (const category of TEST_CATEGORIES) {
+  for (const category of ALL_TEST_CATEGORIES) {
     for (const file of findCategoryTestFiles(category, test262Root)) {
       const rel = relative(test262Root, file).split("\\").join("/");
       if (scope.includes(rel, classifyTest262File(test262Root, rel))) out.add(rel);

@@ -5,7 +5,7 @@ import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
-import type { JavaScriptProgram } from "./javascript-program.js";
+import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import {
   CALLED_BY_PAGE,
   type LibraryPart,
@@ -88,7 +88,7 @@ const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "U
 /** What the program uses of its page, or nothing when it needs none. */
 export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
   const { checker } = ast;
-  const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
+  const own = ownSources(ast);
   const { files, globals, declarationOf, library, warnings } = pageReads(own, checker, forPage);
   if (!library) return { warnings };
 

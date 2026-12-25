@@ -3,32 +3,15 @@
 // (#8635) A library is compiled once and stored as a file. A program on it is a module that starts with the library's
 // entries, and gives the same result as the library's text and the program's compiled together.
 
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-library.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
-import { compileLibrary, compileOnLibrary } from "./helpers/program-on-library.js";
-
-/** In a process of its own, because the whole runtime needs more memory than a test worker has. */
-async function storedLibrary(source: string): Promise<Uint8Array> {
-  const directory = mkdtempSync(join(tmpdir(), "js2-library-"));
-  try {
-    const [input, output] = [join(directory, "library.js"), join(directory, "library.wasm")];
-    writeFileSync(input, source);
-    const script = join(import.meta.dirname, "helpers/compile-library.ts");
-    const node = ["--max-old-space-size=6144", "--stack-size=4000", "--import", "tsx"];
-    await promisify(execFile)(process.execPath, [...node, script, input, output]);
-    return new Uint8Array(readFileSync(output));
-  } finally {
-    rmSync(directory, { recursive: true });
-  }
-}
+import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
+import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
+import { compileOnLibrary } from "./helpers/program-on-library.js";
+import { storedLibrary } from "./helpers/stored-library.js";
 
 async function moduleOf(source: string, library?: CompiledLibrary): Promise<Uint8Array> {
   const result = await compileOnLibrary(source, library);
@@ -62,6 +45,7 @@ const LIBRARY = `
   Math.max = () => 5;
   Math.L = {
     call: (f, ...args) => f(...args),
+    construct: (C, ...args) => new C(...args),
     caught(f) { try { return f() } catch (e) { return "caught " + e.message } },
     Bad,
     error: new Bad("bad"),
@@ -76,6 +60,8 @@ const LIBRARY = `
   };
 `;
 
+const NAMES = Array.from({ length: 1500 }, (_, i) => `w${i}x`).join("|");
+
 /** An expression over the library \`L\`, and what it gives. */
 const CASES: readonly (readonly [string, string])[] = [
   ["(() => { let n = 0; L.call(() => { n++ }); return n })()", "1"],
@@ -85,6 +71,8 @@ const CASES: readonly (readonly [string, string])[] = [
   ["(() => { try { L.fail() } catch (e) { return e.message } })()", "'bad'"],
   ["L.seven", "7"],
   ["L.expression.test('aaa') && !/b+/.test('aaa') && /b+/.test('bbb')", "true"],
+  // Its table is so long that a function makes it at its first read (#8969).
+  [`/^(?:${NAMES})$/.test("w1499x") && !/^(?:${NAMES})$/.test("w1500x")`, "true"],
   ["typeof L.symbol", "'symbol'"],
   ["(() => { const o = {}; o[L.symbol] = 3; return Object.keys(o).length + o[L.symbol] })()", "3"],
   ["L.text === 'sha' + 'red' && L.text === 'shared'", "true"],
@@ -95,6 +83,9 @@ const CASES: readonly (readonly [string, string])[] = [
   ["Math.max(1, 2) + Math.min(1, 2)", "6"],
   ["L.make(TypeError, 'made').message + (L.make(TypeError) instanceof TypeError)", "'madetrue'"],
   ["L.make(Date, 5).getTime() + L.make(Set, [1, 1]).size + L.make(Array, 3).length", "9"],
+  ["/(b)+c/.exec('abbc')[0] + L.expression.test('caa') + /x|y/i.test('Y')", "'bbctruetrue'"],
+  // A table of over 8,192 words, which code makes.
+  [`/${"abcdefghij".repeat(280)}/.test("${"abcdefghij".repeat(281)}")`, "true"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
   ["unread + globalThis.unread + typeof unread", "'14number'"],
@@ -180,6 +171,18 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     expect(await outcome(source, library)).toBe(expected);
   });
 
+  it("constructs in the library what only the program names", async () => {
+    const source = "if (Math.L.construct(Map, [[1, 2]]).get(1) !== 2 || Math.L.make(Date, 5).getTime() !== 5) throw 1;";
+    expect(await outcome(source, library)).toBe("passes");
+  });
+
+  it("calls in the library a built-in that only the program names", async () => {
+    const source = `if (Math.L.call(String.fromCharCode, 97) !== "a") throw 1;
+      const text = (value, name, digits) => value[name](digits);
+      if (Math.L.call(text, 1.25, "toFixed", 1) !== "1.3" || Math.L.call(text, 5, "toExponential", 0) !== "5e+0") throw 2;`;
+    expect(await outcome(source, library)).toBe("passes");
+  });
+
   it("leaves the start to the host where the program does", async () => {
     const { binary } = await compileOnLibrary(
       "if (L.seven !== 7) throw 1; throw 2;".replace("L.", "Math.L."),
@@ -192,6 +195,29 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     expect(() => (exports.__module_init as () => void)()).toThrow(WebAssembly.Exception);
   });
 
+  it("calls a global function directly in a program that writes computed keys, and stops where it is replaced", async () => {
+    const write = "function set(target, key, value) { target[key] = value }\n";
+    const reads = 'if (!isNaN(NaN) || isNaN(1) || typeof globalThis["is" + "NaN"] !== "function") throw 1;';
+    expect(await outcome(`${write} set({}, "x", 1); ${reads}`, library)).toBe("passes");
+    await expect(outcome(`${write} set(globalThis, "isNaN", 1); isNaN(1);`, library)).rejects.toThrow("unreachable");
+  });
+
+  it.each(["var isNaN = 5; isNaN;", "function parseInt() {} parseInt;"])(
+    "refuses a program that declares a global function: %s",
+    (source) => expect(moduleOf(source, library)).rejects.toThrow("a program on a library binds the realm's global"),
+  );
+
+  // An engine takes 50,000 locals in a function; unshared, each statement would add its own.
+  it("shares the locals of a program's function", async () => {
+    const localGroups = async (statements: number) => {
+      const body = "n += Math.L.call((a) => a + n, 1);".repeat(statements);
+      const module = await moduleOf(`var n = 0; (function () { ${body} })();`, library);
+      const own = [...emittedFunctionBodies(module)].slice([...emittedFunctionBodies(library.module)].length);
+      return Math.max(...own.map((code) => readU32(code, 0, "locals").value));
+    };
+    expect(await localGroups(20)).toBe(await localGroups(10));
+  });
+
   it("refuses a prefix that is no library's, and to print the module", async () => {
     const resources = library.prefix.resources.filter(({ key }) => key !== "physical:library-startup");
     await expect(moduleOf("1;", { ...library, prefix: { ...library.prefix, resources } })).rejects.toThrow(
@@ -201,7 +227,9 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   });
 
   it("refuses a library that binds one of the realm's globals", async () => {
-    await expect(compileLibrary("Array = function () {};")).rejects.toThrow("binds the realm's global 'Array'");
+    await expect(compileRealmLibrary("Array = function () {};", { scriptGoal: true })).rejects.toThrow(
+      "binds the realm's global 'Array'",
+    );
   });
 
   it("refuses a file that is no library, has another format or is damaged", () => {

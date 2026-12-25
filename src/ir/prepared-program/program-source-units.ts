@@ -5,6 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
@@ -15,6 +16,7 @@ import {
 } from "../backend/legality.js";
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
+import type { templateHomes } from "../arrays/template-homes.js";
 import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../../frontend/eval/script.js";
@@ -105,6 +107,7 @@ export interface SourceUnitLowering {
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
   readonly blockFunctionHomes: BlockFunctionHomes | undefined;
+  readonly templateHomes: ReturnType<typeof templateHomes>;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   /** (#8855) `receiverlessFunctions` of the direct calls. */
   readonly receiverless: ReadonlySet<ts.Node>;
@@ -320,7 +323,7 @@ function lowerUnitOnce(
       const unsupported = unsupportedUseAt(call);
       if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
       return isImportCall(call) && lowering.imports.sitesOf.has(source)
-        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
+        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source), importPhase(call)))
         : undefined;
     },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
@@ -345,6 +348,7 @@ function lowerUnitOnce(
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
+    templateHome: (site) => lowering.templateHomes.get(site)?.binding.globalRef,
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
       const operand = awaitExpression.expression;
@@ -537,8 +541,8 @@ function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLo
   const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
   const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
   return {
-    importsOf: (source) => {
-      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+    importsOf: (source, phase) => {
+      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
       const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
       const modules = targets.map((target) => ({
         ...names(target),

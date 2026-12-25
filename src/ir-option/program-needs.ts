@@ -10,7 +10,7 @@ import {
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
-import { isTypeScriptName } from "./javascript-program.js";
+import { isTypeScriptName, ownSources } from "./javascript-program.js";
 import { isGuarded, valueSymbol } from "./name-reads.js";
 
 /** What a program asks for, in words, and the first place that does. */
@@ -114,12 +114,6 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): ProgramNe
   );
 }
 
-/** (#9042) The generators a module declares at its top: calling one throws until a module graph gives them a prototype. */
-const moduleGenerators = (file: ts.SourceFile): ProgramNeed[] =>
-  (ts.isExternalModule(file) ? file.statements.filter(ts.isFunctionDeclaration) : [])
-    .filter(({ asteriskToken }) => asteriskToken !== undefined)
-    .map((at) => ({ what: `the generator '${at.name?.text ?? "default"}' of a module`, at }));
-
 /** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
 function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
   const { parent } = name;
@@ -132,7 +126,8 @@ function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | und
 }
 
 /** The needs, each once. `ofPage` names the globals that the program gets from its page. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST, ofPage: ReadonlySet<string>): ProgramNeed[] {
+export function programNeeds(ast: MultiTypedAST, ofPage: ReadonlySet<string>): ProgramNeed[] {
+  const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
@@ -172,9 +167,8 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, ofPage: Re
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  for (const file of sourceFiles) {
-    if (file.isDeclarationFile) continue;
-    [...missingModules(file, checker), ...moduleGenerators(file)].forEach(add);
+  for (const file of ownSources(ast)) {
+    missingModules(file, checker).forEach(add);
     visit(file);
   }
   return [...needs.values()];

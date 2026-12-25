@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="./js2logo.svg" type="image/svg+xml" />
     <title>js2wasm — npm package compatibility</title>
     <meta
@@ -200,7 +201,7 @@
         <h2>Performance</h2>
         Charts show Wasm speed relative to the same pinned package in Node on a linear scale; the
         <strong>Node 1×</strong>
-        line is the baseline. The global control switches between JS-host and standalone runs. Precompilation adds
+        line is the baseline. Every module runs without JavaScript code around it. Precompilation adds
         compile-time-static inputs, which may be optimized away; with it off, inputs arrive after compilation. Static
         and dynamic results stay separate. Values are medians of 9 warmed-up rounds.
       </div>

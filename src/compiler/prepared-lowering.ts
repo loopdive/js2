@@ -5,6 +5,7 @@
 import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
+import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
@@ -43,14 +44,15 @@ export function lowerPreparedProgram(
   const program = neutralProgram(mod);
   const command = environment === "wasi";
   const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
-    if (backend === "linear") return lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start });
+    if (backend === "linear")
+      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start }));
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
-  // The passes are for a closed module, and a library (#8635) is finished already.
-  if (onLibrary) return lower(program);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
+  // The passes are for a closed module, and a library (#8635) is finished already.
+  if (onLibrary) return finish(program);
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,

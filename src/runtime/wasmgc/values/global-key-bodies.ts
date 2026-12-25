@@ -23,7 +23,7 @@ const ENUMERABLE = 2;
 const STORED = 4;
 /** Nothing is known of the key: no other flag is set. */
 const UNDETERMINED = 8;
-/** (#8551) The storage holds a built-in the bare name reads without asking it. */
+/** (#8551) The storage holds a built-in that some read or call takes without asking it. */
 const HELD = 16;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
@@ -177,7 +177,7 @@ export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: numb
   { op: "call", funcIdx: keyState },
 ];
 
-/** (#8551) Whether the key in the local `key` names a built-in the global object holds for a read by a computed name. */
+/** (#8551) Whether the key in the local `key` names a built-in that no write may replace (`HELD`). */
 export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
   has(mayHaveUnstoredKey(d, key), HELD);
 

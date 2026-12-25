@@ -11,8 +11,8 @@
   you ask for it.
 - **What the IR path does not support yet is an error** that names it, its place in the
   source and `--no-ir`: `--target wasi`, source maps, WIT, `--link`, `--utf8-storage`, and
-  programs that use the web page, timers, Node's modules, functions of the host or a
-  generator function at the top of a module. A build that uses one of these needs
+  programs that use the web page, timers, Node's modules except `node:path` or functions
+  of the host. A build that uses one of these needs
   `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
 - **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
   - about 670 run a text through `eval` or `new Function`, which throws on the IR
@@ -30,12 +30,17 @@
 
 ### Added
 
+- `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
+  compiled program contains that part of Node's own library. Such a program takes about 80
+  seconds to compile and is about 150 KB larger.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
 
 ### Changed
 
+- With `ir: true`, strings pass between JavaScript and the module 12 times faster on the way
+  in and 7 times faster on the way out (1,024 characters, Node 22, WasmGC and linear memory).
 - The command line refuses a program that needs a Node module js2 does not have, such as
   `node:crypto`, and names the module. It wrote a module that could not start.
   `--allow-host-imports` still writes it, for JavaScript code that provides the imports.

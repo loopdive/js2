@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { JS_STRING_COPIES, JS_STRING_MODULE } from "./shared/contracts/text-copy-abi.js";
 import type { ImportDescriptor, ImportIntent } from "./index.js";
 import type { WasmModule } from "./ir/types.js";
 import type { CompileEnvironment, HostAcceleratorFamily } from "./target-profile.js";
@@ -388,7 +389,10 @@ function wasmImportKind(desc: WasmModule["imports"][number]["desc"]): HostImport
 }
 
 function classifyNonEnvImport(module: string, name: string, linkedNamespaces: ReadonlySet<string>): HostImportPolicy {
-  if (module === "wasm:js-string" || module === "string_constants" || module === "string_constants16") {
+  if (module === JS_STRING_MODULE && Object.values<string>(JS_STRING_COPIES).includes(name)) {
+    return policy("value-adapter", "js-value-bridge", 9314, true, "copies a string between JavaScript and the module");
+  }
+  if (module === JS_STRING_MODULE || module === "string_constants" || module === "string_constants16") {
     return retired("host string representation; strings are native unless the js-string accelerator is selected");
   }
   if (module === "js2wasm:runtime-eval" || module === "js2wasm:qjs") {

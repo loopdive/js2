@@ -48,6 +48,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   environment: refused(),
   exceptionKindExport: refused(undefined, false),
   hostServices: refused(INTERNAL),
+  jsStringBuiltins: "read",
   testRuntime: refused(undefined, false),
   strictNoHostImports: "no effect", // The module imports nothing.
   runtimeEvalProvider: "no effect", // The same: code from a text throws.
@@ -89,8 +90,8 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   preserveDebugNames: "read",
   omitFunctionSource: "forwarded",
   utf8Storage: refused(undefined, false),
-  sourceMap: refused(undefined, false),
-  sourceMapUrl: "no effect", // Only `sourceMap` reads it.
+  sourceMap: "forwarded",
+  sourceMapUrl: "forwarded",
   emitWat: "forwarded",
   emitWatOnlyFunctions: "forwarded",
   validate: "forwarded",

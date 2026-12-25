@@ -22,6 +22,15 @@ import {
   BINARYEN_COMPACT_IMPORTS_DISABLE_FLAG,
   BINARYEN_PORTABLE_FEATURE_FLAGS,
 } from "./binaryen-features.js";
+import {
+  generateSourceMap,
+  shiftSourceMap,
+  sourceContents,
+  sourceMapEntries,
+  type SourceMapV3,
+} from "./emit/sourcemap.js";
+import { withFullInliningBudget } from "./emit/inlining-budget.js";
+import { emittedFunctionBodies } from "./wasm/code-immediates.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
@@ -29,16 +38,16 @@ export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-
 
 // Dynamic imports to avoid vite bundling node-only modules for the browser.
 // These are only used by optimizeWithSystemBinary which only runs in Node.js.
-let _nodeImports: {
+interface NodeImports {
   execFileSync: typeof import("node:child_process").execFileSync;
   writeFileSync: typeof import("node:fs").writeFileSync;
   readFileSync: typeof import("node:fs").readFileSync;
-  unlinkSync: typeof import("node:fs").unlinkSync;
-  rmdirSync: typeof import("node:fs").rmdirSync;
+  rmSync: typeof import("node:fs").rmSync;
   mkdtempSync: typeof import("node:fs").mkdtempSync;
   join: typeof import("node:path").join;
   tmpdir: typeof import("node:os").tmpdir;
-} | null = null;
+}
+let _nodeImports: NodeImports | null = null;
 
 const _wasmOptCompactImportsSupport = new Map<string, boolean>();
 
@@ -64,8 +73,7 @@ async function getNodeImports() {
     execFileSync: cp.execFileSync,
     writeFileSync: fs.writeFileSync,
     readFileSync: fs.readFileSync,
-    unlinkSync: fs.unlinkSync,
-    rmdirSync: fs.rmdirSync,
+    rmSync: fs.rmSync,
     mkdtempSync: fs.mkdtempSync,
     join: path.join,
     tmpdir: os.tmpdir,
@@ -126,8 +134,7 @@ function getNodeImportsSync() {
       execFileSync: cp.execFileSync,
       writeFileSync: fs.writeFileSync,
       readFileSync: fs.readFileSync,
-      unlinkSync: fs.unlinkSync,
-      rmdirSync: fs.rmdirSync,
+      rmSync: fs.rmSync,
       mkdtempSync: fs.mkdtempSync,
       join: path.join,
       tmpdir: os.tmpdir,
@@ -138,7 +145,7 @@ function getNodeImportsSync() {
   }
 }
 
-function wasmOptSupportsCompactImports(n: NonNullable<typeof _nodeImports>, wasmOptPath: string): boolean {
+function wasmOptSupportsCompactImports(n: NodeImports, wasmOptPath: string): boolean {
   const cached = _wasmOptCompactImportsSupport.get(wasmOptPath);
   if (cached !== undefined) return cached;
 
@@ -190,6 +197,8 @@ export interface OptimizeOptions {
    * `timedOut: true` instead of an opaque failure.
    */
   timeoutMs?: number;
+  /** (#9194) The source map (JSON) of the binary, and the URL its `sourceMappingURL` section holds. */
+  sourceMap?: { readonly text: string; readonly url: string };
 }
 
 const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
@@ -243,6 +252,8 @@ export interface OptimizeResult {
   binary: Uint8Array;
   /** true if optimization was applied */
   optimized: boolean;
+  /** The source map of {@link binary}, when {@link OptimizeOptions.sourceMap} gave one. */
+  sourceMap?: string;
   /** Warning message if optimization was skipped or an unsupported pass was omitted. */
   warning?: string;
   /** Number of branch hints added after the last validated optimizer round. */
@@ -362,10 +373,16 @@ function invalidCliBinaryWarning(validation: EmittedBinaryValidation): string {
  *      which backend produced it or which binaryen version is installed.
  */
 export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeOptions = {}): Promise<OptimizeResult> {
-  const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
-  if (profile !== undefined && contexts !== undefined)
+  if (options.wasmBranchProfile !== undefined && options.wasmBranchContexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
-  const result = await optimizeRounds(binary, options);
+  const result = await withBranchHints(await optimizeRounds(binary, options), options);
+  if (!result.optimized || !buildLimits(options.prefer).fillsInliningBudget) return result;
+  const enlarged = withFullInliningBudget(result.binary);
+  return withMovedCode(result, enlarged.binary, enlarged.moved);
+}
+
+async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
   const withoutProfile = () =>
     options.staticBranchHints && buildLimits(options.prefer).hintsBranches ? withStaticBranchHints(result) : result;
   if (profile === undefined && contexts === undefined) return withoutProfile();
@@ -387,7 +404,7 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
     if (!hinted.hints && hinted.binary === plain)
       return warn("Wasm branch profile did not match any branch in the optimized module.");
     if (!validateEmittedBinary(hinted.binary).valid) return warn("Wasm branch profile produced invalid metadata.");
-    return { ...result, binary: hinted.binary, branchHints: hinted.hints };
+    return withHints(result, hinted);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return warn(`Wasm branch profile was not applied: ${reason.slice(0, 320)}`);
@@ -399,11 +416,29 @@ async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeRe
   if (!result.optimized) return result;
   try {
     const { applyStaticBranchHints } = await import("./emit/branch-hints.js");
-    const { binary, hints } = applyStaticBranchHints(result.binary);
-    return hints ? { ...result, binary, branchHints: hints } : result;
+    const hinted = applyStaticBranchHints(result.binary);
+    return hinted.hints ? withHints(result, hinted) : result;
   } catch {
     return result;
   }
+}
+
+/** The hints are a section in front of the code. */
+const withHints = (
+  result: OptimizeResult,
+  { binary, hints }: { binary: Uint8Array; hints: number },
+): OptimizeResult => ({
+  ...withMovedCode(result, binary, binary.length - result.binary.length),
+  branchHints: hints,
+});
+
+/** `result` with a `binary` whose code begins `moved` bytes later, as do its places in the source map. */
+function withMovedCode({ sourceMap, ...result }: OptimizeResult, binary: Uint8Array, moved: number): OptimizeResult {
+  return {
+    ...result,
+    binary,
+    ...(sourceMap && { sourceMap: JSON.stringify(shiftSourceMap(JSON.parse(sourceMap) as SourceMapV3, moved)) }),
+  };
 }
 
 async function optimizeRounds(binary: Uint8Array, options: OptimizeOptions): Promise<OptimizeResult> {
@@ -411,9 +446,10 @@ async function optimizeRounds(binary: Uint8Array, options: OptimizeOptions): Pro
   if (!Number.isSafeInteger(passes) || passes < 1) throw new RangeError("passes must be a positive safe integer");
   if (passes === 1) return optimizeOnce(binary, options);
 
+  let { sourceMap } = options;
   const warnings = new Set<string>();
   for (let pass = 1; ; pass++) {
-    const result = await optimizeOnce(binary, options, pass);
+    const result = await optimizeOnce(binary, { ...options, sourceMap }, pass);
     if (result.warning) warnings.add(result.warning);
     // Keep the last validated output if a later round declines. The public
     // API still reports the decline, including a possible timeout.
@@ -425,11 +461,13 @@ async function optimizeRounds(binary: Uint8Array, options: OptimizeOptions): Pro
       return {
         ...result,
         binary: result.optimized ? result.binary : binary,
+        sourceMap: result.optimized ? result.sourceMap : sourceMap?.text,
         optimized: result.optimized || pass > 1,
         ...(warnings.size ? { warning: [...warnings].join("\n") } : {}),
       };
     }
     binary = result.binary;
+    sourceMap = sourceMap && { ...sourceMap, text: result.sourceMap! };
   }
 }
 
@@ -470,9 +508,9 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
   }
 
   // 2. In-process binaryen module — fallback for environments with no CLI
-  //    (browser playgrounds, stripped installs).
+  //    (browser playgrounds, stripped installs). It cannot read a source map.
   try {
-    const binaryen = await getBinaryenModule();
+    const binaryen = options.sourceMap ? null : await getBinaryenModule();
     if (binaryen) {
       const result = optimizeWithBinaryenModule(
         binaryen,
@@ -506,9 +544,12 @@ async function optimizeOnce(binary: Uint8Array, options: OptimizeOptions, pass =
   return {
     binary,
     optimized: false,
+    sourceMap: options.sourceMap?.text,
     warning:
       cliValidationWarning ??
-      "wasm-opt not available: install the 'binaryen' npm package or add wasm-opt to PATH. Skipping optimization.",
+      (options.sourceMap
+        ? "wasm-opt not available: a build with a source map needs the wasm-opt program on PATH. Skipping optimization."
+        : "wasm-opt not available: install the 'binaryen' npm package or add wasm-opt to PATH. Skipping optimization."),
   };
 }
 
@@ -676,7 +717,7 @@ function optimizeWithBinaryenModule(
  * the candidate is runnable — but it now runs once per process instead of
  * once per compile (it spawns a 10 MB Node script: ~290 ms).
  */
-function resolveWasmOptPath(n: NonNullable<typeof _nodeImports>): string | null {
+function resolveWasmOptPath(n: NodeImports): string | null {
   const envPath = typeof process !== "undefined" ? process.env?.PATH : undefined;
   if (_resolvedWasmOptPath !== undefined && _resolvedWasmOptPath.envPath === envPath) {
     return _resolvedWasmOptPath.path;
@@ -784,6 +825,50 @@ function wasmOptFailure(err: unknown, timeoutMs: number): { text: string; timedO
 /** (#7168) Ceiling for the `--print` text of an optimized module (≈15× its binary size). */
 const WASM_OPT_PRINT_MAX_BUFFER = 1 << 30;
 
+/** One `wasm-opt` command-line call after the other over files of one temporary directory. */
+interface WasmOptCli {
+  readonly n: NodeImports;
+  readonly wasmOptPath: string;
+  readonly tmpDir: string;
+  /** Options every call gets. */
+  readonly flags: readonly string[];
+  readonly sourceMap: OptimizeOptions["sourceMap"];
+}
+
+/** The options that take the source map of `input` along to `output`; a WAT file holds its positions itself. */
+function sourceMapArgs({ sourceMap }: WasmOptCli, { input, output }: { input?: string; output?: string }): string[] {
+  if (!sourceMap) return [];
+  return [
+    ...(input ? ["--input-source-map", `${input}.map`] : []),
+    ...(output ? ["--output-source-map", `${output}.map`, "--output-source-map-url", sourceMap.url] : []),
+  ];
+}
+
+/** Files go by their index: positions in WAT text are `file:line:column`, where a name with a colon gets lost. */
+function writeSourceMap(n: NodeImports, path: string, text: string): void {
+  const map = JSON.parse(text) as SourceMapV3;
+  const sources = map.sources.map((_, index) => String(index));
+  n.writeFileSync(`${path}.map`, JSON.stringify({ ...map, sources, sourcesContent: [] }));
+}
+
+/**
+ * The module `path` and its source map. Binaryen marks the code of an inlined runtime function as code without a
+ * source; here it belongs to the code before it in its function, as everywhere (`encodePositionedInstrs`).
+ */
+function readOptimized({ n, sourceMap }: WasmOptCli, path: string): Pick<OptimizeResult, "binary" | "sourceMap"> {
+  const binary = new Uint8Array(n.readFileSync(path));
+  if (!sourceMap) return { binary };
+  const starts = Array.from(emittedFunctionBodies(binary), (body) => ({
+    wasmOffset: body.byteOffset - binary.byteOffset,
+    sourcePos: undefined,
+  }));
+  const original = JSON.parse(sourceMap.text) as SourceMapV3;
+  const map = JSON.parse(n.readFileSync(`${path}.map`, "utf-8")) as SourceMapV3;
+  const sources = map.sources.map((index) => original.sources[Number(index)]!);
+  const mapped = sourceMapEntries({ ...map, sources }).filter(({ sourcePos }) => sourcePos);
+  return { binary, sourceMap: JSON.stringify(generateSourceMap([...starts, ...mapped], sourceContents(original))) };
+}
+
 /**
  * (#7168) Finish a successful CLI run. When the optimized binary may hold a
  * `try_table` with a ref block type — which V8 12.4 (Node 22) executes as
@@ -800,24 +885,24 @@ const WASM_OPT_PRINT_MAX_BUFFER = 1 << 30;
  * covers the whole call (#6742).
  */
 function reshapeOptimizedTryTables(
-  n: NonNullable<typeof _nodeImports>,
-  wasmOptPath: string,
-  tmpDir: string,
+  cli: WasmOptCli,
   original: Uint8Array,
   { optimizeLevel, shrinkLevel }: OptimizerRun,
-  featureFlags: string[],
-  preserveNames: boolean,
   timeoutMs: number,
   deadline: number | undefined,
   fallback: string,
   warning?: string,
 ): OptimizeResult {
+  const { n, wasmOptPath, tmpDir, flags } = cli;
   const outputPath = n.join(tmpDir, "output.wasm");
-  const optimized = new Uint8Array(n.readFileSync(outputPath));
-  const ok = (binary: Uint8Array): OptimizeResult => ({ binary, optimized: true, ...(warning ? { warning } : {}) });
-  if (!mayContainUnsafeTryTable(optimized)) return ok(optimized);
+  const optimized = readOptimized(cli, outputPath);
+  const ok = (result: typeof optimized): OptimizeResult => ({
+    ...result,
+    optimized: true,
+    ...(warning ? { warning } : {}),
+  });
+  if (!mayContainUnsafeTryTable(optimized.binary)) return ok(optimized);
   const budget = () => (deadline === undefined ? timeoutMs : Math.max(1, deadline - Date.now()));
-  const flags = [...featureFlags, ...(preserveNames ? ["-g"] : [])];
   const unoptimized = (step: string, err: unknown, applied: number): OptimizeResult => {
     const { text, timedOut } = wasmOptFailure(err, applied);
     process.stderr.write(
@@ -826,6 +911,7 @@ function reshapeOptimizedTryTables(
     );
     return {
       binary: original,
+      sourceMap: cli.sourceMap?.text,
       optimized: false,
       warning:
         "wasm-opt output holds a try_table that Node 22 (V8 12.4) executes as unreachable, and re-shaping it " +
@@ -836,7 +922,8 @@ function reshapeOptimizedTryTables(
   let reshaped: string | null;
   const printBudget = budget();
   try {
-    const printed = n.execFileSync(wasmOptPath, [outputPath, "--print", ...flags], {
+    const printArgs = [outputPath, "--print", ...sourceMapArgs(cli, { input: outputPath }), ...flags];
+    const printed = n.execFileSync(wasmOptPath, printArgs, {
       timeout: printBudget,
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: WASM_OPT_PRINT_MAX_BUFFER,
@@ -859,21 +946,12 @@ function reshapeOptimizedTryTables(
       "--generate-stack-ir",
       "--optimize-stack-ir",
     ];
-    n.execFileSync(wasmOptPath, [watPath, "-o", outPath, ...stackIr, ...flags], {
-      timeout: assembleBudget,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    return ok(restoreCustomSections(optimized, new Uint8Array(n.readFileSync(outPath))));
+    const assembleArgs = [watPath, "-o", outPath, ...stackIr, ...sourceMapArgs(cli, { output: outPath }), ...flags];
+    n.execFileSync(wasmOptPath, assembleArgs, { timeout: assembleBudget, stdio: ["ignore", "ignore", "pipe"] });
+    const assembled = readOptimized(cli, outPath);
+    return ok({ ...assembled, binary: restoreCustomSections(optimized.binary, assembled.binary) });
   } catch (err) {
     return unoptimized("re-assembly", err, assembleBudget);
-  } finally {
-    for (const path of [watPath, outPath]) {
-      try {
-        n.unlinkSync(path);
-      } catch {
-        /* ignore */
-      }
-    }
   }
 }
 
@@ -902,11 +980,19 @@ function optimizeWithSystemBinary(
 
   // Write to temp file, run wasm-opt, read result
   const tmpDir = n.mkdtempSync(n.join(n.tmpdir(), "js2wasm-opt-"));
+  const cli: WasmOptCli = {
+    n,
+    wasmOptPath,
+    tmpDir,
+    flags: [...featureFlags, ...(preserveNames ? ["-g"] : [])],
+    sourceMap: options.sourceMap,
+  };
   const inputPath = n.join(tmpDir, "input.wasm");
   const outputPath = n.join(tmpDir, "output.wasm");
 
   try {
     n.writeFileSync(inputPath, binary);
+    if (options.sourceMap) writeSourceMap(n, inputPath, options.sourceMap.text);
 
     // #1580: js2wasm emits constructs from a broad set of post-MVP proposals:
     // saturating float-to-int (nontrapping-float-to-int), array.copy / array.fill
@@ -933,10 +1019,10 @@ function optimizeWithSystemBinary(
       ...optimizerArgs(options, hints.post),
       "-o",
       outputPath,
-      ...featureFlags,
+      ...sourceMapArgs(cli, { input: inputPath, output: outputPath }),
       ...hints.post,
+      ...cli.flags,
     ];
-    if (preserveNames) args.push("-g");
 
     const execOptions = {
       timeout: timeoutMs,
@@ -946,19 +1032,7 @@ function optimizeWithSystemBinary(
     const deadline = timeoutCoversRetry ? firstRunStarted + timeoutMs : undefined;
     const fallback = pass === 1 ? "UNOPTIMIZED binary" : `validated output from round ${pass - 1}`;
     const reshape = (warning?: string): OptimizeResult =>
-      reshapeOptimizedTryTables(
-        n,
-        wasmOptPath,
-        tmpDir,
-        binary,
-        run,
-        [...featureFlags],
-        preserveNames,
-        timeoutMs,
-        deadline,
-        fallback,
-        warning,
-      );
+      reshapeOptimizedTryTables(cli, binary, run, timeoutMs, deadline, fallback, warning);
     try {
       n.execFileSync(wasmOptPath, args, execOptions);
     } catch (err) {
@@ -1008,6 +1082,7 @@ function optimizeWithSystemBinary(
       );
       return {
         binary,
+        sourceMap: options.sourceMap?.text,
         optimized: false,
         warning: `wasm-opt ${run.option} failed: ${text.slice(0, 800).trim()}`,
         ...(timedOut ? { timedOut } : {}),
@@ -1016,24 +1091,8 @@ function optimizeWithSystemBinary(
 
     return reshape();
   } finally {
-    // Cleanup temp files
     try {
-      n.unlinkSync(inputPath);
-    } catch {
-      /* ignore */
-    }
-    try {
-      n.unlinkSync(outputPath);
-    } catch {
-      /* ignore */
-    }
-    try {
-      // The temp dir is a directory, so `unlinkSync` is expected to fail;
-      // remove it with `rmdirSync`. #1763: route this through the same
-      // dynamic node-builtin bundle (`n` = getNodeImportsSync()) the rest of
-      // this function uses, rather than a bare `require("node:fs")` that a
-      // bundler can't bind in ESM (GH #986).
-      n.rmdirSync(tmpDir);
+      n.rmSync(tmpDir, { recursive: true, force: true });
     } catch {
       /* ignore */
     }

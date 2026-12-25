@@ -547,8 +547,9 @@ describe("#7354 D1/T — the census on a dynamic-value program", () => {
 describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
+  // `pick` calls itself, so no caller takes it over and knows the kinds of its results (#9114).
   const program =
-    'function pick(n: number): any { return n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
+    'function pick(n: number): any { return n > 3 ? pick(n - 3) : n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
     'export function main(one: number): number { return (typeof pick(one) === "number" ? 1 : 0) + (typeof pick(one + 1) === "boolean" ? 2 : 0) +' +
     ' (typeof pick(one + 2) === "string" ? 4 : 0); }';
   const refusal = async () => {

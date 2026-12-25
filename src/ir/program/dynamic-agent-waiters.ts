@@ -17,10 +17,11 @@ import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { undefinedAnswer } from "./builtin-method-algorithms.js";
+import { callHostFunction } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callWith, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
+import { CALLER, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
 import { numberElement } from "./dynamic-promise-statics.js";
-import { argumentOf, dataObject, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, dataObject, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import {
@@ -62,11 +63,6 @@ const WAITER = Object.freeze({ next: 0, buffer: 1, position: 2, deadline: 3, pro
 /** Whether a program may hold a waiter: one that spells `waitAsync` holds both families (`source-plain-objects.ts`). */
 export const mayHoldWaiters = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "atomics") && holdsFamily(program, "promise");
-
-const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
-  const position = b.fresh();
-  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
-};
 
 /** The agent's head into `head`; it has the scheduler's element only in a program that names the scheduler. */
 function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
@@ -409,16 +405,9 @@ export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
  */
 export function letAgentsRun(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
   if (!b.program.objects.schedulesAgents || !mayHoldWaiters(b.program)) return [];
-  const [head, none, absent] = Array.from({ length: 3 }, b.fresh);
-  const scheduler = argumentOf(b, head!, HEAD.scheduler);
+  const head = b.fresh();
   return [
-    ...agentHead(b, instr, head!),
-    ...scheduler.instrs,
-    { kind: "unary", op: "ref.is_null", rand: scheduler.value, result: absent!, resultType: BOOLEAN },
-    statementIf(
-      absent!,
-      [],
-      [b.intrinsic(instr, "js.value.undefined", [], none!), ...callWith(b, instr, scheduler.value, none!)],
-    ),
+    ...agentHead(b, instr, head),
+    ...callHostFunction(b, instr, CALLER, head, HEAD.scheduler, (absent) => [absent]),
   ];
 }

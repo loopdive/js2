@@ -9,7 +9,9 @@ module.exports.getCLIOptionsValues = function getCLIOptionsValues() {
     "--diagnostic-dir": "",
     "--disable-warning": [],
     "--enable-source-maps": false,
+    "--eval": undefined,
     "--experimental-print-required-tla": false,
+    "--experimental-stream-iter": false,
     // `--no-X` answers for the option `--X`.
     "--no-deprecation": false,
     "--pending-deprecation": false,

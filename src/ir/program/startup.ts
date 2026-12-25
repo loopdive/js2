@@ -19,8 +19,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-/** A block-function home is initialized when its block starts. */
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function";
+/** A block-function home is initialized when its block starts, (#8955) a template home when its site first runs. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function" | "template";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -113,12 +113,14 @@ export interface IrModuleInitPlan {
   /**
    * (#8679) On the program's first own source: the built-ins the global object stores for the keys the source spells
    * beside it, those of them a bare name reads from the object, since code may write them, and (#8213) the global
-   * functions whose property it leaves out (`realm/global-function-values.ts`); absent: none.
+   * functions whose property it leaves out or (#9347) does not let code change (`realm/global-function-values.ts`);
+   * absent: none.
    */
   readonly globalNames?: {
     readonly stored: readonly string[];
     readonly live: readonly string[];
     readonly unseeded: readonly string[];
+    readonly pinned: readonly string[];
   };
   /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
   readonly storesUndefined?: true;

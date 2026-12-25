@@ -7,18 +7,21 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
+import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
+import { mayImportNodeModule } from "../node-library/shipped-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
-import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
+import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
+import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
@@ -34,13 +37,14 @@ function entryRow(file: string, message: string, severity: "error" | "warning"):
   return { message, line: 1, column: 1, severity, file };
 }
 
+const isTypeScriptSource = ({ fileName }: ts.SourceFile): boolean => isTypeScriptName(fileName);
+
+/** The name by which the checker, which drops the root, and the caller mean the same file. */
 const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, "");
 
-/** A place of the checked program for a message, in the file's name as the caller gave it: the checker drops its root. */
-function placeIn(files: IrPathProgram["files"], source: ts.SourceFile, position: number) {
+function placeIn(source: ts.SourceFile, position: number) {
   const { line, character } = source.getLineAndCharacterOfPosition(position);
-  const file = Object.keys(files).find((name) => withoutRoot(name) === withoutRoot(source.fileName)) ?? source.fileName;
-  return { line: line + 1, column: character + 1, file };
+  return { line: line + 1, column: character + 1, file: source.fileName };
 }
 
 /** What the caller asked for and this path does not have. */
@@ -48,6 +52,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (target === "wasi") reasons.push("the target 'wasi'");
+  if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
@@ -55,16 +60,44 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
-/** The checker's errors in the TypeScript sources, as the legacy compiler grades them. */
-function typeErrors(ast: MultiTypedAST, files: IrPathProgram["files"]): CompileError[] {
-  return ast.diagnostics
-    .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
+/** The checker's errors in the sources `judged` names, as the legacy compiler grades them. */
+function checkerErrors(
+  { diagnostics, checker }: MultiTypedAST,
+  judged: (source: ts.SourceFile) => boolean,
+): CompileError[] {
+  return diagnostics
+    .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
     .map((diagnostic) => ({
-      ...placeIn(files, diagnostic.file!, diagnostic.start ?? 0),
+      ...placeIn(diagnostic.file!, diagnostic.start ?? 0),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
-      severity: diagnosticSeverity(diagnostic, ast.checker),
+      severity: diagnosticSeverity(diagnostic, checker),
       code: diagnostic.code,
     }));
+}
+
+/**
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: syntax and
+ * types of each TypeScript source, syntax alone of a lone JavaScript text. JavaScript in a graph of files is tolerated:
+ * a CommonJS file there may return at its top level.
+ */
+function sourceErrors(
+  ast: MultiTypedAST,
+  { files, resolutions }: IrPathProgram,
+  options: CompileOptions,
+): CompileError[] | undefined {
+  const isLoneText = !resolutions && Object.keys(files).length === 1;
+  const judged = (source: ts.SourceFile): boolean =>
+    isTypeScriptSource(source) || (isLoneText && source === ast.entryFile);
+  const fails = (source: ts.SourceFile): boolean =>
+    isTypeScriptSource(source)
+      ? sourceFailsCompileGates(source, ast, options)
+      : sourceFailsToParse(source, ast, options);
+  const sources = ast.sourceFiles.filter(judged);
+  if (!sources.some(fails)) return undefined;
+  const early = sources.flatMap((source) =>
+    sourceEarlyErrors(source, options).map((error) => ({ ...error, file: source.fileName })),
+  );
+  return [...checkerErrors(ast, judged), ...early];
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
@@ -116,12 +149,14 @@ function addBridge(
   targets: readonly BridgedExport[],
   ast: MultiTypedAST,
   more: string,
+  options: CompileOptions,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+    requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
@@ -150,28 +185,78 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
+/** `program` with the Node modules it imports. Their texts load only for a program that may import one. */
+async function withNodeModules(program: IrPathProgram): Promise<IrPathProgram> {
+  if (!mayImportNodeModule(program.files)) return program;
+  const { joinNodeModules } = await import("../node-library/module-files.js");
+  return { ...program, ...joinNodeModules(program) };
+}
+
+interface DefinedProgram {
+  readonly files: Record<string, string>;
+  /** The place in the user's text, whose file has the name the user gave it. */
+  locate<Row extends Place>(row: Row): Row;
+}
+
+/** The program with the values of `define` in its sources. */
+function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
+  const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
+    name,
+    define ? defineText(original, define) : { text: original },
+  ]);
+  const placed = new Map(defined.map(([name, { locate }]) => [withoutRoot(name), { name, locate }]));
+  return {
+    files: Object.fromEntries(defined.map(([name, { text }]) => [name, text])),
+    locate(row) {
+      const source = row.file === undefined ? undefined : placed.get(withoutRoot(row.file));
+      return source ? { ...(source.locate?.(row) ?? row), file: source.name } : row;
+    },
+  };
+}
+
+/** The source map of the JavaScript form, for the user's files. Code a file got appended has no place in them, nor has a Node module. */
+function userSourceMap(json: string, files: IrPathProgram["files"], locate: DefinedProgram["locate"]): string {
+  const ends = new Map(
+    Object.entries(files).map(([name, text]) => [
+      name,
+      ts.getLineAndCharacterOfPosition({ text } as ts.SourceFileLike, text.length),
+    ]),
+  );
+  const map = relocateSourceMap(
+    JSON.parse(json) as SourceMapV3,
+    ({ file, line, column }) => {
+      if (isValueBridgeFile(file)) return undefined;
+      const place = locate({ file, line: line + 1, column: column + 1 });
+      const position = { file: place.file, line: place.line - 1, column: place.column - 1 };
+      const end = ends.get(place.file);
+      const isUsers = end && !(end.line === position.line && end.character === position.column);
+      return isUsers ? position : undefined;
+    },
+    new Map(Object.entries(files)),
+  );
+  return JSON.stringify(map);
+}
+
 /**
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
  */
-export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
   rejectRemovedOptions(options);
-  const placeOf = (at: ts.Node) => placeIn(program.files, at.getSourceFile(), at.getStart());
+  const { files, locate: undefine } = definedProgram(given.files, options.define);
+  const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
   const failed = (lacks: readonly Lack[]): CompileResult =>
     failResult(
       lacks.map((lack) => ({
-        ...entryRow(program.entry, unsupported(lack), "error"),
+        ...entryRow(given.entry, unsupported(lack), "error"),
         ...(lack.at && placeOf(lack.at)),
       })),
     );
-  const refused = requestLacks(program, options);
+  const refused = requestLacks(given, options);
   if (refused.length > 0) return failed(refused);
-  const { define } = options;
-  const files = Object.fromEntries(
-    Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
-  );
+  const program = await withNodeModules({ ...given, files });
   const ast = analyzeMultiSource(
-    files,
+    program.files,
     program.entry,
     undefined,
     {
@@ -182,21 +267,20 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     },
     program.resolutions,
   );
-  const errors = typeErrors(ast, files);
-  const fails = (source: ts.SourceFile): boolean =>
-    isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
-  if (ast.sourceFiles.some(fails)) return failResult(errors);
+  const refusal = sourceErrors(ast, program, options);
+  if (refusal) return failResult(refusal.map(undefine));
 
   const targets = programExports(ast, options);
   const lost = lostExports(ast, targets);
   const { joined: page, warnings } = pageUse(ast, options.platform === "web");
   const lacks = options.ir ? [] : programLacks(ast, lost, page?.globals ?? new Set(), options);
   if (lacks.length > 0) return failed(lacks);
-  const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const javaScript = javaScriptProgram(program.files, program.entry, ast, program.resolutions);
+  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   if (page) joinPage(javaScript, page);
   const entry =
     page || ts.isExternalModule(ast.entryFile)
-      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "")
+      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "", options)
       : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,
@@ -210,12 +294,13 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       exceptionKindExport: true,
       hostServices: true,
     },
-    (place) => (isValueBridgeFile(place.file) ? {} : javaScript.locate(place)),
+    (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
   );
-  const own: CompileResult = {
+  const compiled: CompileResult = {
     ...result,
+    sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
-      ...errors,
+      ...checkerErrors(ast, isTypeScriptSource).map(undefine),
       ...lost.map((symbol) => ({
         ...entryRow(
           program.entry,
@@ -224,7 +309,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
-      ...result.errors.map((error) => javaScript.locate(error)),
+      ...result.errors.map(locate),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],
@@ -233,5 +318,5 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
-  return applyOptimize(own, options, ast.entryFile);
+  return applyOptimize(compiled, options, ast.entryFile);
 }
