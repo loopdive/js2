@@ -8,6 +8,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
   CONSOLE_BINARIES,
@@ -21,10 +22,6 @@ import {
 import { ts } from "../ts-api.js";
 import { mayPrintObjects } from "./console-uses.js";
 import type { SourceSupply } from "./realm-library-supply.js";
-
-const mayPrintMore = (sites: readonly AbortSiteRow[], { sourceFiles, checker }: MultiTypedAST): boolean =>
-  sites.some(({ detail }) => detail.startsWith(CONSOLE_ABORT_PREFIX)) &&
-  mayPrintObjects(ownSources(sourceFiles), checker);
 
 /** A node that spells one of `names` in code or in a text, which may be code of its own. */
 const spells =
@@ -57,9 +54,16 @@ function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => b
 }
 
 /** The library for an analysed program that was compiled to `sites`; undefined where that prints all it can print. */
-export function consoleLibrary(sites: readonly AbortSiteRow[], ast: MultiTypedAST): SourceSupply | undefined {
-  if (!mayPrintMore(sites, ast)) return undefined;
-  const sources = ownSources(ast.sourceFiles);
+export const consoleLibrary = (sites: readonly AbortSiteRow[], ast: MultiTypedAST): SourceSupply | undefined =>
+  sites.some(({ detail }) => detail.startsWith(CONSOLE_ABORT_PREFIX)) ? consoleLibraryByTypes(ast) : undefined;
+
+/** The same before the program is compiled: Node's library makes that too long to do it a second time. */
+export const consoleLibraryAhead = (ast: MultiTypedAST): SourceSupply | undefined =>
+  ast.sourceFiles.some(({ fileName }) => isNodeLibraryFile(fileName)) ? consoleLibraryByTypes(ast) : undefined;
+
+function consoleLibraryByTypes({ sourceFiles, checker }: MultiTypedAST): SourceSupply | undefined {
+  const sources = ownSources(sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
+  if (!mayPrintObjects(sources, checker)) return undefined;
   const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
   return {
     library: { name: "console", globals: [], members: CONSOLE_METHODS },

@@ -24,7 +24,6 @@ import { isResolvedBinding, type ModuleExports } from "../modules/module-export-
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isInertDefaultExport } from "../modules/inert-default-export.js";
 import { importMetaDeclaration } from "../modules/import-meta.js";
-import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";

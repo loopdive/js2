@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { consoleLibrary } from "../compiler/console-library.js";
+import { consoleLibrary, consoleLibraryAhead } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -677,6 +677,8 @@ function presentWithTexts(
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   // (#8759) No source library joins a program on a compiled one.
   if (!options.allowJs || demanded.compiled) return compileWith(demanded);
+  const ahead = consoleLibraryAhead(analyzedAst);
+  if (ahead) return compileWith({ sources: [...demanded.sources, ahead] });
   try {
     return compileWith(demanded, (sites) => {
       const library = consoleLibrary(sites, analyzedAst);

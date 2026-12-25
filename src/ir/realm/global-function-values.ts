@@ -5,6 +5,7 @@ import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalo
 import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
+import { ownSources } from "../realm-library/program-parts.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 
@@ -42,7 +43,8 @@ export function detachedGlobalFunctions(
       if (!isNonReferenceName(node) && !isGlobalFunctionValueSite(node)) called.add(node.text);
     ts.forEachChild(node, visit);
   };
-  sourceFiles.forEach(visit);
+  // A realm library's call means the built-in whatever the program writes, so it asks for nothing here.
+  ownSources(sourceFiles).forEach(visit);
   const declared = new Set(sourceFiles.flatMap((file) => scriptGlobalDeclarations(file).names));
   const names = [...GLOBAL_FUNCTION_IDS.keys()];
   return {

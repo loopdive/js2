@@ -11,7 +11,8 @@ import type { ProjectModuleResolutions } from "../../src/checker/multi-file-path
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
 import { commonJsProgram, type RequireTarget } from "../node-lib/commonjs.mts";
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
-import { libraryFiles, provides } from "../node-lib/program.mts";
+import { libraryFiles } from "../../src/node-library/library-text.ts";
+import { provides } from "../node-lib/program.mts";
 import { type ModuleReference, sourceFacts } from "./source-facts.mts";
 import { unverifiedInLibrary } from "./unverified.mts";
 

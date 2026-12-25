@@ -7,7 +7,7 @@
  * spelled out (`StringPrototypeSlice` is `uncurryThis(String.prototype.slice)`), and everything it writes by hand
  * (`SafeMap`, `makeSafe`, `SafePromiseAll`) is its own text, cut out statement by statement.
  */
-import { ts } from "../../src/ts-api.ts";
+import { ts } from "../ts-api.js";
 
 /** The intrinsic objects `primordials.js` copies, by how it treats a method: Node's lists, in Node's order. */
 const NAMESPACES = ["Atomics", "JSON", "Math", "Proxy", "Reflect"];
@@ -27,6 +27,8 @@ const HIDDEN_PROTOTYPES: Readonly<Record<string, string>> = {
   AsyncIteratorPrototype: "Reflect.getPrototypeOf(Reflect.getPrototypeOf(async function*() {}).prototype)",
   GeneratorFunctionPrototype: "Reflect.getPrototypeOf(function*() {})",
   IteratorHelperPrototype: "Reflect.getPrototypeOf(Iterator.prototype.drop.call({ __proto__: null }, null))",
+  // By a value that reaches it: js2 has no global `Iterator` yet.
+  IteratorPrototype: "Reflect.getPrototypeOf(Reflect.getPrototypeOf(Array.prototype[Symbol.iterator]()))",
   MapIteratorPrototype: "Reflect.getPrototypeOf(new Map()[Symbol.iterator]())",
   RegExpStringIteratorPrototype: "Reflect.getPrototypeOf(RegExp.prototype[Symbol.matchAll]())",
   SetIteratorPrototype: "Reflect.getPrototypeOf(new Set()[Symbol.iterator]())",
@@ -77,6 +79,9 @@ export function copiedNames(varargs: ReadonlySet<string>): ReadonlyMap<string, s
     copy(name, name, name === "Promise" ? "bound" : "plain");
     copy(`${name}.prototype`, `${name}Prototype`, "uncurried");
   }
+  // The same functions (§21.1.2.12-13); js2 refuses to read them off a `Number` whose keys no code lists (#9206).
+  names.set("NumberParseFloat", "parseFloat");
+  names.set("NumberParseInt", "parseInt");
   names.set("TypedArray", TYPED_ARRAY);
   copy(TYPED_ARRAY, "TypedArray", "uncurried");
   copy(`${TYPED_ARRAY}.prototype`, "TypedArrayPrototype", "uncurried");
