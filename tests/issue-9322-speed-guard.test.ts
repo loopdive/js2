@@ -85,3 +85,10 @@ it("#9322 the merge queue runs the guard against the commit an entry is built on
   expect(lanes).toContain("matrix.lane == 'speed' && github.event_name != 'push'");
   expect(lanes).toContain("run: pnpm run check:speed --base HEAD^1");
 });
+
+it("#9404 the queue restores the Octane sources that a push to main has cached", () => {
+  const ci = readFileSync(join(import.meta.dirname, "../.github/workflows/ci.yml"), "utf8");
+  const steps = [...ci.matchAll(/uses: (actions\/cache\S*)\n {8}with:\n {10}path: \.octane-cache\n {10}key: (.+)/g)];
+  expect(steps.map((step) => step[1])).toEqual(["actions/cache@v5", "actions/cache/restore@v5"]);
+  expect(steps[0]![2]).toBe(steps[1]![2]);
+});

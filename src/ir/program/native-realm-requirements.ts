@@ -883,6 +883,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.enqueue-job",
       "js.object.take-jobs",
       "js.object.agent-waiters",
+      "js.object.rejection-watcher",
     ]),
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
