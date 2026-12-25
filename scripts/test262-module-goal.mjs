@@ -12,7 +12,12 @@ function normalizedTest262Path(pathOrCategory) {
     .replace(/^\/+/, "");
 }
 
-function hasAuthoritativeModulePath(pathOrCategory) {
+/**
+ * A module-only path decides only where no parsed metadata is given: test262 marks its module tests explicitly.
+ * Parsed metadata always has the key `flags`, undefined where the file names none.
+ */
+function hasAuthoritativeModulePath(pathOrCategory, metaOrFlags) {
+  if (metaOrFlags && "flags" in metaOrFlags) return false;
   const normalized = normalizedTest262Path(pathOrCategory);
   return MODULE_GOAL_PATH_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`));
 }
@@ -38,13 +43,13 @@ export function hasModuleSyntax(source, fileName = "test.js") {
 /**
  * Classify a Test262 source as Script or Module goal.
  *
- * Test262 metadata and the runner's module-only path categories are
- * authoritative. Other paths fall back to parser/AST syntax classification.
+ * Test262 metadata is authoritative, then the runner's module-only path
+ * categories. Other paths fall back to parser/AST syntax classification.
  * `metaOrFlags` accepts either project-runner metadata (`{ flags: [...] }`) or
  * test262.fyi's flag map (`{ module: true }`).
  */
 export function isModuleGoal(pathOrCategory, metaOrFlags, source) {
-  if (hasAuthoritativeModulePath(pathOrCategory)) return true;
+  if (hasAuthoritativeModulePath(pathOrCategory, metaOrFlags)) return true;
   if (hasModuleFlag(metaOrFlags)) return true;
   return hasModuleSyntax(source, normalizedTest262Path(pathOrCategory) || "test.js");
 }
@@ -67,7 +72,7 @@ export function isModuleGoal(pathOrCategory, metaOrFlags, source) {
  * product compile.
  */
 export function isScriptGoal(pathOrCategory, metaOrFlags) {
-  if (hasAuthoritativeModulePath(pathOrCategory)) return false;
+  if (hasAuthoritativeModulePath(pathOrCategory, metaOrFlags)) return false;
   if (hasModuleFlag(metaOrFlags)) return false;
   const flags = metaOrFlags?.flags ?? metaOrFlags;
   const raw = Array.isArray(flags) ? flags.includes("raw") : flags instanceof Set ? flags.has("raw") : false;

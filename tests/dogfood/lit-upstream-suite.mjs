@@ -38,6 +38,7 @@
 // Invoke:  pnpm run dogfood:lit-upstream-suite
 //          node tests/dogfood/lit-upstream-suite.mjs --json
 
+import "../../scripts/lib/direct-path.mjs";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

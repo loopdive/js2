@@ -11,6 +11,12 @@ interface HarnessMeta {
   negative?: unknown;
 }
 
+/** What the compiler under test brings, so that the assembly does not stand in for it. */
+export interface HarnessRealm {
+  /** (#9228) The global `Iterator`, which the ordinary pipeline does not have and the Prepared path does (#8961). */
+  readonly hasIterator?: boolean;
+}
+
 export interface OriginalHarnessVariant {
   source: string;
   bodyLineOffset: number;
@@ -219,10 +225,11 @@ function assembleVariant(
   strict: boolean,
   raw: boolean,
   async: boolean,
+  realm: HarnessRealm,
 ): OriginalHarnessVariant {
   if (raw) return { source, bodyLineOffset: 0, strict };
 
-  const iteratorBinding = needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
+  const iteratorBinding = !realm.hasIterator && needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
 
   // Keep this order byte-for-byte equivalent to test262.fyi/data/runner/read.js:
   // strict directive, async helper, metadata includes, runtime shim, assert.js,
@@ -576,7 +583,11 @@ export function resolveStrictRerun(source: string, meta: HarnessMeta, harnessPre
  * Assemble exactly the source variants executed by test262.fyi's original
  * harness reader. The raw test body is never rewritten.
  */
-export function assembleOriginalHarness(source: string, meta: HarnessMeta): OriginalHarnessAssembly {
+export function assembleOriginalHarness(
+  source: string,
+  meta: HarnessMeta,
+  realm: HarnessRealm = {},
+): OriginalHarnessAssembly {
   const flags = new Set(meta.flags ?? []);
   const raw = flags.has("raw");
   const async = flags.has("async");
@@ -585,8 +596,8 @@ export function assembleOriginalHarness(source: string, meta: HarnessMeta): Orig
   const strictRerun = decision.rerun;
 
   return {
-    primary: assembleVariant(source, meta, onlyStrict, raw, async),
-    ...(strictRerun ? { strictRerun: assembleVariant(source, meta, true, raw, async) } : {}),
+    primary: assembleVariant(source, meta, onlyStrict, raw, async, realm),
+    ...(strictRerun ? { strictRerun: assembleVariant(source, meta, true, raw, async, realm) } : {}),
     async,
     raw,
     ...(decision.rerun || decision.reason === "flagged" ? {} : { strictRerunSkipped: decision.reason }),
