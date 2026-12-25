@@ -8,16 +8,15 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
-import { type LocalArray, leastLengthBefore, surePushes } from "../arrays/array-length-proof.js";
+import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
 import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
-import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
+import { vectorIndexProof, type VectorIndexProgram } from "./vector-index-proof.js";
 
 /** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
 export type VectorGroup = EmptyArrayInferenceResult;
 
-export interface VectorGroups {
+export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf"> {
   readonly oracle: TypeOracle;
   readonly groupOf: (expression: ts.Expression) => VectorGroup | undefined;
   /** The body of the function every use of the group is in. */
@@ -47,14 +46,9 @@ export interface VectorElements {
  */
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
-export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }: VectorGroups): VectorElements {
-  const shrinking = new Map<VectorGroup, boolean>();
+export function vectorElements(program: VectorGroups): VectorElements {
+  const { oracle, groupOf, bodyOf, solved, mayBeMissing } = program;
 
-  /** An upper bound of an index that is an integer and not negative. */
-  const greatestIndex = (element: ts.ElementAccessExpression): number => {
-    const range = staticIntegerRange({ oracle }, element.argumentExpression);
-    return range !== undefined && range.min >= 0 ? range.max : Infinity;
-  };
   /**
    * The declaration that allocates the vector: each name of one is initialized by the literal or by a name declared
    * before it. A name that only shares the text of one (a `catch` binding, a `for-of` head) has none.
@@ -80,24 +74,9 @@ export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }
       groupOf(expression) === group && allocationOf(expression) === allocation;
     return { allocation, isReceiver };
   };
-  const isBelowLength = (element: ts.ElementAccessExpression, distance: number): boolean => {
-    if (countedLoopProvesElementRead(element)) return true;
-    const array = arrayOf(element.expression);
-    if (array === undefined) return false;
-    const leastLength = shrinks(groupOf(element.expression)!) ? 0 : leastLengthBefore({ oracle }, array, element);
-    return greatestIndex(element) + distance <= leastLength;
-  };
-  /** (#8537) A method takes elements away, so that what was pushed says nothing about the length. */
-  const shrinks = (group: VectorGroup): boolean => {
-    if (!shrinking.has(group))
-      shrinking.set(
-        group,
-        someVectorUse(groupOf, group, bodyOf(group), { call: ({ method }) => method.effect === "shrinks" }),
-      );
-    return shrinking.get(group)!;
-  };
+  const { isWithin, isUpTo } = vectorIndexProof({ ...program, allocationOf });
 
-  const hasElement = (element: ts.ElementAccessExpression): boolean => isBelowLength(element, 1);
+  const hasElement = (element: ts.ElementAccessExpression): boolean => isWithin(element, -1);
 
   /**
    * A store goes past the end, something puts what may be a missing element of an array into the vector, or (#8537) a
@@ -105,7 +84,7 @@ export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }
    */
   const opensGap = solved((group: VectorGroup): boolean =>
     someVectorUse(groupOf, group, bodyOf(group), {
-      store: (element) => !isBelowLength(element, 0) || storedInto(element).some(mayBeMissing),
+      store: (element) => !isWithin(element, 0) || storedInto(element).some(mayBeMissing),
       literal: ({ elements }) => elements.some(mayBeMissing),
       call: ({ call, receiver, method }) =>
         call.arguments.some((argument, index) => method.arguments[index] === "stored" && mayBeMissing(argument)) ||
@@ -124,7 +103,7 @@ export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }
 
   return {
     hasElement,
-    namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_ELEMENTS_AHEAD,
+    namesElement: (element) => isWithin(element, 0) || isUpTo(element, MAX_ELEMENTS_AHEAD),
     findsElement: (element) => isGapless(element.expression) && hasElement(element),
     isGapless,
     roomOf,
