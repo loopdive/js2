@@ -610,7 +610,26 @@ customElements.define("t262-donut", T262Donut);
 
 /* ── Shared edition timeline helpers ──────────────────────────── */
 
-const T262_PROPOSAL_LABEL = "Proposals";
+/** The slider's stop past the published editions. Its value is part of shared links, so it keeps its name. */
+const T262_ALL_SCOPE = "overall+proposal";
+/** The groups of tests that belong to no edition, as test262-standalone-editions.json names them (#9306). */
+const T262_OUTSIDE_GROUPS = ["Proposals", "Staging", "Intl (ECMA-402)"];
+
+/** What the last stop counts. Results from before #9306 have neither staging nor Intl. */
+function t262AllScopeLabels(outsideRows) {
+  return outsideRows.some((row) => row.edition === "Staging")
+    ? { stop: "All of test262", caption: "All of test262", counted: "Every test of test262" }
+    : { stop: "Proposals", caption: "ECMAScript + proposals", counted: "The editions, the next draft and proposals" };
+}
+
+const t262PassedOf = ({ pass, total }) => `${pass.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`;
+
+/** Says what the last stop counts, and how each group outside the editions does on its own. */
+function t262AllScopeCopy(counted, outsideRows) {
+  const groups = outsideRows.map((row) => `${row.edition} ${t262PassedOf(row)}`);
+  return [`${counted}.`, groups.length ? `Passing outside the editions: ${groups.join(", ")}.` : ""].join(" ").trim();
+}
+
 const T262_EDITION_SCOPE_RANK = new Map([
   ["ES1", 0],
   ["ES2", 1],
@@ -658,7 +677,7 @@ const T262_PUBLISHED_EDITION_RELEASE_MONTH = 6;
 // The timeline must NOT promote the draft year to a published-edition notch
 // just because the wall clock has reached its (mid-year) spec freeze — an
 // ECMAScript edition is only ratified by the ECMA General Assembly later in its
-// year, so the draft stays in the distinct current-standard/proposal tail until
+// year, so the draft stays in the distinct current-standard tail until
 // the following year. Bumping this constant alongside the generator's
 // CURRENT_DRAFT_EDITION is the single intentional switch that turns a draft year
 // into a published notch.
@@ -749,7 +768,7 @@ function t262LatestPublishedEditionYear(referenceDate = new Date()) {
   const calendarYear =
     date.getUTCMonth() + 1 >= T262_PUBLISHED_EDITION_RELEASE_MONTH ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
   // #1777 — never treat the current draft edition (or anything newer) as
-  // published. The draft year remains in the distinct current-standard/proposal
+  // published. The draft year remains in the distinct current-standard
   // tail; the latest *published* edition is the year before the draft.
   return Math.min(calendarYear, T262_CURRENT_DRAFT_EDITION_YEAR - 1);
 }
@@ -776,8 +795,7 @@ function t262EditionScopeCopy(label, row) {
   const sum = `This score adds up every edition up to ${label}.`;
   if (!(row?.total > 0)) return sum;
   const percent = ((row.pass / row.total) * 100).toFixed(1);
-  const counts = `${row.pass.toLocaleString("en-US")} of ${row.total.toLocaleString("en-US")}`;
-  return `${sum} ${label} on its own passes ${counts} tests (${percent}%).`;
+  return `${sum} ${label} on its own passes ${t262PassedOf(row)} tests (${percent}%).`;
 }
 
 function t262DisplayEditionLabel(edition) {
@@ -793,7 +811,7 @@ function t262DisplayEditionLabel(edition) {
 
 class T262EditionTimeline extends HTMLElement {
   static get observedAttributes() {
-    return ["src", "reference-timestamp", "value", "show-proposals"];
+    return ["src", "reference-timestamp", "value", "show-all-stop"];
   }
 
   constructor() {
@@ -1026,7 +1044,7 @@ class T262EditionTimeline extends HTMLElement {
         .segment.dimmed {
           background: rgba(0, 0, 0, 0.34);
         }
-        .segment.proposal-tail::before {
+        .segment.draft-tail::before {
           display: none;
         }
         .segment + .segment::before {
@@ -1175,24 +1193,28 @@ class T262EditionTimeline extends HTMLElement {
           throw new Error("edition data unavailable");
         }
 
-        const rows = editions
-          .filter((edition) => t262IsEditionScope(String(edition?.edition || "")))
-          .map((edition) => {
-            const rawEdition = String(edition.edition || "");
-            const normalizedEdition = t262NormalizeEditionLabel(rawEdition);
-            return {
-              rawEdition,
-              edition: normalizedEdition,
-              displayLabel: t262DisplayEditionLabel(normalizedEdition),
-              pass: Number(edition.pass ?? 0),
-              fail: Number(edition.fail ?? 0),
-              ce: Number(edition.ce ?? 0),
-              skip: Number(edition.skip ?? 0),
-              total: Number(edition.total ?? 0),
-              rate: Number(edition.pct ?? 0),
-              rank: T262_EDITION_SCOPE_RANK.get(normalizedEdition) ?? Number.MAX_SAFE_INTEGER,
-            };
-          });
+        const rowsWhere = (matches) =>
+          editions
+            .filter((edition) => matches(String(edition?.edition || "")))
+            .map((edition) => {
+              const rawEdition = String(edition.edition || "");
+              const normalizedEdition = t262NormalizeEditionLabel(rawEdition);
+              return {
+                rawEdition,
+                edition: normalizedEdition,
+                displayLabel: t262DisplayEditionLabel(normalizedEdition),
+                pass: Number(edition.pass ?? 0),
+                fail: Number(edition.fail ?? 0),
+                ce: Number(edition.ce ?? 0),
+                skip: Number(edition.skip ?? 0),
+                total: Number(edition.total ?? 0),
+                rate: Number(edition.pct ?? 0),
+                rank: T262_EDITION_SCOPE_RANK.get(normalizedEdition) ?? Number.MAX_SAFE_INTEGER,
+              };
+            });
+
+        const rows = rowsWhere(t262IsEditionScope);
+        const outsideRows = rowsWhere((label) => T262_OUTSIDE_GROUPS.includes(label));
 
         const cumulativeScopes = [];
         const running = { pass: 0, fail: 0, ce: 0, skip: 0, total: 0 };
@@ -1210,7 +1232,7 @@ class T262EditionTimeline extends HTMLElement {
           });
         });
 
-        return { rows, cumulativeScopes };
+        return { rows, outsideRows, cumulativeScopes };
       })();
     }
     return this._dataPromise;
@@ -1256,11 +1278,12 @@ class T262EditionTimeline extends HTMLElement {
       return {
         scope: this._currentScope,
         rows: [],
+        outsideRows: [],
         cumulativeScopes: [],
         publishedStop: null,
-        proposalStop: null,
+        allStop: null,
         publishedLimitRank: null,
-        proposalEditionLabels: new Set(),
+        draftEditions: new Set(),
         activeEdition: null,
         limitRank: null,
         displayValue: "Unavailable",
@@ -1269,8 +1292,8 @@ class T262EditionTimeline extends HTMLElement {
       };
     }
 
-    const rows = this._data.rows;
-    const cumulativeScopes = this._data.cumulativeScopes;
+    const { rows, outsideRows, cumulativeScopes } = this._data;
+    const allScopeLabels = t262AllScopeLabels(outsideRows);
     const referenceTimestamp = this.getAttribute("reference-timestamp");
     const referenceDate = referenceTimestamp ? new Date(referenceTimestamp) : new Date();
     const layout = t262BuildTimelineLayout(rows);
@@ -1282,9 +1305,7 @@ class T262EditionTimeline extends HTMLElement {
     const fullLayout = t262BuildTimelineLayout(rows);
     const publishedRows = rows.filter((row) => row.rank <= publishedLimitRank);
     const publishedLayout = t262BuildTimelineLayout(publishedRows);
-    const proposalEditionLabels = new Set(
-      rows.filter((row) => row.rank > publishedLimitRank).map((row) => row.edition),
-    );
+    const draftEditions = new Set(rows.filter((row) => row.rank > publishedLimitRank).map((row) => row.edition));
     let cumulativeWeight = 0;
     const editionSliderStops = publishedRows.flatMap((row, index) => {
       if (index === 0) {
@@ -1313,12 +1334,12 @@ class T262EditionTimeline extends HTMLElement {
         }
       : null;
     const totalTimelineWeight = fullLayout.totalSpan;
-    const showProposals = this.hasAttribute("show-proposals");
-    const proposalStop =
-      showProposals && proposalEditionLabels.size
+    const showAllStop = this.hasAttribute("show-all-stop");
+    const allStop =
+      showAllStop && draftEditions.size
         ? {
-            label: T262_PROPOSAL_LABEL,
-            value: "overall+proposal",
+            label: allScopeLabels.stop,
+            value: T262_ALL_SCOPE,
             position: totalTimelineWeight,
           }
         : null;
@@ -1342,7 +1363,7 @@ class T262EditionTimeline extends HTMLElement {
     }
     const activeStop = editionSliderStops.find((stop) => stop.value === this._currentScope) || null;
     const limitRank =
-      this._currentScope === "overall+proposal"
+      this._currentScope === T262_ALL_SCOPE
         ? null
         : this._currentScope && this._currentScope !== "overall"
           ? (t262LegacyLimitRank(this._currentScope, rows, hasExplicitLegacyBreakdown) ??
@@ -1352,7 +1373,7 @@ class T262EditionTimeline extends HTMLElement {
             ? (T262_EDITION_SCOPE_RANK.get(publishedStop.label) ?? null)
             : null;
     const activeEdition =
-      this._currentScope === "overall+proposal"
+      this._currentScope === T262_ALL_SCOPE
         ? (rows.at(-1)?.edition ?? publishedStop?.label ?? null)
         : this._currentScope && this._currentScope !== "overall"
           ? (t262LegacyActiveEdition(this._currentScope, rows, hasExplicitLegacyBreakdown) ??
@@ -1364,13 +1385,13 @@ class T262EditionTimeline extends HTMLElement {
     let captionMain = "ECMAScript";
 
     if (this._currentScope === "overall") {
-      copy = proposalStop
-        ? "Drag to snap through published ECMAScript editions, then move slightly past the latest published edition to include proposals."
+      copy = allStop
+        ? "Drag to snap through published ECMAScript editions, then to the last stop, which also counts the tests that belong to no edition."
         : "Drag to snap through published ECMAScript editions. The final stop is the latest published edition.";
-    } else if (this._currentScope === "overall+proposal") {
-      displayValue = T262_PROPOSAL_LABEL;
-      copy = "Move past the latest published edition to include proposals.";
-      captionMain = "ECMAScript + proposals";
+    } else if (this._currentScope === T262_ALL_SCOPE) {
+      displayValue = allScopeLabels.stop;
+      copy = t262AllScopeCopy(allScopeLabels.counted, outsideRows);
+      captionMain = allScopeLabels.caption;
     } else if (activeStop) {
       displayValue = t262DisplayEditionLabel(activeStop.label);
       copy = t262EditionScopeCopy(
@@ -1383,19 +1404,20 @@ class T262EditionTimeline extends HTMLElement {
     return {
       scope: this._currentScope,
       rows,
+      outsideRows,
       cumulativeScopes,
       scopeMap,
       publishedStop,
-      proposalStop,
+      allStop,
       publishedLimitRank,
-      proposalEditionLabels,
+      draftEditions,
       activeEdition,
       limitRank,
       displayValue,
       copy,
       captionMain,
       editionSliderStops,
-      // #1777 — full timeline weight (published editions + draft/proposal tail).
+      // #1777 — full timeline weight (published editions + draft tail).
       // The tick markers are laid out as position / totalTimelineWeight, so the
       // slider thumb fraction MUST use the same denominator to stay on its tick.
       totalTimelineWeight,
@@ -1418,8 +1440,9 @@ class T262EditionTimeline extends HTMLElement {
     rows,
     activeEdition = null,
     dimAfterRank = null,
-    proposalEditionLabels = new Set(),
+    draftEditions = new Set(),
     activeScope = null,
+    allStopLabel = "",
   ) {
     this._root.track.querySelectorAll(".timeline, .scale").forEach((node) => node.remove());
     if (!rows || rows.length === 0) return;
@@ -1434,7 +1457,7 @@ class T262EditionTimeline extends HTMLElement {
     let cumulativeWeight = 0;
 
     const scaleLabelFor = (edition) => {
-      const displayLabel = proposalEditionLabels.has(edition) ? T262_PROPOSAL_LABEL : t262DisplayEditionLabel(edition);
+      const displayLabel = t262DisplayEditionLabel(edition);
       return /^ES20\d{2}$/.test(displayLabel) ? displayLabel.slice(2) : displayLabel;
     };
     const appendMarker = (label, leftPercent, placement, isActive = false, isDimmed = false) => {
@@ -1458,10 +1481,10 @@ class T262EditionTimeline extends HTMLElement {
       const isActive = row.edition === activeEdition;
       const isMarkerDimmed = dimAfterRank !== null && row.rank > dimAfterRank;
       const isSegmentDimmed = dimAfterRank !== null && row.rank >= dimAfterRank;
-      const isProposalTail = proposalEditionLabels.has(row.edition) && index === segments.length - 1;
+      const isDraftTail = draftEditions.has(row.edition) && index === segments.length - 1;
       if (isActive) segmentEl.classList.add("active");
       if (isSegmentDimmed) segmentEl.classList.add("dimmed");
-      if (isProposalTail) segmentEl.classList.add("proposal-tail");
+      if (isDraftTail) segmentEl.classList.add("draft-tail");
       segmentEl.style.flex = String(span);
       timeline.appendChild(segmentEl);
 
@@ -1485,8 +1508,8 @@ class T262EditionTimeline extends HTMLElement {
         );
       } else {
         appendMarker(
-          scaleLabelFor(row.edition),
-          isProposalTail ? segmentEndPercent : segmentStartPercent,
+          isDraftTail && allStopLabel ? allStopLabel : scaleLabelFor(row.edition),
+          isDraftTail ? segmentEndPercent : segmentStartPercent,
           index % 2 === 0 ? "below" : "above",
           isActive,
           isMarkerDimmed,
@@ -1511,13 +1534,13 @@ class T262EditionTimeline extends HTMLElement {
       return;
     }
 
-    if (detail.scope === "overall+proposal" && !detail.proposalStop) {
+    if (detail.scope === T262_ALL_SCOPE && !detail.allStop) {
       this._currentScope = "overall";
       return this._syncUI();
     }
 
     // #1777 — the slider operates in the FULL timeline weight coordinate
-    // (published editions + draft/proposal tail), the same coordinate the tick
+    // (published editions + draft tail), the same coordinate the tick
     // markers use (position / totalTimelineWeight). Driving slider.max off the
     // full span — rather than the last published-stop position — means the thumb
     // fraction equals each stop's tick percent, so the thumb lands exactly on its
@@ -1526,8 +1549,8 @@ class T262EditionTimeline extends HTMLElement {
     const maxStop = Math.max(detail.totalTimelineWeight || 0, detail.publishedStop.position || 0, 1);
     const activeStop = detail.editionSliderStops.find((stop) => stop.value === this._currentScope) || null;
     const sliderPosition =
-      this._currentScope === "overall+proposal"
-        ? (detail.proposalStop?.position ?? detail.publishedStop.position)
+      this._currentScope === T262_ALL_SCOPE
+        ? (detail.allStop?.position ?? detail.publishedStop.position)
         : this._currentScope === "overall"
           ? detail.publishedStop.position
           : (activeStop?.position ?? detail.publishedStop.position);
@@ -1542,8 +1565,9 @@ class T262EditionTimeline extends HTMLElement {
       detail.rows,
       detail.activeEdition,
       detail.limitRank,
-      detail.proposalEditionLabels,
+      detail.draftEditions,
       detail.scope,
+      detail.allStop?.label,
     );
   }
 
@@ -1562,9 +1586,7 @@ class T262EditionTimeline extends HTMLElement {
 
   _handleSliderInput() {
     const detail = this._detail();
-    const allStops = detail.proposalStop
-      ? [...detail.editionSliderStops, detail.proposalStop]
-      : [...detail.editionSliderStops];
+    const allStops = detail.allStop ? [...detail.editionSliderStops, detail.allStop] : [...detail.editionSliderStops];
     if (!allStops.length) return;
     const rawValue = Number(this._root.slider.value || 0);
     let nearestStop = allStops[0];
@@ -1580,8 +1602,8 @@ class T262EditionTimeline extends HTMLElement {
     // the visible thumb rests on the tick rather than wherever the drag ended.
     const max = Math.max(detail.totalTimelineWeight || 0, detail.publishedStop?.position || 0, 1);
     this._applySliderPosition(nearestStop.position, max);
-    if (detail.proposalStop && nearestStop.value === detail.proposalStop.value) {
-      this._setScope("overall+proposal", { emit: true, reflect: true });
+    if (detail.allStop && nearestStop.value === detail.allStop.value) {
+      this._setScope(T262_ALL_SCOPE, { emit: true, reflect: true });
       return;
     }
     if (detail.publishedStop && nearestStop.value === detail.publishedStop.value) {
@@ -1842,6 +1864,8 @@ customElements.define("t262-edition-bars", T262EditionBars);
 export {
   T262_CURRENT_DRAFT_EDITION_YEAR,
   T262_EDITION_SCOPE_RANK,
+  t262AllScopeCopy,
+  t262AllScopeLabels,
   t262ConformanceCaptionMain,
   t262EditionScopeCopy,
   t262IsEditionScope,
