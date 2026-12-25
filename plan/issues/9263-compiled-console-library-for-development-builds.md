@@ -52,9 +52,9 @@ off the global object, where programs expect it (part of #9186). `format.ts` now
 
 | Build | Time | File |
 |---|---|---|
-| `--ir -O0` | 17.6 s | 80 KB |
-| the same with `--cache-dir`, first time | about 80 s | 3 MB |
-| the same, later | 8.7 to 9.2 s | 3 MB |
+| `--ir -O0` | 13.6 to 16.4 s | 80 KB |
+| the same with `--cache-dir`, first time | 65 s | 3 MB |
+| the same, later | 8.7 to 9.6 s | 3 MB |
 
 A review ran about 25 programs with and without the library: all that compile on both print the same, also those that change
 built-ins.
