@@ -198,17 +198,17 @@ import {
 import { remainderFastPathPlan } from "./analysis/remainder-fast-path.js";
 import { evaluateConstantCondition } from "../shared/constant-condition.js";
 import type { IrClassInstanceInitializer } from "./classes/class-instance-initializers.js";
-import { liftFunction } from "./functions/lifted-helper-function.js";
 import type { SealedFunction } from "./classes/sealed-callables.js";
 import {
   callFromEntry,
   enterSealedBody,
   inputsOf,
+  liftSealedEntry,
   resultTypesOf,
   type SealedBody,
   type SealedSignature,
 } from "./classes/sealed-calls.js";
-import { bindParameter, declareEmptyLocal, declareSealedLocal, typed } from "./classes/sealed-locals.js";
+import { bindParameter, declareEmptyLocal, declareSealedLocal, orDefault, typed } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
 import {
   boxed,
@@ -15582,7 +15582,12 @@ function lowerClosureExpressionWithSignature(
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
   liftBodiesApart(expr, cx, exact);
-  const entry = sealed ? liftSealedEntry(liftedTarget, expr, signature, sealed.signature, cx, exact) : liftedTarget;
+  const entry = sealed
+    ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, {
+        readThis: (from) => from.emitDynCurrentThis(exact?.ambientThisStrict ?? false),
+        isOnlyCalledDirectly: cx.resolver?.isOnlyCalledDirectly?.(expr),
+      })
+    : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
     ...(functionObjects.onPreparedDynamicLane(cx.resolver) && {
@@ -15776,26 +15781,7 @@ function liftSealedBody(
   if (hasTailCall(fn, functionCodeStrict)) builder.setProperTail();
   const scope = new Map<string, ScopeBinding>();
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(fn, { ...cx, functionCodeStrict });
-  const bindInputs = (): void => {
-    const { self, parameters } = enterSealedBody(builder, signature, inputs);
-    if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
-    fn.parameters.forEach((parameter, index) => {
-      const { text } = parameter.name as ts.Identifier;
-      const content = typed(signature.parameters[index]!);
-      // A string has neither a slot nor a cell: a reassigned one is a dynamic value, whose next one can be any.
-      const isStored = mutatedLets.has(text) || sharedStorageOf(parameter, cx) === "cell";
-      const isDynamic = !content && isStored;
-      const value = isDynamic ? boxed(builder, parameters[index]!) : parameters[index]!;
-      const param = { name: text, value, type: isDynamic ? irDynamic() : builder.typeOf(value) };
-      if (!mutableParameter(parameter, text)) scope.set(text, { kind: "local", value, type: param.type });
-      else if (content) scope.set(text, declareSealedLocal(builder, text, content, value));
-      else lowerMutableParameterStorage(param, cx, name, scope, builder);
-    });
-  };
-  builder.openBlock();
-  if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", fn, bindInputs);
-  else bindInputs();
-  lowerStatementList(fn.body.statements, {
+  const inner: LowerCtx = {
     ...liftedBodyContext(cx, fn),
     ...sourceScope,
     builder,
@@ -15804,8 +15790,42 @@ function liftSealedBody(
     returnType: irDynamic(),
     functionCodeStrict,
     mutatedLets,
-  });
+  };
+  builder.openBlock();
+  scaffoldBinding(sourceScope, fn, () => bindSealedInputs(fn, signature, inputs, inner, mutableParameter));
+  lowerStatementList(fn.body.statements, inner);
   return builder.finish();
+}
+
+/** Binds what a direct call passes, `this` and the parameters, which take their defaults, in the scope of the body. */
+function bindSealedInputs(
+  fn: SealedFunction,
+  signature: SealedSignature,
+  inputs: readonly IrValueId[],
+  cx: LowerCtx,
+  mutableParameter: ReturnType<typeof hoisting.functionMutations>["mutableParameter"],
+): void {
+  const { builder, scope } = cx;
+  const { self, parameters } = enterSealedBody(builder, signature, inputs);
+  if (self !== undefined) scope.set("this", { kind: "local", value: self, type: irDynamic() });
+  fn.parameters.forEach((parameter, index) => {
+    const { text } = parameter.name as ts.Identifier;
+    const given = { value: parameters[index]!, storage: signature.parameters[index]! };
+    const { initializer } = parameter;
+    const makeDefault = (): IrValueId => lowerDynamicStoreOperand(initializer!, cx);
+    const { value: passed, storage } = initializer
+      ? orDefault(builder, given, cx.resolver!.sealedSites!.storageAfterDefault(parameter), makeDefault)
+      : given;
+    const content = typed(storage);
+    // A string has neither a slot nor a cell: a reassigned one is a dynamic value, whose next one can be any.
+    const isStored = cx.mutatedLets.has(text) || sharedStorageOf(parameter, cx) === "cell";
+    const isDynamic = !content && isStored;
+    const value = isDynamic ? boxed(builder, passed) : passed;
+    const param = { name: text, value, type: isDynamic ? irDynamic() : builder.typeOf(value) };
+    if (!mutableParameter(parameter, text)) scope.set(text, { kind: "local", value, type: param.type });
+    else if (content) scope.set(text, declareSealedLocal(builder, text, content, value));
+    else lowerMutableParameterStorage(param, cx, cx.funcName, scope, builder);
+  });
 }
 
 /** (#9410) The unit of a declaration that direct calls reach is an entry too: its body, a function of its own, runs. */
@@ -15842,33 +15862,6 @@ function addSealedBody(
   recordLiftedUnitProvenance(identity, cx);
   cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn, signature, cx, exact)));
   recordSourceMapDerived(cx, identity, fn);
-}
-
-/** (#9045) The code of the function object: the dynamic contract of `signature`, in front of the body. */
-function liftSealedEntry(
-  body: IrFuncRef,
-  fn: ts.Node,
-  signature: IrClosureSignature,
-  sealed: SealedSignature,
-  cx: LowerCtx,
-  { ambientThisStrict = false }: ExactClosureLoweringOptions = {},
-): IrFuncRef {
-  const parameters = signature.params.map((type, index) => [`__argument_${index}`, type] as const);
-  // (#9173) A closure whose every call is known can give a number as it is.
-  const result = signature.returnType ?? irDynamic();
-  return liftFunction(
-    cx,
-    `${body.name}__entry`,
-    parameters,
-    [result],
-    (builder, args) => {
-      const value = callFromEntry(builder, body, sealed, args, () => builder.emitDynCurrentThis(ambientThisStrict));
-      return [unboxed(builder, value, result)];
-    },
-    signature,
-    [],
-    cx.resolver?.isOnlyCalledDirectly?.(fn),
-  );
 }
 
 function innerName(fn: ts.FunctionDeclaration): string {

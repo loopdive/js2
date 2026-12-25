@@ -11,11 +11,12 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { IrFunctionBuilder } from "../builder.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, type IrType } from "../core/types.js";
+import { type IrClosureSignature, irDynamic, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import { abortBody } from "../control-flow/abort-bodies.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
+import { type LiftedFunctionHost, liftFunction } from "../functions/lifted-helper-function.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { functionAround, spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
@@ -24,9 +25,14 @@ import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
 import type { Access } from "./sealed-places.js";
 import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { fromContent, intoContent, isInstance } from "./sealed-values.js";
+import { fromContent, intoContent, isInstance, unboxed } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { throwIfNullish } from "./present-values.js";
+
+interface SealedEntryOptions {
+  readonly readThis: (builder: IrFunctionBuilder) => IrValueId;
+  readonly isOnlyCalledDirectly: boolean | undefined;
+}
 
 /** The types of a function's own body. */
 export interface SealedSignature {
@@ -36,6 +42,12 @@ export interface SealedSignature {
 }
 
 const DYNAMIC: SlotStorage = { kind: "dynamic", type: irDynamic() };
+
+/** How a body for direct calls takes, gives and binds a value of the type. */
+export function passedStorage(type: FieldType, { storageOf }: Pick<SealedShapes, "storageOf">): SlotStorage {
+  const storage = storageOf(type);
+  return storage.kind === "dynamic" ? DYNAMIC : storage;
+}
 
 export const inputsOf = ({ self, parameters }: SealedSignature): readonly SlotStorage[] => [
   ...(self ? [self] : []),
@@ -59,14 +71,11 @@ export type SealedBodies = ReadonlyMap<SealedCallable, SealedBody>;
 /** The body of each function that a direct call or `new` of the program runs. */
 export function sealedBodies(
   facts: SealedFacts,
-  { storageOf }: SealedShapes,
+  shapes: SealedShapes,
   identityOf: (callable: SealedCallable) => IrFunctionIdentity,
   isStrict: (code: ts.FunctionLikeDeclaration) => boolean,
 ): SealedBodies {
-  const passed = (type: FieldType): SlotStorage => {
-    const storage = storageOf(type);
-    return storage.kind === "dynamic" ? DYNAMIC : storage;
-  };
+  const passed = (type: FieldType): SlotStorage => passedStorage(type, shapes);
   // §15.10: strict code gives up its frame for a call it returns. A result that changed its form would need the frame.
   const kept = new Set([...facts.bodies.keys()].filter(({ fn }) => hasTailCall(fn, isStrict(fn))));
   for (const { calls } of new Set([facts, ...facts.bodies.values()]))
@@ -231,6 +240,27 @@ export function callFromEntry(
   const contents = inputsOf(signature).map((storage, index) => intoContent(builder, values[index]!, storage));
   const value = givenBy(builder, signature, callBody(builder, body, contents, signature));
   return intoContent(builder, value, DYNAMIC);
+}
+
+/** That entry for a closure, a function of its own with the closure's contract. */
+export function liftSealedEntry(
+  body: IrFuncRef,
+  closure: IrClosureSignature,
+  signature: SealedSignature,
+  host: LiftedFunctionHost,
+  { readThis, isOnlyCalledDirectly }: SealedEntryOptions,
+): IrFuncRef {
+  const parameters = closure.params.map((type, index) => [`__argument_${index}`, type] as const);
+  // (#9173) A closure whose every call is known can give a number as it is.
+  const result = closure.returnType ?? irDynamic();
+  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]): readonly IrValueId[] => [
+    unboxed(
+      builder,
+      callFromEntry(builder, body, signature, args, () => readThis(builder)),
+      result,
+    ),
+  ];
+  return liftFunction(host, `${body.name}__entry`, parameters, [result], fill, closure, [], isOnlyCalledDirectly);
 }
 
 /**

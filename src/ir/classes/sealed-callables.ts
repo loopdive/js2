@@ -11,6 +11,7 @@ import { findConstructorImplementation, isTopLevelClass } from "../../shared/cla
 import { ts as api } from "../../ts-api.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
+import type { Activation } from "../analysis/object-flow/functions.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
@@ -39,7 +40,7 @@ export interface SealedCallable {
   readonly isApart: boolean;
   /** Its `this`, where its code reads it: an object in every call. */
   readonly self: FieldType | undefined;
-  /** Those it names, and after them the arguments without a name that it hands on. */
+  /** Those it names, as the calls give them before a default, and then the arguments without a name that it hands on. */
   readonly parameters: readonly FieldType[];
   /** Undefined where the function gives no value. */
   readonly result: FieldType | undefined;
@@ -77,14 +78,17 @@ export function sealedCallables(
     if (!passed) return undefined;
     const isApart = isAlwaysApart(fn, context) || passed.length > fn.parameters.length;
     if (!canRunDirectly(fn, isApart, receivesObject)) return undefined;
-    const self = (): Known => join(...contexts.each(fn, () => functions.activation(fn).self));
+    const entering = (part: (activation: Activation) => Known): Known =>
+      join(...contexts.each(fn, () => part(functions.activation(fn))));
     const result = known.declared(fn);
-    const named = fn.parameters.map((parameter) => known.declared(parameter));
+    const named = fn.parameters.map((parameter, index) =>
+      parameter.initializer ? entering(({ parameters }) => parameters[index]!) : known.declared(parameter),
+    );
     return {
       fn,
       context,
       isApart,
-      self: readsThis(fn) ? typeOfValue(self()) : undefined,
+      self: readsThis(fn) ? typeOfValue(entering((activation) => activation.self)) : undefined,
       parameters: [...named, ...passed.slice(named.length)].map(typeOfValue),
       result: isNothing(result) ? undefined : typeOfValue(result),
     };
@@ -145,12 +149,43 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
     !fn.asteriskToken &&
     !fn.modifiers?.length &&
     fn.parameters.every(
-      ({ name, initializer, dotDotDotToken, modifiers }) =>
-        api.isIdentifier(name) && !initializer && !dotDotDotToken && !modifiers?.length,
+      (parameter) =>
+        api.isIdentifier(parameter.name) &&
+        !parameter.dotDotDotToken &&
+        !parameter.modifiers?.length &&
+        hasPlainDefault(parameter, fn, known),
     ) &&
     ownNodesOf(fn.body, looksAtItsCall).length === 0 &&
-    nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
+    [...fn.parameters, fn.body].every(
+      (code) => nodesOf(code, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0,
+    )
   );
+}
+
+/**
+ * Whether the default of the parameter, if it has one, only needs the names of the top level and the parameters before
+ * it, and stores in none.
+ */
+function hasPlainDefault(
+  { initializer, pos }: ts.ParameterDeclaration,
+  fn: SealedFunction,
+  known: KnownTypes,
+): boolean {
+  if (!initializer) return true;
+  const isPending = (name: ts.Identifier): boolean => {
+    const declaration = known.declarationOf(name);
+    return declaration !== undefined && isInside(declaration, fn) && declaration.pos >= pos;
+  };
+  const needsMore = (node: ts.Node): boolean =>
+    api.isFunctionLike(node) ||
+    api.isClassLike(node) ||
+    node.kind === api.SyntaxKind.ThisKeyword ||
+    isSuper(node) ||
+    looksAtItsCall(node) ||
+    isArguments(node) ||
+    identifierWritesOf(node).length > 0 ||
+    (api.isIdentifier(node) && isPending(node));
+  return nodesOf(initializer, needsMore).length === 0;
 }
 
 /** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */

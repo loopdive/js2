@@ -232,7 +232,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
     for (const callable of [...called, ...constructing]) {
       if (bodies.has(callable)) continue;
       const { context, fn } = callable;
-      const view = context ? viewIn(context, placesIn(fn.body)) : all;
+      const view = context ? viewIn(context, placesIn(...fn.parameters, fn.body)) : all;
       bodies.set(callable, view);
       if (context) addBodies(view);
     }
