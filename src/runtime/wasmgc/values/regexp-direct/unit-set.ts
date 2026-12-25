@@ -43,6 +43,19 @@ function complement(set: UnitSet): UnitSet {
 export const disjoint = (left: UnitSet, right: UnitSet): boolean =>
   !left.some(([lo, hi]) => right.some((other) => lo <= other[1] && other[0] <= hi));
 
+export const sameUnits = (left: UnitSet, right: UnitSet): boolean =>
+  left.length === right.length && left.every(([lo, hi], at) => lo === right[at]![0] && hi === right[at]![1]);
+
+/** How often a unit of ASCII comes in ordinary text, against one capital letter, digit or sign. */
+const commonness = (unit: number): number => (unit === 0x20 ? 8 : unit >= 0x61 && unit <= 0x7a ? 3 : 1);
+const PRINTABLE = Array.from({ length: LAST_ASCII - 0x20 }, (_, offset) => 0x20 + offset);
+
+/** (#9152) About which share of the units of an ordinary text is in the set: a guess for choosing, never for meaning. */
+export function shareOfText(set: UnitSet): number {
+  const weigh = (units: readonly number[]) => units.reduce((sum, unit) => sum + commonness(unit), 0);
+  return weigh(PRINTABLE.filter((unit) => set.some(([lo, hi]) => lo <= unit && unit <= hi))) / weigh(PRINTABLE);
+}
+
 /** The units an instruction that consumes one unit accepts, or undefined for any other instruction. */
 export function consumedUnits(op: number, a: number, b: number, classTable: readonly number[]): UnitSet | undefined {
   switch (op) {
