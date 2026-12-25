@@ -13,7 +13,7 @@ import vm from "node:vm";
 import { types as nodeTypes } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
-import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
+import { commonJsProgram, END, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { checkMembers } from "../scripts/node-lib/program.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
 import { libraryFiles, libraryText, missingParts } from "../src/node-library/library-text.js";
@@ -203,11 +203,11 @@ describe("#8802 Node's modules behind js2's loader", () => {
   it.each([
     ["a module outside the program", "() => require('internal/lazy')", "the module 'internal/lazy'"],
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
-    ["a function of a binding", "internalBinding('util').getCallSites", "internalBinding('util').getCallSites"],
+    ["a function of a binding", "internalBinding('util').sleep", "internalBinding('util').sleep"],
     ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
     ["a value of process", "() => process.title", "process.title"],
-    ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
-    ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
+    ["an assignment to process", "() => { process.title = 1; }", "process.title"],
+    ["a version of process", "() => process.versions.uv", "process.versions.uv"],
     ["a method of process", "() => process.hrtime()", "process.hrtime"],
   ])("throws for %s, and records it", (_what, use, name) => {
     const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
@@ -285,7 +285,7 @@ exports.emitWarning = (warning) => process.nextTick((...args) => process.emit("w
 defineLazyProperties(module.exports, 'internal/encoding', ['TextDecoder', 'TextEncoder']);
 defineLazyProperties(module.exports, 'internal/blob', ['Blob']);`,
       "internal/encoding": "() => require('string_decoder');",
-      "internal/blob": "internalBinding('blob');",
+      "internal/blob": "internalBinding('nope');",
       string_decoder: "",
       "internal/util/comparisons": "",
       ...WARNING_FILES,
@@ -385,21 +385,25 @@ describe("#8802 js2's bindings", () => {
 exports.timers = internalBinding("timers");
 exports.nextTick = (text) => { ticks.push(text); tickInfo[0] = 1; };
 const ticks = [];
-setTickCallback(() => { tickInfo[0] = 0; log.push(...ticks.splice(0)); });
-exports.end = require.endScript;
+setTickCallback(() => { tickInfo[0] = 0; log.push(...ticks.splice(0)); later.pop()?.(); });
+exports.end = () => require.library.enter(() => {});
 require("internal/process/task_queues"); require("timers");`,
       // Node's file answers when the next list is due: negative where nothing waits for it, 0 for none.
       "internal/timers": `const due = [-20, 20, 0, 0];
 exports.immediateInfoFields = { kCount: 0, kRefCount: 1, kHasOutstanding: 2 };
 exports.getTimerCallbacks = () => ({
-  processTimers: () => (log.push("timers"), due.shift()),
+  processTimers() {
+    log.push("timers");
+    if (later.length > 0) internalBinding("task_queue").tickInfo[0] = 1;
+    return due.shift();
+  },
   processImmediate() {
     log.push("immediates");
     internalBinding("timers").immediateInfo[1] = 0;
   },
 });`,
       "internal/perf/utils": `exports.now = internalBinding("performance").now;`,
-      "internal/process/task_queues": `exports.setupTaskQueue = () => ({ runNextTicks: () => (log.push("queues"), later.pop()?.()) });`,
+      "internal/process/task_queues": `exports.setupTaskQueue = () => ({});`,
       timers: "",
     };
     const { gaps, require } = load({ ...files, a: `require("internal/timers"); ${files.a}` }, "a");
@@ -423,7 +427,7 @@ exports.getTimerCallbacks = () => ({
     timers.immediateInfo[1] = 1;
     timers.toggleImmediateRef(true);
     await quiet();
-    expect(log.splice(0).sort()).toEqual(["immediates", "queues", "queues", "timers"]);
+    expect(log.splice(0).sort()).toEqual(["immediates", "timers"]);
     // The one that is due is not waited for until the program asks for it again, and no immediate runs meanwhile.
     timers.toggleImmediateRef(true);
     await quiet();
@@ -436,7 +440,7 @@ exports.getTimerCallbacks = () => ({
     later.push(start, () => {});
     timers.toggleTimerRef(true);
     await quiet();
-    expect(log.splice(0)).toEqual(["timers", "queues", "timers", "queues", "timers", "queues"]);
+    expect(log.splice(0)).toEqual(["timers", "timers", "timers"]);
     expect(timers.getLibuvNow()).toBe(21);
     clock.mockRestore();
     expect(gaps).toEqual([]);
@@ -681,19 +685,22 @@ describe("#8802 a CommonJS program as one script", () => {
     const lib = library({
       greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.hrtime();",
     });
-    const context = vm.createContext({ out: [] as unknown[] });
+    const lines: string[] = [];
+    const context = vm.createContext({
+      out: [] as unknown[],
+      console: { log: (line: string) => lines.push(line) },
+      __js2wasm_run_jobs: () => {},
+    });
     const program = commonJsProgram(lib, graph, join(root, "main.js"), "/w/");
-    let thrown: unknown;
-    try {
-      vm.runInContext(program, context);
-    } catch (error) {
-      thrown = error;
-    }
-    return { out: context.out as unknown[], message: (thrown as Error | undefined)?.message, root };
+    vm.runInContext(program, context);
+    const [ending] = lines.flatMap((line) =>
+      line.startsWith(END) ? [JSON.parse(line.slice(END.length)) as unknown] : [],
+    );
+    return { out: context.out as unknown[], ending, root };
   }
 
   it("gives a file what Node gives it", () => {
-    const { out, message, root } = run(
+    const { out, ending, root } = run(
       {
         "main.js": `#!/usr/bin/env node
 const dep = require('./dep'); undeclared = 1;
@@ -707,7 +714,7 @@ out.push(dep.main, require('./dep') === dep, require('./d.json').a, require('nod
         "dep.js": { "./main": { file: "main.js" } },
       },
     );
-    expect(message).toBeUndefined();
+    expect(ending).toBeNull();
     expect(JSON.stringify(out)).toBe(
       JSON.stringify([true, true, ".", join(root, "main.js"), root, true, true, [1], "/w/x"]),
     );
@@ -725,12 +732,12 @@ out.push(dep.main, require('./dep') === dep, require('./d.json').a, require('nod
   });
 
   it("ends with an error where the program asked for more than there is, also where it caught that", () => {
-    const { out, message } = run(
+    const { out, ending } = run(
       { "main.js": "try { require('greet').bad() } catch {}\ntry { require('fs') } catch {}\nout.push('end');" },
       { "main.js": { greet: { builtin: "greet" } } },
     );
     expect([...out]).toEqual(["end"]);
-    expect(message).toBe("not provided: process.hrtime, the module 'fs'");
+    expect(ending).toBe("not provided: process.hrtime, the module 'fs'");
   });
 });
 

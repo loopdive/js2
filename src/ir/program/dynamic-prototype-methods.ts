@@ -303,11 +303,19 @@ export function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, 
   return definition?.kind === "coerce.to_externref" ? definition.value : value;
 }
 
-/** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
+/**
+ * The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver, or
+ * (#9204) of an `if` that makes that [[Get]], and (#9231) that receiver, only where its answer is not known.
+ */
 export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
-  const callee = definitions.get(uncoerced(call.args[1]!, definitions));
-  if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
-  return constantKeyOf(definitions, callee.key);
+  const receiver = uncoerced(call.args[0]!, definitions);
+  const behindIf = (value: IrValueId): IrValueId => {
+    const definition = definitions.get(value);
+    return definition?.kind === "if" ? definition.thenValue : value;
+  };
+  const got = definitions.get(behindIf(uncoerced(call.args[1]!, definitions)));
+  if (got?.kind !== "dyn.member_get" || (got.recv !== receiver && got.recv !== behindIf(receiver))) return undefined;
+  return constantKeyOf(definitions, got.key);
 }
 
 /** (#8157) A native getter's call: the kernel runs its algorithm over the call's `this`. */

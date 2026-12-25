@@ -9,6 +9,7 @@ import type { IrFunction } from "../nodes.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { convertIndexes } from "../passes/convert-indexes.js";
 import { deadCode } from "../passes/dead-code.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
@@ -101,7 +102,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(batched))));
+      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
       return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
     }),
   };

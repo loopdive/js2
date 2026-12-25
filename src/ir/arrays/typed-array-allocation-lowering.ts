@@ -52,6 +52,15 @@ function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBu
   const longest = Math.floor(MAX_BYTE_LENGTH / BUFFER_LAYOUTS[memory.element].bytes);
   if (memory.length !== undefined && memory.length >= 0 && memory.length <= longest) return i32(builder, memory.length);
   const length = builder.emitUnary("f64.trunc", toF64(toNumber(host.lowerValue(source), builder), builder), F64);
+  return lowerCheckedLength(length, { longest, message: "Invalid typed array length" }, builder);
+}
+
+/** The places of an array of an integral `length`, and the RangeError `message` for one that no array has. */
+export function lowerCheckedLength(
+  length: IrValueId,
+  { longest, message }: { readonly longest: number; readonly message: string },
+  builder: IrFunctionBuilder,
+): IrValueId {
   const bound = (value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
   const isInvalid = builder.emitBinary(
     "i32.or",
@@ -59,6 +68,6 @@ function lowerLength(source: ts.Expression, memory: NumberMemory, host: NumberBu
     builder.emitBinary("f64.gt", length, bound(longest), I32),
     I32,
   );
-  emitThrowRangeErrorIf(builder, isInvalid, "Invalid typed array length");
+  emitThrowRangeErrorIf(builder, isInvalid, message);
   return builder.emitUnary("i32.trunc_sat_f64_s", length, I32);
 }

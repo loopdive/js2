@@ -4,8 +4,10 @@
 // asserts "the harness runs, robust to a red surface"), this suite is
 // acorn's OWN authoritative conformance check, so it's meaningful to gate on
 // a pass-rate floor, not just structural completeness. The baseline
-// (3507/3518, 99.7%) was established 2026-07-28; a regression below it means
-// compiled acorn got LESS correct, which is worth failing CI over.
+// is what Node 22 allows: from Node 24 on all 3518 pass, but Node 22 has no
+// RegExp for the patterns of nine expected trees (duplicate group names,
+// modifiers). Below it, compiled acorn got LESS correct, which is worth
+// failing CI over.
 
 import { describe, it, expect } from "vitest";
 import { dirname, join } from "node:path";
@@ -18,10 +20,10 @@ import { loadTestSuitePin } from "./setup-acorn-test-suite.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-// Baseline established 2026-07-28 — do NOT lower this to make a regression
+// Baseline established 2026-12-25 on the IR path (#9346) — do NOT lower this to make a regression
 // pass. Raise it only after a genuine fix that improves the pass count
 // (re-run `pnpm run dogfood:acorn-official-suite` and update both numbers).
-const BASELINE_PASSED = 3507;
+const BASELINE_PASSED = 3509;
 const BASELINE_TOTAL = 3518;
 
 describe("acorn official test suite harness (#3729)", () => {

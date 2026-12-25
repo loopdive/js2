@@ -16,7 +16,8 @@ import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibilit
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { leastPushes } from "../arrays/array-length-proof.js";
 import { stepOf } from "../analysis/update-step.js";
-import { vectorMethodCall } from "../arrays/vector-methods.js";
+import { isFilledArray } from "../../shared/filled-arrays.js";
+import { sameVector, vectorMethodCall } from "../arrays/vector-methods.js";
 import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 
@@ -130,11 +131,16 @@ const RESIZES: ReadonlyMap<string, Pick<Change & { kind: "resizes" }, "kind" | "
   ["shrinks", { kind: "resizes", least: -1, most: 0 }],
 ]);
 
-/** How many elements the array has that `value`, a literal or the call of a method, makes. */
-function sizeOf(value: ts.Expression): Pick<Change & { kind: "allocates" }, "kind" | "least" | "most"> {
-  const node = skipOuterExpressions(value);
-  const size = ts.isArrayLiteralExpression(node) ? node.elements.length : undefined;
-  return { kind: "allocates", least: size ?? 0, most: size ?? GREATEST_LENGTH };
+/** How many elements the array has that `value`, a literal or a call, makes. */
+function sizeOf(
+  value: ts.Expression,
+):
+  | Pick<Change & { kind: "allocates" }, "kind" | "least" | "most">
+  | Pick<Change & { kind: "measures" }, "kind" | "size"> {
+  const node = sameVector(value);
+  if (isFilledArray(node)) return { kind: "measures", size: node.arguments![0]! };
+  const count = ts.isArrayLiteralExpression(node) ? node.elements.length : undefined;
+  return { kind: "allocates", least: count ?? 0, most: count ?? GREATEST_LENGTH };
 }
 
 function changeOfDeclaration(node: ts.VariableDeclaration): Change {

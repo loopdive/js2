@@ -242,7 +242,7 @@ export class NeutralEmitter implements BackendEmitter {
   // sequence in lower.ts and NEVER reach emitBinary, so the runtime value is
   // always a valid `Instr` -- the cast just states what the call site proves.
   emitBinary(op: IrBinop, out: LoweredInstr[]): void {
-    out.push({ op } as LoweredInstr); // computed-op
+    out.push((op === "ref.eq" ? { op: "object.same" } : { op }) as LoweredInstr); // computed-op
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {

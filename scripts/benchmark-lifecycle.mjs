@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ACORN_BENCHMARK_FILE, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 2;
 
@@ -28,6 +29,7 @@ export const BENCHMARK_ARTIFACT_FILES = Object.freeze([
   "benchmarks/results/loadtime-benchmarks.json",
   "benchmarks/results/wasm-host-wasmtime-hot-runtime.json",
   "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
+  ACORN_BENCHMARK_FILE,
 ]);
 
 export const BENCHMARK_ARTIFACT_DIRECTORIES = Object.freeze(["benchmarks/results/loadtime"]);
@@ -82,6 +84,12 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
         "benchmarks/results/loadtime/**",
       ],
       freshness: "current-run measurements and compiled assets",
+    },
+    {
+      id: "acorn",
+      generator: "scripts/generate-acorn-benchmark.mjs",
+      artifacts: [ACORN_BENCHMARK_FILE],
+      freshness: "current-run measurements",
     },
     {
       id: "wasmtime-hot-runtime",
@@ -763,6 +771,7 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
       "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
     ),
   );
+  validateAcornBenchmark(readJson(resultPath(absoluteRoot, "acorn-benchmark.json"), ACORN_BENCHMARK_FILE));
 
   const loadtimeDocument = readJson(
     resultPath(absoluteRoot, "loadtime-benchmarks.json"),

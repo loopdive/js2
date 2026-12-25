@@ -466,7 +466,7 @@ describe("builder detachment and legacy bounded registration", () => {
       a.body.length = 0;
       expect(b.body.length).toBeGreaterThan(0);
     }
-    expect(builders.map((build) => build().locals.length)).toEqual([6, 3, 0, 0, 1]);
+    expect(builders.map((build) => build().locals.length)).toEqual([10, 8, 0, 0, 1]);
   });
   it.each(["missing", "extra", "hole"] as const)("rejects %s literal population", (kind) => {
     const make = () => ({ flattenIdx: 10, concatIdx: 11, undefinedLiterals: Array.from({ length: 3 }, literal) });

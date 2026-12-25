@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { forEachNestedBuffer, type IrFunction, type IrInstr, type AllocSiteId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, AllocSiteId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrUnitId, IrBindingId } from "../../shared/contracts/ir-identity.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
@@ -8,6 +8,7 @@ import { preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import {
   collectNativeStringValueDemands,
+  forEachChildBuffer,
   type NativeStringValueDemands,
   type NativeStringValueBuffer,
   type NativeStringValueOccurrence,
@@ -93,32 +94,24 @@ export function collectNativePromiseSourceCensus(
         ownerUnitId: fn.unitId,
         view: "program",
         root: Object.freeze({ ...root }),
-        path: Object.freeze(path.map((step) => Object.freeze({ ...step }))),
+        path,
         instructions,
       }),
     );
     instructions.forEach((instruction, instructionIndex) => {
       supportOccurrences.push(Object.freeze({ bufferIndex, instructionIndex, instruction }));
-      let childBufferIndex = 0;
-      forEachNestedBuffer(instruction, (child) =>
-        visit(
-          fn,
-          root,
-          Object.freeze([...path, Object.freeze({ instructionIndex, childBufferIndex: childBufferIndex++ })]),
-          child,
-        ),
-      );
+      forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) => visit(fn, root, childPath, child));
     });
     active.delete(instructions);
   };
   dense(supportFunctions);
   supportFunctions.forEach((fn) => {
     dense(fn.blocks);
-    fn.blocks.forEach((block, index) => visit(fn, { kind: "block", index, id: block.id }, [], block.instrs));
+    fn.blocks.forEach((block, index) => visit(fn, { kind: "block", index, id: block.id }, undefined, block.instrs));
     if (fn.asyncPlan) {
       dense(fn.asyncPlan.states);
       fn.asyncPlan.states.forEach((state, index) =>
-        visit(fn, { kind: "async-plan", index, id: state.id }, [], state.body),
+        visit(fn, { kind: "async-plan", index, id: state.id }, undefined, state.body),
       );
     }
   });

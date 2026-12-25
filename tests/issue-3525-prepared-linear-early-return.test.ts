@@ -20,6 +20,7 @@ import { verifyIrBackendLegality } from "../src/ir/analysis/backend-legality.js"
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { expectPresentedFrom } from "./helpers/presented-program.js";
 
 const APPLICATION: Record<string, string> = {
   "./model.ts": "export function polynomial(x: number, target: number): number {\n  return x * x - target;\n}\n",
@@ -134,16 +135,16 @@ function prepared(files: Record<string, string>, backend: Backend) {
     expect(prepare).toHaveBeenCalledOnce();
     expect(accept).toHaveBeenCalledOnce();
     expect(emit).toHaveBeenCalledOnce();
-    expect(prepare.mock.results[0]!.value.program).toBe(result.program);
+    expectPresentedFrom(result.program, prepare.mock.results[0]!.value.program);
     const acceptance = accept.mock.results[0]!.value;
     expect(consumer.isAuthenticAcceptedIrProgram(acceptance)).toBe(true);
-    expect(acceptance.program).toBe(result.program);
-    expect(emit).toHaveBeenCalledWith(acceptance);
+    expectPresentedFrom(result.program, acceptance.program);
+    expect(emit).toHaveBeenCalledWith(acceptance, undefined);
     expect(emit.mock.results[0]!.value).toBe(result.emission);
     for (const generator of generators) expect(generator).not.toHaveBeenCalled();
-    expect(result.program.sealed).toBe(true);
+    expect(acceptance.program.sealed).toBe(true);
     expect(result.program.inventory.sources).toHaveLength(Object.keys(files).length);
-    const projection = result.program.runtime.find((row) => row.backend === backend && row.target === "standalone");
+    const projection = acceptance.program.runtime.find((row) => row.backend === backend && row.target === "standalone");
     expect(projection).toBeDefined();
     if (!projection) throw new Error("missing prepared projection");
     expect(projection.prepared.functions.length).toBeGreaterThan(0);

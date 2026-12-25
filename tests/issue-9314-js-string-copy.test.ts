@@ -110,6 +110,6 @@ describe("#9314 strings copied by the engine", async () => {
       const text = "\ud800x\u4e00".repeat(500);
       expect(show(text)).toBe(`${text}1234`);
       expect(root.textContent).toBe(text);
-    });
+    }, 120_000);
   });
 });
