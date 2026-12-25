@@ -6,7 +6,8 @@
  */
 import { type CutLibrary, cutFiles, type OwnPart } from "./cut-files.js";
 import type { LazyExports, LibraryFile, LibraryFiles } from "./library-file.js";
-import { type ModuleUses, PROCESS } from "./outline.js";
+import { PROCESS } from "./module-names.js";
+import type { ModuleUses } from "./outline.js";
 import { primordialsText } from "./primordials.js";
 
 /** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */

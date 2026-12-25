@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { shippedFiles, wholeModules } from "../src/node-library/library-text.js";
+import { joinNodeModules } from "../src/node-library/module-files.js";
 import { moduleUsesOf } from "../src/node-library/outline.js";
 import { SHIPPED_LIBRARY } from "../src/node-library/shipped-library.js";
 
@@ -32,8 +33,39 @@ describe("#9439 what a file takes of a module", () => {
     ["every export", `export * from "util";`],
     ["the default passed on", `export { default } from "util";`],
     ["a pattern with a rest", `import util from "util"; const { inspect, ...rest } = util;`],
+    ["an exported variable", `import util from "util"; export const u = util;`],
+    ["what an exported function answers", `import util from "util"; export function get() { return util; }`],
+    [
+      "a name with two meanings",
+      `import u from "util"; import p from "path"; f(() => { const u = p; u.join(); }); u.format();`,
+    ],
+    [
+      "functions of one name",
+      `import u from "util"; import p from "path"; { function g() { return u; } g().format(); } { function g() { return p; } }`,
+    ],
+    ["the default of a namespace", `import * as util from "util"; util.default.inspect(1);`],
+    ["a member of every object", `import util from "util"; util.hasOwnProperty("inspect");`],
+    ["a pattern that is passed on", `import util from "util"; f(({ inspect } = util));`],
+    [
+      "a require of its own that passes one on",
+      `import { __cjs_load as f } from "util"; function require(id) { if (id === "util") return f(); throw id; } const load = (id) => require(id); load("util");`,
+    ],
   ])("all for %s", (_, text) => {
     expect(moduleUsesOf("a.ts", text).get("util")).toBe("all");
+  });
+});
+
+describe("#9439 the program with its modules", () => {
+  it("leaves a text that is no program to the compiler", () => {
+    for (const text of [`import u from "util"; const { a };`, `import u from "util"; ObjectFreeze();`])
+      expect(moduleUsesOf("a.ts", text).get("util")).toEqual(new Set());
+  });
+
+  it("reads of a namespace that is passed on also what it lacks", () => {
+    const { files } = joinNodeModules({ files: { "a.js": `import * as util from "util"; f(util);` } });
+    expect(files["<node-module util>.js"]).toContain('memberOf("aborted")');
+    const named = joinNodeModules({ files: { "a.js": `import { aborted } from "util";` } });
+    expect(named.files["<node-module util>.js"]).toContain("= nodeModule.aborted;");
   });
 });
 

@@ -10,7 +10,8 @@
  */
 import { ts } from "../ts-api.js";
 import { type LibraryFile, libraryFacts } from "./library-file.js";
-import { ANY_BINDING, type FileOutline, type ModuleUses, outlineOf, PROCESS, type Unit, type Uses } from "./outline.js";
+import { PROCESS } from "./module-names.js";
+import { ANY_BINDING, type FileOutline, type ModuleUses, outlineOf, type Unit, type Uses } from "./outline.js";
 
 /** A text that is js2's own: kept whole, and asks for modules of `lib/` as `requireBuiltin('x')`. */
 export interface OwnText {

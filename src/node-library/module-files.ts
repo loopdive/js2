@@ -12,6 +12,13 @@ import {
 import { ts } from "../ts-api.js";
 import { MEMBERS } from "./generated/node-files.js";
 import { libraryText } from "./library-text.js";
+import {
+  elementMember,
+  isModuleStatement,
+  type ModuleStatement,
+  namedElements,
+  takesNamespace,
+} from "./module-statements.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { SHIPPED_LIBRARY } from "./shipped-library.js";
@@ -22,8 +29,10 @@ interface NodeImport {
   readonly id: string;
   /** What the file takes of the module, by all its imports of that name. */
   readonly members: ReadonlySet<string> | "all";
-  /** The members it exports to the file. */
+  /** The members it exports to the file by name. */
   readonly names: readonly string[];
+  /** Whether it takes a namespace and uses it as a value. */
+  readonly whole: boolean;
   /** Whether it is erased, as `import type` is, so that nothing of the module runs for it. */
   readonly typeOnly: boolean;
 }
@@ -31,6 +40,8 @@ interface NodeImport {
 /** What a program takes of one module. */
 interface TakenModule {
   readonly names: ReadonlySet<string>;
+  /** Whether a namespace of it is used as a value. */
+  readonly whole: boolean;
   readonly typeOnly: boolean;
 }
 
@@ -41,21 +52,11 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-type ModuleStatement = ts.ImportDeclaration | ts.ExportDeclaration;
-
-const namedElements = (statement: ModuleStatement): readonly (ts.ImportSpecifier | ts.ExportSpecifier)[] => {
-  const names = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
-  return names && (ts.isNamedImports(names) || ts.isNamedExports(names)) ? names.elements : [];
-};
-
-/** The members of the module `id` that `statement` needs as exports: those `members` has for a namespace, none for the default alone. */
-function takenNames(statement: ModuleStatement, id: string, members: NodeImport["members"]): readonly string[] {
-  const namespace = ts.isImportDeclaration(statement)
-    ? statement.importClause?.namedBindings && ts.isNamespaceImport(statement.importClause.namedBindings)
-    : !statement.exportClause || ts.isNamespaceExport(statement.exportClause);
-  if (namespace) return members === "all" ? MEMBERS[id]! : [...members];
+/** The members that `statement` takes by name; a namespace takes those that are read of it. */
+function takenNames(statement: ModuleStatement, members: NodeImport["members"]): readonly string[] {
+  if (takesNamespace(statement)) return members === "all" ? [] : [...members];
   return namedElements(statement)
-    .map(({ propertyName, name }) => (propertyName ?? name).text)
+    .map(elementMember)
     .filter((name) => name !== "default");
 }
 
@@ -76,33 +77,47 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeIm
   const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
   let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {
-    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
+    if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
     const id = shippedModule(specifier.text);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
-    const members = uses.get(specifier.text) ?? new Set();
-    return [{ specifier, id, members, names: takenNames(statement, id, members), typeOnly: isTypeOnly(statement) }];
+    const members = uses.get(specifier.text)!;
+    return [
+      {
+        specifier,
+        id,
+        members,
+        names: takenNames(statement, members),
+        whole: members === "all" && takesNamespace(statement),
+        typeOnly: isTypeOnly(statement),
+      },
+    ];
   });
 }
 
-const moduleText = (id: string, { names, typeOnly }: TakenModule): string =>
-  [
+function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
+  const members = MEMBERS[id]!.flatMap((name) => {
+    if (names.has(name)) return [[name, `nodeModule.${name}`] as const];
+    return whole ? [[name, `memberOf("${name}")`] as const] : [];
+  });
+  return [
     "// @ts-nocheck",
     ...(typeOnly ? [] : [`import { load } from ${JSON.stringify(LIBRARY_FILE)};`]),
     MODULE_TYPES[id] ?? "/** @typedef {any} Module */",
     `const nodeModule = /** @type {Module} */ (${typeOnly ? "{}" : `load(${JSON.stringify(id)})`});`,
     "export default nodeModule;",
     ...(names.has(LOADER_EXPORT) ? [`export const ${LOADER_EXPORT} = () => nodeModule;`] : []),
-    ...[...names]
-      .filter((name) => MEMBERS[id]!.includes(name))
-      .flatMap((name, index) => [
-        `const member${index} = nodeModule.${name};`,
-        `export { member${index} as ${name} };`,
-      ]),
+    // A namespace reads every member, also one that the program names nowhere and whose module it therefore lacks.
+    ...(whole ? ["const memberOf = (name) => { try { return nodeModule[name]; } catch { return undefined; } };"] : []),
+    ...members.flatMap(([name, value], index) => [
+      `const member${index} = ${value};`,
+      `export { member${index} as ${name} };`,
+    ]),
     "",
   ].join("\n");
+}
 
 /**
  * The checker takes `node:` in a text for a program that runs in Node, so that an import says `node|path`: a name of the
@@ -117,11 +132,12 @@ export function joinNodeModules(program: ProgramFiles): ProgramFiles {
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
   for (const [name, text] of Object.entries(program.files))
-    for (const { specifier, id, members, names, typeOnly } of nodeImports(name, program)) {
+    for (const { specifier, id, members, names, whole, typeOnly } of nodeImports(name, program)) {
       if (!typeOnly) addUse(uses, id, members);
       const known = taken.get(id);
       taken.set(id, {
         names: new Set([...(known?.names ?? []), ...names]),
+        whole: whole || known?.whole === true,
         typeOnly: typeOnly && known?.typeOnly !== false,
       });
       const start = specifier.end - specifier.text.length - 1;

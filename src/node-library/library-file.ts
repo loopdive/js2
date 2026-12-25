@@ -5,7 +5,7 @@
  */
 
 import { ts } from "../ts-api.js";
-import { PROCESS } from "./outline.js";
+import { PROCESS } from "./module-names.js";
 
 /** Stands for the unknown module of `require(name)`. */
 export const COMPUTED_SPECIFIER = "(computed specifier)";

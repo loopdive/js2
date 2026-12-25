@@ -5,10 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
-import { ModuleResolver } from "../../src/index.ts";
-import { withNodeModules } from "../../src/node-library/shipped-modules.ts";
-import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
+import { resolvedProgram } from "../lib/resolved-program.mjs";
 import { PACKAGES } from "./packages.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -67,16 +64,9 @@ process.stdout.write(JSON.stringify(Array.from({ length: ${calls.length} }, (_, 
 }
 
 /** The module graph of the program, behind a typed entry that exports `prepare` and `at`. */
-export async function compileInput(path: string) {
-  const resolver = new ModuleResolver(INSTALL, { allowJs: true, target: "standalone" });
-  const entry = resolver.canonicalize(path);
-  const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, dirname(entry), resolver);
-  const [unresolved] = resolver.getDiagnostics();
-  if (unresolved) throw new Error(`${unresolved.file}:${unresolved.line}: ${unresolved.message}`);
-  const key = fileKeys.get(entry)!;
-  const exports = ["prepare", "at"].map((name) => ({ name, arity: 1 }));
-  const typed = typedEntryProgram(files[key]!, exports, key);
-  const program = { files: { ...files, ...typed.files }, resolutions: projectResolutions };
-  const { files: joined, resolutions } = await withNodeModules(program);
-  return { files: joined, entry: typed.entry, projectResolutions: resolutions };
-}
+export const compileInput = (path: string) =>
+  resolvedProgram(
+    INSTALL,
+    path,
+    ["prepare", "at"].map((name) => ({ name, arity: 1 })),
+  );
