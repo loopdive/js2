@@ -9,6 +9,7 @@ export const NUMERIC_MATH_METHODS = {
   sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
   floor: { arity: 1, intrinsic: "math.floor", op: "f64.floor" },
   fround: { arity: 1, intrinsic: "math.fround", sequence: "f64.fround" },
+  f16round: { arity: 1, intrinsic: "math.f16round" },
   ceil: { arity: 1, intrinsic: "math.ceil", op: "f64.ceil" },
   clz32: { arity: 1, intrinsic: "math.clz32", composite: "math.clz32" },
   imul: { arity: 2, intrinsic: "math.imul", composite: "math.imul" },
@@ -67,7 +68,6 @@ export const MATH_METHODS_CALLED_AS_VALUES = [...REALM_MATH_ALGORITHMS, MATH_HYP
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
-  f16round: 1,
   [MATH_HYPOT]: 2,
   [MATH_RANDOM]: 0,
   [MATH_SUM_PRECISE]: 1,
