@@ -1,12 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "./encoder.js";
-import { Reader, codeImmediates, isDecodedSimdOpcode, type CodeImmediate } from "../wasm/code-immediates.js";
+import {
+  Reader,
+  closesBlock,
+  codeImmediates,
+  isDecodedSimdOpcode,
+  opensBlock,
+  type CodeImmediate,
+} from "../wasm/code-immediates.js";
 import { inlineHotCalls, type HotCall } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
+import { customName } from "./cold-arm-types.js";
+import { staticBranchDirections } from "./static-branch-hints.js";
 
 const branchSection = "metadata.code.branch_hint";
-type Direction = 0 | 1 | null;
+export type Direction = 0 | 1 | null;
 type Body = { readonly name: string; readonly opcodes: readonly number[] };
 type Sample = Body & {
   readonly directions: readonly Direction[];
@@ -33,41 +42,55 @@ function sections(bytes: Uint8Array) {
 /** Decode the final standalone binary without instantiating the application.
  * Body offsets start at the locals vector, after the encoded body length. */
 export function inspectWasmCode(bytes: Uint8Array, branches = true) {
-  return inspectCode(bytes, branches, true);
+  const names = functionNames(standaloneModule(bytes, branches));
+  const code = decodeCode(bytes, branches, names);
+  if (code.functions.some((f) => !f.name)) throw new Error("missing function name");
+  return code;
 }
 
-function inspectCode(bytes: Uint8Array, branches: boolean, named: boolean) {
+function standaloneModule(bytes: Uint8Array, branches: boolean) {
   const mod = new WebAssembly.Module(Uint8Array.from(bytes));
   if (WebAssembly.Module.imports(mod).length) throw new Error("expected standalone module");
   if (branches && WebAssembly.Module.customSections(mod, branchSection).length)
     throw new Error("branch hints already present");
+  return mod;
+}
+
+function functionNames(mod: WebAssembly.Module) {
   const ns = WebAssembly.Module.customSections(mod, "name");
-  if (named ? ns.length !== 1 : ns.length !== 0)
-    throw new Error(named ? "missing or duplicate name section" : "expected stripped module without a name section");
+  if (ns.length !== 1) throw new Error("missing or duplicate name section");
   const names = new Map<number, string>();
-  if (named) {
-    const decoder = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
-    for (const { id, payload } of sections(new Uint8Array(ns[0]!)))
-      if (id === 1) {
-        const r = new Reader(payload);
-        for (let n = r.u32(); n--; ) {
-          const index = r.u32();
-          if (names.has(index)) throw new Error("duplicate function index");
-          names.set(index, decoder.decode(r.blob()));
-        }
-        if (r.pos !== payload.length) throw new Error("invalid name section");
+  const decoder = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
+  for (const { id, payload } of sections(new Uint8Array(ns[0]!)))
+    if (id === 1) {
+      const r = new Reader(payload);
+      for (let n = r.u32(); n--; ) {
+        const index = r.u32();
+        if (names.has(index)) throw new Error("duplicate function index");
+        names.set(index, decoder.decode(r.blob()));
       }
-  }
+      if (r.pos !== payload.length) throw new Error("invalid name section");
+    }
+  return names;
+}
+
+function decodeCode(bytes: Uint8Array, branches: boolean, names?: ReadonlyMap<number, string>) {
   const parts = sections(bytes.subarray(8));
   const section = parts.find((s) => s.id === 10);
   if (!section) throw new Error("missing code section");
   const r = new Reader(section.payload);
   const functions = Array.from({ length: r.u32() }, (_, j) => {
-    const name = names.get(j) ?? "";
-    if (named && !name) throw new Error("missing function name");
     const body = r.blob(),
       start = r.pos - body.length;
-    return { j, name, body, start, offsets: [] as number[], opcodes: [] as number[], refs: [] as CodeImmediate[] };
+    return {
+      j,
+      name: names?.get(j) ?? "",
+      body,
+      start,
+      offsets: [] as number[],
+      opcodes: [] as number[],
+      refs: [] as CodeImmediate[],
+    };
   });
   const refs = codeImmediates(
     section.payload,
@@ -141,8 +164,8 @@ function validateProfile(profile: WasmBranchProfile) {
         }
         hints++;
       }
-      if (op === 2 || op === 3 || op === 4 || op === 6 || op === 0x1f) depth++;
-      if (op === 11 || op === 0x18) depth--;
+      if (opensBlock(op)) depth++;
+      if (closesBlock(op)) depth--;
     }
     check(!depth && hints === f.directions.length);
     for (const bit of f.directions) check(bit === 0 || bit === 1 || bit === null);
@@ -263,7 +286,10 @@ export function trainWasmBranchContexts(profile: WasmBranchProfile): WasmBranchC
  * context with enough votes decides whether to add a hint or abstain. */
 export function applyWasmBranchContexts(binary: Uint8Array, profile: WasmBranchContextProfile) {
   check(profile?.schema === "wasmgc-branch-context-v1" && profile.votes instanceof Map);
-  const target = inspectCode(binary, true, false);
+  const mod = standaloneModule(binary, true);
+  if (WebAssembly.Module.customSections(mod, "name").length)
+    throw new Error("expected stripped module without a name section");
+  const target = decodeCode(binary, true);
   return writeBranchHints(binary, target, (fn) =>
     centers(fn).map((center): Direction => {
       for (const before of contextWindows) {
@@ -280,12 +306,33 @@ export function applyWasmBranchContexts(binary: Uint8Array, profile: WasmBranchC
   );
 }
 
-type WasmCode = ReturnType<typeof inspectCode>;
+/** Hints for an optimized module without a trained profile. Imports and names do not matter, and hints that an
+ * earlier optimizer run left in the module stay. */
+export function applyStaticBranchHints(binary: Uint8Array) {
+  const mod = new WebAssembly.Module(Uint8Array.from(binary));
+  if (WebAssembly.Module.customSections(mod, branchSection).length) return { binary, hints: 0, functions: 0 };
+  const imported = WebAssembly.Module.imports(mod).filter(({ kind }) => kind === "function").length;
+  return writeBranchHints(binary, decodeCode(binary, true), (fn) => staticBranchDirections(fn.opcodes), imported);
+}
+
+/** The module without the hints of an earlier optimizer run, for a trained profile that replaces them. */
+export function withoutBranchHints(binary: Uint8Array) {
+  const parts = sections(binary.subarray(8));
+  const kept = parts.filter(({ id, payload }) => id !== 0 || customName(payload) !== branchSection);
+  if (kept.length === parts.length) return binary;
+  const out = new WasmEncoder();
+  out.bytes(binary.subarray(0, 8));
+  for (const { id, payload } of kept) out.section(id, (s) => s.bytes(payload));
+  return out.finish();
+}
+
+type WasmCode = ReturnType<typeof decodeCode>;
 
 function writeBranchHints(
   binary: Uint8Array,
   target: WasmCode,
   directionsFor: (fn: WasmCode["functions"][number]) => readonly Direction[] | undefined,
+  imported = 0,
 ) {
   const groups = new WasmEncoder();
   let hints = 0,
@@ -298,7 +345,7 @@ function writeBranchHints(
     if (!count) continue;
     functions++;
     hints += count;
-    groups.u32(fn.j);
+    groups.u32(imported + fn.j);
     groups.u32(count);
     for (const [i, offset] of fn.offsets.entries()) {
       const bit = directions[i]!;
