@@ -52,7 +52,13 @@ export function hoistInvariants(fn: IrFunction): IrFunction {
 }
 
 /** Operators that take several machine instructions, or a slow one. */
-const SLOW_OPERATORS: ReadonlySet<string> = new Set(["f64.div", "f64.sqrt", "i32.trunc_sat_f64_s"]);
+const SLOW_OPERATORS: ReadonlySet<string> = new Set([
+  "f32.div",
+  "f32.sqrt",
+  "f64.div",
+  "f64.sqrt",
+  "i32.trunc_sat_f64_s",
+]);
 
 /** It takes about as long as a read of a local, so it is only copied, for something else that moves. */
 function isCheap(instr: IrInstr): boolean {
@@ -143,7 +149,7 @@ class LoopInvariants {
   }
 
   private mayRunEarly(instr: IrInstr): boolean {
-    if (neverFails(instr)) return true;
+    if (neverFails(instr, this.definitions)) return true;
     const receiver = receiverOf(instr);
     return receiver !== undefined && (this.certain || this.present.has(receiver));
   }

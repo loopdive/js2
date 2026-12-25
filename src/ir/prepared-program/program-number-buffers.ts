@@ -2,7 +2,7 @@
 /**
  * (#8886) The memory of the number buffers a program's bodies name: one array type for each element, and for each
  * buffer a constant global with its array. Linear memory lays such an array out at compile time, so its address is a
- * constant.
+ * constant. A program that addresses memory itself gets an empty one, which its platform gives a size.
  */
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type {
@@ -29,10 +29,13 @@ export function reserveNumberBuffers(
   role: LibraryRole | undefined,
 ): readonly NumberBufferReservation[] {
   const buffers = new Map<string, IrNumberBuffer>();
+  let addressesMemory = false;
   for (const fn of functions)
     forEachPreparedIrInstruction(fn, (instr) => {
       if (instr.kind === "buffer.get" || instr.kind === "buffer.set") buffers.set(instr.buffer.id, instr.buffer);
+      else if (instr.kind.startsWith("memory.")) addressesMemory = true;
     });
+  if (addressesMemory) tx.reserveMemory("physical:addressed-memory", { min: 0 });
   const scope = `physical:${role === "library" ? "library-" : ""}number-buffer`;
   const arrays = new Map<string, TypeReservation>();
   const arrayOf = (kind: BufferElementLayout["storage"]): TypeReservation => {

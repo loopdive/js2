@@ -109,6 +109,7 @@ import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
 import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
 import { emitBufferInstr } from "./lowering/buffer-instructions.js";
+import { emitMemoryInstr } from "./lowering/memory-instructions.js";
 import { emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
@@ -956,6 +957,11 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
+  const emitRuntimeCall = (name: string, argument: IrValueId, out: S): void => {
+    const funcIdx = resolver.resolveFunc(irRuntimeFuncRef(name));
+    emitValue(argument, out);
+    emitter.pushRaw(out, { op: "call", funcIdx });
+  };
   const emitValue = (v: IrValueId, out: S): void => {
     // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
     // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
@@ -1095,11 +1101,10 @@ export function lowerIrFunctionBody<S, Slot>(
         emitIfInstr(instr, bodyContext, out);
         return;
       // The AST lowerer already coerced the operand to the function result.
-      case "early.return": {
+      case "early.return":
         if (instr.value !== null) emitValue(instr.value, out);
         emitReturnExit(instr.value !== null, out);
         return;
-      }
       case "raw.wasm":
         for (const op of instr.ops) emitter.pushRaw(out, op);
         return;
@@ -1153,18 +1158,15 @@ export function lowerIrFunctionBody<S, Slot>(
       case "refcell.set":
         emitClosureInstr(instr, bodyContext, out);
         return;
-      // Slice 6 (#1169e): slot / vec / for-of ops.
-      case "slot.read": {
+      case "slot.read":
         if (stringBuilderCx && tryEmitStringBuilderRead(instr.slotIndex, stringBuilderCx, out)) return;
         emitter.emitLocalGet(slotWasmIdx(instr.slotIndex), out);
         return;
-      }
-      case "slot.write": {
+      case "slot.write":
         if (stringBuilderCx && tryEmitStringBuilderWrite(instr.slotIndex, instr.value, stringBuilderCx, out)) return;
         emitValue(instr.value, out);
         emitter.emitLocalSet(slotWasmIdx(instr.slotIndex), out);
         return;
-      }
       case "vec.len":
       case "vec.get":
       case "vec.set":
@@ -1176,6 +1178,12 @@ export function lowerIrFunctionBody<S, Slot>(
       case "buffer.set":
         emitBufferInstr(instr, bodyContext, out);
         return;
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow":
+        emitMemoryInstr(instr, bodyContext, out);
+        return;
       case "gen.push":
       case "gen.epilogue":
       case "gen.yieldStar":
@@ -1185,13 +1193,9 @@ export function lowerIrFunctionBody<S, Slot>(
       case "forof.vec":
         emitForOfVecInstr(instr, bodyContext, out);
         return;
-      case "iter.new": {
-        const fnName = instr.async ? "__async_iterator" : "__iterator";
-        const funcIdx = resolver.resolveFunc(irRuntimeFuncRef(fnName));
-        emitValue(instr.iterable, out);
-        emitter.pushRaw(out, { op: "call", funcIdx });
+      case "iter.new":
+        emitRuntimeCall(instr.async ? "__async_iterator" : "__iterator", instr.iterable, out);
         return;
-      }
       case "iter.next":
       case "iter.done":
       case "iter.value": {
@@ -1207,12 +1211,9 @@ export function lowerIrFunctionBody<S, Slot>(
             `returns multi-value (done, value); use forof.iter instead (#1620 v2)`,
         );
       }
-      case "iter.return": {
-        const funcIdx = resolver.resolveFunc(irRuntimeFuncRef("__iterator_return"));
-        emitValue(instr.iter, out);
-        emitter.pushRaw(out, { op: "call", funcIdx });
+      case "iter.return":
+        emitRuntimeCall("__iterator_return", instr.iter, out);
         return;
-      }
       case "forof.iter":
         emitForOfIterInstr(instr, bodyContext, out);
         return;
