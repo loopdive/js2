@@ -469,7 +469,7 @@ export interface IrInstrSelect extends IrInstrBase {
  * NOT visible to the other arm or to instructions following the if.
  *
  * The carrier values are `thenValue` / `elseValue` — IrValueIds defined
- * inside the corresponding arm. The lowerer emits a Wasm
+ * inside the corresponding arm or in front of the `if`. The lowerer emits a Wasm
  * `if (result T) ... else ... end` block where each arm leaves its
  * carrier value on the stack; the post-block `local.set` binds the
  * result to the if-instr's `result` SSA value.

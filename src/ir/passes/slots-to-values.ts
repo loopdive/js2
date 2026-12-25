@@ -12,7 +12,8 @@
  *     if (c) s = 1;   →   j = c ? 1 : s;
  *
  * A slot goes as a whole or stays as a whole. It stays where a read sees any other join, a definition that the view
- * gives up, or no write at all. An `if` has one result, so of the slots that one joins, the first one goes.
+ * gives up, or no write at all. An `if` has one result, so of the slots that one joins, the first one goes (also
+ * if both of its arms turn out to leave the same value in it).
  */
 import { stateSlotsOf } from "../analysis/effects.js";
 import { slotSsaOf, unguarded, type IrLoop, type SlotDef, type SlotMerge, type SlotSsa } from "../analysis/slot-ssa.js";
@@ -37,8 +38,12 @@ export function slotsToValues(fn: IrFunction): IrFunction {
   const candidates = numberSlots(fn);
   const ssa = candidates.size > 0 ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
-  const joined = new Set<IrInstr>();
-  for (const [index, slot] of candidates) if (!slot.seesValuesOnly(ssa, joined)) candidates.delete(index);
+  const taken = new Set<IrInstr>();
+  for (const [index, slot] of candidates) {
+    const branches = slot.seesValuesOnly(ssa) ? slot.branches() : undefined;
+    if (!branches || branches.some((branch) => taken.has(branch))) candidates.delete(index);
+    else for (const branch of branches) taken.add(branch);
+  }
   return candidates.size > 0 ? new SlotRewrite(fn, candidates, ssa).apply() : fn;
 }
 
@@ -82,8 +87,8 @@ class NumberSlot {
     if (!irTypeEquals(this.type, type)) this.hasOneType = false;
   }
 
-  /** Whether instructions can give all that its reads see. `joined` are the `if`s that give the value of a slot. */
-  seesValuesOnly({ reaching }: SlotSsa, joined: Set<IrInstr>): boolean {
+  /** Whether instructions can give all that its reads see. */
+  seesValuesOnly({ reaching }: SlotSsa): boolean {
     if (!this.hasOneType) return false;
     const seen = this.reads.map((read) => reaching.get(read)!);
     for (const def of seen) {
@@ -91,12 +96,15 @@ class NumberSlot {
       if (value.kind === "write") continue;
       if (value.kind !== "merge" || !(value.loop || value.branch?.kind === "if.stmt")) return false;
       if (this.merges.has(value)) continue;
-      if (value.branch && joined.has(value.branch)) return false;
       this.merges.add(value);
       seen.push(...value.inputs);
     }
-    for (const { branch } of this.merges) if (branch) joined.add(branch);
     return true;
+  }
+
+  /** The `if`s that its reads see the join of. */
+  branches(): IrInstr[] {
+    return [...this.merges].flatMap(({ branch }) => branch ?? []);
   }
 }
 

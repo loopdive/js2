@@ -53,3 +53,12 @@ every pass and both backends knowing it. So no new shape:
 - `deadCode` searched the live values front to back until nothing changed, so a chain of n values took n rounds: 800
   `if (s > 900) s = 1; else s = s + 0.5;` in a row compiled in 17.9 s instead of 1.8 s. It uses a worklist now and takes
   2.3 s. The fixed point is the same one.
+- Without wasm-opt, long rows of `if`s with one arm grow, because the empty `else` now hands the old value on: 2,500 of
+  `if (n > i) s += i;` take 64,992 instead of 57,507 bytes. Rows with two arms and copies shrink.
+
+## Review
+
+By an agent with fresh context: 1,036 runs of random programs and 29 programs by hand agree with Node on both backends,
+and compile times stay within the noise. Fixed: the predicate that also claimed the `if`s is split in two, the comment on
+`IrInstrIf`, and the growth above was not mentioned. Not changed: `SlotMerge` keeps `loop` and `branch` as two optional
+fields, because `loop` is read in six files that other open pull requests change.
