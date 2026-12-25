@@ -840,19 +840,18 @@ export function programDynamicContracts(
     runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
     imports,
   });
-  const receiverFree = (code: ts.Node): boolean =>
-    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const freshStores = freshWithStoreSources(literalCode.evalCalls);
   const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(functionSources(literalCode));
   const entry = ownStartup[0];
   const isScript = entry !== undefined && sourceGoal(entry) === "script";
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
-    !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
-  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(new Set(functionSources(literalCode)));
+    beside.every((source) => source === entry || sources.has(source));
+  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(literalFunctions);
   const scriptReceiverWrites = isScript && onlyFunctionTexts;
   // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
   const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
@@ -880,7 +879,8 @@ export function programDynamicContracts(
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
-        receivesGlobalObject,
+        // (#9143) The calls of a dynamic function are not followed: any may leave its receiver out, whoever holds it.
+        receivesGlobalObject: (fn) => receivesGlobalObject(fn) || literalFunctions.has(fn.getSourceFile()),
         receivesObject: sealedFacts?.receivesObject ?? (() => false),
       })
     : undefined;
@@ -920,7 +920,7 @@ export function programDynamicContracts(
       declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
       (functionObjects && makesLiteralCodeFunctions(literalCode)),
-    receiverFree,
+    receiverFree: undefinedReceiver,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
@@ -945,7 +945,11 @@ export function programDynamicContracts(
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
   const literalCallees = literalDynamicCodeCallees(literalCode);
-  const codeStrictness = boundCodeStrictness(input.codeStrictness, functionObjects && objects.functions, receiverFree);
+  const codeStrictness = boundCodeStrictness(
+    input.codeStrictness,
+    functionObjects && objects.functions,
+    undefinedReceiver,
+  );
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
@@ -1006,12 +1010,7 @@ export function programDynamicContracts(
               return false;
             return declaredOnlyByPropertyWrites(checker, id.text, outer);
           },
-          unboundGlobalName: unboundProgramGlobal(
-            checker,
-            sourceFiles,
-            literalCallees,
-            literalCode.lexicalBlockEvalSources,
-          ),
+          unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
           ...closureContracts(policy, costs),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&

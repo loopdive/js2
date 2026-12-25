@@ -19,8 +19,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-/** A block-function home is initialized when its block starts, (#8955) a template home when its site first runs. */
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function" | "template";
+/** (#8955) A template home is initialized when its site first runs. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "template";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;

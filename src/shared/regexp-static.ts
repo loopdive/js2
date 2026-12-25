@@ -14,10 +14,10 @@ export function parseRegExpLiteralText(text: string): { pattern: string; flags: 
 }
 
 /**
- * Whether a RegExp literal's text is a valid pattern with valid flags (§13.2.7.1), by the RegExp of the engine the
- * compiler runs in. TypeScript's parser reports neither.
+ * Whether a RegExp literal is one of the language, as the constructor of the Node that compiles answers it: a Script
+ * holds no other.
  */
-export function isValidRegExpLiteralText(text: string): boolean {
+export function isValidRegExpLiteral(text: string): boolean {
   const { pattern, flags } = parseRegExpLiteralText(text);
   try {
     new RegExp(pattern, flags);

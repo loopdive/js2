@@ -8,7 +8,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
-import { isValidRegExpLiteralText } from "../../shared/regexp-static.js";
+import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import {
   evalCallerCapabilities,
   SLOPPY_SCRIPT_GOAL,
@@ -41,7 +41,8 @@ export interface ParsedEvalScript {
 export function parseEvalSource(source: string, inheritedStrict: boolean, callerStrict: boolean): ParsedEvalScript {
   // Foreign eval nodes have no parent chain back to the caller. A directive is
   // equivalent to inherited strictness and lets every nested emitter observe it.
-  const text = inheritedStrict ? `"use strict";\n${source}` : source;
+  // A `#!` comment is one only at the start of a text.
+  const text = inheritedStrict ? `"use strict";\n${source.replace(/^#!/, "//")}` : source;
   const sourceFile = ts.createSourceFile(EVAL_SOURCE_FILENAME, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   // The synthetic directive is not source text and cannot become a completion value.
   const statements = inheritedStrict
@@ -49,19 +50,6 @@ export function parseEvalSource(source: string, inheritedStrict: boolean, caller
     : sourceFile.statements;
   const bodyIsStrict = evalBodyHasUseStrictDirective(statements);
   return { sourceFile, statements, bodyIsStrict, evalIsStrict: bodyIsStrict || callerStrict };
-}
-
-/**
- * (#8042) Whether a Script of `statements` completes with undefined whatever runs: no expression statement lies
- * outside a nested function, and every other statement's completion is empty or undefined (§14 UpdateEmpty).
- */
-export function completesWithUndefined(statements: readonly ts.Statement[]): boolean {
-  return !statements.some(holdsExpressionStatement);
-}
-
-function holdsExpressionStatement(node: ts.Node): boolean {
-  if (ts.isExpressionStatement(node)) return true;
-  return !ts.isFunctionLike(node) && ts.forEachChild(node, holdsExpressionStatement) === true;
 }
 
 // A line that may begin, after white space and comments, with Annex B's `-->`. The optional prefix up to a comment's
@@ -106,27 +94,25 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
 }
 
 /**
- * A `return` outside every function of the text, an `await` outside every async one, or (#8591) a `using` declaration
- * no block or function holds (§14.3.1.1), or (#9271) a regular expression literal with an invalid pattern or flags
- * (§13.2.7.1): Script early errors the shared check does not report. TypeScript parses all four and reports them only
- * as semantic diagnostics, which no compile gate refuses. Adding the `return` rule to the
- * shared check would change the legacy fold's output for `eval("return;")` (parse-failure-5.js).
+ * An `import` or `export` declaration or `import.meta`, a `return` outside every function of the text, an `await`
+ * outside every async one, an invalid regular expression, or (#8591) a `using` declaration no block or function holds
+ * (§14.3.1.1): Script early errors
+ * the shared check does not report. TypeScript parses all of them and reports them only as semantic diagnostics, which
+ * no compile gate refuses. Adding the `return` rule to the shared check would change the legacy fold's output for
+ * `eval("return;")` (parse-failure-5.js).
  */
 export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
   const declaresResource = sourceFile.statements.some(
     (statement) => ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList),
   );
-  return declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
+  return ts.isExternalModule(sourceFile) || declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
 function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolean {
-  if (
-    (ts.isReturnStatement(node) && async === undefined) ||
-    (ts.isAwaitExpression(node) && async !== true) ||
-    (ts.isRegularExpressionLiteral(node) && !isValidRegExpLiteralText(node.text))
-  )
+  if ((ts.isReturnStatement(node) && async === undefined) || (ts.isAwaitExpression(node) && async !== true))
     return true;
+  if (ts.isRegularExpressionLiteral(node) && !isValidRegExpLiteral(node.text)) return true;
   const inner = ts.isFunctionLike(node)
     ? (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Async) !== 0
     : async;
@@ -164,12 +150,32 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
  * (#8134) The TypeScript parse diagnostics that are a SyntaxError of the JavaScript text whatever else it holds, by
  * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
  * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
- * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1121, an
- * octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127 counts by its character (`isSyntaxError`).
+ * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1161, a
+ * regular expression literal without its closing slash on the line; (#9075) 1134, Variable declaration expected, no
+ * binding starts at the token; 1359, a reserved word where a name stands; 18029, a private name that a `var` declares;
+ * 1121, an octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127, 1003 and 1005 count by the
+ * characters they stand at (`isSyntaxError`).
  */
-const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138]), strict: new Set([1109, 1138, 1121]) };
+const SLOPPY_SYNTAX_ERROR_CODES = [1109, 1138, 1161, 1134, 1359, 18029];
+const SYNTAX_ERROR_CODES = {
+  sloppy: new Set(SLOPPY_SYNTAX_ERROR_CODES),
+  strict: new Set([...SLOPPY_SYNTAX_ERROR_CODES, 1121]),
+};
 
 const INVALID_CHARACTER = 1127;
+const IDENTIFIER_EXPECTED = 1003;
+const TOKEN_EXPECTED = 1005;
+
+/**
+ * (#9075) Another token expected, and the text goes on with a name, a semicolon or a slash. A word that is an operator
+ * or a keyword in some places, and a text with one of the forms TypeScript reads otherwise (a `for` head's pattern, a
+ * `<`, a word that starts a declaration in TypeScript alone), prove nothing.
+ */
+const goesOnWithoutToken = (text: string, start: number): boolean =>
+  /^(?:[;/]|(?!(?:in|of|as|satisfies|instanceof)\b)[A-Za-z_$])/.test(text.slice(start)) &&
+  !/<|\b(?:for|let|yield|async|using|static|accessor|get|set|type|interface|namespace|module|declare|abstract|enum)\b/.test(
+    text,
+  );
 
 /**
  * (#8611) A character no token holds outside literals and comments: by the engine's own tables no identifier part, white
@@ -180,9 +186,13 @@ const TOKENLESS_CHARACTER = /^[^\p{ASCII}\p{ID_Continue}\p{White_Space}\p{Cn}\p{
 
 /** Whether `diagnostic` is a SyntaxError of the JavaScript text for a caller of that strictness. */
 function isSyntaxError(sourceFile: ts.SourceFile, diagnostic: ts.Diagnostic, strict: boolean): boolean {
-  if (diagnostic.code !== INVALID_CHARACTER)
-    return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(diagnostic.code);
-  return TOKENLESS_CHARACTER.test(sourceFile.text.slice(diagnostic.start));
+  const { code, start = 0 } = diagnostic;
+  const { text } = sourceFile;
+  if (code === INVALID_CHARACTER) return TOKENLESS_CHARACTER.test(text.slice(start));
+  // No name starts with a digit.
+  if (code === IDENTIFIER_EXPECTED) return /^\d/.test(text.slice(start));
+  if (code === TOKEN_EXPECTED) return goesOnWithoutToken(text, start);
+  return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(code);
 }
 
 /**

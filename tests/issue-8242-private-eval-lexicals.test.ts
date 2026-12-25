@@ -2,7 +2,6 @@
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { verifyLiteralDynamicCodeSources } from "../src/ir/eval/literal-dynamic-code.js";
-import { compile, requiredPreparedFailure } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -59,8 +58,8 @@ it.each([
   expect(privateCount(source)).toBe(0);
 });
 
-it("retains the pristine global eval check", async () => {
+it("calls the function that replaced eval", async () => {
   const source = 'var g=this;g.eval=function(){throw 1;};eval("let x;");';
   expect(() => runInNewContext(source)).toThrow();
-  expect(requiredPreparedFailure(await compile(source, runnerOptions()))).toMatchObject({ kind: "unsupported" });
+  expect(await runPrepared(source, runnerOptions())).toBe("threw");
 }, 60000);

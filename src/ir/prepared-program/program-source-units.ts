@@ -18,9 +18,9 @@ import {
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
 import type { templateHomes } from "../arrays/template-homes.js";
-import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import type { BlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
-import { completesWithUndefined } from "../../frontend/eval/script.js";
+import { completesWithUndefined } from "../eval/eval-completion.js";
 import {
   checkerScalar,
   nativeDynamicLane,
@@ -116,7 +116,7 @@ export interface SourceUnitLowering {
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
-  readonly blockFunctionHomes: BlockFunctionHomes | undefined;
+  readonly blockFunctionVars: BlockFunctionVars | undefined;
   readonly templateHomes: ReturnType<typeof templateHomes>;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   /** (#8855) `receiverlessFunctions` of the direct calls. */
@@ -147,9 +147,7 @@ export interface SourceUnitLowering {
     | "functionSites"
     | "knownFunctionSites"
     | "completionSources"
-    | "lexicalBlockEvalSources"
     | "publishingEvalSources"
-    | "callerEvalFunctions"
   >;
 }
 
@@ -264,7 +262,7 @@ function lowerUnitOnce(
         ? [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])]
         : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
     const global =
-      lowering.blockFunctionHomes?.resolve(node, symbol) ??
+      lowering.blockFunctionVars?.resolve(node, symbol) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       (imported ? undefined : hiddenScriptLexical(lowering, source, node, declarations));
     if (!global) return undefined;
@@ -319,22 +317,6 @@ function lowerUnitOnce(
       input.sourceFiles.filter(instantiates).flatMap((module) => importMetaHome(module) ?? []),
     importedNamespace: () => homeOf(source),
     asyncModuleInit: () => asyncModuleInit(lowering, source, unit.id),
-    isLexicalEvalBlockFunction: (fn) =>
-      lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
-      lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
-    literalCallerEval: (call) => {
-      const evaluation = lowering.literalCode.callerEvalFunctions.get(call);
-      if (!evaluation) return undefined;
-      const declaration = literalFunctionDeclaration(evaluation.source);
-      const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
-      if (!unit)
-        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
-      return {
-        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
-        returnType: contract.returnType,
-        inputs: evaluation.inputs,
-      };
-    },
     literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
@@ -401,7 +383,8 @@ function lowerUnitOnce(
       );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
-    annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
+    scriptBlockFunctionVar: (declaration) =>
+      resolver.ownsEvalVar!(declaration) ? "property" : lowering.blockFunctionVars?.writtenBy(declaration),
     templateHome: (site) => lowering.templateHomes.get(site)?.binding.globalRef,
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);

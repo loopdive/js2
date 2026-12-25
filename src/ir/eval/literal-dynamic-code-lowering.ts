@@ -40,10 +40,6 @@ export interface LiteralFunctionSite {
 
 export interface LiteralDynamicCodeResolver {
   literalLocalEvalVar?(call: ts.CallExpression): LocalEvalVar | undefined;
-  /** The authenticated eval entry for the live bindings read from this caller. */
-  literalCallerEval?(
-    call: ts.CallExpression,
-  ): { callee: IrFuncRef; returnType: IrType | null; inputs: readonly ts.Identifier[] } | undefined;
   /**
    * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
    * (`literal-dynamic-code.ts`): `null` when the text runs nothing, its completion then undefined; undefined when the
@@ -75,7 +71,6 @@ export interface LiteralDynamicCodeHost extends FunctionValueHost {
   readonly resolver?: Pick<
     IrFromAstResolver,
     | "literalLocalEvalVar"
-    | "literalCallerEval"
     | "literalEvalCalledInit"
     | "literalEvalTypeError"
     | "literalSyntaxError"
@@ -100,16 +95,6 @@ export function lowerLiteralDynamicCodeSite(
   cx: LiteralDynamicCodeHost,
   host: () => FunctionObjectLoweringHost,
 ): IrValueId | null | undefined {
-  // (#7363) The eval's text, a function of the program called with its caller's current parameter values.
-  const callerEval = ts.isCallExpression(site) ? cx.resolver?.literalCallerEval?.(site) : undefined;
-  if (callerEval) {
-    cx.builder.emitCall(
-      callerEval.callee,
-      callerEval.inputs.map((name) => host().lowerExpression(name)),
-      callerEval.returnType,
-    );
-    return null;
-  }
   // (#8134, #8141) PerformEval or CreateDynamicFunction rejects the text before running it; the literal arguments
   // evaluate nothing.
   const syntaxError = cx.resolver?.literalSyntaxError?.(site);

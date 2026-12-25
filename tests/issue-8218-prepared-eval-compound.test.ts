@@ -25,12 +25,20 @@ it.each([
   expect(literalDynamicCodeTexts("test.js", source, true).filter((row) => row.kind === "eval")).toEqual([]);
 });
 
-it.each(["var missingTarget=1;", "globalThis.missingTarget=1;", "globalThis.eval=function(){};"])(
-  "rejects a mutable global in %s",
-  async (prefix) => {
-    expect(await refusal(prefix + 'eval("missingTarget += 2;");', runnerOptions())).toMatch(
-      /unresolvable reference|not pristine|no eval provider/,
-    );
-  },
+it.each(["var missingTarget=1;", "globalThis.missingTarget=1;"])(
+  "stores into a mutable global in %s",
+  (prefix) =>
+    agreesWithNode(
+      `${prefix} eval("missingTarget += 2;"); var out = typeof missingTarget + globalThis.missingTarget;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
   180000,
 );
+
+it("refuses the text where the program replaces eval", async () => {
+  expect(await refusal('globalThis.eval=function(){}; eval("missingTarget += 2;");', runnerOptions())).toMatch(
+    /unresolvable reference|not pristine|no eval provider/,
+  );
+}, 180000);

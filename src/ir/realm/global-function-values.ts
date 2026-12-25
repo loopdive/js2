@@ -2,10 +2,11 @@
 /** (#8213) The global functions (`parseInt`, `eval`, …) as values: properties the realm seeds on its global object. */
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
-import { isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
 import { ownSources } from "../realm-library/program-parts.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 
 /**
@@ -52,4 +53,24 @@ export function detachedGlobalFunctions(
       (name) => !declared.has(name) && called.has(name) && mayWriteGlobalKey(checker, sourceFiles, name, closedSites),
     ),
   };
+}
+
+/**
+ * Whether a bare name is a global function's property wherever the program has it: the realm seeds the property, no call
+ * keeps the built-in's own plan beside a write of it, and no scope of the program hides it. A direct `eval` checks the
+ * property at its own site, or is refused or aborts there.
+ */
+export function liveGlobalFunctionNames(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (name: ts.Identifier) => boolean {
+  const { unseeded, pinned } = detachedGlobalFunctions(checker, sourceFiles, new Set());
+  const detached = new Set([...unseeded, ...pinned]);
+  // The checker resolves a script's own `let parseInt` to the library's function.
+  const hidden = new Set(sourceFiles.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
+  return (name) =>
+    GLOBAL_FUNCTION_IDS.has(name.text) &&
+    !detached.has(name.text) &&
+    !hidden.has(name.text) &&
+    identifierValueSymbol(checker, name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile) === true;
 }

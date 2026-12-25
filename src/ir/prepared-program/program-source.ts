@@ -79,7 +79,7 @@ import {
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
 import { templateHomes } from "../arrays/template-homes.js";
-import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import { scriptBlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import {
@@ -1524,7 +1524,7 @@ function prepareInitializedSources(
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
-    const blockFunctionHomes = scriptBlockFunctionHomes(
+    const blockFunctionVars = scriptBlockFunctionVars(
       input.checker,
       own,
       identity,
@@ -1532,7 +1532,7 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
-    addGlobals(globalById, [...(blockFunctionHomes?.globals ?? []), ...templates.values()]);
+    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...templates.values()]);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
@@ -1575,7 +1575,7 @@ function prepareInitializedSources(
       closureInvocations,
       closureCallableParameters,
       functionValues: values.filter(isFunctionDeclarationValue),
-      blockFunctionHomes,
+      blockFunctionVars,
       templateHomes: templates,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
