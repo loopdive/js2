@@ -29,7 +29,7 @@ import type { PrivateNames } from "./sealed-private-names.js";
 
 /** (#9150) A constructor, method or (#9512) getter of a class too: `codeOf` a class is its constructor. */
 export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | ClassCode) & { readonly body: ts.Block };
-export type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
+export type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
 
 /** (#9530) Or a class, for the code of its instance fields. */
 export type SealedSource = SealedFunction | ts.ClassDeclaration;
@@ -286,7 +286,7 @@ const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
   api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
-  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn) || api.isGetAccessorDeclaration(fn)) &&
+  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn) || api.isAccessor(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
   nodesOf(fn.body, isSuper).every(({ parent }) => parent === leadingSuper(fn));

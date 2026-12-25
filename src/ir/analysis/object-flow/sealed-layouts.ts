@@ -66,11 +66,29 @@ const isPlainBelow = (object: AbstractObject): boolean =>
 
 const isObjectPrototype = ({ origin }: AbstractObject): boolean => origin.at === "Object.prototype";
 
+/** What the object can have itself: a store does not create a property where it always finds an accessor above. */
+export const fieldNames = (object: AbstractObject): readonly string[] | undefined =>
+  object.names()?.filter((name) => object.isDefined(name) || object.isFixed(name) || !findsAccessor(object, name));
+
+function findsAccessor(object: AbstractObject, name: string): boolean {
+  const holder = settledPrototypes(object)?.find((above) => above.offers(name));
+  // One that a class defines is there before the instances.
+  return holder?.isDefined(name) === true && holder.onlyAccessors(name) !== undefined;
+}
+
+/** What every instance inherits from, the closest first, where it is the same for all and only the file's code changes it. */
+export function settledPrototypes(instance: AbstractObject): readonly AbstractObject[] | undefined {
+  const chain = [...instance.chain()];
+  const isOneChain = chain.every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
+  const above = chain.filter((object) => object !== instance);
+  return isOneChain && above.every(({ isHandedOut, listed }) => !isHandedOut && !listed) ? above : undefined;
+}
+
 /** Why the fields of `object` are not fixed. */
 function refusalOf(object: AbstractObject): string | undefined {
   if (object.isHandedOut) return "code outside the file gets it";
   if (object.listed) return object.listed.reason;
-  const names = object.names();
+  const names = fieldNames(object);
   if (!names) return "properties that the file does not name";
   if (object.prototypes.open) return "unknown prototype";
   if (!isPlainBelow(object)) return "built-in parent";
@@ -129,7 +147,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
     const fields: Field[] = [];
     layouts.set(object, { declaration, name, fields });
     pending.push(() => {
-      for (const field of object.names()!) {
+      for (const field of fieldNames(object)!) {
         const isInherited = !object.isAlways(field) && inheritedFrom(object, field).length > 0;
         const value = isInherited ? flow.read({ types: new Set([object]) }, field, declaration) : object.own(field);
         fields.push({ name: field, type: typeOf(value), isInherited });
