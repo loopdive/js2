@@ -33,15 +33,23 @@ import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
-/** A program without objects has nothing to lower and is returned as it is. With `start`, top-level code runs now (#9024). */
+/** What the module begins with. */
+interface LinearStart {
+  /** Runs its top-level code now (#9024). */
+  readonly start?: StartModule;
+  /** See {@link StaticImage}. */
+  readonly reserved?: number;
+}
+
+/** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  start?: StartModule,
+  { start, reserved }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program);
+  const lowering = new ModuleLowering(program, reserved);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -94,13 +102,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, reserved?: number) {
     this.#program = program;
     this.types = new DeclaredTypes(program.types, hasNumericInterface(program));
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
-    this.#image = new StaticImage(this.types, this.layouts, this.functions);
+    this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);

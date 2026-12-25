@@ -496,12 +496,12 @@ export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 
 /**
- * Options controlling a compile: target backend, string representation,
- * optimization, diagnostics, host/platform surface, and output artifacts.
- * Every field is optional; the defaults produce a browser-oriented WasmGC
- * module.
+ * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
+ * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  */
 export interface CompileOptions extends PreparedProfileOptions {
+  /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
+  environment?: "wasi";
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**

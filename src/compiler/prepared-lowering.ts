@@ -4,6 +4,8 @@
 // backend, which decides how objects are stored.
 import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
+import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
@@ -32,19 +34,20 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
 
 export function lowerPreparedProgram(
   mod: WasmModule,
-  { backend, target }: CompileTargetProfile,
+  { backend, environment }: CompileTargetProfile,
   options: PreparedProfileOptions,
   relocatableObject: boolean,
   onLibrary: boolean,
 ): WasmModule {
   const program = neutralProgram(mod);
-  const lower = (neutral: typeof program, start?: StartModule) => {
-    if (backend === "linear") return lowerToLinearMemory(neutral, start);
+  const command = environment === "wasi";
+  const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
+    if (backend === "linear") return lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start });
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
-  // The passes are for a closed module; a WASI program calls its host, and a library (#8635) is finished already.
-  if (target === "wasi" || onLibrary) return lower(program);
+  // The passes are for a closed module, and a library (#8635) is finished already.
+  if (onLibrary) return lower(program);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
@@ -64,7 +67,8 @@ export function lowerPreparedProgram(
     options.truthinessProfiling?.mode !== "map"
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
-  return finish(passed, startModule);
+  // What a command does on starting is for its host to see, so it does not start now.
+  return command ? toWasiCommand(finish(passed)) : finish(passed, startModule);
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */
