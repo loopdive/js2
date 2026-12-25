@@ -117,8 +117,8 @@ export interface PreparedProfileOptions {
    */
   experimentalCompactRecordParentCache?: boolean;
   /**
-   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
-   * stands still and there is no page.
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, only
+   * its own questions let time pass, and there is no page.
    */
   hostServices?: boolean;
 }
