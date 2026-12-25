@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 // Not `wrapExports` of "@loopdive/js2/runtime", which brings the whole compiler with it (#8919).
 import { splitValueBridge } from "../../src/runtime/value-bridge.ts";
+import { imports } from "./imports.ts";
 
 interface Program {
   advance(time: number): number;
@@ -16,8 +17,6 @@ interface Program {
 }
 
 const module = new WebAssembly.Module(readFileSync(process.argv[3] ?? new URL("server.wasm", import.meta.url)));
-// `new Date()` asks the host for the time.
-const imports = { env: { __date_now: Date.now } };
 const program = splitValueBridge(new WebAssembly.Instance(module, imports).exports, true).wrapped as unknown as Program;
 
 const sockets = new Map<number, Socket>();
