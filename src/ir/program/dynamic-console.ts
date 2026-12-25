@@ -7,10 +7,8 @@
  * directive (`%s`, `%%`, …) followed by more arguments (node formats it). (#7172) A program with such an abort site is
  * compiled again with the console library, whose methods hand these one finished string.
  */
-import { IR_ASYNC_CONSOLE_LOG_STRING_FN } from "../core/async-callables.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
@@ -19,6 +17,9 @@ import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
+import type { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { STREAM, type Stream } from "../../shared/contracts/host-io.js";
+import { printLine } from "./dynamic-console-line.js";
 
 /** Every abort of this module starts so: a program that holds one gets the console library (`console-library.ts`). */
 export const CONSOLE_ABORT_PREFIX = "console output of ";
@@ -30,7 +31,16 @@ const FORMAT = `${CONSOLE_ABORT_PREFIX}a format string: node formats it with uti
  */
 type Formats = boolean | IrValueId;
 
-export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+/** The streams of node's console: `warn` and `error` write to the second one. */
+const ERROR_METHODS: ReadonlySet<string> = new Set(["warn", "error"] satisfies (typeof CONSOLE_METHODS)[number][]);
+
+/** The console's method `name`. */
+export const consoleMethod =
+  (name: (typeof CONSOLE_METHODS)[number]): Algorithm =>
+  (b, call, result) =>
+    consoleWrite(b, ERROR_METHODS.has(name) ? STREAM.error : STREAM.output, call, result);
+
+function consoleWrite(b: ObjectStaticBuilders, stream: Stream, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
   const output = b.slot("console line", { kind: "externref" });
   const [newline, line, stored, text] = Array.from({ length: 4 }, b.fresh);
@@ -56,13 +66,7 @@ export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result:
     b.intrinsic(instr, "js.value.as_string", [stored], text),
     b.text("\n", newline),
     b.concat(text, newline, line),
-    {
-      kind: "call",
-      target: irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN),
-      args: [line],
-      result: null,
-      resultType: null,
-    },
+    ...printLine(b, stream, line),
     b.intrinsic(instr, "js.value.undefined", [], result),
   ];
 }

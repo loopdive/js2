@@ -52,7 +52,7 @@ Also wrong since #9265: a Module parsed by a bare language version lost its expo
 `src/checker/parse-user-source.ts`), so a TypeScript file's `export default` of an expression read null or threw
 (`tests/issue-8974-export-default-expression.test.ts`).
 
-Three rows of older tests pinned a refusal or an abort of what now runs; they compare with Node.
+Four rows of older tests pinned a refusal or an abort of what now runs; they compare with Node.
 
 A script's `var toString` is a property of the global object's own again: the shared test for names the realm may hold also
 covers what the object only inherits, which such a `var` shadows. The merge queue found it

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile, compileMulti, type CompileResult } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
 
@@ -81,10 +81,31 @@ describe.each(["standalone", "linear"] as const)("playground examples on %s", (t
   it("async.ts resolves its promises", async () => {
     const lines = await printed(await compile(read("js/async.ts"), options));
     expect(lines[0]).toBe("async/await demo");
-    expect(lines.some((line) => line.startsWith("sequential sum = 150"))).toBe(true);
-    expect(lines.some((line) => line.startsWith("parallel  sum = 150"))).toBe(true);
+    const took = (sum: string): number =>
+      Number(lines.join("\n").match(new RegExp(`${sum} sum = 150 \\(took ~(\\d+)ms`))![1]);
+    // Five requests of 30 ms, one after the other and then together. A timer may fire a millisecond early.
+    expect(took("sequential")).toBeGreaterThanOrEqual(145);
+    expect(took("parallel ")).toBeGreaterThanOrEqual(29);
     expect(lines.at(-1)).toBe("done");
   });
+});
+
+it("stops a program's timers", async () => {
+  const source = `export function main(): void { setInterval(() => { console.log("tick"); }, 5); }`;
+  const lines: string[] = [];
+  const program = await instantiateStandalone(await compile(source, { ir: true, target: "standalone" }), {
+    onStdout: (line) => lines.push(line),
+  });
+  (program.exports.main as () => void)();
+  await vi.waitFor(() => {
+    program.flushStdout();
+    expect(lines.length).toBeGreaterThan(1);
+  });
+  program.stop();
+  const ticks = lines.length;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  program.flushStdout();
+  expect(lines.length).toBe(ticks);
 });
 
 it("shows what top-level code printed and threw", async () => {

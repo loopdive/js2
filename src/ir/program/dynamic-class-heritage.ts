@@ -6,10 +6,18 @@
  * chains (`dynamic-function-operations.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { FUNCTION_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { operand, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
-import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
+import {
+  IS_OBJECT,
+  article,
+  holdsFamily,
+  isOrdinaryObject,
+  sharesConverting,
+  type CarrierKind,
+} from "./dynamic-value-kinds.js";
+import { bindsFunctions, builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import { builtinSuperTests, mayExtendBuiltin, type SuperOperands } from "./dynamic-builtin-construction.js";
 import {
@@ -44,20 +52,28 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
  * is the run-time abort: the realm links an ordinary object only. So is a proxy of a constructor: Get of its `prototype`
  * may run a trap, and the realm links a constructor to a function only; (#8254) for a revoked one that Get throws.
+ * (#9317) %Function.prototype% has a link of its own.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
   const [heritage, prototype, classConstructor] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
-  const linked = (parent: IrValueId, constructorParent?: IrValueId) => (r: IrValueId) => [
-    realmCall("js.object.set-prototype-link", [prototype, parent]),
+  const linkTo = (parent: IrValueId) => realmCall("js.object.set-prototype-link", [prototype, parent]);
+  const linked = (prototypeLink: IrInstr, constructorParent?: IrValueId) => (r: IrValueId) => [
+    prototypeLink,
     ...(constructorParent !== undefined
       ? [realmCall("js.object.link-constructor-heritage", [classConstructor, constructorParent])]
       : []),
     undefinedInto(f, instr)(r),
   ];
   const link = (parent: IrValueId) => (kind: CarrierKind, r: IrValueId) => {
-    if (kind === "null" || isOrdinaryObject(kind)) return linked(parent, heritage)(r);
-    if (IS_OBJECT[kind]) return f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, r);
+    if (kind === "null" || isOrdinaryObject(kind)) return linked(linkTo(parent), heritage)(r);
+    const unlinked: Arm = (s) => f.abort(instr, `a class heritage whose prototype is ${article(kind)}`, s);
+    if (kind === "function" && holdsFamily(b.program, "function")) {
+      const toFunctionPrototype = linked(realmCall("js.object.link-function-prototype", [prototype]), heritage);
+      const heir = () => identityTest(f, instr, FUNCTION_PROTOTYPE_ID, parent, toFunctionPrototype);
+      return builtinMethodChain(f, [heir], unlinked, CARRIER)(r);
+    }
+    if (IS_OBJECT[kind]) return unlinked(r);
     return throwing(f, "Class extends value does not have valid prototype property", undefinedInto(f, instr))(r);
   };
   const isConstructor: Arm = (r) => {
@@ -72,7 +88,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   const evaluated = (kind: CarrierKind): Arm => {
     switch (kind) {
       case "null":
-        return linked(heritage);
+        return linked(linkTo(heritage));
       case "function":
         return whereConstructor(f, instr, heritage, isConstructor, notConstructor);
       case "proxy":
