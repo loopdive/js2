@@ -63,7 +63,10 @@ export function descriptorReaders(
       readsDescriptors: true,
       literals: DESCRIPTOR_RECORD_LITERALS,
       body: (dependencies, tx, helpers) =>
-        buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+        buildDescriptorsDefineDefinition(
+          { ...nativeBuiltinFunctionOperands(tx, dependencies.kernel), ...objectStaticOperands(dependencies, tx) },
+          helpers!.toPropertyDescriptor,
+        ),
     },
     "js.object.descriptor-fields": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },

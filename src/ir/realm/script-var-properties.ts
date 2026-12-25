@@ -362,8 +362,7 @@ const canBeProperty = (
   name: string,
   declaration: ts.VariableDeclaration | ts.BindingElement,
 ): declaration is ts.VariableDeclaration =>
-  !isProvidedGlobalName(name) &&
-  !REALM_GLOBAL_NAMES.has(name) &&
+  !isStandaloneGlobalName(name) &&
   name !== "globalThis" &&
   ts.isVariableDeclaration(declaration) &&
   !declaration.type &&
@@ -373,12 +372,13 @@ const canBeProperty = (
   !moduleDeclares(script, name, true) &&
   !annexBWritesScriptBinding(script, name);
 
+/** Whether a standalone realm has the global `name`, which (#9369) a host's `global` or `print` is not. */
+const isStandaloneGlobalName = (name: string): boolean =>
+  (isProvidedGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name)) || REALM_GLOBAL_NAMES.has(name);
+
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */
 const isRealmGlobalKey = (name: string): boolean =>
-  (isProvidedGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name)) ||
-  REALM_GLOBAL_NAMES.has(name) ||
-  OBJECT_PROTOTYPE_KEYS.has(name) ||
-  !name.length;
+  isStandaloneGlobalName(name) || OBJECT_PROTOTYPE_KEYS.has(name) || !name.length;
 
 /** (#9254) A realm key that is no inherited name: the first store to one of those (`toString = f`) creates a property. */
 const isOwnRealmKey = (name: string): boolean => isRealmGlobalKey(name) && !inheritedGlobalKey(name);

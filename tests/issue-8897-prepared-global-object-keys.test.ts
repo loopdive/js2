@@ -118,15 +118,12 @@ out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,
 
 describe("#8897 what still aborts", () => {
   // A read member stores nothing: Test262's `$262.createRealm` reads most built-ins that way, in every program.
-  it.each([
-    ["the own keys of the object", "Object.keys(globalThis).length"],
-    ["a built-in read as a member", "(globalThis.Map === Map)"],
-  ])(
-    "aborts for %s",
-    async (_label, read) =>
-      expect(await abortsAtRunTime(`var out = "" + ${read};`, runnerOptions(), undefined, freshRealmOut)).toContain(
-        "%GlobalObject%",
-      ),
+  it(
+    "aborts for a built-in read as a member",
+    async () =>
+      expect(
+        await abortsAtRunTime(`var out = "" + (globalThis.Map === Map);`, runnerOptions(), undefined, freshRealmOut),
+      ).toContain("%GlobalObject%"),
     SLOW,
   );
 

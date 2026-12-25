@@ -435,13 +435,13 @@ function partialShape(
 }
 /**
  * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
- * whole, (#9011) a list of own names the global object's.
+ * whole, (#9011) a list of the global object's keys its own.
  */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
   requirements.objects?.some(
     (row) =>
       (requirements.forInKeys === true && partialShape(row)?.whole === false) ||
-      (requirements.completeOwnNames === true && row.id === GLOBAL_OBJECT_ID),
+      (requirements.listsGlobalKeys === true && row.id === GLOBAL_OBJECT_ID),
   ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
@@ -764,6 +764,7 @@ function operands(
         holdsNames: heldGlobalNames(pack.requests.requirements).length > 0,
       },
     }),
+    ...(pack.storedOwnKeys && { storedOwnKeys: pack.storedOwnKeys.handle }),
     state: tx.physicalIndex(pack.globals.state),
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     initializer: pack.functions.initialize.handle,

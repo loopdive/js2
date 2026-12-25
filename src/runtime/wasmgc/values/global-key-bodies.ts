@@ -177,6 +177,10 @@ export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: numb
   { op: "call", funcIdx: keyState },
 ];
 
+/** (#9369) Whether the key in the local `key` is an enumerable one the table names ({@link eachEnumerableGlobalKey}). */
+export const hasEnumerableState = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
+  has(mayHaveUnstoredKey(d, key), ENUMERABLE);
+
 /** (#8551) Whether the key in the local `key` names a built-in the global object holds for a read by a computed name. */
 export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
   has(mayHaveUnstoredKey(d, key), HELD);

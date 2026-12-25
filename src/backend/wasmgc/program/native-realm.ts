@@ -68,6 +68,7 @@ import {
   seedsAccessors,
   unheldKeysOf,
   type NativeRealmRequirements,
+  LISTS_GLOBAL_KEYS,
   OWN_KEY_WALKS,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -461,6 +462,7 @@ function beginRealm(
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
+      ...(uses(...LISTS_GLOBAL_KEYS) ? { listsGlobalKeys: true as const } : {}),
     },
     {
       arguments: substrate.arguments,

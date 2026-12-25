@@ -22,6 +22,9 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 import {
   abortAtPartialReceivers,
   eachOwnKey,
+  type GlobalObjectNameOperands,
+  LISTED_KEYS_LOCALS,
+  listedOwnKeys,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -81,16 +84,18 @@ export function buildDescriptorDefineDefinition(
 /**
  * `js.object.descriptors-define(object, properties)`: ObjectDefineProperties (§20.1.2.3.1). Every own enumerable
  * property of `properties` is read and converted (in own-key order) before the first define, so a TypeError in a later
- * descriptor defines nothing; (#7377) the keys come from the realm's own-key walk (`eachOwnKey`), Symbols included. The
- * records wait in an argument vector, five entries each (key, value, getter, setter, the word as an i31).
+ * descriptor defines nothing; (#7377) the keys come from the realm's own-key walk (`eachOwnKey`), Symbols included;
+ * (#9369) `listedOwnKeys` gives it the global object's. The records wait in an argument vector, five entries each (key, value, getter, setter, the word as an i31).
  */
 export function buildDescriptorsDefineDefinition(
-  d: ObjectStaticOperands,
+  d: ObjectStaticOperands & GlobalObjectNameOperands,
   toPropertyDescriptor: FuncHandle,
 ): SourceObjectDefinition {
   const [keys, list, index, key, field] = [2, 3, 4, 5, 6];
   const record = descriptorRecordLocals(7);
   const [word, value, getter, setter] = record.slots as [number, number, number, number];
+  const locals = { keys, index, key, word };
+  const firstListed = 7 + record.locals.length;
   const element = (offset: number): NeutralInstr[] =>
     argumentVectorElement(d, [get(list)], offset ? [get(index), n(offset), { op: "i32.add" }] : [get(index)]);
   const push = (value: NeutralInstr[]): NeutralInstr[] => [get(list), ...value, call(d.push)];
@@ -137,11 +142,12 @@ export function buildDescriptorsDefineDefinition(
       { name: "index", type: { kind: "i32" } },
       ...["key", "field"].map((name) => ({ name, type: EXTERNREF })),
       ...record.locals,
+      ...(d.globalObject ? LISTED_KEYS_LOCALS : []),
     ],
     body: [
       call(d.newVector),
       set(list),
-      ...eachOwnKey(d, [get(1)], { keys, index, key, word }, collect),
+      ...eachOwnKey(d, [get(1)], locals, collect, listedOwnKeys(d, [get(1)], locals, firstListed, "enumerable")),
       ...argumentVectorEach(d, [get(list)], index, 5, apply),
     ],
   };

@@ -275,7 +275,6 @@ export function nativeRealmOwnKeyListDefinition(
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, OWN_KEY_LIST_PARTIALS[contract](kernel.requests)),
     ownKeys: kernel.functions.ownKeys.handle,
     ownDescriptor: kernel.functions.ownDescriptor.handle,
-    ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
     keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
     arrays: denseArrayOperations(arrays.dense),
@@ -358,7 +357,6 @@ export const KEY_LIST_ROWS: Record<
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
         anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
   "js.object.key-list-length": {

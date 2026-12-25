@@ -1160,8 +1160,14 @@ function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
     for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
   return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
 }
-/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
-const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
+/** The operations whose walk lists the global object's own keys: (#9011) all its names or (#9369) the enumerable ones. */
+export const LISTS_GLOBAL_KEYS: readonly string[] = [
+  "js.object.own-names",
+  "js.object.own-enumerable-names",
+  "js.object.descriptors-define",
+];
+/** Those and (#8045) a for-in, which also walks what the global object inherits. */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", ...LISTS_GLOBAL_KEYS]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
