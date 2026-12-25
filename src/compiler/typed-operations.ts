@@ -36,6 +36,12 @@ const LOGICAL = new Set([SyntaxKind.AmpersandAmpersandToken, SyntaxKind.BarBarTo
 const isLogical = (node: ts.Node): node is ts.BinaryExpression =>
   ts.isBinaryExpression(node) && LOGICAL.has(node.operatorToken.kind);
 
+/** What is iterated or copied: the literal or call around a spread does the work. */
+const spreadsOf = (parts: Iterable<ts.Node> = []): ts.Expression[] =>
+  [...parts].flatMap((part) => (ts.isSpreadElement(part) || ts.isSpreadAssignment(part) ? [part.expression] : []));
+
+const orNone = (operands: ts.Expression[]): ts.Expression[] | undefined => (operands.length > 0 ? operands : undefined);
+
 const isMember = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
@@ -53,11 +59,14 @@ function isTypeQuestion(node: ts.Expression): boolean {
   );
 }
 
-function binaryOperands({ left, right, operatorToken: { kind } }: ts.BinaryExpression): ts.Expression[] | undefined {
+function binaryOperands(node: ts.BinaryExpression): ts.Expression[] | undefined {
+  const { right } = node;
+  const { kind } = node.operatorToken;
+  const left = skipOuterExpressions(node.left);
   if (isAssignmentOperator(kind)) {
     const members = isMember(left) ? membersOf(left) : [];
     if (!storesRightOperand(kind)) return [...members, left, right];
-    return members.length > 0 ? members : undefined;
+    return orNone(members);
   }
   const isTypeless =
     kind === SyntaxKind.CommaToken ||
@@ -69,7 +78,7 @@ function binaryOperands({ left, right, operatorToken: { kind } }: ts.BinaryExpre
 /** `a && b` asks for `a`, and for `b` where a condition is what it is for. */
 function logicalOperands(node: ts.BinaryExpression): ts.Expression[] | undefined {
   const asked = [...(condition(node.left) ?? []), ...((isTested(node) && condition(node.right)) || [])];
-  return asked.length > 0 ? asked : undefined;
+  return orNone(asked);
 }
 
 function isTested(node: ts.Expression): boolean {
@@ -110,12 +119,13 @@ function operandsOf(node: ts.Node): readonly ts.Expression[] | undefined {
   if (ts.isCallExpression(node)) {
     const callee = skipOuterExpressions(node.expression);
     if (callee.kind === SyntaxKind.SuperKeyword || callee.kind === SyntaxKind.ImportKeyword) return undefined;
-    return isMember(callee) ? membersOf(callee) : [callee];
+    return [...(isMember(callee) ? membersOf(callee) : [callee]), ...spreadsOf(node.arguments)];
   }
-  if (ts.isNewExpression(node)) return [node.expression];
+  if (ts.isNewExpression(node)) return [node.expression, ...spreadsOf(node.arguments)];
+  if (ts.isArrayLiteralExpression(node)) return orNone(spreadsOf(node.elements));
+  if (ts.isObjectLiteralExpression(node)) return orNone(spreadsOf(node.properties));
   if (ts.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken) return condition(node.operand);
-  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return unaryOperands(node.operand);
-  if (ts.isSpreadElement(node)) return [node.expression];
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return unaryOperands(node);
   if (ts.isTemplateExpression(node)) return node.templateSpans.map(({ expression }) => expression);
   if (ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isSwitchStatement(node)) return [node.expression];
   if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node)) return condition(node.expression);
@@ -126,20 +136,20 @@ function operandsOf(node: ts.Node): readonly ts.Expression[] | undefined {
 }
 
 function destructured({ declarations }: ts.VariableDeclarationList): ts.Expression[] | undefined {
-  const sources = declarations.flatMap(({ name, initializer }) =>
-    initializer && !ts.isIdentifier(name) ? [initializer] : [],
+  return orNone(
+    declarations.flatMap(({ name, initializer }) => (initializer && !ts.isIdentifier(name) ? [initializer] : [])),
   );
-  return sources.length > 0 ? sources : undefined;
 }
 
 /** `-1` is a constant. */
-function unaryOperands(operand: ts.Expression): ts.Expression[] | undefined {
+function unaryOperands(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): ts.Expression[] | undefined {
+  const operand = skipOuterExpressions(node.operand);
   if (ts.isNumericLiteral(operand)) return undefined;
   return isMember(operand) && isStoreTarget(operand) ? [...membersOf(operand), operand] : [operand];
 }
 
 /** A member that is called, written or deleted belongs to the operation that does so. */
-function isPartOfOther(node: ts.Expression): boolean {
+export function isPartOfOther(node: ts.Expression): boolean {
   const whole = outermostParenthesized(node);
   const isCallee = ts.isCallExpression(whole.parent) && whole.parent.expression === whole;
   return isCallee || isStoreTarget(node) || isDeleteOperand(node);

@@ -38,7 +38,10 @@ function omitted(rest: number, what: string): string[] {
 function typeShares({ types: { proven, guessed, dynamic } }: PerformanceReport): string {
   const all = proven + guessed + dynamic;
   if (all === 0) return "";
-  const [first, second] = [proven, proven + guessed].map((count) => Math.round((count / all) * 100)) as [number, number];
+  const [first, second] = [proven, proven + guessed].map((count) => Math.round((count / all) * 100)) as [
+    number,
+    number,
+  ];
   return `types: ${first} % proven, ${second - first} % guessed, ${100 - second} % dynamic; `;
 }
 
@@ -53,7 +56,10 @@ function typeLines({ types: { proven, guessed, dynamic } }: PerformanceReport): 
 /** One line for the end of a compile. */
 export function performanceSummary(report: PerformanceReport): string {
   const slow = slowCount(report);
-  if (slow === 0) return "every type is proven";
+  if (slow === 0) {
+    const { guessed, dynamic } = report.types;
+    return guessed + dynamic === 0 ? "every type is proven" : `${typeShares(report)}no slow place`;
+  }
   const places = report.functions.reduce((sum, { placeCount }) => sum + placeCount, 0);
   return `${typeShares(report)}${slow} of ${report.functionCount} functions decide at run time what the compiler could not prove (${counted(places, "place")})`;
 }

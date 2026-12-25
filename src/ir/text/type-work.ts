@@ -12,16 +12,14 @@ export type TypeWork = "general" | "question" | "direct" | "silent";
 
 const names = (list: string): RegExp => new RegExp(`^(?:${list})`);
 
-/** The runtime's own functions. One that no line below names is general, so a new one is never taken for proven. */
-const RUNTIME = names(String.raw`js\.(?:object|closure|value)\.|__`);
 const QUESTION = names(
   String.raw`js\.value\.is_|js\.object\.(?:is-|has-brand$|has-source-closure-layout$|key-path-unresolved$)`,
 );
 const DIRECT = names(
-  String.raw`js\.value\.(?:as_string|string_compare|try_i31_difference)$|js\.object\.(?:string-(?!primitive-index)|typed-array-(?:read|write)-number$|try-|own-regexp-method$|regexp-|dense-number$|parse-|date-)|__fmod$`,
+  String.raw`(?:math|string|async|js\.number)\.|js\.value\.(?:as_string|string_compare|try_i31_difference)$|js\.object\.(?:string-(?!primitive-index)|typed-array-(?:read|write)-number$|try-|own-regexp-method$|regexp-|dense-number$|parse-|date-|math-random$|clock-now$|encode-|unescape$)|__fmod$`,
 );
 const SILENT = names(
-  String.raw`js\.value\.(?:undefined$|unsupported)|js\.object\.(?:create-|init-|define-data$|intrinsic$|well-known-symbol$|unheld$)|js\.closure\.(?:publish-construct|bound|argument)|__property_error:|__cjs_|__fill_`,
+  String.raw`js\.(?:number|boolean)\.box$|js\.extern\.is_undefined$|js\.value\.(?:undefined$|unsupported)|js\.object\.(?:create-|init-|define-data$|intrinsic$|well-known-symbol$|unheld$)|js\.closure\.(?:publish-construct|bound|argument)|__property_error:|__cjs_|__fill_`,
 );
 const SILENT_KINDS: ReadonlySet<IrInstr["kind"]> = new Set([
   "const",
@@ -36,14 +34,16 @@ const SILENT_KINDS: ReadonlySet<IrInstr["kind"]> = new Set([
   "if.stmt",
   "throw",
 ]);
-const SILENT_INTRINSICS = names(String.raw`js\.(?:number|boolean)\.box$|js\.extern\.is_undefined$`);
 
-/** `isSource` tells the functions of the program, which can have the name of a helper. */
+/**
+ * `isSource` tells the functions of the program, which can have the name of a helper. A function of the runtime that no
+ * line above names is general, so a new one is never taken for proven.
+ */
 export function typeWorkOf(instr: IrInstr, isSource: (instr: IrInstr) => boolean): TypeWork {
   if (instr.kind !== "call" && instr.kind !== "intrinsic") return SILENT_KINDS.has(instr.kind) ? "silent" : "direct";
-  const name = instr.kind === "call" ? instr.target.name : instr.id;
   if (isSource(instr)) return "direct";
-  if (SILENT.test(name) || SILENT_INTRINSICS.test(name)) return "silent";
+  const name = instr.kind === "call" ? instr.target.name : instr.id;
+  if (SILENT.test(name)) return "silent";
   if (QUESTION.test(name)) return "question";
-  return RUNTIME.test(name) && !DIRECT.test(name) ? "general" : "direct";
+  return DIRECT.test(name) ? "direct" : "general";
 }

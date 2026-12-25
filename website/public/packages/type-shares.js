@@ -5,7 +5,7 @@ import { element } from "./element.js";
 
 const PROOFS = [
   ["proven", "proven: the compiler knows the type, nothing is checked"],
-  ["guessed", "guessed: a check at run time leads to code for one type, and general code stands beside it"],
+  ["guessed", "guessed: a check at run time leads to code for one type, beside general code or without it"],
   ["dynamic", "dynamic: the program finds out each time what the value is"],
 ];
 
@@ -41,7 +41,7 @@ export function typeShares({ types, runs, repeated, guessable }) {
   ];
   if (repeated > 0)
     notes.push(
-      `More could be guessed: of the ${repeated.toLocaleString("en")} dynamic operations that ran more than once in the examples, ${Math.floor((guessable / repeated) * 100)} % always saw the same type.`,
+      `More could be guessed: of the ${repeated.toLocaleString("en")} dynamic operations that ran more than once in the examples and showed all their operands, ${Math.floor((guessable / repeated) * 100)} % always saw the same type.`,
     );
   return element(
     "div",

@@ -36,12 +36,14 @@ that inlining and specialization made.
 | Word | In the final IR |
 | --- | --- |
 | proven | no question about a type is left |
-| guessed | a check leads to code for one type, and the general code stands beside it; or only the check is left |
+| guessed | a check leads to code for one type, beside the general code or without it |
 | dynamic | the general code runs, whatever the value is |
 
 - Not counted: what works alike for every value (`a = b`, object literals), and
   where the program itself asks for a type (`typeof a`, `a == null`, `a ?? b`).
 - Not counted: an operation of which nothing is left in the final IR.
+- The optimizer can split one check into two with the same condition; the two
+  count as one guess.
 - A property that is looked up by name is dynamic, also where a backend puts a
   cache in front of it. Those caches are built after the final IR.
 - A runtime function without an entry in `type-work.ts` is general, so a new one
@@ -55,7 +57,9 @@ that inlining and specialization made.
 | `src/ir/text/type-work.ts` | what one instruction says about a type |
 | `src/ir/text/type-proofs.ts` | the worst part of each operation, and what is a guess |
 | `src/ir/program/expansion-places.ts` | what an instruction is legalized into keeps its place in the source |
-| `scripts/package-modules/observed-types.mts` | runs a package in Node: how often each operation runs, and whether its operands keep their type |
+| `src/ir/core/site-id.ts` | the place of an instruction, moved out of `nodes.ts` |
+| `scripts/package-modules/observed-source.mts` | puts calls into a source that show the operands of its operations |
+| `scripts/package-modules/observed-types.mts` | runs a program in Node: how often each operation runs, and whether its operands keep their type |
 | `website/public/packages/type-shares.js` | the figures on the page |
 
 Reuses the trace of the lowering (#8838), whose places now also say where a node
@@ -89,6 +93,12 @@ last column: dynamic operations that ran more than once and always saw one type.
 So the lever for these packages is guessing, above all the fields of objects: 86
 to 100 % of the dynamic operations that repeat would have been guessed right. The
 examples are small, so a larger run can see more types.
+
+What always saw one type is judged only where the run showed every operand:
+the old value of `x += 1` too, but not `a?.b.c`, `super.x` or `f().x += 1`.
+
+The bytes are the same, the source maps are not: more offsets have a place, and
+property accesses have their own instead of that of their statement.
 
 Before the places were kept through legalization, no property lookup had one, and
 the lines of slow places in #9476 were those of the instruction before it. Stores

@@ -2,18 +2,15 @@
 //
 // (#9513) What the compiler knew of the types that each operation of the source works on, read off the final IR.
 
-import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrSiteId } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrFunction, type IrInstr, type IrSiteId, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { type TypeWork, typeWorkOf } from "./type-work.js";
 
 /**
  * `proven`: no question about a type is left. `guessed`: a check at run time leads to code for one type, beside the
- * general code. `dynamic`: only the general code is there, which finds out what the value is each time.
+ * general code or without it. `dynamic`: the general code finds out what the value is each time.
  */
 export type TypeProof = "proven" | "guessed" | "dynamic";
-
-/** From the best to the worst: an operation is as good as the worst part of it, in every place that it was copied to. */
-const PROOFS: readonly TypeProof[] = ["proven", "guessed", "dynamic"];
 
 /** Several nodes of the source begin at the same place, so the end belongs to the name of one. */
 export const operationKey = ({ line, column, end }: Pick<IrSiteId, "line" | "column" | "end">): string =>
@@ -29,20 +26,27 @@ export interface ProvenOperation {
   readonly proof: TypeProof;
 }
 
-interface Found {
+/** What one buffer does for one operation, a condition named by its value. */
+interface Part {
   readonly site: IrSiteId;
-  proof: TypeProof;
-  /** Whether a part of it works for one type only. */
+  asks: boolean;
+  /** Whether general code runs whatever a check says. */
+  isGeneral: boolean;
   isDirect: boolean;
+  /** The conditions under which only general code runs, and those under which only code for one type does. */
+  readonly general: Set<IrValueId>;
+  readonly direct: Set<IrValueId>;
 }
-type FoundByPlace = Map<string, Found>;
+type PartByPlace = Map<string, Part>;
 
-const PROOF_OF: Readonly<Record<TypeWork, TypeProof>> = {
-  silent: "proven",
-  direct: "proven",
-  question: "guessed",
-  general: "dynamic",
-};
+/**
+ * An optimization can split `if (c) fast else general` into two with the same condition, so the two sides are matched
+ * by it. Of several copies and parts of an operation, the worst counts.
+ */
+function proofOf({ isGeneral, general, direct, asks }: Part): TypeProof {
+  if (isGeneral || [...general].some((condition) => !direct.has(condition))) return "dynamic";
+  return general.size > 0 || asks ? "guessed" : "proven";
+}
 
 /**
  * `isOperation` says which places of the source count, `isSource` which functions are the program's own. An operation
@@ -56,55 +60,71 @@ export function provenOperations(
   const callsSource = (instr: IrInstr): boolean =>
     instr.kind === "call" && instr.target.binding.kind === "unit" && isSource(instr.target.binding.unitId);
 
-  const visit = (instrs: readonly IrInstr[], found: FoundByPlace): FoundByPlace => {
+  const visit = (instrs: readonly IrInstr[], parts: PartByPlace): PartByPlace => {
     for (const instr of instrs) {
       const { site } = instr;
       if (site?.end !== undefined && site.file !== undefined) {
         const key = operationKey(site);
-        const work = typeWorkOf(instr, callsSource);
         if (isOperation(site.file, key))
-          add(found, `${site.file}:${key}`, { site, proof: PROOF_OF[work], isDirect: work === "direct" });
+          addWork(partAt(parts, `${site.file}:${key}`, site), typeWorkOf(instr, callsSource));
       }
       if (instr.kind === "if" || instr.kind === "if.stmt")
-        addArms(visit(instr.then, new Map()), visit(instr.else, new Map()), found);
-      else forEachNestedBuffer(instr, (body) => void visit(body, found));
+        addArms(instr.cond, [visit(instr.then, new Map()), visit(instr.else, new Map())], parts);
+      else forEachNestedBuffer(instr, (body) => void visit(body, parts));
     }
-    return found;
+    return parts;
   };
 
-  const found: FoundByPlace = new Map();
-  for (const { blocks } of functions) for (const { instrs } of blocks) visit(instrs, found);
-  return [...found.values()].map(({ site, proof }) => ({
-    file: site.file!,
-    line: site.line!,
-    column: site.column! + 1,
-    end: site.end!,
-    proof,
+  const all: PartByPlace = new Map();
+  for (const { blocks } of functions) {
+    // The conditions of one function mean nothing in another.
+    const own: PartByPlace = new Map();
+    for (const { instrs } of blocks) visit(instrs, own);
+    for (const [place, part] of own) settleInto(partAt(all, place, part.site), part);
+  }
+  return [...all.values()].map((part) => ({
+    file: part.site.file!,
+    line: part.site.line!,
+    column: part.site.column! + 1,
+    end: part.site.end!,
+    proof: proofOf(part),
   }));
 }
 
-/** The general code in one arm is what is left when a guess fails, if the other arm does the same for one type. */
-function addArms(yes: FoundByPlace, no: FoundByPlace, found: FoundByPlace): void {
-  for (const [arm, other] of [
-    [yes, no],
-    [no, yes],
-  ] as const) {
-    for (const [place, part] of arm) {
-      const beside = other.get(place);
-      const isGuess = part.proof === "dynamic" && beside?.isDirect && beside.proof !== "dynamic";
-      add(found, place, isGuess ? { ...part, proof: "guessed" } : part);
-    }
+function partAt(parts: PartByPlace, place: string, site: IrSiteId): Part {
+  let part = parts.get(place);
+  if (!part) {
+    part = { site, asks: false, isGeneral: false, isDirect: false, general: new Set(), direct: new Set() };
+    parts.set(place, part);
   }
+  return part;
 }
 
-function add(found: FoundByPlace, place: string, part: Found): void {
-  const before = found.get(place);
-  if (!before) {
-    found.set(place, { ...part });
-    return;
+function addWork(part: Part, work: TypeWork): void {
+  part.isGeneral ||= work === "general";
+  part.isDirect ||= work === "direct";
+  part.asks ||= work === "question";
+}
+
+/** `part` as something finished: no code outside of it completes a guess in it. */
+function settleInto(whole: Part, part: Part): void {
+  const proof = proofOf(part);
+  whole.isGeneral ||= proof === "dynamic";
+  whole.asks ||= proof === "guessed";
+}
+
+function addArms(condition: IrValueId, arms: readonly [PartByPlace, PartByPlace], parts: PartByPlace): void {
+  for (const [arm, other] of [arms, [arms[1], arms[0]] as const]) {
+    for (const [place, part] of arm) {
+      const whole = partAt(parts, place, part.site);
+      const beside = other.get(place);
+      if (proofOf(part) !== "dynamic") {
+        settleInto(whole, part);
+        if (part.isDirect || part.direct.size > 0) whole.direct.add(condition);
+      } else if (beside && proofOf(beside) === "dynamic") whole.isGeneral = true;
+      else whole.general.add(condition);
+    }
   }
-  before.isDirect ||= part.isDirect;
-  if (PROOFS.indexOf(part.proof) > PROOFS.indexOf(before.proof)) before.proof = part.proof;
 }
 
 /** How many operations have which proof; or how often they run, if each has a `count`. */
