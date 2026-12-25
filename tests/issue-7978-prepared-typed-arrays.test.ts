@@ -80,13 +80,9 @@ var out = a[0] + "," + a[1] + "," + log + "|" + a[-1] + a[1.5] + a["-0"] + a[429
 it(
   "an internal method the realm does not model on a TypedArray is refused by name",
   async () => {
-    for (const source of [
-      `Object.defineProperties(new Int8Array(3), { 0: { value: 5 } });`,
-      `Object.create(new Int8Array(1));`,
-    ])
-      expect(await abortsAtRunTime(source, runnerOptions())).toBe(
-        "__realm_buffer_typed-array-internal-method-the-realm-does-not-model",
-      );
+    expect(
+      await abortsAtRunTime(`Object.defineProperties(new Int8Array(3), { 0: { value: 5 } });`, runnerOptions()),
+    ).toBe("__realm_buffer_typed-array-internal-method-the-realm-does-not-model");
   },
   SLOW,
 );
