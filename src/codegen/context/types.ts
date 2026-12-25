@@ -58,6 +58,8 @@ export interface CodegenError {
   column: number;
   /** Source file that owns the diagnostic node, when one is available. */
   file?: string;
+  /** A compiler-owned code, see `CompileError.code`. */
+  code?: string;
   /**
    * #1921 — the compile-failure gate keys on this field, not on a magic
    * `"Codegen error:"` message prefix.

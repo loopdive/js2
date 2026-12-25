@@ -8,8 +8,7 @@ const NAME_CHARACTER = /\\u\{([\da-fA-F]+)\}|\\u([\da-fA-F]{4})|[^\0-\x7f]/gu;
 const KNOWN_START = 0xaa;
 const KNOWN_PART = 0xb7;
 
-/** What a parse reads instead of the text from `start` to `end`, in the same length. */
-export interface StandIn {
+interface StandIn {
   readonly start: number;
   readonly end: number;
   readonly text: string;
@@ -40,7 +39,7 @@ function unknownNameCharacters(text: string): StandIn[] {
   return found;
 }
 
-export function replaceAll(text: string, standIns: readonly StandIn[]): string {
+function replaceAll(text: string, standIns: readonly StandIn[]): string {
   let replaced = "";
   let end = 0;
   for (const each of standIns) {

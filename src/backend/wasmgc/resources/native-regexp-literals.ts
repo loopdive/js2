@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { mayNeedLinearSearch } from "../../../runtime/contracts/regexp-step-bound.js";
 import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
@@ -9,7 +10,13 @@ import {
   regExpI32ArrayInstrs,
 } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { madeOnceBody } from "../../../runtime/wasmgc/values/made-once-body.js";
-import { REGEXP_I32_ARRAY_CHUNK, type NativeRegExpLiteralProgram } from "../../../runtime/contracts/regexp-bytecode.js";
+import {
+  literalPattern,
+  REGEX_DIRECT_MARKER,
+  REGEXP_I32_ARRAY_CHUNK,
+  type NativeRegExpLiteralProgram,
+} from "../../../runtime/contracts/regexp-bytecode.js";
+import { directPatternSteps } from "../../../runtime/wasmgc/values/regexp-direct/program-flow.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import {
@@ -35,9 +42,21 @@ const slotKey = (key: string, words: readonly number[]) => `${key}:words:${words
 /** (#8969) The function that answers a long table's slot. */
 const readerKey = (slot: string) => `${slot}:reader`;
 
+/**
+ * (#8988) What a literal's carrier holds: a program with a function of its own only names it and needs no classes, unless
+ * the linear search may have to go on with the program itself (`dispatch-body.ts`).
+ */
+function storedProgram(program: NativeRegExpLiteralProgram, index: number): NativeRegExpLiteralProgram {
+  if (!directPatternSteps(program)) return program;
+  const named = [REGEX_DIRECT_MARKER, index];
+  return mayNeedLinearSearch(program)
+    ? { ...program, prog: [...named, ...program.prog] }
+    : { ...program, prog: named, classTable: [0] };
+}
+
 /** (#8640) The constructor takes the number of a literal in this table, so its key says which literals, in order. */
 const matcherKey = (key: string, programs: readonly NativeRegExpLiteralProgram[]) =>
-  `${key}:matcher:${JSON.stringify(programs.map(({ originalSource, source, flags }) => [originalSource ?? source, flags]))}`;
+  `${key}:matcher:${JSON.stringify(programs.map(literalPattern))}`;
 
 /** One constructor for the whole table, and a slot for each distinct table. */
 export function declareNativeRegExpLiteralResources(
@@ -64,7 +83,7 @@ export function declareNativeRegExpLiteralResources(
     },
   ];
   const slots = new Set<string>();
-  for (const [index, program] of programs.entries()) {
+  for (const [index, program] of programs.map(storedProgram).entries()) {
     for (const [table, words] of slottedTables(program)) {
       const slot = slotKey(key, words);
       if (slots.has(slot)) continue;
@@ -124,8 +143,9 @@ export function reserveNativeRegExpLiteralResources(
   );
   const carrier = requireNativeDeclaredReservation(records, key + ":carrier", "type");
   const matcher = requireNativeDeclaredReservation(records, matcherKey(key, selected), "function");
+  const stored = selected.map(storedProgram);
   const slots = new Map(
-    selected.flatMap(slottedTables).map(([, table]) => {
+    stored.flatMap(slottedTables).map(([, table]) => {
       const slot = slotKey(key, table);
       const global = requireNativeDeclaredReservation(records, slot, "global");
       const reader = isLong(table) ? requireNativeDeclaredReservation(records, readerKey(slot), "function") : undefined;
@@ -150,7 +170,7 @@ export function reserveNativeRegExpLiteralResources(
   function fill(emitSource: (source: string) => readonly NeutralInstr[]) {
     fillSlots();
     const body: NeutralInstr[] = [];
-    for (const [index, program] of selected.entries()) {
+    for (const [index, program] of stored.entries()) {
       const names = program.captureNames ?? [0];
       const arm: NeutralInstr[] = [];
       emitNativeRegExpCreation(carrier.typeIndex, program, {
@@ -179,9 +199,9 @@ export function reserveNativeRegExpLiteralResources(
 
   return Object.freeze({
     recipe,
-    programs: selected,
     carrier,
     matcher,
+    programs: selected,
     slots: Object.freeze([...slots.values()].flatMap(({ global, reader }) => (reader ? [global, reader] : [global]))),
     fill,
   });

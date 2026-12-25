@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
-import { parseConstructedImportMeta, type ParsedFile } from "./constructed-import-meta.js";
+import { parseMisreadSyntax } from "./misread-syntax.js";
+
+/** What a parse keeps on a source file and `ts` does not declare. */
+interface ParsedModule {
+  readonly externalModuleIndicator?: unknown;
+  readonly parseDiagnostics?: readonly ts.Diagnostic[];
+}
 
 /** Whether the parser met an error inside `node`: it marks the node it finished next. */
 const hasParseError = (node: ts.Node): boolean =>
@@ -24,7 +30,7 @@ function allowTopLevelAwait(node: ts.Node): void {
  * the second parse has already covered. (#9062) It may keep errors of the first parse too, which then mark no node.
  */
 export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>): ts.SourceFile {
-  const source = parseConstructedImportMeta(...args);
+  const source = parseMisreadSyntax(...args);
   let end = 0;
   const statements = source.statements.filter((statement) => {
     if (statement.pos < end) return false;
@@ -33,7 +39,7 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
   });
   if (statements.length < source.statements.length)
     Object.assign(source, { statements: ts.setTextRange(ts.factory.createNodeArray(statements), source.statements) });
-  const { externalModuleIndicator, parseDiagnostics } = source;
+  const { externalModuleIndicator, parseDiagnostics } = source as ParsedModule;
   if (externalModuleIndicator && source.text.includes("await")) {
     if (parseDiagnostics?.length && !hasParseError(source)) Object.assign(source, { parseDiagnostics: [] });
     allowTopLevelAwait(source);
@@ -49,7 +55,7 @@ export function asModule(options: ts.ScriptTarget | ts.CreateSourceFileOptions):
     setExternalModuleIndicator(file) {
       given.setExternalModuleIndicator?.(file);
       Object.assign(file, {
-        externalModuleIndicator: (file as ParsedFile).externalModuleIndicator ?? true,
+        externalModuleIndicator: (file as ParsedModule).externalModuleIndicator ?? true,
       });
     },
   };

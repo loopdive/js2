@@ -1,0 +1,160 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9200) Valid syntax that TypeScript's parser misreads, parsed with a stand-in of the same length: every position, and
+ * so the text of every function, stays. The node of a stand-in then gets back what the source says there.
+ *
+ * - A sloppy `let` that is a whole statement before a line break (`if (x) let⏎{}`). The body of an `if`, a loop, a
+ *   `with` or a label is a Statement and never a LexicalDeclaration, so the `let` is a name and automatic semicolon
+ *   insertion ends its statement (§12.10.1, §14.5). TypeScript parses a declaration that goes on after the break.
+ * - An `in` inside the brackets of an array or a pattern in the head of a `for` (`for ([x = "a" in o] of y)`): an element
+ *   is an AssignmentExpression[+In] (§13.2.4, §14.3.3). TypeScript keeps the head's own ban on `in` there.
+ * - (#9251) A constructed `import.meta` (`new import.meta(…)`, `new import.meta.C(…)`), a MemberExpression (§13.3).
+ *   TypeScript expects another expression after the `new`.
+ */
+import { isStrictContext } from "../shared/is-strict-function.js";
+import { ts } from "../ts-api.js";
+import { parseNewerLetters } from "./newer-identifier-letters.js";
+
+interface StandIn {
+  readonly start: number;
+  readonly text: string;
+  /** Give `node`, whose text starts at `start`, its meaning; false: it is no such node. */
+  readonly restore: (node: ts.Node) => boolean;
+}
+
+/** A name of the length of `let`, whose letters no keyword holds. */
+const LET_NAME = "\u00aa\u00aa\u00aa";
+
+const letName = (start: number): StandIn => ({
+  start,
+  text: LET_NAME,
+  restore: (node) => ts.isIdentifier(node) && Object.assign(node, { escapedText: "let" }) !== undefined,
+});
+
+/** `<=` binds as `in` does. */
+const inOperator = (start: number): StandIn => ({
+  start,
+  text: "<=",
+  restore: (node) =>
+    node.kind === ts.SyntaxKind.LessThanEqualsToken &&
+    Object.assign(node, { kind: ts.SyntaxKind.InKeyword }) !== undefined,
+});
+
+/** Its restored node makes the file the Module that the stand-in hides. */
+const importMeta = (start: number, text: string): StandIn => ({
+  start,
+  text: "$".repeat(text.length),
+  restore: (node) => {
+    if (!ts.isIdentifier(node)) return false;
+    const { pos, flags, parent } = node;
+    const meta = Object.assign(importMetaNode(start, text), { pos, flags, parent });
+    const [slot] = Object.entries(parent).find(([, value]) => value === node)!;
+    Object.assign(parent, { [slot]: meta });
+    const source = node.getSourceFile() as ts.SourceFile & { readonly externalModuleIndicator?: unknown };
+    Object.assign(source, {
+      externalModuleIndicator: source.externalModuleIndicator ?? meta,
+      flags: source.flags | IMPORT_META_FLAG,
+    });
+    return true;
+  },
+});
+
+/** The node of the `import.meta` that `text` spells at `start`. */
+function importMetaNode(start: number, text: string): ts.Expression {
+  const file = ts.createSourceFile("m.js", " ".repeat(start) + text, ts.ScriptTarget.Latest, true);
+  return (file.statements[0] as ts.ExpressionStatement).expression;
+}
+
+const LET_BEFORE_BREAK = /\blet[^\S\r\n]*(?:[\r\n\u2028\u2029]|\/[/*])/;
+/** TypeScript's "',' expected", its answer to an `in` it does not read. */
+const EXPECTED = 1005;
+/** TypeScript's "Expression expected". */
+const EXPRESSION_EXPECTED = 1109;
+/** `NodeFlags.PossiblyContainsImportMeta`, which `ts` does not declare: the checker asks it for a file that holds one. */
+const IMPORT_META_FLAG = 1 << 23;
+const IMPORT_META = /^import\s*\.\s*meta\b/;
+
+/** `parseNewerLetters`, with the misread places as the language reads them. */
+export function parseMisreadSyntax(...args: Parameters<typeof ts.createSourceFile>): ts.SourceFile {
+  const [fileName, text, ...options] = args;
+  const standIns: StandIn[] = [];
+  let source = parseNewerLetters(...args);
+  // One misread place for each parse: what TypeScript answers after the first is its recovery.
+  for (let next = misread(source); next; next = misread(source)) {
+    standIns.push(next);
+    const replaced = `${source.text.slice(0, next.start)}${next.text}${source.text.slice(next.start + next.text.length)}`;
+    source = parseNewerLetters(fileName, replaced, ...options);
+  }
+  if (standIns.length === 0) return source;
+  restoreNodes(source, new Map(standIns.map((standIn) => [standIn.start, standIn])));
+  source.text = text;
+  return source;
+}
+
+function restoreNodes(source: ts.SourceFile, standIns: ReadonlyMap<number, StandIn>): void {
+  const visit = (node: ts.Node): void => {
+    if (!standIns.get(node.getStart(source))?.restore(node)) ts.forEachChild(node, visit);
+  };
+  visit(source);
+}
+
+function misread(source: ts.SourceFile): StandIn | undefined {
+  const operator = misreadIn(source);
+  if (operator !== undefined) return inOperator(operator);
+  const meta = misreadImportMeta(source);
+  if (meta) return meta;
+  const name = LET_BEFORE_BREAK.test(source.text) ? misreadLet(source, source) : undefined;
+  return name === undefined ? undefined : letName(name);
+}
+
+const parseDiagnosticsOf = (source: ts.SourceFile): readonly ts.Diagnostic[] =>
+  (source as { readonly parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+
+/** Where the first misread `in` starts. */
+function misreadIn(source: ts.SourceFile): number | undefined {
+  return parseDiagnosticsOf(source).find(
+    ({ code, start }) =>
+      code === EXPECTED &&
+      /^in\b/.test(source.text.slice(start, start! + 3)) &&
+      inBrackets(source, start!, source.text),
+  )?.start;
+}
+
+/** The first `import.meta` that TypeScript does not read as an expression. */
+function misreadImportMeta(source: ts.SourceFile): StandIn | undefined {
+  for (const { code, start } of parseDiagnosticsOf(source)) {
+    const [text] = (code === EXPRESSION_EXPECTED && IMPORT_META.exec(source.text.slice(start))) || [];
+    if (text) return importMeta(start!, text);
+  }
+  return undefined;
+}
+
+/** Whether an array or a pattern below `node` holds `position`, or ends right before it without its closing bracket. */
+function inBrackets(node: ts.Node, position: number, text: string): boolean {
+  if (position < node.pos || text.slice(node.end, position).trim() !== "") return false;
+  if (ts.isArrayLiteralExpression(node) || ts.isArrayBindingPattern(node) || ts.isObjectBindingPattern(node))
+    return position < node.end || !/[\]}]$/.test(text.slice(0, node.end));
+  return ts.forEachChild(node, (child) => inBrackets(child, position, text)) === true;
+}
+
+/** Where the first misread `let` in `node` starts. */
+function misreadLet(node: ts.Node, source: ts.SourceFile): number | undefined {
+  if (ts.isVariableStatement(node) && isStatementBody(node) && endsAtBreak(node, source) && !isStrictContext(node))
+    return node.getStart(source);
+  return ts.forEachChild(node, (child) => misreadLet(child, source));
+}
+
+/** Whether `statement` stands where the grammar has a Statement and no declaration. */
+const isStatementBody = ({ parent }: ts.VariableStatement): boolean =>
+  ts.isIfStatement(parent) ||
+  ts.isIterationStatement(parent, false) ||
+  ts.isWithStatement(parent) ||
+  ts.isLabeledStatement(parent);
+
+/** Whether `statement` is a `let` before a line break. A `let [` stays the SyntaxError that the lookahead of §14.5 makes it. */
+function endsAtBreak({ declarationList }: ts.VariableStatement, { text }: ts.SourceFile): boolean {
+  const start = declarationList.getStart();
+  const [first] = declarationList.declarations;
+  if (!text.startsWith("let", start) || first === undefined || ts.isArrayBindingPattern(first.name)) return false;
+  return /[\r\n\u2028\u2029]/.test(text.slice(start, first.name.getStart()));
+}

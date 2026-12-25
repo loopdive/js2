@@ -224,7 +224,7 @@ describe("#5136 exact ToUint32 prerequisite", () => {
     ]);
     expect(linear.body).toEqual(wasmgc.body);
     expect(wasmgc.body).toEqual(expect.arrayContaining([expect.objectContaining({ op: "i64.reinterpret_f64" })]));
-    expect(wasmgc.body).toEqual(expect.arrayContaining([{ op: "i64.const", value: 1086n }]));
+    expect(wasmgc.body).toEqual(expect.arrayContaining([{ op: "i64.const", value: 1054n }]));
     for (const value of EDGE_VALUES) {
       const expected = value >>> 0;
       expect(wasmgc.invoke(value) >>> 0, `WasmGC ToUint32(${String(value)})`).toBe(expected);

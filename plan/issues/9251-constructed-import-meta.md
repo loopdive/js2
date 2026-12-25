@@ -22,13 +22,11 @@ them was refused.
 
 ## Implementation Plan
 
-- New leaf `src/checker/constructed-import-meta.ts`, called by `parseUserSource`, which already repairs parses of user
-  sources. Where that error stands at an `import.meta`, the text is parsed again with a name of the same length there,
-  and the name's node is replaced by the `import.meta`. Positions and the texts of functions stay.
+- One more stand-in in `src/checker/misread-syntax.ts` (#9200): where that error stands at an `import.meta`, the text is
+  parsed again with a name of the same length there, and the name's node is replaced by the `import.meta`. Positions
+  and the texts of functions stay. The module already does this for a misread `let` and `in`.
 - The gate of the Script goal still refuses `import.meta` there, constructed or not.
 - The refusal by name in `prepared-import-refusals.ts` goes: no parse leaves `new` without a callee there any more.
-- The stand-ins of the same length come from `newer-identifier-letters.ts` (#9192), which does the same for letters.
-- `ParsedModule` moves to the leaf as `ParsedFile`, so both modules share one declaration.
 
 Acceptance criteria: the file below passes; a source without that error is parsed once, as before.
 
