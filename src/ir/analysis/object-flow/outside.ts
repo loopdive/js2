@@ -78,6 +78,8 @@ export class Outside {
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
+  /** Functions that code outside the file calls, and that it can do nothing else with. */
+  readonly #exported = new Set<AbstractObject>();
   /** Functions that the language calls by name, and those of them that not only a conversion does. */
   readonly #unseen = new Set<AbstractObject>();
   readonly #unspelled = new Set<AbstractObject>();
@@ -89,7 +91,7 @@ export class Outside {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
     this.#anyHandedOut = new AbstractObject(
-      { at: "outside", site: "outside", isOnlyOne: false },
+      { at: "outside", site: "outside", isOnlyOne: () => false },
       { name: OBJECT, isIterable: true },
       flow,
     );
@@ -193,6 +195,13 @@ export class Outside {
     }
   }
 
+  /** (#8948) What a compiled program exports: a function there is called with values, and has no properties. */
+  export(values: Known): void {
+    const functions = objectsOf(values).filter((object) => object.code !== undefined && !object.code.isClass);
+    this.handOut({ types: new Set(objectsOf(values).filter((object) => !functions.includes(object))) });
+    for (const object of functions) this.#give(object, this.#exported, () => this.#exported.add(object));
+  }
+
   /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
   callUnseen(functions: Known, key: Key): void {
     for (const object of objectsOf(functions)) {
@@ -218,6 +227,9 @@ export class Outside {
       if (!this.#unspelled.has(object) && !self.open && !objectsOf(self).some(canConvert)) return;
       this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
     });
+    runEach(this.#exported, ({ code }) =>
+      this.handOut(code!.call(UNDEFINED, { listed: [], more: this.anything }, this.source)),
+    );
     runEach(this.#handedOut.keys(), (object) => this.#use(object, holdersOf(object)));
   }
 
@@ -249,7 +261,7 @@ export class Outside {
   /** The file makes objects with it, or gives it methods. */
   #isConstructor(object: AbstractObject): boolean {
     const methods = this.flow.madeWith(object, "prototype")?.names() ?? [];
-    return object.code?.isClass === true || this.flow.madeWith(object, "instance") !== undefined || methods.length > 1;
+    return object.code?.isClass === true || this.flow.functions.isConstructed(object) || methods.length > 1;
   }
 
   /** Gives the objects that a function is stored in, and those that inherit from them. */

@@ -6,11 +6,11 @@ import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
-import { runsApart } from "./contexts.js";
 import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
+import { runsApart } from "./start-up.js";
 
 const isVar = ({ parent }: ts.VariableDeclaration): boolean =>
   api.isVariableDeclarationList(parent) && isVarDeclarationList(parent);
@@ -27,24 +27,30 @@ export class Names {
   /** Those of them that code reads before. */
   readonly #readBefore = new Set<ts.Symbol>();
   readonly #atTop = new Map<string, ts.Symbol>();
+  /** Those of them that are properties of the global object. */
+  readonly #properties = new Map<string, ts.Symbol>();
 
   constructor(
     private readonly flow: ProgramFlow,
     private readonly checker: ts.TypeChecker,
     private readonly index: ReturnType<typeof indexSource>,
     private readonly refine: (node: ts.Node, value: Known) => Known,
+    private readonly isCompiled: boolean,
   ) {
     for (const declaration of index.declarations) {
       const { name } = declaration;
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
       if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
+      if (index.isGlobalProperty(declaration)) this.#properties.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
       if (hidden) {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
         this.#start(symbol, open(hidden, declaration));
-      } else if (index.isReachedOutside(declaration))
-        this.#hidden.set(symbol, index.isOnlyExported(declaration) ? AFTER_THE_FILE : BEFORE_THE_FILE);
+      } else if (index.isExported(declaration)) {
+        this.#hidden.set(symbol, index.exportedSince);
+        this.#startExported(symbol, declaration);
+      }
       const variable = api.isBindingElement(declaration)
         ? api.walkUpBindingElementsAndPatterns(declaration)
         : declaration;
@@ -64,7 +70,19 @@ export class Names {
     if (!symbol) return;
     this.#cell(symbol).add(value);
     const since = this.#hidden.get(symbol);
-    if (since !== undefined) this.flow.clock.at(since, () => this.flow.outside.handOut(value));
+    if (since !== undefined) this.#give(value, since);
+  }
+
+  /** `export { local }`: other code gets what the name holds. */
+  export(symbol: ts.Symbol | undefined, local: ts.Identifier): void {
+    this.#startExported(symbol, local);
+    this.#give(this.read(symbol, local), this.index.exportedSince);
+  }
+
+  #give(value: Known, since: number): void {
+    const { clock, outside } = this.flow;
+    const isExport = this.isCompiled && since === AFTER_THE_FILE;
+    clock.at(since, () => (isExport ? outside.export(value) : outside.handOut(value)));
   }
 
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
@@ -111,6 +129,26 @@ export class Names {
   /** Its body can store in a parameter through `arguments`. */
   isAliased(fn: ts.Node): boolean {
     return this.index.aliased.has(fn);
+  }
+
+  /** (#9045) A compiled program exports a variable as a global, in which the host can store. */
+  #startExported(symbol: ts.Symbol | undefined, at: ts.Node): void {
+    const declaration = symbol?.valueDeclaration;
+    if (this.isCompiled && declaration && isBinding(declaration)) this.#start(symbol, open("exported variable", at));
+  }
+
+  /**
+   * (#9045) Code at `at` can read and store the global object's property `name`, or each one where that is undefined.
+   * What the names hold from then on goes to that code in the next round.
+   */
+  reachAsProperty(name: string | undefined, at: ts.Node): void {
+    const reached = name === undefined ? [...this.#properties.values()] : [this.#properties.get(name)];
+    for (const symbol of reached) {
+      if (!symbol || this.#hidden.get(symbol) === BEFORE_THE_FILE) continue;
+      this.#hidden.set(symbol, BEFORE_THE_FILE);
+      this.#start(symbol, open("property of the global object", at));
+      this.flow.growth.count++;
+    }
   }
 
   /** The file stores in a global name that it does not declare. */

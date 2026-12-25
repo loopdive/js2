@@ -556,11 +556,15 @@ export function runtimeCensus(
       ? { native: { types: vectors.types, globals: new Set() } }
       : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
+  // (#8948) So are the sealed classes, whose slots the ABI bound.
+  const classes = new Set(
+    plan.sealedClasses?.map(({ bindingId }) => emittedProgramBindingIndex(emission, bindingId)!.index),
+  );
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);
   return {
     native: {
-      types: union(union(union(native.slots.types, realm?.types), frames.types), vectors.types),
+      types: union(union(union(union(native.slots.types, realm?.types), frames.types), vectors.types), classes),
       globals: union(native.slots.globals, realm?.globals),
     },
   };
