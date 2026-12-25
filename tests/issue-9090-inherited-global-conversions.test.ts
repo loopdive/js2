@@ -12,6 +12,7 @@ import {
 } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 180_000;
 const PUT = `function put(o, k, v) { o[k] = v; return o; }\n`;
@@ -63,6 +64,16 @@ with (Promise.resolve()) { out += constructor.name; } with (Object.create(null))
   ],
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
+
+// `agreesWithNode` runs node's side as a function body, where a `var` makes no property.
+it(
+  "a script's var of such a name is a property of the global object's own",
+  async () =>
+    printsAsNode(`var toString = function () { return "mine"; }, isPrototypeOf = 8;
+print(String(this) + this); print(this.isPrototypeOf + isPrototypeOf);
+print(Object.prototype.hasOwnProperty.call(this, "toString"));`),
+  SLOW,
+);
 
 it("importing or exporting under such a name holds no more than another name does", () => {
   const holds = (entry: string) => {

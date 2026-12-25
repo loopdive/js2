@@ -35,15 +35,14 @@ import {
   type IrValueId,
 } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
 import { booleanOf, F64, I32, numberConst, statementIf } from "./dynamic-value-types.js";
+import { boxedNumber, EntryTests, unboxedNumber } from "./entry-tests.js";
 
 /** Instructions of the loops that one function may have twice. */
 const MAX_COPIED = 400;
-const NUMBER = JS_TAG_IDS.NumberF64;
 
 export function guardNumberLoops(fn: IrFunction, allocations: AllocSiteRegistry): IrFunction {
   const ssa = holdsDynamicLoop(fn) ? slotSsaOf(fn) : undefined;
@@ -106,14 +105,6 @@ function holdsDynamicLoop(fn: IrFunction): boolean {
   return loops && reads;
 }
 
-const unboxedNumber = (value: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "unbox",
-  value,
-  tagId: NUMBER,
-  result,
-  resultType: F64,
-});
-
 /** `instr` with the labels it names or sets moved up by `offset`. */
 function relabelled(instr: IrInstr, offset: number): IrInstr {
   const moved = LABEL_FIELDS.flatMap((field) => {
@@ -144,7 +135,7 @@ class LoopCopies {
 
   /** `plan`'s loop, on Numbers where its test holds. */
   guarded(plan: NumberLoop): IrInstr[] {
-    const tests = new EntryTests(this, plan);
+    const tests = new NumberLoopTests(this, plan);
     const onNumbers = new NumberCopy(this, plan).instrs();
     if (tests.isEmpty) {
       forEachInstrDeep(plan.loop, ({ alloc }) => alloc !== undefined && this.allocations.retire(alloc));
@@ -158,7 +149,7 @@ class LoopCopies {
   startingOver(plan: NumberLoop, arrays: SteadyArrays, general: () => readonly IrInstr[]): IrInstr[] {
     const done = this.newSlot("loop#done", { kind: "i32" });
     const [no, yes, isDone] = [this.fresh(), this.fresh(), this.fresh()];
-    const tests = new EntryTests(this, plan);
+    const tests = new NumberLoopTests(this, plan);
     const held = new Map([...arrays.sources].map(([array, source]) => [array, tests.dense(source)]));
     const all = tests.all();
     const attempt = new NumberCopy(this, plan, held).leavable([i32Const(1, yes), writeSlot(done, yes)]);
@@ -217,8 +208,7 @@ class LoopCopies {
   }
 
   box(value: IrValueId, result: IrValueId): IrInstr {
-    const toType = irDynamic(NUMBER);
-    return { kind: "box", value, toType, result, resultType: toType, alloc: this.allocations.fresh("box", toType) };
+    return boxedNumber(value, result, this.allocations);
   }
 
   /** A copy that allocates is another allocation site than the instruction it was copied from. */
@@ -228,41 +218,23 @@ class LoopCopies {
   }
 }
 
-/** The tests in front of a loop. They read variables and kinds and change nothing. */
-class EntryTests {
-  readonly instrs: IrInstr[] = [];
-  private readonly answers: IrValueId[] = [];
-
+/** The tests in front of a loop on Numbers. */
+class NumberLoopTests extends EntryTests {
   /** Tests that whatever `plan` takes for a Number is one. */
-  constructor(
-    private readonly copies: LoopCopies,
-    { values, slots }: NumberLoop,
-  ) {
+  constructor(copies: LoopCopies, { values, slots }: NumberLoop) {
+    super(() => copies.fresh());
     for (const [value, incoming] of values) if (incoming === "unknown") this.number(value);
     for (const [slot, incoming] of slots) {
       if (incoming !== "unknown") continue;
-      const value = copies.fresh();
+      const value = this.fresh();
       this.instrs.push(readSlot(slot, value, irDynamic()));
       this.number(value);
     }
   }
 
-  get isEmpty(): boolean {
-    return this.answers.length === 0;
-  }
-
-  private number(value: IrValueId): void {
-    const result = this.answer();
-    this.instrs.push({ kind: "tag.test", value, tagId: NUMBER, result, resultType: I32 });
-  }
-
   /** Tests that `source` is a dense array. */
   dense(source: SteadySource): HeldArray {
-    const [value, length, none] = [
-      typeof source === "number" ? source : this.copies.fresh(),
-      this.copies.fresh(),
-      this.copies.fresh(),
-    ];
+    const [value, length, none] = [typeof source === "number" ? source : this.fresh(), this.fresh(), this.fresh()];
     if (typeof source !== "number") this.instrs.push({ ...source, result: value });
     this.instrs.push(realmCall("js.object.dense-length", [value], length), i32Const(0, none));
     this.instrs.push({
@@ -274,21 +246,6 @@ class EntryTests {
       resultType: I32,
     });
     return { value, length };
-  }
-
-  /** Whether all of them hold, of which there is at least one. */
-  all(): IrValueId {
-    return this.answers.reduce((lhs, rhs) => {
-      const result = this.copies.fresh();
-      this.instrs.push(booleanOf("i32.and", lhs, rhs, result));
-      return result;
-    });
-  }
-
-  private answer(): IrValueId {
-    const result = this.copies.fresh();
-    this.answers.push(result);
-    return result;
   }
 }
 

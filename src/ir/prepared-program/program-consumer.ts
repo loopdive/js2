@@ -93,6 +93,7 @@ import {
   nativeNumberFormatReservationInventory,
   fillNativeNumberFormatResources,
   requireCompletedNativeNumberFormat,
+  numberToStringFunction,
   type NativeNumberFormatResourceRow,
 } from "../../backend/wasmgc/resources/native-number-format.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
@@ -138,6 +139,7 @@ import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
+import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -1390,8 +1392,9 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers, classes });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction);
-  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
+  const toText = numberToStringFunction(reservations, formatterPack);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction, toText);
+  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
@@ -1408,6 +1411,13 @@ function materializePhysicalProgram(
     if (box?.mode === "interned" && check)
       module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
+
+  // (#8781) The functions that run in their callee's realm, where the program makes realms.
+  const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
+    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
+  );
+  if (realmInventory && record.nativeRealm)
+    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
 
   // 4. Lower every physical body into its reserved slot.
   const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);

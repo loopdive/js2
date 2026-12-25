@@ -29,8 +29,8 @@ const driver = path.join(outDir, "driver.js");
 
 writeFileSync(
   entry,
-  `import { buildCompiledAdapterImports, instantiateWasm, wrapExports } from "../../src/runtime.ts";
-globalThis.__js2 = { buildCompiledAdapterImports, instantiateWasm, wrapExports };
+  `import { wrapExports } from "../../src/runtime.ts";
+globalThis.__js2 = { wrapExports };
 `,
 );
 const stubs = path.join(root, "website/playground/stubs");
@@ -73,18 +73,15 @@ globalThis.performance = { now: () => Date.now() };
 globalThis.TextEncoder ??= class { encode(s) { return Uint8Array.from(s, (c) => c.charCodeAt(0) & 0x7f); } };
 globalThis.TextDecoder ??= class { decode(b) { return String.fromCharCode(...new Uint8Array(b.buffer ?? b)); } };
 load(${JSON.stringify(bundle)});
-const { buildCompiledAdapterImports, instantiateWasm, wrapExports } = globalThis.__js2;
+const { wrapExports } = globalThis.__js2;
 const bytes = readFile(${JSON.stringify(path.join(acornDir, "acorn.wasm"))}, "binary");
-const manifest = JSON.parse(readFile(${JSON.stringify(path.join(acornDir, "acorn.manifest.json"))}));
 (async () => {
-  const imports = buildCompiledAdapterImports(manifest);
-  const { instance, nativeBuiltins } = await instantiateWasm(bytes, imports.env, imports.string_constants, imports.string_constants16);
-  imports.setInstance(instance);
-  const ex = wrapExports(instance, { signatures: manifest.exportSignatures, boundaryPolicies: manifest.exportBoundaries });
+  const { instance } = await WebAssembly.instantiate(bytes);
+  const ex = wrapExports(instance);
   const canary = ex.parse("0", { ecmaVersion: 2022, sourceType: "module" });
   const value = canary.body[0].expression.value;
   const ast = ex.parse("export class C { #n = 0; inc(by = 1) { this.#n += by; return this.#n; } }\\nconst s = [1, 2].map((x) => x ** 2);", { ecmaVersion: 2022, sourceType: "module" });
-  print("RESULT nativeBuiltins=" + nativeBuiltins + " canary=" + value + " body=" + ast.body.length);
+  print("RESULT canary=" + value + " body=" + ast.body.length);
 })().catch((e) => print("RESULT THREW " + e));
 `,
 );
@@ -93,7 +90,7 @@ const run = spawnSync(jsc, [driver], { encoding: "utf8", timeout: 300_000 });
 const out = (run.stdout ?? "") + (run.stderr ?? "");
 const result = out.split("\n").find((line) => line.startsWith("RESULT"));
 process.stdout.write(out);
-if (run.status === 0 && result === "RESULT nativeBuiltins=false canary=0 body=2") {
+if (run.status === 0 && result === "RESULT canary=0 body=2") {
   console.log("jsc-acorn-smoke: PASS");
 } else {
   console.log(`jsc-acorn-smoke: FAIL (${result ?? `jsc exit ${run.status}`})`);
