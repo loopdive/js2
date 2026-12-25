@@ -4,7 +4,8 @@
  * source of the program by its place in the inventory: `importCallHelper(n, phase)(specifier, options)` answers the
  * promise of an `import()` of that phase the source holds, and `evaluateModuleHelper(n)()` runs that module's initializer once.
  */
-import type { ImportPhase } from "../import-calls.js";
+/** (#9323) `import()`, `import.defer()` and `import.source()`. */
+export type ImportPhase = "evaluation" | "defer" | "source";
 
 const IMPORT_CALL = "__ir_dyn_import:";
 const EVALUATE_MODULE = "__ir_evaluate_module:";

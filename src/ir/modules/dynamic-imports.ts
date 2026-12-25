@@ -6,7 +6,8 @@
  * A module that only `import()` reaches is `deferred`: startup does not run it, the first import of it does
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
  */
-import { type ImportCall, importPhase, type ImportPhase, isImportExpression } from "../../shared/import-calls.js";
+import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
+import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
 import { moduleFile } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { requestedType } from "../../shared/requested-module.js";

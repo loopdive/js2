@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9323) An `import()` and its phase (§13.3.10): `import.defer()` and `import.source()` stop before the evaluation. */
+import type { ImportPhase } from "./contracts/dynamic-import-helper.js";
 import { ts } from "../ts-api.js";
-
-export type ImportPhase = "evaluation" | "defer" | "source";
 
 export interface ImportCall extends ts.CallExpression {
   readonly expression: ts.ImportExpression | ts.MetaProperty;

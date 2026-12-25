@@ -8,8 +8,11 @@
  */
 import type { ts } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { dynamicImportHelper, evaluateModuleHelper } from "../../shared/contracts/dynamic-import-helper.js";
-import type { ImportPhase } from "../../shared/import-calls.js";
+import {
+  dynamicImportHelper,
+  evaluateModuleHelper,
+  type ImportPhase,
+} from "../../shared/contracts/dynamic-import-helper.js";
 import type { ModuleType } from "../../shared/contracts/typed-module.js";
 import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { emitCoroutineStart } from "../async/generator-closures.js";
