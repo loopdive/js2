@@ -15,6 +15,7 @@ import {
   type IrClassFieldDescriptor,
   type IrClassShape,
   type IrType,
+  irDynamic,
   irVal,
   irVec,
 } from "../core/types.js";
@@ -60,6 +61,9 @@ export type SlotStorage =
   | { readonly kind: "f64" | "int32" | "boolean" | "string" | "dynamic"; readonly type: IrType }
   | OptionalNumberStorage
   | ReferenceStorage;
+
+/** A dynamic value that a parameter or a result holds. */
+export const DYNAMIC: SlotStorage = { kind: "dynamic", type: irDynamic() };
 
 /** What a struct holds that no site sees: a vector, and an object or null. */
 export type HiddenStorage =

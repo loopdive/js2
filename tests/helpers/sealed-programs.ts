@@ -89,7 +89,7 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   return result;
 }
 
-const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
+export const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
   compiledWith(claims, () => compile(source + READER, { ...OPTIONS, emitWat } as never));
 
 export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>

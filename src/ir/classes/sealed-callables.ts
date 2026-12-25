@@ -189,7 +189,7 @@ const looksAtItsCall = (node: ts.Node): boolean =>
   api.isMetaProperty(node) || (api.isIdentifier(node) && node.text === "eval");
 
 /** Every such node in the code, but none behind a node that `isApart`. */
-function nodesOf(
+export function nodesOf(
   code: ts.Node,
   isSuch: (node: ts.Node) => boolean,
   isApart: (node: ts.Node) => boolean = () => false,

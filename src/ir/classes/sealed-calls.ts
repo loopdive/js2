@@ -15,15 +15,15 @@ import { irDynamic, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrFunction } from "../nodes.js";
 import { abortBody } from "../control-flow/abort-bodies.js";
-import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { functionAround, spelledKey } from "./general-uses.js";
+import { spelledKey } from "./general-uses.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import type { SealedCall, SealedTarget } from "./sealed-invocations.js";
 import type { Access } from "./sealed-places.js";
-import type { ReferenceStorage, SealedShapes, SlotStorage } from "./sealed-shapes.js";
+import { chainedResults, commonStorage } from "./sealed-results.js";
+import { DYNAMIC, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
 import { fromContent, intoContent, isInstance } from "./sealed-values.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { throwIfNullish } from "./present-values.js";
@@ -34,8 +34,6 @@ export interface SealedSignature {
   readonly parameters: readonly SlotStorage[];
   readonly result: SlotStorage | undefined;
 }
-
-const DYNAMIC: SlotStorage = { kind: "dynamic", type: irDynamic() };
 
 export const inputsOf = ({ self, parameters }: SealedSignature): readonly SlotStorage[] => [
   ...(self ? [self] : []),
@@ -67,18 +65,14 @@ export function sealedBodies(
     const storage = storageOf(type);
     return storage.kind === "dynamic" ? DYNAMIC : storage;
   };
-  // §15.10: strict code gives up its frame for a call it returns. A result that changed its form would need the frame.
-  const kept = new Set([...facts.bodies.keys()].filter(({ fn }) => hasTailCall(fn, isStrict(fn))));
-  for (const { calls } of new Set([facts, ...facts.bodies.values()]))
-    for (const [call, { targets }] of calls)
-      if (isReturnedCall(call) && isStrictAround(call, isStrict))
-        for (const { callable } of targets) kept.add(callable);
+  const resultOf = ({ result }: SealedCallable): SlotStorage | undefined => result && passed(result);
+  const chained = chainedResults(facts, resultOf, isStrict);
   const bodyOf = (callable: SealedCallable): SealedBody => {
-    const { self, parameters, result } = callable;
+    const { self, parameters } = callable;
     const signature = {
       self: self && passed(self),
       parameters: parameters.map(passed),
-      result: kept.has(callable) ? DYNAMIC : result && passed(result),
+      result: chained.get(callable) ?? resultOf(callable),
     };
     return { callable, signature, identity: identityOf(callable) };
   };
@@ -188,25 +182,6 @@ export function sealedCallLowering(
     };
     return fromContent(builder, from(0), result);
   };
-}
-
-/** What holds the result of each target: a type of its own where all agree, up to null and undefined. */
-function commonStorage(results: readonly (SlotStorage | undefined)[]): SlotStorage {
-  const [first, ...others] = results;
-  if (!first || first.kind === "dynamic") return DYNAMIC;
-  if (first.kind === "optional-f64")
-    return others.every((other) => other?.kind === first.kind && other.absent === first.absent) ? first : DYNAMIC;
-  if (first.kind !== "reference") return others.every((other) => other?.kind === first.kind) ? first : DYNAMIC;
-  const isOneClass = (each: SlotStorage | undefined): each is ReferenceStorage =>
-    each?.kind === "reference" && each.classId === first.classId;
-  if (!others.every(isOneClass)) return DYNAMIC;
-  const absences = new Set([first, ...others].map(({ absent }) => absent).filter((absent) => absent !== "never"));
-  return { ...first, absent: absences.size > 1 ? "both" : ([...absences][0] ?? "never") };
-}
-
-function isStrictAround(call: ts.Node, isStrict: (code: ts.FunctionLikeDeclaration) => boolean): boolean {
-  const fn = functionAround(call);
-  return fn !== undefined && isStrict(fn as ts.FunctionLikeDeclaration);
 }
 
 const callBody = (

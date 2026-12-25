@@ -43,7 +43,7 @@ const PASSES_RIGHT: ReadonlySet<ts.SyntaxKind> = new Set([
 ]);
 
 /** Whether a `return` gives the result of `call` as it is, the other side of {@link hasTailCall}. */
-export function isReturnedCall(call: ts.CallExpression): boolean {
+export function isReturnedCall(call: ts.Expression): boolean {
   let value: ts.Expression = call;
   for (let { parent } = value; ; { parent } = value) {
     if (ts.isReturnStatement(parent)) return true;
