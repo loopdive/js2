@@ -7477,6 +7477,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/codegen/promise/event-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8917",
+      "nextBoundary": "The event loop of the ordinary pipeline's WASI commands (#8917); goes with that pipeline."
+    },
+    {
       "path": "src/codegen/exec-census.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -25037,6 +25045,14 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library as a source prelude of the ordinary pipeline (#7172); goes with that pipeline."
+    },
+    {
+      "path": "src/timers-prelude.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8917",
+      "nextBoundary": "Timer callbacks of the ordinary pipeline's WASI commands as a source prelude (#8917); goes with that pipeline."
     },
     {
       "path": "src/source-prelude.ts",

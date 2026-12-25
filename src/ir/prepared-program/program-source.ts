@@ -1561,6 +1561,8 @@ function prepareInitializedSources(
       callGraph.uses,
       dynamicContracts,
       diagnostic,
+      startupSources,
+      imports.deferred,
     );
     const units: SourceUnitLowering = {
       input,
