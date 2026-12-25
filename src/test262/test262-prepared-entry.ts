@@ -32,6 +32,7 @@ import { freezePreparedIrValue } from "../ir/prepared-program/program.js";
 import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
+  isLiteralDynamicCodeFile,
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   sourcesBesideEntry,
@@ -579,7 +580,7 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        moduleGoal: options.moduleGoal || importable,
+        moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
@@ -603,18 +604,18 @@ function present(
   const entryKey = Object.keys(analyzedFiles).find(
     (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
   )!;
-  // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
-  // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
+  // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
+  // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const codeTexts =
-    options.inferModuleStrictArguments === true || options.allowJs !== true
+    options.allowJs !== true
       ? []
       : literalDynamicCodeTexts(
           normalizeMultiFileName(entryKey),
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
-        );
+        ).filter(({ kind }) => kind === "function" || options.inferModuleStrictArguments !== true);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&
@@ -659,6 +660,9 @@ type SitesReader = (sites: readonly AbortSiteRow[]) => void;
 class ConsoleLibraryDemand {
   constructor(readonly library: RealmLibrarySupply) {}
 }
+/** The sources of a graph of Modules but the literal texts, each of which is a Script. */
+const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
+  new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => !isLiteralDynamicCodeFile({ fileName })));
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
   readonly exactFiles: Record<string, string>;
