@@ -5,6 +5,7 @@
 
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
+import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { rewriteBodies, roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -32,8 +33,10 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(module: M, star
   if (!started) return module;
   const alreadyThere = module.globals.reduce((total, { init }) => total + init.length, 0);
   const room = alreadyThere + roomIn(started.size) / VALUE_BYTES;
-  const heap = readStartedHeap(stateReader(started.exports, types), types, module, room);
-  return (heap && withObjects(module, heap, types)) ?? module;
+  const reader = stateReader(started.exports, types);
+  const goesOn = withoutFinishedSetups(module, reader.global);
+  const heap = readStartedHeap(reader, types, goesOn, room);
+  return (heap && withObjects(goesOn, heap, types)) ?? module;
 }
 
 /** `module` that begins with the objects of `heap`, or nothing when no code can make them. */
