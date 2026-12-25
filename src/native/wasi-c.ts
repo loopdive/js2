@@ -20,6 +20,7 @@ export const WASI_RUNTIME_C = String.raw`
 #include <poll.h>
 #include <sched.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <sys/uio.h>
 #if defined(__APPLE__)
 #include <sys/random.h>
@@ -27,7 +28,7 @@ export const WASI_RUNTIME_C = String.raw`
 extern char **environ;
 enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NOENT = 44, WASI_NAMETOOLONG = 37 };
 /* The number that WASI gives an error of the system. */
-#define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EBUSY, 10) E(EEXIST, 20) E(EFBIG, 22)      \
+#define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EBUSY, 10) E(ECONNRESET, 15) E(EEXIST, 20) E(EFBIG, 22)      \
   E(EINTR, 27) E(EINVAL, WASI_INVAL) E(EISDIR, 31) E(ELOOP, 32) E(EMFILE, 33) E(EMLINK, 34)                 \
   E(ENAMETOOLONG, WASI_NAMETOOLONG) E(ENFILE, 41) E(ENOENT, WASI_NOENT) E(ENOMEM, 48) E(ENOSPC, 51)         \
   E(ENOTDIR, 54) E(ENOTEMPTY, 55) E(ENOTSUP, 58) E(EPERM, 63) E(EPIPE, 64) E(EROFS, 69) E(ESPIPE, 70) E(EXDEV, 75)
@@ -146,7 +147,7 @@ u32 js2_path_open(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 c
   return WASI_OK;
 }
 COLD u8 wasi_type(mode_t mode) {
-  return S_ISBLK(mode) ? 1 : S_ISCHR(mode) ? 2 : S_ISDIR(mode) ? 3 : S_ISREG(mode) ? 4 : S_ISLNK(mode) ? 7 : 0;
+  return S_ISBLK(mode) ? 1 : S_ISCHR(mode) ? 2 : S_ISDIR(mode) ? 3 : S_ISREG(mode) ? 4 : S_ISSOCK(mode) ? 6 : S_ISLNK(mode) ? 7 : 0;
 }
 COLD u32 wasi_stat(const memory *m, struct stat found, u32 result) {
   u8 *to = wasi_at(m, result, 64);
@@ -177,6 +178,26 @@ u32 js2_path_filestat_get(const memory *m, u32 fd, u32 follow, u32 at, u32 lengt
 u32 js2_fd_filestat_get(const memory *m, u32 fd, u32 result) {
   struct stat found;
   return fstat((int)fd, &found) ? wasi_error() : wasi_stat(m, found, result);
+}
+/* Only the kind: a program asks which of its descriptors are sockets, those that it was started with. */
+u32 js2_fd_fdstat_get(const memory *m, u32 fd, u32 result) {
+  struct stat found;
+  u8 *to = wasi_at(m, result, 24);
+  memset(to, 0, 24);
+  if (fd != ROOT && fd != CURRENT && fstat((int)fd, &found)) return wasi_error();
+  store_u8(to, fd == ROOT || fd == CURRENT ? wasi_type(S_IFDIR) : wasi_type(found.st_mode));
+  return WASI_OK;
+}
+u32 js2_sock_accept(const memory *m, u32 fd, u32 flags, u32 result) {
+  int socket = accept((int)fd, NULL, NULL);
+  if (socket < 0) return wasi_error();
+  if (flags & 4) fcntl(socket, F_SETFL, O_NONBLOCK);
+  store_u32(wasi_at(m, result, 4), (u32)socket);
+  return WASI_OK;
+}
+u32 js2_sock_shutdown(const memory *m, u32 fd, u32 how) {
+  (void)m;
+  return shutdown((int)fd, how == 3 ? SHUT_RDWR : how == 2 ? SHUT_WR : SHUT_RD) ? wasi_error() : WASI_OK;
 }
 u32 js2_fd_filestat_set_size(const memory *m, u32 fd, u64 size) { (void)m; return ftruncate((int)fd, (off_t)size) ? wasi_error() : WASI_OK; }
 u32 js2_fd_sync(const memory *m, u32 fd) { (void)m; return fsync((int)fd) ? wasi_error() : WASI_OK; }
@@ -294,10 +315,10 @@ u32 js2_sched_yield(const memory *m) { (void)m; sched_yield(); return WASI_OK; }
 __attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) { (void)m; exit((int)code); }
 /* Clocks and readable or writable files; one event at least when it returns. */
 u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
-  struct pollfd files[16];
-  struct { u64 userdata, after; u8 kind; } wanted[16];
+  struct pollfd files[1024];
+  struct { u64 userdata, after; u8 kind; } wanted[1024];
   u64 first = UINT64_MAX, begin, now, passed = 0;
-  if (!count || count > 16) return WASI_INVAL;
+  if (!count || count > 1024) return WASI_INVAL;
   /* All of it is read first: the events may lie in the same place. */
   for (u32 i = 0; i < count; i++) {
     const u8 *entry = wasi_at(m, in + 48 * i, 48);

@@ -247,6 +247,7 @@ module.exports.StreamHandle = class StreamHandle extends HandleWrap {
     if (peer === undefined || peer.isClosing) return;
     if (outcome !== uv.UV_EOF || !this.#hasEndedPeer) this.#endPeer(outcome);
     peer.#fail(uv.UV_ECONNRESET);
+    peer.onleft?.();
   }
 };
 

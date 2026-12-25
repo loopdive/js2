@@ -5,6 +5,7 @@ const { library } = requireBuiltin;
 const { canonical, describe, isAny, isIPv4, isLocal, unmapped, MAPPED } = library.internalBinding("net/addresses");
 const { Ports } = library.internalBinding("net/ports");
 const { ListeningHandle } = library.internalBinding("net/connection");
+const { listenOutside } = library.internalBinding("net/outside");
 const uv = library.internalBinding("uv");
 const constants = { SOCKET: 0, SERVER: 1, UV_TCP_IPV6ONLY: 1, UV_TCP_REUSEPORT: 2 };
 const LARGEST_SERVICE = 255;
@@ -42,6 +43,11 @@ class TCP extends ListeningHandle {
   listen() {
     if (this.#bindError) return this.#bindError;
     if (this.#place === undefined) this.#bind("0.0.0.0", 0);
+    listenOutside(this, () => {
+      const socket = new TCP(constants.SOCKET);
+      socket.#place = { address: this.#place.address, port: this.#place.port };
+      return socket;
+    });
     return this.startListening();
   }
 

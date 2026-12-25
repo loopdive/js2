@@ -11,6 +11,8 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "events",
   "fs",
   "fs/promises",
+  "http",
+  "net",
   "os",
   "path",
   "path/posix",
@@ -33,7 +35,7 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
 ]);
 
 /** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */
-const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises", "http", "net"]);
 
 /** The module that `specifier` names, or undefined when the compiler has none of Node's for such a program. */
 export function shippedModule(specifier: string, hasSystem: boolean): string | undefined {

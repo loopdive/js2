@@ -15,6 +15,7 @@ export const HOST_CALL_PARAMETERS = {
   environ_get: ["i32", "i32"],
   environ_sizes_get: ["i32", "i32"],
   fd_close: ["i32"],
+  fd_fdstat_get: ["i32", "i32"],
   fd_filestat_get: ["i32", "i32"],
   fd_filestat_set_size: ["i32", "i64"],
   fd_filestat_set_times: ["i32", "i64 at", "i64 at", "i32"],
@@ -37,6 +38,8 @@ export const HOST_CALL_PARAMETERS = {
   path_symlink: ["i32", "i32", "i32", "i32", "i32"],
   path_unlink_file: ["i32", "i32", "i32"],
   poll_oneoff: ["i32", "i32", "i32", "i32"],
+  sock_accept: ["i32", "i32", "i32"],
+  sock_shutdown: ["i32", "i32"],
 } as const;
 export type SystemHostCall = keyof typeof HOST_CALL_PARAMETERS;
 

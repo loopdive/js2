@@ -4,6 +4,7 @@
 // a `setTimeout` of js2 (`src/stdlib/timers`), which also waits only while something counts.
 // Spelled like this js2 sees which of its libraries the program needs.
 const setTimeout = globalThis.setTimeout;
+const setImmediate = globalThis.setImmediate;
 const clearTimeout = globalThis.clearTimeout;
 /** Without a host that tells the time, `Date.now()` stands still: what was waited for has passed all the same. */
 let waitedUntil = 0;
@@ -61,7 +62,7 @@ function expire() {
 const completions = [];
 let immediate;
 function awaitImmediates() {
-  immediate ??= setTimeout(runImmediates, 0);
+  immediate ??= setImmediate(runImmediates);
 }
 /** The number of immediates that the program waits for lies there, `kRefCount` of a file that not every program has. */
 const REF_COUNT = 1;
