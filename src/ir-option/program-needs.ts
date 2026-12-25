@@ -4,14 +4,13 @@
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
-import { isTypeScriptName } from "./javascript-program.js";
+import { isTypeScriptName, ownSources } from "./javascript-program.js";
 import { isGuarded, valueSymbol } from "./name-reads.js";
 
 /** What a program asks for, in words, and the first place that does. */
@@ -127,7 +126,8 @@ function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | und
 }
 
 /** The needs, each once. `ofPage` names the globals that the program gets from its page. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST, ofPage: ReadonlySet<string>): ProgramNeed[] {
+export function programNeeds(ast: MultiTypedAST, ofPage: ReadonlySet<string>): ProgramNeed[] {
+  const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
@@ -167,9 +167,7 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, ofPage: Re
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  for (const file of sourceFiles) {
-    // Node's library brings what it asks for.
-    if (file.isDeclarationFile || isNodeLibraryFile(file.fileName)) continue;
+  for (const file of ownSources(ast)) {
     missingModules(file, checker).forEach(add);
     visit(file);
   }

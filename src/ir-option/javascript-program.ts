@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8980) The JavaScript form of a TypeScript program, with the way back to the places of its source. */
 import type { MultiTypedAST } from "../checker/index.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation, isModuleInitDefaultExport } from "../ir/modules/module-init.js";
@@ -12,6 +13,10 @@ import { type EditedText, editText, type Place, type TextEdit } from "./edited-t
 const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
 
 export const isTypeScriptName = (name: string): boolean => TYPESCRIPT.test(name);
+
+/** The program's own sources: a declaration has no code, and Node's library brings what it asks for. */
+export const ownSources = ({ sourceFiles }: MultiTypedAST): ts.SourceFile[] =>
+  sourceFiles.filter(({ fileName, isDeclarationFile }) => !isDeclarationFile && !isNodeLibraryFile(fileName));
 
 /** The name of a file of the program in its JavaScript form. */
 const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
