@@ -41,3 +41,16 @@ of scanning, parsing and binding (profile of 2026-12-25). A number of known type
 Acceptance: `tests/issue-9502-sparse-switch-tables.test.ts` agrees with node, the answers of TypeScript's scanner, parser
 and binder stay the same, and Acorn and Octane do not get slower. Code quality: the split into runs is one pure function
 that both the selection of the missing value and the lowering ask.
+
+## Result
+
+2026-12-25, 4-core cloud box, Node 25.9.
+
+| | main | this change |
+|---|--:|--:|
+| TypeScript 5.9.3 scan, parse, bind: best round of each of three runs (main `89807192de`) | 1233, 1282, 1289 ms | 1184, 1210, 1238 ms |
+| Acorn, both backends (`pnpm run check:speed`, main `954f8c6c3a`) | 1.00 | 1.00 |
+| Octane deltablue | 1.00 | 1.03 |
+| the other five Octane programs | | same code |
+
+The limit of five clauses for a double of known type (`WORTH_A_KEY`) is a guess, not a measurement.

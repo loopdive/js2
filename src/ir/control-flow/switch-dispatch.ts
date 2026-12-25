@@ -84,7 +84,7 @@ export function switchDiscriminant(
 const numericTests = (stmt: ts.SwitchStatement): (number | null)[] =>
   stmt.caseBlock.clauses.map((clause) => (ts.isCaseClause(clause) ? numericCaseTestValue(clause.expression) : null));
 
-/** With fewer clauses, comparing an f64 with each test is as good as making it an i32 first. */
+/** With fewer clauses, the conversion of an f64 to an i32 costs about as much as the comparisons it saves (estimated). */
 const WORTH_A_KEY = 5;
 
 /** `value` as an i32, or `miss`. The round trip admits both zeros and rejects NaN, fractions, and saturation. */
