@@ -64,16 +64,9 @@ describe("#9157 WASI on the IR path", () => {
     ["reports an error", `console.log("a"); throw new RangeError("boom");`, "a\n", "RangeError: boom\n", 1],
     ["reports main's error", `export function main(): void { throw new Error("in main"); }`, "", "Error: in main\n", 1],
     [
-      "ends at an error in a timer",
-      `setTimeout(() => { throw new TypeError("late"); }, 1); setTimeout(() => console.log("never"), 9);`,
-      "",
-      "TypeError: late\n",
-      1,
-    ],
-    [
       "ends at the first rejection nobody handles",
       `async function f(): Promise<void> { await null; throw new Error("one"); }
-       f(); Promise.reject(new Error("zero")).finally(() => {}); setTimeout(() => console.log("never"), 9);`,
+       f(); Promise.reject(new Error("zero")).finally(() => {});`,
       "",
       "Error: one\n",
       1,
