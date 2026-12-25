@@ -14,7 +14,8 @@ const CAPACITY = 1024 * 1024;
 const LONGEST_READ = 65536;
 
 module.exports.StreamHandle = class StreamHandle extends HandleWrap {
-  isStreamBase = true;
+  // Node would let its HTTP parser read the connection itself, past the socket.
+  isStreamBase = false;
   bytesRead = 0;
   bytesWritten = 0;
   writeQueueSize = 0;
