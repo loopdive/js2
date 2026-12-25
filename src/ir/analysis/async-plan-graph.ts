@@ -174,6 +174,16 @@ export function asyncPlanLiveIn(
   return liveIn;
 }
 
+/** The values a frame must keep for a handler's catch entry: live into it, but the thrown value, which it binds. */
+export function handlerLiveValues(
+  { entry }: Pick<IrAsyncHandler, "entry">,
+  states: readonly IrAsyncState[],
+  liveIn: ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>>,
+): Set<IrValueId> {
+  const thrown = states.find((state) => state.id === entry)?.resume?.value;
+  return new Set([...(liveIn.get(entry) ?? [])].filter((value) => value !== thrown));
+}
+
 /** The values a suspending state must keep in its frame: live into a successor and not bound by that edge. */
 export function suspendLiveValues(
   state: IrAsyncState,
