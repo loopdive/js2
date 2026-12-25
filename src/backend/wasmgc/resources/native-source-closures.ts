@@ -322,7 +322,7 @@ export function reserveNativeSourceClosureTypes(
   const captureStruct = (description: (typeof shapeTypes)[number], base: number): TypeReservation => {
     const reserved = structs.get(description.key);
     if (reserved) return reserved;
-    const type = tx.reserveType(description.key, captureStructType(description, base, realmState));
+    const type = tx.reserveType(description.key, captureStructType(description, base, realmState), "program");
     structs.set(description.key, type);
     return type;
   };
