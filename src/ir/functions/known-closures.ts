@@ -7,7 +7,7 @@
  * The literals one call can reach share their calls' form, so they are decided together, with everything else those
  * calls' other callees are called by.
  */
-import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
+import { readsOwnCall } from "../../shared/body-references-own-this.js";
 import type { KnownClosure } from "../../shared/known-closures.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
@@ -99,13 +99,7 @@ const isPlain = ({ name, asteriskToken, modifiers, type, parameters, body }: Lit
     ({ name, initializer, dotDotDotToken, questionToken, type }) =>
       ts.isIdentifier(name) && !initializer && !dotDotDotToken && !questionToken && !type,
   ) &&
-  !forEachOwnScopeUse([body], isOfTheCall, () => true);
-
-const isOfTheCall = (node: ts.Node): boolean =>
-  ts.isMetaProperty(node) ||
-  node.kind === ts.SyntaxKind.ThisKeyword ||
-  node.kind === ts.SyntaxKind.SuperKeyword ||
-  (ts.isIdentifier(node) && node.text === "arguments");
+  !readsOwnCall([body]);
 
 export function knownClosureSignature({ parameters, result }: KnownClosure): IrClosureSignature {
   const typeOf = (type: KnownClosure["result"]): IrType => (type === "number" ? irVal({ kind: "f64" }) : irDynamic());
