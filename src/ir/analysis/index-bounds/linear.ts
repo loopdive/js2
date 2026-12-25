@@ -61,14 +61,19 @@ export function linearValues(
 
   const factorsOf = remembered((node): readonly ts.Expression[] | undefined => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
-      const factors = [node.left, node.right].flatMap((factor) => factorsOf(factor) ?? [factor]);
+      const factors = [node.left, node.right].flatMap(partsOf);
       return factors.length > MOST_FACTORS ? undefined : factors;
     }
     const definition = definitionOf(node);
-    const factors = definition && factorsOf(definition);
-    // Of a factor without a name nothing is known, but the name of the product may be a factor of others.
-    return factors?.every((factor) => linearsOf(factor).length > 0) ? factors : undefined;
+    return definition && factorsOf(definition);
   });
+
+  /** A factor that is a name stays one where nothing is known about what it was computed from. */
+  const partsOf = (factor: ts.Expression): readonly ts.Expression[] => {
+    const parts = factorsOf(factor);
+    const isBetterKept = quantityOf(factor) && parts?.some((part) => linearsOf(part).length === 0);
+    return parts && !isBetterKept ? parts : [factor];
+  };
 
   /** Equal products are one object. */
   const productOf = (factors: readonly Linear[]): Linear => {

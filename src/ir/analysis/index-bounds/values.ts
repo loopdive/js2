@@ -37,11 +37,12 @@ export interface ValueClaims {
   readonly isInteger: (value: ts.Expression, holds: Holds) => boolean;
 }
 
-/** `length` is that of an array: no number of elements is great. */
+/** `length` is that of an array: no number of elements is great. An expression may ask for its parts in many ways. */
 export function valueClaims(
   { quantityOf, rangeOf, mathMethodOf }: ValueSources,
   linears: LinearValues,
   length: Quantity,
+  mayAsk: () => boolean,
 ): ValueClaims {
   const { linearsOf } = linears;
   /** The value is NaN, or no further from zero than `FAR`. */
@@ -64,9 +65,10 @@ export function valueClaims(
     isInteger(left, holds) && isInteger(right, holds) && isNear(right, holds);
 
   const isAtMost: ValueClaims["isAtMost"] = (value, greatest, slack, holds) => {
+    if (!mayAsk()) return false;
     const node = skipOuterExpressions(value);
     const isKnown = linearsOf(node, holds).some(({ quantity, offset }) =>
-      holdsForSum({ kind: "order", least: quantity, greatest, slack }, quantity, offset, holds),
+      holdsForSum({ kind: "order", least: quantity, greatest, slack }, "least", offset, holds),
     );
     if (isKnown || isPlaceAtMost(linears, isAtMost, node, greatest, slack, holds)) return true;
     const range = rangeOf(node);
@@ -98,6 +100,7 @@ export function valueClaims(
     if (!ts.isBinaryExpression(node)) return false;
     const { left, right } = node;
     const divisor = numericLiteralValue(right);
+    const scale = scaleOf(node);
     const most = bitwiseRange(node)?.max;
     if (most !== undefined && holds({ kind: "order", least: ZERO, greatest, slack: slack - most })) return true;
     switch (operatorOf(node)) {
@@ -114,8 +117,7 @@ export function valueClaims(
       case ts.SyntaxKind.AsteriskToken:
         // `k * a <= slack` is `a <= slack / k`.
         return (
-          greatest === ZERO &&
-          scaled(node).some(({ part, times }) => isAtMost(part, ZERO, Math.floor(slack / times), holds))
+          scale !== undefined && greatest === ZERO && isAtMost(scale.part, ZERO, Math.floor(slack / scale.times), holds)
         );
       case ts.SyntaxKind.SlashToken:
       case ts.SyntaxKind.GreaterThanGreaterThanToken:
@@ -140,11 +142,12 @@ export function valueClaims(
   };
 
   const isAtLeast: ValueClaims["isAtLeast"] = (value, least, slack, holds) => {
+    if (!mayAsk()) return false;
     const node = skipOuterExpressions(value);
     const isKnown = linearsOf(node, holds).some(({ quantity, offset }) =>
       least === ZERO
         ? isNotNegative({ quantity, offset: slackBefore(slack, -offset) }, holds)
-        : holdsForSum({ kind: "order", least, greatest: quantity, slack }, quantity, offset, holds),
+        : holdsForSum({ kind: "order", least, greatest: quantity, slack }, "greatest", offset, holds),
     );
     if (isKnown) return true;
     const range = rangeOf(node);
@@ -181,6 +184,7 @@ export function valueClaims(
     if (!ts.isBinaryExpression(node)) return false;
     const { left, right } = node;
     const divisor = numericLiteralValue(right);
+    const scale = scaleOf(node);
     const fewest = bitwiseRange(node)?.min;
     if (fewest !== undefined && holds({ kind: "order", least, greatest: ZERO, slack: slack + fewest })) return true;
     switch (operatorOf(node)) {
@@ -195,11 +199,8 @@ export function valueClaims(
         );
       }
       case ts.SyntaxKind.AsteriskToken:
-        return (
-          least === ZERO &&
-          ((slack >= 0 && isPositive(left) && isPositive(right)) ||
-            scaled(node).some(({ part, times }) => isAtLeast(part, ZERO, Math.floor(slack / times), holds)))
-        );
+        if (scale) return least === ZERO && isAtLeast(scale.part, ZERO, Math.floor(slack / scale.times), holds);
+        return isAnyPositive && isPositive(left) && isPositive(right);
       case ts.SyntaxKind.SlashToken:
         return isAnyPositive && divisor !== undefined && divisor > 0 && isPositive(left);
       case ts.SyntaxKind.PercentToken:
@@ -214,6 +215,7 @@ export function valueClaims(
   };
 
   const isInteger: ValueClaims["isInteger"] = (value, holds) => {
+    if (!mayAsk()) return false;
     const node = skipOuterExpressions(value);
     const literal = numericLiteralValue(node);
     if (literal !== undefined) return Number.isInteger(literal);
@@ -248,17 +250,14 @@ export function valueClaims(
 }
 
 /** The other operand of a product with an integer literal above zero. */
-function scaled({
-  left,
-  right,
-}: ts.BinaryExpression): readonly { readonly part: ts.Expression; readonly times: number }[] {
-  return [
-    [left, right],
-    [right, left],
-  ].flatMap(([part, factor]) => {
-    const times = numericLiteralValue(factor!);
-    return Number.isInteger(times) && times! > 0 ? [{ part: part!, times: times! }] : [];
-  });
+function scaleOf(node: ts.BinaryExpression): { readonly part: ts.Expression; readonly times: number } | undefined {
+  if (operatorOf(node) !== ts.SyntaxKind.AsteriskToken) return undefined;
+  const { left, right } = node;
+  const scales = [
+    { part: left, times: numericLiteralValue(right) ?? 0 },
+    { part: right, times: numericLiteralValue(left) ?? 0 },
+  ];
+  return scales.find(({ times }) => Number.isInteger(times) && times > 0);
 }
 
 /** `x / k`, `x >> k` or `x | 0`: the value is no greater than an `x` that is not negative. */

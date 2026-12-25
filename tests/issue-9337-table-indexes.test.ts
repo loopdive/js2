@@ -47,6 +47,11 @@ describeVectorPrograms(
       `${TOLD} if (n < 0) { const w = n * w; return w; } const a = n * n, b = a * a, c = b * b, e = c * c, g = e * e, h = g * g, k = h * h, l = k * k, m = l * l, o = m * m, p = o * o; ${fill("a")} for (let i = 0; i < a; i++) d[i] += p; ${TELL}`,
       '"1"',
     ),
+    "a width that is a product itself": calls(
+      "s",
+      `const w = (Number(s) | 0) * 3, h = w + 1; ${fill("w * h")} ${each("y", "h", "x", "w", "d[y * w + x] += y;")} ${TELL}`,
+      '"2"',
+    ),
     "three dimensions": calls(
       "s",
       `${TOLD} ${fill("n * n * n")} for (let z = 0; z < n; z++) ${each("y", "n", "x", "n", "d[(z * n + y) * n + x] += x; d[z * n * n + y * n + x] += z;")} ${TELL}`,
@@ -160,6 +165,21 @@ describeVectorPrograms(
       "s",
       `const n = Number(s) * 1; const d = [1]; if (n + 1 <= d.length + 1) for (let j = 0; j < n; j++) { const t = d[j]; if (t === undefined) return j; } return -1;`,
       '"1.0000000000000002"',
+    ),
+    "an index that is less than the length only one step before": calls(
+      "s",
+      `${TOLD} ${fill("n")} for (let i = 0; i - 1 < d.length; i++) if (d[i] === undefined) return i; return -1;`,
+      '"5"',
+    ),
+    "a store behind the end": calls(
+      "s",
+      `${TOLD} ${fill("n")} for (let i = 8; i - 3 < d.length; i += 3) { if (i > 20) break; d[i] = 2; } ${TELL}`,
+      '"9"',
+    ),
+    "sums in sums, which can be asked about in many ways": calls(
+      "s",
+      `const w = Number(s) * 1; const d = [1, 2, 3]; d[Math.min(2, ${"(".repeat(14)}w${" * 2 + (w & 1))".repeat(14)})] = 1; ${TELL}`,
+      '"0"',
     ),
   },
 );

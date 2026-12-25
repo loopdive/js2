@@ -26,11 +26,11 @@ export function isPlaceAtMost(
   ...[value, greatest, slack, holds]: Parameters<ValueClaims["isAtMost"]>
 ): boolean {
   const { terms, offset } = sumOf(value);
-  const isPlace = (parts: readonly ts.Expression[], greatest: Quantity, slack: number): boolean => {
+  const isPlace = (parts: readonly ts.Expression[], most: Quantity, more: number): boolean => {
     const isRow = ({ row, sizes }: TableRow): boolean =>
       sizes.some(
         ({ size, height }) =>
-          holds({ kind: "order", least: size, greatest, slack: slack + 1 }) &&
+          holds({ kind: "order", least: size, greatest: most, slack: more + 1 }) &&
           isAtMost(row, height.quantity, height.offset - 1, holds) &&
           isWhole(size, holds),
       );
@@ -46,7 +46,7 @@ export function isPlaceAtMost(
       ),
     );
   };
-  /** The place in the row, which may itself be a table. */
+  /** The place in the row, `offset` included. The row may itself be a table. */
   const isRest = (parts: readonly ts.Expression[], width: Linear): boolean => {
     const slack = width.offset - 1 - offset;
     const [column] = parts;

@@ -53,8 +53,10 @@ export interface IndexProof {
   readonly isWithin: IsWithin;
 }
 
-/** How many places and values one proof may look at. */
+/** How many places one proof may look at. */
 const MOST_STEPS = 4000;
+/** How many claims about values it may ask. */
+const MOST_VALUES = 20_000;
 /** How many places may ask for each other: the walk is recursive, and the stack is not endless. */
 const MOST_DEPTH = 200;
 /** How many claims about the same two quantities it may need at one loop. */
@@ -80,8 +82,9 @@ function proofFor(
 ): (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean {
   const { argumentsOf, changesOf, leastGrowth, usesOf } = program;
   const linears = linearValues(usesOf(length), program.quantityOf, changesOf);
-  const values = valueClaims(program, linears, length);
+  const values = valueClaims(program, linears, length, () => ++valueClaimsAsked <= MOST_VALUES);
   let steps = 0;
+  let valueClaimsAsked = 0;
   let depth = 0;
   const deeper = (asked: () => boolean): boolean => {
     if (++steps > MOST_STEPS || depth === MOST_DEPTH) return false;
@@ -299,7 +302,9 @@ function proofFor(
       case "unknown":
         return false;
       case "step":
-        return holdsForSum(claim, changed, change.by, (before) => holdsAfterParts(node, before));
+        return holdsForSum(claim, least === changed ? "least" : "greatest", change.by, (before) =>
+          holdsAfterParts(node, before),
+        );
       case "resizes":
         return holdsAfterParts(node, beforeGrowth(claim, changed, change));
       case "allocates":
@@ -324,6 +329,7 @@ function proofFor(
   /** One question of a proof. What one did not find, another may: it stands behind other claims at the loops. */
   const answers = (asked: () => boolean): boolean => {
     steps = 0;
+    valueClaimsAsked = 0;
     refuted.clear();
     return asked();
   };

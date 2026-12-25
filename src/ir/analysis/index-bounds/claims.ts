@@ -75,13 +75,13 @@ export const isWhole = (quantity: Quantity, holds: Holds): boolean =>
 export const slackBefore = (slack: number, by: number): number => (by === 0 ? slack : Math.floor(slack) - by);
 
 /**
- * `claim` holds for the sum of `shifted`, one of its two quantities, and `by`. Rounding moves a sum past a fraction, but
- * not past an integer, and sums of integers are exact.
+ * `claim` holds for the sum of its `shifted` side and `by`. Rounding moves a sum past a fraction, but not past an
+ * integer, and sums of integers are exact.
  */
-export function holdsForSum(claim: OrderClaim, shifted: Quantity, by: number, holds: Holds): boolean {
-  const { least, greatest, slack } = claim;
-  if (!holds({ ...claim, slack: slackBefore(slack, shifted === least ? by : -by) })) return false;
-  return by === 0 || isWhole(shifted === least ? greatest : least, holds) || isWhole(shifted, holds);
+export function holdsForSum(claim: OrderClaim, shifted: "least" | "greatest", by: number, holds: Holds): boolean {
+  const slack = slackBefore(claim.slack, shifted === "least" ? by : -by);
+  if (!holds({ ...claim, slack })) return false;
+  return by === 0 || isWhole(claim.least, holds) || isWhole(claim.greatest, holds);
 }
 
 /** No number vector gets as long: its elements take 8 bytes each, and a memory has at most 2^32. */
