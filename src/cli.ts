@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { openCacheDirectory } from "./cli-cache-directory.js";
 import { openFunctionStore } from "./cli-function-store.js";
+import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
@@ -44,6 +45,8 @@ if (args.includes("--ts7")) {
 const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
   await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
+const { cliPerformanceReport } = await import("./cli-performance-report.js");
+const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
 const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
@@ -119,9 +122,16 @@ Options:
                     __exn_render_*, __stdout_*, ...) are the calling convention
                     a JS host uses to read WasmGC values — and they are GC
                     roots, so wasm-opt cannot strip what they pin.
-  --explain         Print the compiler-owned provider/capability report and do
-                    not write artifacts. Equivalent to the explain subcommand.
+  --explain         Print the compiler-owned provider/capability report and the
+                    performance report (which types are not proven, and what the
+                    program does at run time instead) and do not write
+                    artifacts. Equivalent to the explain subcommand.
   --explain-json    Print that report as stable schema-versioned JSON.
+  --cpu-profile <f> Order the performance report by the time that a real run
+                    took: a profile of the module by node --cpu-prof, compiled
+                    with --no-optimize.
+  --no-performance-report
+                    Leave out the performance report and its file.
   --wat             Emit only WAT (no binary)
   --no-wat          Skip WAT output
   --no-dts          Skip .d.ts output
@@ -213,7 +223,9 @@ Output files:
   <name>.d.ts       TypeScript declarations
   <name>.imports.js createImports() / instantiateBytes() / wrapInstance()
                     helper — carries the export metadata wrapExports needs, so
-                    a consumer gets marshalled JS values, not opaque handles`);
+                    a consumer gets marshalled JS values, not opaque handles
+  <name>.performance.json
+                    the performance report; --explain prints it as text`);
   process.exit(0);
 }
 
@@ -222,6 +234,8 @@ let outDir: string | undefined;
 const emitWasm = true;
 let emitWat = true;
 let emitDts = true;
+let emitPerformanceReport = true;
+let cpuProfile: string | undefined;
 let watOnly = false;
 // #2520 — when false, collapse the (harmless, dead-code-eliminated) per-import
 // "host import not on the dual-mode allowlist" warnings into a one-line summary.
@@ -419,6 +433,14 @@ for (let i = 0; i < args.length; i++) {
     hostBridge = value;
   } else if (arg === "--host-accelerator" || arg.startsWith("--host-accelerator=")) {
     exitJsHostModeRemoved("--host-accelerator");
+  } else if (arg === "--no-performance-report") {
+    emitPerformanceReport = false;
+  } else if (arg === "--cpu-profile" || arg.startsWith("--cpu-profile=")) {
+    cpuProfile = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (!cpuProfile) {
+      console.error("Error: --cpu-profile expects a file that node --cpu-prof wrote");
+      process.exit(1);
+    }
   } else if (arg === "--explain") {
     explainMode = "text";
   } else if (arg === "--explain-json") {
@@ -556,6 +578,7 @@ const compileOptions = {
   ...(packageLinking !== undefined ? { packageLinking } : {}),
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
+  ...(emitPerformanceReport ? {} : { performanceReport: false }),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
@@ -672,6 +695,14 @@ if (!cliValidation.valid) {
   process.exit(1);
 }
 
+let performance: PerformanceReport | undefined;
+try {
+  performance = cliPerformanceReport(result, cpuProfile);
+} catch (error) {
+  console.error(`Error: ${(error as Error).message}`);
+  process.exit(1);
+}
+
 if (explainMode !== undefined) {
   if (!result.explanation) {
     console.error(`${absInput}: error: compiler did not produce an explanation record`);
@@ -679,8 +710,8 @@ if (explainMode !== undefined) {
   }
   process.stdout.write(
     explainMode === "json"
-      ? `${JSON.stringify(result.explanation, null, 2)}\n`
-      : formatCompileExplanation(result.explanation),
+      ? `${JSON.stringify({ ...result.explanation, performance }, null, 2)}\n`
+      : formatCompileExplanation(result.explanation) + (performance ? `\n${formatPerformanceReport(performance)}` : ""),
   );
   process.exit(0);
 }
@@ -744,6 +775,12 @@ if (emitDts) {
   const helperPath = resolve(dir, `${name}.imports.js`);
   writeFileSync(helperPath, result.importsHelper);
   console.log(`${helperPath}  (${result.importsHelper.length} chars)`);
+}
+
+if (performance) {
+  const reportPath = resolve(dir, `${name}.performance.json`);
+  writeFileSync(reportPath, `${JSON.stringify(performance)}\n`);
+  console.log(`${reportPath}  (${performanceSummary(performance)})`);
 }
 
 if (emitWit && result.wit) {

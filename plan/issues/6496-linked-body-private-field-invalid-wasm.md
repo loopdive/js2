@@ -1,10 +1,11 @@
 ---
 id: 6496
 title: "Linked lane: two `private-field-*` rows emit an INVALID Wasm binary (`C_init` / `__cb_0` type mismatch)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-17
-updated: 2026-09-17
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -65,3 +66,7 @@ anything.
 - [ ] The honest lane is unchanged (it already passes; measure, do not assume).
 - [ ] A test asserting `WebAssembly.validate` on the body-only compile of both
       shapes, failing on the pre-fix tree.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5964 (`e9e7a968c6`, 2026-09-17); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

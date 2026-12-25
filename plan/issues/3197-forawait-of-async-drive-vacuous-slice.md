@@ -1,10 +1,11 @@
 ---
 id: 3197
 title: "default lane: drive the for-await-of / async-dstr callback chain to completion (383 vacuous fails)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 blocked: scope-decision
 created: 2026-07-12
-updated: 2026-07-12
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: fable
@@ -140,3 +141,7 @@ revision. Diagnosis (AC#1) is delivered; AC#2–#4 await the scope decision.
 ## Audit cross-link
 
 `plan/log/2026-07-12-fable-codebase-audit.md` §F1.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

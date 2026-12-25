@@ -338,6 +338,8 @@ export interface CompileResult {
   capabilityProviderDiagnostics?: readonly import("./capability-registry.js").CapabilityProviderDiagnostic[];
   /** Stable provider/capability/value-boundary explanation derived from the frozen compile plan (#4382/#4398). */
   explanation?: import("./compile-explain.js").CompileExplanationV1;
+  /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
+  performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** C header file content (only present when abi: "c") */
   cHeader?: string;
   /** WIT interface definition (only present when wit option is enabled) */
@@ -533,6 +535,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
+  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
+  performanceReport?: boolean;
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -1236,6 +1240,7 @@ import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
+import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
@@ -1268,9 +1273,8 @@ async function onChosenPath(
   options: CompileOptions | undefined,
   direct: () => CompileResult | Promise<CompileResult>,
 ): Promise<CompileResult> {
-  if (!usesIrPath(options)) return withImportObject(await direct());
-  // Loaded on demand: the legacy compiler needs nothing of it.
-  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
+  const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
   return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 
