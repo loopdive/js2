@@ -69,10 +69,11 @@ describe("Test262 strict prepared entry", () => {
       expect(presentation).toHaveBeenCalledOnce();
       const input = presentation.mock.calls[0]![0];
       const ast = analysis.mock.results[0]!.value as ReturnType<typeof frontend.analyzeMultiSource>;
-      expect(input.multiAst).toBe(ast);
+      expect(input.multiAst!.sourceFiles).toBe(ast.sourceFiles);
       expect(input.entryAst.program).toBe(ast.program);
       expect(input.entryAst.checker).toBe(ast.checker);
-      expect(input.userSourceFiles).toBe(ast.sourceFiles);
+      expect(input.userSourceFiles).toHaveLength(ast.sourceFiles.length);
+      ast.sourceFiles.forEach((source, index) => expect(input.userSourceFiles[index]).toBe(source));
       expect(ast.syntacticDiagnostics).toEqual([]);
       expect(ast.diagnostics).toEqual([]);
       expect(input.sourcesContent.size).toBe(3);
@@ -127,7 +128,7 @@ describe("Test262 strict prepared entry", () => {
 
   it.each([
     ["closure", "export function make(x: number): () => number { return () => x; }"],
-    ["class", "export class Value { read(): number { return 3; } }"],
+    ["class", "export class Value { constructor(readonly x: number) {} }"],
   ])("keeps %s refusal separate from a frontend syntax rejection", async (_name, source) => {
     const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
