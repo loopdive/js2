@@ -30,7 +30,11 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { FuncHandle, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  FUNCTION_PROTOTYPE_ID,
+  GLOBAL_OBJECT_ID,
+  OBJECT_PROTOTYPE_ID,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -279,9 +283,15 @@ const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow
 const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
 
 /**
+ * (#8781) Whether a version of the own-key list `contract` answers its own realm's global object from that realm's key
+ * table (#9011, `buildOwnKeyListDefinition`), which no other realm's version reads: those refuse the object.
+ */
+const readsGlobalKeyTable = (contract: OwnKeyListContract): boolean => OWN_KEY_LISTS[contract].keys === "strings";
+
+/**
  * (#8781) The receivers each of `rows` that refuses a partial receiver must refuse where they are another realm's: its
- * own, and the front end's for a list that is not of the enumerable keys. A receiver without a row of its own has no
- * `abort`.
+ * own, the front end's for a list that is not of the enumerable keys, and the global object for a list of the names
+ * ({@link readsGlobalKeyTable}). A receiver without a row of its own has no `abort`.
  */
 export function nativePartialReceiverRefusals(
   tx: PhysicalModuleReservations,
@@ -292,9 +302,13 @@ export function nativePartialReceiverRefusals(
   const held = heldReceivers(d, kernel);
   const refusing = rows.flatMap(({ feature, token }) => {
     if (!refusesPartialReceivers(feature)) return [];
-    const listed =
-      feature in OWN_KEY_LISTS && OWN_KEY_LISTS[feature as OwnKeyListContract].keys !== "enumerable-strings";
-    const ids = [...PARTIAL_RECEIVER_ROWS[feature](kernel.requests), ...(listed ? FRONT_END_PARTIALS : [])];
+    const list = feature in OWN_KEY_LISTS ? (feature as OwnKeyListContract) : undefined;
+    const listed = list !== undefined && OWN_KEY_LISTS[list].keys !== "enumerable-strings";
+    const ids = [
+      ...PARTIAL_RECEIVER_ROWS[feature](kernel.requests),
+      ...(listed ? FRONT_END_PARTIALS : []),
+      ...(list !== undefined && readsGlobalKeyTable(list) ? [GLOBAL_OBJECT_ID] : []),
+    ];
     const receivers = held.flatMap(({ id, receiver, abort }) =>
       ids.includes(id) ? [{ receiver, ...(abort !== undefined && { abort }) }] : [],
     );

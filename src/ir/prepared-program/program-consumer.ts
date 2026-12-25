@@ -137,7 +137,7 @@ import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
-import { realmCopies } from "./program-realm-copies.js";
+import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -1393,14 +1393,15 @@ function materializePhysicalProgram(
       module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
 
-  const copies = realmCopies(
-    reservations,
-    realmInventory,
-    record.nativeRealm,
-    runtime.prepared.functions,
-    slots,
-    invocationPack?.builtinCaller?.global,
+  // (#8781) The functions that run in their callee's realm, where the program makes realms.
+  const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
+    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
   );
+  const caller = invocationPack?.builtinCaller?.global;
+  const copies =
+    realmInventory && record.nativeRealm
+      ? realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed, caller)
+      : undefined;
   if (copies) module.realmCopies = copies;
 
   // 4. Lower every physical body into its reserved slot.

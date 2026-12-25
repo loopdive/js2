@@ -253,7 +253,8 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
         families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
-      // Another realm's built-in that iterates an array of this one calls this realm's %Array.prototype.values% and `next`.
+      // (#8781) Another realm's built-in that iterates an array of this one (`new other.Map([[1, 2]])`) calls this
+      // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller.
       if (crossRealm) for (const name of ARRAY_ITERATION) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);

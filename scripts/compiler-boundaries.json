@@ -16957,14 +16957,6 @@
       "nextBoundary": "Place the codec in ir/program after its schema, validation and runtime projection regeneration dependencies have pure closures; preserve canonical bytes and reauthentication behavior."
     },
     {
-      "path": "src/ir/prepared-program/program-realm-copies.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "The slots a program that makes realms hands to backend/wasmgc/program/realm-copies.ts (#8781), read from the program's functions and its realm's reservations; moves to backend/wasmgc/program with program-consumer.ts, its one caller."
-    },
-    {
       "path": "src/ir/prepared-program/program-consumer.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

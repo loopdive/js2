@@ -65,6 +65,31 @@ out += ";" + [realm(mapped), mapped.length, species].join();`,
   );
 
   it(
+    "iterates this realm's arrays in another realm's built-ins",
+    async () => {
+      // (Session E, #8775) The other realm's AggregateError, Map and Array.from call this realm's
+      // %Array.prototype.values% and its iterator's `next` through the built-in caller.
+      await agreesWithNode(
+        `${PRELUDE}
+${OTHER}var e = new other.AggregateError([new Error("x")]);
+out = [e instanceof other.AggregateError, e.errors[0].message, other.Array.isArray(e.errors)].join();
+var m = new other.Map([[1, 2]]);
+out += ";" + [m.get(1), m instanceof other.Map, m instanceof Map].join();
+var a = other.Array.from([1, 2], function (v) { return v * 2; });
+out += ";" + [a.join(), a instanceof other.Array, Array.from(new other.Set([3, 3])).join()].join();
+var hit = 0;
+var values = Array.prototype[Symbol.iterator];
+Array.prototype[Symbol.iterator] = function () { hit++; return values.call(this); };
+out += ";" + [other.Array.from([4]).join(), hit].join();`,
+        true,
+        runnerOptions(),
+        inTwoRealms,
+      );
+    },
+    SLOW,
+  );
+
+  it(
     "constructs a proxy that another realm's built-in constructs in that realm, and a source function in its own",
     async () => {
       // A proxy's [[Construct]] has no realm of its own: its TypeErrors are the running realm's, the caller's.
@@ -159,25 +184,35 @@ out = hit + "," + a.length;`,
   );
 
   it(
-    "stops where a call through a value reaches a built-in the realm cannot call",
-    async () =>
+    "stops at the named row a copy does not model, and where a value's built-in cannot be called",
+    async () => {
+      // A composed name, which the survey of member names misses (`globalNamesByKey`), so the copy does not store it.
+      expect(await stopOf(`${OTHER}other["Ma" + "p"];`)).toEqual([
+        OTHER_GLOBAL_OBJECT,
+        "native-realm:builtins:unmodelled:realm-1",
+      ]);
       expect(await stopOf(`${OTHER}other.parseInt("1");`)).toEqual([
         "__js_value_unsupported_at",
         "__realm_builtin_caller:realm-1",
-      ]),
+      ]);
+    },
     SLOW,
   );
 
   it(
-    "keeps the Script's declarations off a copy's global object",
+    "keeps the Script's declarations off a copy's global object, which lists its own names",
     async () => {
       // A fresh realm's global object has no enumerable property (§19). Not node's answer: in a worker started with
       // `--expose-gc` each context has an enumerable `gc`.
       await agreesWithNode(
-        `${PRELUDE}\n${OTHER}var names = [];\nfor (var k in other) names.push(k);\nout = Object.keys(other).join() + ";" + names.join();`,
+        `${PRELUDE}\n${OTHER}var names = [];\nfor (var k in other) names.push(k);\nout = Object.keys(other).join() + ";" + names.join();
+var own = other.Object.getOwnPropertyNames(other);
+out += ";" + [own.indexOf("Array") >= 0, own.indexOf("out") < 0, own.indexOf("other") < 0].join();
+var arrayNames = Object.getOwnPropertyNames(other.Array.prototype);
+out += "," + (arrayNames.join() === Object.getOwnPropertyNames(Array.prototype).join());`,
         true,
         runnerOptions(),
-        () => ";",
+        () => ";;true,true,true,true",
       );
     },
     SLOW,

@@ -236,8 +236,8 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
  * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. A fresh
  * bound function has %Function.prototype%, so only a proxy's or (#8368) another function kind's needs a link
  * ({@link holdsOtherFunctionPrototypes}): the realm links it to a function, to a kind's prototype or to the root. Any
- * other prototype is the run-time abort. (#8781) Where the program makes realms, the fresh one's is the reading
- * realm's, so every bound function is linked ({@link linkPrototype}).
+ * other prototype is the run-time abort. (#8781) Where the program makes realms, the fresh one's is the reading realm's,
+ * so every bound function is linked ({@link linkPrototype}).
  */
 function targetPrototype(
   b: ObjectStaticBuilders,
@@ -280,7 +280,7 @@ function targetPrototype(
 }
 
 /**
- * (#8781) `bound`'s [[Prototype]] set to `prototype`, a function or a function kind's prototype. A source closure's own
+ * (#8781) `bound`'s [[Prototype]] set to `prototype`, a function, a function kind's prototype or the root. A source closure's own
  * is implicit, the %Function.prototype% of the realm that reads it.
  */
 const linkPrototype = (bound: IrValueId, prototype: IrValueId): IrInstr =>

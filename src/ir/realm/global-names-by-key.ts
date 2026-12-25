@@ -7,9 +7,9 @@
  * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
  * The realm stores these on its global object, (#8762) and the built-ins the program writes. The set decides coverage,
- * not correctness: a name it misses (a parameter that takes the object, a composed name) is not stored, so an access of it still
- * aborts by name. Which names the program writes, and which a bare reference reads from the object, is
- * `builtin-global-binding.ts`'s answer.
+ * not correctness: a name it misses (a parameter that takes the object, a composed name) is not stored, so an access of
+ * it still stops at the object's named row (`unmodelled:%GlobalObject%`, which names the object, not the key). Which
+ * names the program writes, and which a bare reference reads from the object, is `builtin-global-binding.ts`'s answer.
  *
  * (#8781) The other realms of a program that makes some are copies of its own, so its realm also stores the names
  * another realm's global object may be asked for.
@@ -121,6 +121,7 @@ export function globalNamesByKey(sourceFiles: readonly ts.SourceFile[]): {
   const realms = makesRealms(sourceFiles);
   const composes = realms && sourceFiles.some(readsComposedName);
   for (const source of sourceFiles) {
+    // A source that spells no global object passes no key beside it.
     if (!realms && !/this|globalThis|\\/.test(source.text)) continue;
     const objects = globalObjectNames(source);
     const visit = (node: ts.Node): void => {

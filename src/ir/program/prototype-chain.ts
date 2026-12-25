@@ -131,8 +131,8 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
  * that defines derived classes ({@link heritageWalkTest}). (#9020) A program that may change a function's
- * [[Prototype]] walks the links as they are, and so does (#8781) one that makes realms: the answers above name the
- * running realm's prototypes.
+ * [[Prototype]] walks the links as they are, and so does (#8781) one that makes realms, whose answers would otherwise
+ * name the running realm's prototypes: the kernel's [[GetPrototypeOf]] runs in the function's realm.
  */
 function functionChainAnswer(
   b: InheritanceBuilders,
