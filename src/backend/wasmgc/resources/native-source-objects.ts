@@ -93,7 +93,6 @@ import {
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
-import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
   buildToPropertyDescriptorDefinition,
@@ -121,17 +120,6 @@ import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/w
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringEscapeQuoteDefinition } from "../../../runtime/wasmgc/values/string-html-escape-body.js";
-import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
-import {
-  buildParseFloatDefinition,
-  buildParseIntDefinition,
-} from "../../../runtime/wasmgc/values/parse-number-bodies.js";
-import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
-import {
-  buildUriDecodeDefinition,
-  buildUriEncodeDefinition,
-  URI_MALFORMED,
-} from "../../../runtime/wasmgc/values/uri-bodies.js";
 import {
   builtinTypeError,
   builtinUndefined,
@@ -176,7 +164,7 @@ import {
   type NativeIndexKeys,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
-import { realmErrorThrow } from "./native-realm-error-throw.js";
+import { FLAT_TEXT_ROWS } from "./native-flat-text-rows.js";
 import { nativeBuiltinFunctionRequestDependencies, stringLayout } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { EXACT_DECIMAL } from "../../../stdlib/number/exact-decimal.js";
@@ -207,7 +195,6 @@ import type { NativeObjectStorageReservations } from "./native-object-storage.js
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
-import { decimalScale } from "./native-decimal-binary64.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import { fillJsonPlainWriter, reserveJsonPlainWriter } from "./native-json-plain.js";
 import {
@@ -312,16 +299,6 @@ const wrapperMethodMessage = (kind: string, method: string) =>
 /** (#7561) The realm's held wrapper kinds, with their representation (`SLOT`). */
 const wrapperKinds = (d: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
   realmWrapperOperands(tx, d, stringLayout(tx, d.kernel).anyStrTypeIdx);
-/** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
-function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
-  const layout = stringLayout(tx, kernel);
-  const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
-  return {
-    nativeStrTypeIdx: layout.nativeStrTypeIdx,
-    nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
-    flatString: () => flat,
-  };
-}
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
 /** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
 interface RecordHelpers {
@@ -574,21 +551,6 @@ const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = [])
       ...after,
     ],
   }),
-});
-/** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
-const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  literals: [URI_MALFORMED],
-  body: (dependencies, tx) => {
-    const { kernel } = dependencies;
-    const malformed = realmErrorThrow("URIError")(nativeBuiltinFunctionOperands(tx, kernel), kernel);
-    return build({
-      ...flatStringBindings(dependencies, tx),
-      params: 1,
-      keepsReserved: () => [{ op: "i32.const", value: component ? 0 : 1 }],
-      malformed: () => malformed(URI_MALFORMED),
-    });
-  },
 });
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF: NativeSourceObjectOperation = {
@@ -875,31 +837,6 @@ const ROWS = {
         rawJsonKey: literalKey(tx, dependencies)("rawJSON"),
       }),
   },
-  "js.object.parse-int": {
-    signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: (dependencies, tx) => buildParseIntDefinition(flatStringBindings(dependencies, tx)),
-  },
-  "js.object.parse-float": {
-    signature: { params: [EXTERNREF], results: [F64] },
-    body: (dependencies, tx) =>
-      buildParseFloatDefinition({
-        ...flatStringBindings(dependencies, tx),
-        scale: decimalScale(dependencies.scanner.decimal),
-      }),
-  },
-  // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
-  "js.object.escape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildEscapeDefinition(flatStringBindings(dependencies, tx)),
-  },
-  "js.object.unescape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
-  },
-  "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
-  "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),
-  "js.object.decode-uri": uriRow(buildUriDecodeDefinition, false),
-  "js.object.decode-uri-component": uriRow(buildUriDecodeDefinition, true),
   "js.object.bind-argument": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, layouts }, tx) =>
@@ -1191,11 +1128,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, F64, F64], results: [] },
     body: ({ kernel }, tx) => buildStringBufferPut(stringLayout(tx, kernel)),
   },
-  // (#8803) toExponential() without fractionDigits: ToString's shortest digits in exponential notation.
-  "js.object.number-exponential-shortest": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildNumberShortestExponentialBody(flatStringBindings(dependencies, tx)),
-  },
+  ...FLAT_TEXT_ROWS,
   ...KEY_LIST_ROWS,
 } as const satisfies Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, Row>>>;
 /** A contract the realm serves. */

@@ -120,7 +120,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),
       "%TypedArray.prototype%": Object.getPrototypeOf(Uint8Array.prototype),
-      "%WrapForValidIteratorPrototype%": Object.getPrototypeOf(Iterator.from({ next() {} } as Iterator<unknown>)),
+      "%WrapForValidIteratorPrototype%": Object.getPrototypeOf(Iterator.from({ next: () => ({}) })),
     };
     // The rows a realm can hold in part (`partialShape`): those with known string keys, and the global object.
     const owns = (id: string, name: string) =>

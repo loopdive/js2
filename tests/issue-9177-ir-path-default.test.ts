@@ -199,6 +199,10 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each([
+    [
+      "a generator of a module (#9042)",
+      "function* g() { yield 1; } export function f(): number { return g().next().value as number; }",
+    ],
     ["a local name", "export function f(document: number): number { return document; }"],
     ["a member name", "export function f(): number { const o = { document: 1, now: 2 }; return o.document + o.now; }"],
     ["a type", "export function f(a: number): number { let e: HTMLElement | undefined; return e ? 1 : a; }"],
