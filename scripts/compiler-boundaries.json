@@ -4617,6 +4617,14 @@
       "nextBoundary": "Separate existing TS-wrapper, module-resolution and mixed identity/type/planning dependencies before frontend closure. This file was already unmigrated before the contracts-only frontend activation; no source behavior changed."
     },
     {
+      "path": "src/checker/newer-identifier-letters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9192 leaf of src/checker/parse-user-source.ts (letters newer than TypeScript's tables); it depends only on the TS wrapper and moves with its parent."
+    },
+    {
       "path": "src/checker/node-capability-map.ts",
       "state": "unmigrated",
       "layer": "frontend-ts"
