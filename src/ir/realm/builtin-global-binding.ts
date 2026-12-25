@@ -53,7 +53,7 @@ import {
   HELD_GLOBALS,
   REALM_GLOBAL_NAMES,
   inheritedGlobalKey,
-  isObjectPrototypeMethod,
+  isObjectPrototypeName,
   realmConstructorId,
   realmGlobalMayHold,
   realmObjectOf,
@@ -380,7 +380,7 @@ function builtinGlobalFacts(
             (source) => sourceNamesGlobalObject(source) || sourceRunsUnseenCode(source, closedSites),
           );
           if (!mayShadow) return "object-prototype-property";
-          return isObjectPrototypeMethod(name) && !evalMayDeclareAround(identifier, closedSites)
+          return isObjectPrototypeName(name) && !evalMayDeclareAround(identifier, closedSites)
             ? "global-object"
             : undefined;
         }

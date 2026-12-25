@@ -15,7 +15,7 @@ import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
-  isObjectPrototypeMethod,
+  isObjectPrototypeName,
   nativeObjectPrototypeMethod,
   objectPrototypeMethodId,
   realmConstructorId,
@@ -182,14 +182,14 @@ export function realmIntrinsicRead(
 }
 
 /**
- * (#7586, #9090) How `expr`, a name nothing binds, reads a method of `Object.prototype`: the built-in `"intrinsic"`, or
+ * (#7586, #9090) How `expr`, a name nothing binds, reads a property of `Object.prototype`: the built-in `"intrinsic"`, or
  * the `"property"` of that object where the program may replace the method or only the Object family holds it.
  */
 function inheritedGlobalRead(
   expr: ts.Identifier,
   resolver: Pick<IrFromAstResolver, "unboundGlobalName">,
 ): "intrinsic" | "property" | undefined {
-  if (!isObjectPrototypeMethod(expr.text)) return undefined;
+  if (!isObjectPrototypeName(expr.text)) return undefined;
   const unbound = resolver.unboundGlobalName?.(expr);
   if (unbound === "object-prototype" && nativeObjectPrototypeMethod(expr.text) !== undefined) return "intrinsic";
   return unbound === "object-prototype" || unbound === "object-prototype-property" ? "property" : undefined;
