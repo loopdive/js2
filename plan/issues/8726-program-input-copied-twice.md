@@ -48,7 +48,8 @@ median of 3 rounds:
   `scripts/prepared-byte-identity.mts`: no difference. That set has no async function, generator, regular expression
   literal or number format, so `tests/issue-8726-preparation-leaves-its-input.test.ts` compares the input of one program
   of each kind, including an object frozen in place.
-- **After it:** the published program is a frozen copy (`freezePreparedIrValue`), as before.
+- **After it:** the published program is a frozen copy (`freezePreparedIrValue`), as before. (Since #9451 its functions
+  are the preparation's own, frozen in place.)
 
 ## Implementation Plan
 
