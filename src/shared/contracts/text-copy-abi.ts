@@ -1,15 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9314) How a whole string crosses to or from JavaScript in one call: it waits in the exported global `MAILBOX`, and
- * the engine's `wasm:js-string` functions copy it into or out of the module's own array of code units.
+ * (#9314) How a whole string crosses to or from the module's embedder at once.
+ *
+ * - With linear memory the embedder itself reads and writes the code units: the module exports its memory as
+ *   `TEXT_MEMORY`. `text_create(length)` answers the address of a new string's units, and `text_address()` that of the
+ *   units of the string that `text_open` opened. It is valid until the next call. They are UTF-16, little-endian.
+ * - With WasmGC and `jsStringBuiltins` the string waits in the exported global `MAILBOX`, and the engine's
+ *   `wasm:js-string` functions copy it into or out of the module's own array of code units.
  */
 import { VALUE_BRIDGE_PREFIX } from "./value-bridge-abi.js";
 
-/** The runtime functions `(string) -> ()`: fill a string that has the mailbox's length, or put a string there. */
+/** The runtime functions `(string) -> ()`: fill a string that has the length of the one in the mailbox, or put a string there. */
 export const TEXT_FROM_MAILBOX = "js.object.text-from-mailbox";
 export const TEXT_TO_MAILBOX = "js.object.text-to-mailbox";
 
-/** The IR path lowers calls of these names as the two. */
+/** The runtime function `(string) -> address`, with linear memory. */
+export const TEXT_ADDRESS = "js.object.text-address";
+/** The part of it that knows where a string's units lie: `(units, start) -> address`. */
+export const UNITS_ADDRESS = "units-address";
+/** The IR path lowers a call of this name as `TEXT_ADDRESS`. */
+export const ADDRESS_CALL = `${VALUE_BRIDGE_PREFIX}address_of_text`;
+/** The memory's name behind `VALUE_BRIDGE_PREFIX`. */
+export const TEXT_MEMORY = "memory";
+
+/** The IR path lowers calls of these names as the two that use the mailbox. */
 export const MAILBOX_CALLS = {
   receive: `${VALUE_BRIDGE_PREFIX}receive_text`,
   send: `${VALUE_BRIDGE_PREFIX}send_text`,

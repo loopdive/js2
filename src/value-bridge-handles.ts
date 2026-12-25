@@ -16,7 +16,7 @@ import {
   TEXT_CALL_TYPES,
   VALUE_BRIDGE_PREFIX as B,
 } from "./shared/contracts/value-bridge-abi.js";
-import { MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
+import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
@@ -53,6 +53,10 @@ function ${B}keep(value) {
 const openText = (helper: HelperWriter): string =>
   [`let ${B}text = "";\n`, TEXT_CALL_TYPES, helper("text_end", {}, "any", `return ${B}text;`)].join("");
 
+/** Opens the text of a value and answers its length. */
+const openValue = (helper: HelperWriter): string =>
+  helper("text_open", { v: "any" }, "number", `${B}text = String(v); return ${B}text.length;`);
+
 /** (#9300) Carries a string in or out as three code units per call (`TEXT_PACK`), and the rest one by one. */
 function packedTextHelpers(helper: HelperWriter): string {
   const { create, put, unitAt } = TEXT_CALLS;
@@ -66,7 +70,7 @@ function packedTextHelpers(helper: HelperWriter): string {
       "void",
       `const t = ${B}text; ${put}(t, +i, +p); ${put}(t, i + 1, p / 65536); ${put}(t, i + 2, p / 4294967296);`,
     ),
-    helper("text_open", { v: "any" }, "number", `${B}text = String(v); return ${B}text.length;`),
+    openValue(helper),
     helper("text_unit", { i: "number" }, "number", `return ${unitAt}(${B}text, +i);`),
     helper(
       "text_pack",
@@ -88,6 +92,26 @@ function mailboxHelpers(helper: HelperWriter): string {
     helper("text_send", { v: "any" }, "void", `${B}text = String(v); ${send}(${B}text);`),
   ].join("");
 }
+
+/** (#9314) Tells where the units of a string lie in linear memory (`text-copy-abi.ts`). */
+function memoryHelpers(helper: HelperWriter): string {
+  return [
+    openText(helper),
+    `function ${ADDRESS_CALL}(t) { return 0; }\n`,
+    helper(
+      "text_create",
+      { n: "number" },
+      "number",
+      `${B}text = ${TEXT_CALLS.create}(+n); return ${ADDRESS_CALL}(${B}text);`,
+    ),
+    openValue(helper),
+    helper("text_address", {}, "number", `return ${ADDRESS_CALL}(${B}text);`),
+  ].join("");
+}
+
+/** What carries the strings of a module. */
+const TEXT_HELPERS = { packs: packedTextHelpers, mailbox: mailboxHelpers, memory: memoryHelpers } as const;
+export type TextWay = keyof typeof TEXT_HELPERS;
 
 /**
  * The IR path sets up the built-ins and the function values of a module where its statements run, and calls a value only
@@ -145,7 +169,7 @@ export function handleBridge(
   targets: readonly BridgedExport[],
   specifiers: { readonly program: string; readonly bridge: string },
   names: PreludeTarget["names"],
-  jsStringBuiltins = false,
+  texts: TextWay = "packs",
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -161,7 +185,7 @@ export function handleBridge(
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
-  if (bridged.length > 0) addValueFunctions(sources, bridged, names, jsStringBuiltins);
+  if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
   return sources.finish(specifiers.bridge);
 }
 
@@ -169,11 +193,11 @@ function addValueFunctions(
   sources: BridgeSources,
   targets: readonly BridgedExport[],
   names: PreludeTarget["names"],
-  jsStringBuiltins: boolean,
+  texts: TextWay,
 ): void {
   const { helper } = sources;
   sources.add(TABLE);
-  const text = jsStringBuiltins ? mailboxHelpers : packedTextHelpers;
+  const text = TEXT_HELPERS[texts];
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
   sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text }));

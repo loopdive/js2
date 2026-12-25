@@ -20778,6 +20778,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/value-bridge-text.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/thrown-value.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -23135,6 +23140,11 @@
     },
     {
       "path": "src/runtime/platform/host-functions.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/text-memory.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },

@@ -103,14 +103,14 @@ function addBridge(
   targets: readonly BridgedExport[],
   ast: MultiTypedAST,
   more: string,
-  jsStringBuiltins: boolean | undefined,
+  options: CompileOptions,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
-    jsStringBuiltins,
+    requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
@@ -164,7 +164,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   if (page) joinPage(javaScript, page);
   const entry =
     page || ts.isExternalModule(ast.entryFile)
-      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "", options.jsStringBuiltins)
+      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "", options)
       : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,

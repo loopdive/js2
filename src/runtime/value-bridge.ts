@@ -6,10 +6,9 @@
  */
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
 import { hostError } from "./thrown-value.js";
-import { MAILBOX } from "../shared/contracts/text-copy-abi.js";
+import { type TextTransfer, textTransfer } from "./value-bridge-text.js";
 import {
   isValueBridgeName,
-  TEXT_PACK,
   TYPED_ARRAY_NAMES,
   VALUE_BRIDGE_PREFIX,
   VALUE_BRIDGE_WRAPPER,
@@ -42,8 +41,6 @@ function passedCount(args: readonly unknown[]): number {
   return count;
 }
 
-/** How many code units become a string at once: a multiple of `TEXT_PACK` that fits into one call's arguments. */
-const TEXT_CHUNK = 1024 * TEXT_PACK;
 /** The bridge of each module that is in use, by its exports. */
 const bridges = new WeakMap<Exports, ValueBridge>();
 
@@ -53,12 +50,11 @@ export const settleAfterCall = (exports: Exports): void => bridges.get(exports)?
 class ValueBridge {
   private pending: PendingPromise[] = [];
 
-  /** Whether a call carries `TEXT_PACK` code units of a string, as on the IR path. */
-  private readonly packsText: boolean;
+  private readonly texts: TextTransfer;
 
   constructor(private readonly exports: Exports) {
     bridges.set(exports, this);
-    this.packsText = this.helper("text_pack") !== undefined;
+    this.texts = textTransfer(exports);
   }
 
   /** An export of the bridge; the module has only those that its source needs. */
@@ -124,40 +120,13 @@ class ValueBridge {
       if (type.toLowerCase() !== "s") return omitted ? 0 : args[index];
       const text = omitted ? "" : args[index];
       if (typeof text !== "string") throw new TypeError(`Argument ${index + 1} must be a string, got ${typeof text}`);
-      this.openText(text);
+      this.texts.write(text);
       return this.invoke("text_end");
     });
     const result = wrapper(count, ...params);
     this.checkpoint();
-    if (types.endsWith("s")) return this.text(result);
+    if (types.endsWith("s")) return this.texts.read(result);
     return types.endsWith("b") ? result !== 0 : result;
-  }
-
-  /** Where a whole string crosses in one call (#9314). */
-  private get mailbox(): WebAssembly.Global | undefined {
-    return this.exports[VALUE_BRIDGE_PREFIX + MAILBOX];
-  }
-
-  private openText(text: string): void {
-    const { mailbox } = this;
-    if (mailbox) {
-      mailbox.value = text;
-      this.invoke("text_receive", text.length);
-      return;
-    }
-    this.invoke("text_start", text.length);
-    if (!this.packsText) {
-      for (let index = 0; index < text.length; index++) this.invoke("text_push", text.charCodeAt(index));
-      return;
-    }
-    const put = this.helper("text_put")!;
-    const putPack = this.helper("text_put_pack")!;
-    let index = 0;
-    for (; index + TEXT_PACK <= text.length; index += TEXT_PACK) {
-      const second = text.charCodeAt(index + 1) + text.charCodeAt(index + 2) * 65536;
-      putPack(index, text.charCodeAt(index) + second * 65536);
-    }
-    for (; index < text.length; index++) put(index, text.charCodeAt(index));
   }
 
   private toModule(value: unknown, seen: Map<object, Handle>): Handle {
@@ -169,10 +138,10 @@ class ValueBridge {
       case "boolean":
         return this.invoke("from_boolean", value ? 1 : 0);
       case "string":
-        this.openText(value);
+        this.texts.write(value);
         return this.invoke("text_end");
       case "bigint":
-        this.openText(String(value));
+        this.texts.write(String(value));
         return this.build("bigint", value);
       case "object":
         return value === null ? this.invoke("from_null") : (seen.get(value) ?? this.objectToModule(value, seen));
@@ -223,42 +192,6 @@ class ValueBridge {
     return object;
   }
 
-  private text(handle: Handle): string {
-    const { mailbox } = this;
-    if (mailbox) {
-      this.invoke("text_send", handle);
-      const text = mailbox.value;
-      mailbox.value = null;
-      return text;
-    }
-    const length = this.invoke("text_open", handle) as number;
-    let text = "";
-    for (let start = 0; start < length; start += TEXT_CHUNK) {
-      text += String.fromCharCode(...this.units(start, Math.min(length - start, TEXT_CHUNK)));
-    }
-    return text;
-  }
-
-  /** `count` code units of the open text from `start` on. */
-  private units(start: number, count: number): number[] {
-    const units = new Array<number>(count);
-    let index = 0;
-    if (this.packsText) {
-      const packAt = this.helper("text_pack")!;
-      for (; index + TEXT_PACK <= count; index += TEXT_PACK) {
-        const pack = packAt(start + index) as number;
-        const rest = pack / 65536;
-        units[index] = pack & 0xffff;
-        units[index + 1] = rest & 0xffff;
-        // `| 0` keeps the array one of small integers, which becomes a string twice as fast.
-        units[index + 2] = (rest / 65536) | 0;
-      }
-    }
-    const unitAt = this.helper("text_unit")!;
-    for (; index < count; index++) units[index] = unitAt(start + index);
-    return units;
-  }
-
   private elements(handle: Handle, seen: Map<Handle, unknown>, into: unknown[] = []): unknown[] {
     const length = this.invoke("count", handle) as number;
     for (let index = 0; index < length; index++) into.push(this.toHost(this.invoke("at", handle, index), seen));
@@ -277,9 +210,9 @@ class ValueBridge {
       case K.number:
         return this.invoke("number", handle);
       case K.string:
-        return this.text(handle);
+        return this.texts.read(handle);
       case K.bigint:
-        return BigInt(this.text(handle));
+        return BigInt(this.texts.read(handle));
       case K.symbol:
       case K.function:
         throw new TypeError(
@@ -324,7 +257,7 @@ class ValueBridge {
 
   private typedArray(handle: Handle, seen: Map<Handle, unknown>): unknown {
     const name = this.helper("view_name")?.(handle);
-    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.text(name));
+    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.texts.read(name));
   }
 
   private read(handle: Handle, key: string, seen: Map<Handle, unknown>): unknown {
@@ -336,7 +269,7 @@ class ValueBridge {
     const count = this.invoke("count", keys) as number;
     for (let index = 0; index < count; index++) {
       const key = this.invoke("at", keys, index);
-      Object.defineProperty(target, this.text(key), {
+      Object.defineProperty(target, this.texts.read(key), {
         value: this.toHost(this.invoke("get", handle, key), seen),
         writable: true,
         enumerable: true,

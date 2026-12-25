@@ -218,7 +218,8 @@ await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
 
 It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
 Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
-they are.
+they are. `--target linear` refuses the option: strings are always copied through its
+memory there, which needs no import.
 
 ### `--utf8-storage`
 

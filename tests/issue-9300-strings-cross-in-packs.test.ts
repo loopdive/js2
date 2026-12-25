@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9300) On the IR path a string crosses between JavaScript and the module as several code units per call. */
+/**
+ * (#9300, #9314) On the IR path a string crosses between JavaScript and the module as several code units per call with
+ * WasmGC, and through the memory at once with linear memory.
+ */
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
@@ -30,6 +33,20 @@ const TEXTS = [
   ...[-1, 0, 1, TEXT_PACK + 1].map((more) => "x\u4e00z\uabcd".repeat(1024).slice(0, 1024 * TEXT_PACK + more)),
   "0123456789".repeat(5000),
 ];
+
+it("#9314 tells any embedder where a string lies in linear memory", async () => {
+  const result = await compile(PROGRAM, { fileName: "program.js", ir: true, target: "linear" });
+  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+  const helpers = instance.exports as Record<string, any>;
+  const units = (length: number, at: number) => new Uint16Array(helpers.__js2b_memory.buffer, at, length);
+
+  const text = "h\u00e9\ud800";
+  units(3, helpers.__js2b_text_create(3)).set([0x68, 0xe9, 0xd800]);
+  const copy = helpers.__js2b_call_any_join(2, helpers.__js2b_text_end(), helpers.__js2b_text_end());
+  const length = helpers.__js2b_text_open(copy);
+  expect(length).toBe(7);
+  expect(String.fromCharCode(...units(length, helpers.__js2b_text_address()))).toBe(`${text}-${text}`);
+});
 
 describe.each(["standalone", "linear"] as const)("#9300 strings across the boundary: %s", (target) => {
   const loaded = (async () => {
@@ -83,7 +100,7 @@ describe.each(["standalone", "linear"] as const)("#9300 strings across the bound
     for (const name of Object.keys(calls)) delete calls[name];
     api.same!("x".repeat(300 * TEXT_PACK));
     const text = Object.entries(calls).filter(([name]) => name.includes("text"));
-    expect(text.reduce((sum, [, count]) => sum + count, 0)).toBeLessThan(2 * 300 + 10);
+    expect(text.reduce((sum, [, count]) => sum + count, 0)).toBeLessThan(target === "linear" ? 10 : 2 * 300 + 10);
   });
 });
 
