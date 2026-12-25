@@ -58,6 +58,8 @@ whole process divided by ten, median of 3 to 6 runs, output identical:
 | Node | 30 | 30 |
 
 guest271314's benchmark, one message of 64 MiB, best of 5: eight bytes at once take WasmGC from 379 to 307 ms.
+The example cleared a buffer for all that is left of a frame before each read of 64 KiB, eight times the frame in sum. It
+keeps one of 64 KiB now: WasmGC 224 to 162 ms, linear memory 81 to 67 ms (best of 6, box otherwise idle).
 `process.stdin` hands out chunks of 64 KiB as node does (32 KiB before), each read without a second copy: half as many
 waits for the host, which were a third of the time of a host that reads `process.stdin`.
 
