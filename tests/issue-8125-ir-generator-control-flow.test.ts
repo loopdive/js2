@@ -55,7 +55,7 @@ describe("#8125 the generator producer's native frame shapes", () => {
     const { helpers, values } = produced(
       'function* g(n: number) { const k = "key"; yield k.length; yield n; return k.length; }',
     );
-    expect(helpers).toEqual(["string.const+string.len", "string.const+string.len", "intrinsic"]);
+    expect(helpers).toEqual(["string.const+string.len", "string.const+string.len+intrinsic"]);
     expect(values).not.toContain("string");
   });
 
