@@ -187,10 +187,9 @@ export abstract class LibraryFiles {
   file(id: string, nodesOwn = false): LibraryFile | undefined {
     const key = `${id}:${nodesOwn}`;
     if (!this.files.has(key)) {
+      const nodes = this.text(id, false);
       const standIn = nodesOwn ? undefined : this.text(id, true);
-      const settled = nodesOwn ? undefined : SETTLED.get(id);
-      const nodes = standIn === undefined ? this.text(id, false) : undefined;
-      const text = standIn ?? (settled ? nodes?.replace(...settled) : nodes);
+      const text = nodesOwn ? nodes : (standIn ?? nodes?.replace(...(SETTLED.get(id) ?? ["", ""])));
       this.files.set(key, text === undefined ? undefined : libraryFacts(id, text, standIn !== undefined));
     }
     return this.files.get(key);

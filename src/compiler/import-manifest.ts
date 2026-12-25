@@ -467,6 +467,7 @@ const DOWNGRADE_DIAG_CODES = new Set([
   2533, // "Object is possibly 'null' or 'undefined'" — codegen has null guards (#406)
   2367, // "This comparison appears to be unintentional" (always truthy/falsy)
   2554, // "Expected N arguments, but got M"
+  2810, // the same of a `resolve()` in JavaScript, whose `new Promise` has no type argument
   2683, // "'this' implicitly has type 'any'"
   2695, // "Left side of comma operator is unused and has no side effects"
   2769, // "No overload matches this call"

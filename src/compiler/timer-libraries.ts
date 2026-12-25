@@ -13,4 +13,7 @@ export const TIMER_LIBRARY = librarySupply("timers", TIMERS, [
 ]);
 export const MICROTASK_LIBRARY = librarySupply("microtasks", MICROTASKS, ["queueMicrotask"]);
 export const PERFORMANCE_LIBRARY = librarySupply("performance", PERFORMANCE, ["performance"]);
-export const TIME_ORIGIN_LIBRARY = librarySupply("time-origin", TIME_ORIGIN, [], { members: ["timeOrigin"] });
+export const TIME_ORIGIN_LIBRARY = librarySupply("time-origin", TIME_ORIGIN, [], {
+  members: ["timeOrigin"],
+  uses: [PERFORMANCE_LIBRARY],
+});

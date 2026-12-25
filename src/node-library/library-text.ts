@@ -56,6 +56,7 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   // UTF-16, in a Node without ICU.
   ["internal/encoding", ["string_decoder"]],
   ["internal/abort_controller", ["internal/per_context/domexception"]],
+  ["internal/perf/usertiming", ["internal/per_context/domexception"]],
   // `process` becomes an emitter when it loads.
   ["internal/process/promises", WARNINGS],
   ["internal/streams/end-of-stream", ["async_hooks"]],
@@ -95,7 +96,9 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
     "internal/streams/duplex",
     [{ name: "internal/streams/duplexify", members: ["Duplex", "PassThrough", "Transform", "compose"] }],
   ],
-  // Each of its functions takes a signal, and listens to it.
+  // Behind getters: `util.promisify(setTimeout)`.
+  ["timers", [{ name: "timers/promises", members: ["promises", "promisify"] }]],
+  // Its functions that wait take a signal, and listen to it.
   ["timers/promises", [{ name: "internal/event_target", members: ["signal"] }]],
   ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
   [

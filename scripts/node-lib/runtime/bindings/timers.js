@@ -42,7 +42,10 @@ const activeHandles = new Set();
 const isKept = () => isAwaited || activeHandles.size > 0;
 function wait() {
   clearTimeout(timer);
-  if (isKept() && expiry !== Infinity) timer = setTimeout(expire, Math.max(expiry - now(), 1));
+  if (expiry === Infinity) return;
+  timer = setTimeout(expire, Math.max(expiry - now(), 1));
+  // It still becomes due while a timer of js2's own keeps the program going.
+  if (!isKept()) timer.unref();
 }
 function expire() {
   waitedUntil = expiry;

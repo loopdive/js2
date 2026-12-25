@@ -41,7 +41,23 @@ whole one. Quality: tables only.
 
 ## Result
 
-RESULT
+Each of the five modules prints in a WASI command what it prints in Node (`tests/issue-9533-node-timers-os.test.ts`, one program with
+all of them). 66 members, each alone in its cut library, answer as in the whole one.
 
-What is not there: what `os` asks of the system (`hostname`, `homedir`, `uptime`, memory, users) and the hooks of `createHook`, which
-throw with their names.
+`readline` brought all of `fs` through the history of the REPL, which only a program with `onHistoryFileLoaded` can have. Without it a
+program that reads lines compiles in 166 instead of 251 s and has 13.7 instead of 17.5 MB (measured on 2026-12-25, four cores).
+`new Promise((resolve) => … resolve())` in JavaScript was a compile error (TypeScript's 2810); it is a warning now, as 2554 is.
+`performance` as an import brought js2's own `performance.timeOrigin` without its `performance`: `timer-libraries.ts`.
+
+A fresh-context review compared 54 programs with Node. Fixed from it: `timers.promises` and `promisify(setTimeout)`, a
+`performance.measure` of a missing mark, `eventLoopUtilization`, the constants of `perf_hooks`, a timer without a reference while only a
+global timer keeps the program going.
+
+What is not there, and throws with its name unless noted:
+
+- `os`: what it asks of the system (`hostname`, `homedir`, `uptime`, memory, users); `os.tmpdir()` does not see `TMPDIR`.
+- `async_hooks`: the hooks of `createHook`, most of `asyncWrapProviders` (without an error); `triggerAsyncId()` at the top level is 1 instead of 0.
+- `perf_hooks`: `createHistogram`, `monitorEventLoopDelay`, the `detail` of a mark (it needs `structuredClone`). The numbers of
+  `nodeTiming.uvMetricsInfo` and the idle time are 0. `performance.dispatchEvent` does not take js2's global `Event`.
+- Errors whose message shows a value with `internal/util/inspect` where the program does not otherwise have it
+  (`os.setPriority(0, 100)`).
