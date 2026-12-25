@@ -400,7 +400,7 @@ test("verified frontend negatives remain distinct from executed IR cases", () =>
   assert.equal(summary.executionCompilerPath, "unknown");
   assert.equal(summary.measurementState, "measured");
 });
-test("frontend flags alone, mismatched phases and resolution claims cannot admit a negative pass", () => {
+test("frontend flags alone, and mismatched phases cannot admit a negative pass", () => {
   const row = { compilerPath: "ir", status: "pass", frontendPathVerified: true };
   assert.throws(() => summarizeTest262CompilerPaths([row], "ir"));
   for (const override of [
@@ -414,20 +414,12 @@ test("frontend flags alone, mismatched phases and resolution claims cannot admit
   }
 });
 
-test("a genuine static early SyntaxError can satisfy a Test262 parse negative", () => {
-  const summary = summarizeTest262CompilerPaths(
-    [
-      {
-        compilerPath: "ir",
-        status: "pass",
-        compilerAttempts: 1,
-        frontendPathVerified: true,
-        preparedFrontendReport: { ...frontendProof, phase: "early" },
-      },
-    ],
-    "ir",
-  );
-  assert.equal(summary.verifiedFrontendCases, 1);
+test("an early SyntaxError satisfies a parse negative, and a link error a resolution negative", () => {
+  const row = { compilerPath: "ir", status: "pass", compilerAttempts: 1, frontendPathVerified: true };
+  const proofs = [{ phase: "early" }, { phase: "resolution", expectedPhase: "resolution" }];
+  const rows = proofs.map((proof) => ({ ...row, preparedFrontendReport: { ...frontendProof, ...proof } }));
+  const summary = summarizeTest262CompilerPaths(rows, "ir");
+  assert.equal(summary.verifiedFrontendCases, 2);
   assert.equal(summary.verifiedExecutionCases, 0);
 });
 

@@ -1,9 +1,9 @@
 ---
 id: 4617
 title: "Frontend-neutral semantic IR snapshot for TypeScript 7 and Acorn"
-status: in-progress
+status: ready
 created: 2026-08-22
-updated: 2026-09-05
+updated: 2026-12-25
 assignee: ttraenkler/codex
 branch: codex/4617-frontend-neutral-semantic-ir
 priority: critical
@@ -4024,3 +4024,7 @@ the evidence leaf, wire it through the two core leaves, bring all three below
 their ratchets, finish the test migration, and then run the full strict-gated
 validation and fresh exact-byte Sol review. It must not present this frozen
 checkpoint as a draft implementation PR or acceptance evidence.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-05. The open points above are unchanged.

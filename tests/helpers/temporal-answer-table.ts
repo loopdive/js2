@@ -4,7 +4,7 @@
 // answer. A table of names and arguments, because each function in a program costs compile time.
 //
 // The answers are those of the js-temporal polyfill 0.5.1, but for:
-// - the calendar `gregory`, which this library knows by name only, and `toLocaleString`, which uses no Intl here;
+// - `toLocaleString`, which uses no Intl here;
 // - `PlainYearMonth.prototype.add` of a day: a RangeError in ES2026, the polyfill drops it;
 // - `january.until(…)`: ES2026 moves the rounding window on to P1M, the polyfill answers PT0S;
 // - a month code that is an object without a usable `Symbol.toPrimitive`: a TypeError, the polyfill gives a RangeError;
@@ -271,11 +271,11 @@ export const SUBJECTS: readonly Subject[] = [
   {
     name: "gregorian",
     make: 'new Temporal.PlainDate(2024, 5, 6, "GREGORY")',
-    getters: { calendarId: "gregory", year: "RangeError", daysInWeek: "RangeError" },
+    getters: { calendarId: "gregory", year: 2024, daysInWeek: 7 },
     calls: [
       ["toString", "", "2024-05-06[u-ca=gregory]"],
-      ["with", "{ day: 1 }", "RangeError"],
-      ["add", '"P1D"', "RangeError"],
+      ["with", "{ day: 1 }", "2024-05-01[u-ca=gregory]"],
+      ["add", '"P1D"', "2024-05-07[u-ca=gregory]"],
       ["until", "gregorian", "PT0S"],
     ],
   },
@@ -296,7 +296,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["from", "{ year: 2023, monthCode: { [Symbol.toPrimitive]: Object }, day: 1 }", "TypeError"],
       ["from", "{ year: 2023, month: 0, day: 1 }", "RangeError"],
       ["from", "{ calendar: time, year: 2023, month: 3, day: 1 }", "TypeError"],
-      ["from", "{ calendar: gregorian, year: 2023, month: 3, day: 1 }", "RangeError"],
+      ["from", "{ calendar: gregorian, year: 2023, month: 3, day: 1 }", "2023-03-01[u-ca=gregory]"],
       ["from", '"2024-02-29[!u-ca=iso8601][u-ca=iso8601]"', "RangeError"],
       ["from", '"-000000-02-28"', "RangeError"],
       ["from", "5", "TypeError"],

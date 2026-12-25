@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
-import { hasDecorators } from "../shared/class-syntax.js";
+import { isDecorated } from "../shared/class-syntax.js";
 import { irSupportFuncRef } from "../ir/callable-bindings.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { findConstructorImplementation } from "./ast-modifiers.js";
@@ -37,7 +37,7 @@ function hasResidualClassBodySyntax(declaration: ts.ClassDeclaration): boolean {
   let residual = false;
   const visit = (node: ts.Node): void => {
     if (residual) return;
-    if (hasDecorators(node)) {
+    if (isDecorated(node)) {
       residual = true;
       return;
     }

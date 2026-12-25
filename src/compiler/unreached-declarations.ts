@@ -16,7 +16,7 @@
 import { type Blank, isPureInitializer, withBlanks } from "../deadcode-elide.js";
 import { directExportNames, hasModifier } from "../resolve/module-specifiers.js";
 import { isBindingSiteName, isNonReferenceName } from "../shared/binding-writes.js";
-import { hasDecorators, isStaticElement } from "../shared/class-syntax.js";
+import { isDecorated, isStaticElement } from "../shared/class-syntax.js";
 import { forEachChild, ts } from "../ts-api.js";
 
 /** A module's namespace object is used as a value, which reaches every export. */
@@ -140,14 +140,14 @@ function inertDeclarationNames(statement: ts.Statement): readonly ts.Identifier[
 /** A class whose declaration runs no code of the program. */
 const declaresOnlyMethods = (declaration: ts.ClassDeclaration): boolean =>
   !declaration.heritageClauses &&
-  !hasDecorators(declaration) &&
+  !isDecorated(declaration) &&
   declaration.members.every(
     (member) =>
       !ts.isClassStaticBlockDeclaration(member) &&
       !(ts.isPropertyDeclaration(member) && isStaticElement(member)) &&
       !(member.name && ts.isComputedPropertyName(member.name)) &&
-      !hasDecorators(member) &&
-      !(ts.isFunctionLike(member) && member.parameters.some(hasDecorators)),
+      !isDecorated(member) &&
+      !(ts.isFunctionLike(member) && member.parameters.some(isDecorated)),
   );
 
 /** The names an import gives, and what each of them reaches. */

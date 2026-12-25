@@ -42,8 +42,7 @@ By doing so a second fault showed: `let i = 0; i = s.indexOf("b")` in a function
 - `dynamic-value-legalization.ts`: in a program without any function value, a call through a value is the run-time abort
   where it runs, not a refusal of the whole function. `typeof x === "number" ? x : x.cents()` trapped for a number when
   the program held no function value, and leaving unused code out makes such programs more common.
-- `withBlanks` (`deadcode-elide.ts`) is the one function that blanks out text, `hasDecorators`
-  (`shared/class-syntax.ts`) replaces three copies.
+- `withBlanks` (`deadcode-elide.ts`) is the one function that blanks out text.
 
 Not covered: functions inside functions (their text is part of the outer function's `toString`), classes with a
 superclass, and what a CommonJS file puts on its `exports`.

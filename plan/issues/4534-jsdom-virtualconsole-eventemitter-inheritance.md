@@ -1,10 +1,10 @@
 ---
 id: 4534
 title: "jsdom: VirtualConsole loses inherited EventEmitter methods — 'on is not a function', 5 of 6 upstream tests fail"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-16
-updated: 2026-08-20
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -105,3 +105,7 @@ node --import tsx tests/dogfood/jsdom-upstream-suite.mjs --json
 - [x] jsdom pinned slice ≥ 5/6, residual named (the selected slice is now 6/6;
       16 upstream files remain intentionally deferred by the harness).
 - [ ] Reduction test committed.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-20. The open points above are unchanged.

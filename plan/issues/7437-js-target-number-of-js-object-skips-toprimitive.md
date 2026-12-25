@@ -1,10 +1,11 @@
 ---
 id: 7437
 title: "JS target: `Number(o)` on a JS object returns NaN and never reads `valueOf` / `toString`"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-25
 priority: high
 horizon: s
 task_type: bug
@@ -47,3 +48,7 @@ noncallable and object-returning valueOf".
 1. The four rows above give node's answer in both columns, with and without `utf8Storage`.
 2. The 10 tests of `issue-3518-host-coercion-get-abrupt` pass unchanged.
 3. Standalone output unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

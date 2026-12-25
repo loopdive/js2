@@ -1,10 +1,10 @@
 ---
 id: 2660
 title: "Whole-program escape/dynamic-use gate for reconstructing `new F()` instances as `$Object` (value-rep infra)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-06-25
-updated: 2026-08-15
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 model: fable
@@ -1077,3 +1077,7 @@ Files: `src/codegen/closure-prototype-edge.ts` (new),
 `src/codegen/object-runtime.ts` (reserve hook), `src/codegen/index.ts` (two fill
 hooks), `tests/issue-2660-m3-closure-prototype-edge.test.ts` (11 cases; 6 of them
 fail on base, 5 are refusal/regression pins that must hold both ways).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-15. The open points above are unchanged.

@@ -1,10 +1,11 @@
 ---
 id: 3749
 title: "for...in over an array element throws 'dereferencing a null pointer' when the array holds object literals of DIFFERENT shapes"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -123,3 +124,7 @@ someone actually reads the codegen.
 - [ ] `tests/dogfood/clsx-harness.mjs`'s `op_array_of_objects` op
       diffs `equal` against native clsx.
 - [ ] Equivalence/regression test added and passing.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3749.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

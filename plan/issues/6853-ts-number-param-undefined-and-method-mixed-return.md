@@ -1,10 +1,11 @@
 ---
 id: 6853
 title: "Redux combineReducers 13/16: a TS `state: number` param receiving undefined reads NaN, and a method's `return undefined` in a `number | undefined` slot reads NaN"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -72,3 +73,7 @@ Three mechanisms:
 - [ ] The three combineReducers rows pass; no Redux row drops.
 - [ ] test262 host + standalone scoped runs on the touched directories do not
       regress.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6853.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

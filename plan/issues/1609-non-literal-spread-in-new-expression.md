@@ -1,9 +1,10 @@
 ---
 id: 1609
 title: "codegen: non-literal spread argument in new-expression not supported"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-05-24
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 feasibility: hard
 assignee: ttraenkler/codex-es6-new-spread
@@ -281,3 +282,7 @@ timeouts, or skips. The artifacts are
 Landing procedure: push this evidence checkpoint, remove the temporary
 `hold` label, and re-enter the merge queue. Do not bypass a failed queued
 regression guard.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5048 (`47280b7182`, 2026-08-27); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

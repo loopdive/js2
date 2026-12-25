@@ -17,7 +17,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
+import { canonicalTypes, subtypesOf } from "./canonical-gc-types.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -72,11 +72,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
 
   // A cast to a final private subtype accepts canonical aliases as well. Track
   // bag writes through every ancestor and decline ambiguous tag layouts below.
-  const closure = new Set([ids[root.type]!]);
-  for (const { typeIndex, definition: t } of types) {
-    const parent = t.kind === "sub" ? t.superType : t.kind === "struct" ? t.superTypeIdx : undefined;
-    if (parent != null && parent >= 0 && closure.has(ids[parent]!)) closure.add(ids[typeIndex]!);
-  }
+  const closures = subtypesOf(types, ids, root.type);
   const methods = new Map<number, Tag | null>();
   const producers = new Map<number, number>();
   // An equivalent final Wasm struct accepts instances of any canonical alias.
@@ -110,7 +106,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
         walkChildren(o, (c) => pending.add(c));
         if (o.op === "function.value") closed.delete(resolves(o.function));
         if (o.op === "local.set" || o.op === "local.tee") unknown.get(owner)?.add(o.index);
-        if (o.op === "record.set" && o.field === BAG && closure.has(ids[o.type]!)) {
+        if (o.op === "record.set" && o.field === BAG && closures.has(o.type)) {
           if (!writer(owner) || writes.has(owner) || ops !== fn.body) return;
           writes.add(owner);
           if (owner === initAscii) {

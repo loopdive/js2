@@ -2,7 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
-import { hasDecorators } from "../../shared/class-syntax.js";
+import { isDecorated } from "../../shared/class-syntax.js";
 
 const ASCII_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const RESERVED_CLASS_METHOD_KEYS = new Set(["constructor", "new", "init"]);
@@ -28,7 +28,7 @@ function isPlainMethod(method: ts.MethodDeclaration): boolean {
     method.questionToken === undefined &&
     method.asteriskToken === undefined &&
     !hasModifiers(method) &&
-    !hasDecorators(method) &&
+    !isDecorated(method) &&
     method.parameters.every(
       (parameter) =>
         ts.isIdentifier(parameter.name) &&
@@ -57,7 +57,7 @@ function isPlainZeroArgumentConstructor(member: ts.ClassElement): boolean {
     member.parameters.length === 0 &&
     member.typeParameters === undefined &&
     !hasModifiers(member) &&
-    !hasDecorators(member)
+    !isDecorated(member)
   );
 }
 
@@ -65,7 +65,7 @@ function isAdmissibleClass(member: ts.MethodDeclaration): ts.ClassDeclaration | 
   const owner = member.parent;
   if (!ts.isClassDeclaration(owner) || owner.parent !== owner.getSourceFile() || !owner.name) return undefined;
   if (owner.heritageClauses !== undefined && owner.heritageClauses.length > 0) return undefined;
-  if (isAmbientDeclaration(owner) || hasDecorators(owner)) return undefined;
+  if (isAmbientDeclaration(owner) || isDecorated(owner)) return undefined;
   return owner;
 }
 

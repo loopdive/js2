@@ -1,9 +1,10 @@
 ---
 id: 7482
 title: "Ordinary pipeline: a nested function declaration that shadows a module one calls the module one"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -43,3 +44,7 @@ The third row is RV7430's program; #7456's review round 1 checked that its bytes
 - Every row answers like node on both targets: a call resolves to the declaration in scope, by binding identity, not
   by name.
 - A test pins the rows; programs without a same-named nested declaration keep their bytes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7482.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).
