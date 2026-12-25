@@ -121,6 +121,12 @@ describe("#9117 classes that a start-up helper makes", { timeout: 120_000 }, () 
       function test() { return String(${value}); }`),
   );
 
+  it("leave a program as it is where the helper has code that the compiler refuses, and never runs", () =>
+    agrees(
+      `var make = function () { debugger; return function (a) { this.a = a; }; }; function P(a) { this.a = a; } var n = new P(3).a;
+       if (n > 5) { const K = make(); n = new K(1).a; } function test() { return n; }`,
+    ));
+
   const MATERIAL = `${CLASS} function mix(to, from) { for (var k in from) to[k] = from[k]; return to; }
     var M = Class.create(); M.prototype = { gloss: 2, initialize: function () {}, getColor: function () { return "none"; } };
     var S = Class.create(); S.prototype = mix(new M(), { initialize: function (c) { this.color = c; this.gloss = 1; },
