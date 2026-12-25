@@ -61,3 +61,10 @@ What the merges themselves changed, beyond a plain union of both sides:
 - **The clock** (#9195): a program that may read the time imports it, so the tests of #9190 and #9315 provide one.
 - **`src/ir/dynamic/source-dynamic-contracts.ts`** would have passed its size limit. The contracts of a for-in
   (`for-in-plans.ts`) and what the checker says about strings (`string-lane.ts`) are modules of their own now.
+- **`src/backend/wasmgc/program/native-realm.ts`** would have passed its size limit too. What the features of a program ask
+  of the realm's objects is a table (`realm-object-modes.ts`).
+
+## Test262
+
+150 files (Object, Function, Array, Reflect, Proxy, Error, Map; classes, assignments, members, delete, for-in, super) on
+the IR path, standalone, against the module train (#9420): 148 pass there and here, no verdict differs.
