@@ -78,7 +78,7 @@ function functionSites(program: AnnotatedProgram, units: SourceUnits): FunctionS
     const texts = constantTexts(fn);
     // Inlined code counts for the line that it was inlined into, as in `annotateProgramIr`.
     let at = { line: unit?.line ?? 0, column: unit?.column ?? 0 };
-    let isWritten = unit?.id === fn.unitId;
+    let isWritten = unit?.id === units.originalOf(fn.unitId);
     const visit = (instr: IrInstr, depth: number): void => {
       if (unit && instr.site?.line !== undefined && units.owns(unit, instr.site)) {
         at = { line: instr.site.line, column: (instr.site.column ?? 0) + 1 };
@@ -130,17 +130,21 @@ export function sourceFunctions(program: AnnotatedProgram, texts: SourceTexts): 
   const units = new SourceUnits(program, texts);
   const functions = functionSites(program, units);
   const runs = estimatedRuns(callPlaces(functions, units));
-  const own = new Set(functions.filter(({ sites }) => sites).map(({ fn }) => fn.unitId));
-  const isOwn = ({ target: { binding } }: IrInstrCall): boolean => binding.kind === "unit" && own.has(binding.unitId);
+  const names = new Map(program.ir.functions.map(({ unitId, name }) => [unitId, name]));
+  const written = functions.filter(({ sites }) => sites);
+  const own = new Map(written.map(({ fn }) => [fn.unitId, names.get(units.originalOf(fn.unitId)) ?? fn.name]));
+  const ownName = ({ target: { binding } }: IrInstrCall) =>
+    binding.kind === "unit" ? own.get(binding.unitId) : undefined;
   const found = new Map<IrUnitRecord, { parts: Pick<IrFunction, "unitId" | "name">[]; spots: Map<string, SlowSpot> }>();
   for (const { fn, unit, texts, sites } of functions) {
     if (!unit || !sites) continue;
     const row = found.get(unit) ?? { parts: [], spots: new Map<string, SlowSpot>() };
     found.set(unit, row);
     row.parts.push({ unitId: fn.unitId, name: fn.name });
-    const names = new ValueNames(fn, texts, isOwn, fn.unitId === unit.id);
+    const original = { ...fn, name: own.get(fn.unitId)! };
+    const values = new ValueNames(original, texts, ownName, units.originalOf(fn.unitId) === unit.id);
     for (const { instr, work, at, depth } of sites) {
-      const cause = names.cause(instr, work, depth > 0);
+      const cause = values.cause(instr, work, depth > 0);
       const key = [at.line, work.text, cause?.reason, cause?.fix].join("|");
       const before = row.spots.get(key) ?? { ...at, work: work.text, ...cause, count: 0, runs: 0, cost: 0 };
       const often = runsAt(runs.get(fn.unitId)!, depth);
