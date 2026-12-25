@@ -41,7 +41,15 @@ Programs are those of `tests/fixtures/prepared-proving-programs.json`.
 | Size of the 103 modules together | 302 kB with the checker, 443 kB without; 6 modules make up the difference |
 
 The six grow because `y = y + 1` of a module variable is a sum of unknown values without a type, so the module gets
-the code that joins texts. js2's own flow knows that it is a number.
+the code that joins texts. js2's own flow knows that it is a number. A second trial let `knownTypes` answer for
+expressions, declarations and results where the checker's type was asked, on two fifths of the `.js` programs:
+
+| | With the checker | Own flow |
+| --- | --- | --- |
+| Programs that compile | 204 of 206 | the same 204 |
+| Programs with an aborted function | 0 | 1: a call of a parameter in a program without function values |
+| Same bytes | | 173 of 206 |
+| Size of all modules | 583 kB | 602 kB, all but 1 kB of it in one program (`var r` that starts as `undefined`) |
 
 ## Implementation Plan
 
@@ -49,10 +57,11 @@ the code that joins texts. js2's own flow knows that it is a number.
    symbols, so the 188 places that compare symbols do not change. `FileBinder` (`src/checker/binder.ts`) keeps to the
    legacy oracle and goes with it.
 2. `src/checker/source-type-checker.ts` (new): the part of `ts.TypeChecker` that the Prepared path asks (about 20
-   methods), over 1 and the types syntax shows. No inference.
+   methods), over 1 and the types js2's flow finds. `AnalyzeOptions` hands it the flow, as it does `provenTypes`, so that
+   `src/checker` does not import `src/ir`. The flow runs once per file: `provenTypes` already has it.
 3. `programTypeChecker` is the only place that takes a checker. It gives the new one to a program whose own files are all
    JavaScript.
-4. Where the size table above grows, the question goes to js2's flow and not to the checker's type.
+4. The two programs above: a `var` that starts as `undefined`, and a call in a program without function values.
 5. The types of built-ins come from the library files until a table replaces them; that is a separate change.
 
 ### Acceptance criteria
