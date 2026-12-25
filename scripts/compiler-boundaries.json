@@ -33,6 +33,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/value-bridge-abi.ts",
+        "src/shared/contracts/text-copy-abi.ts",
         "src/shared/contracts/thrown-value-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
         "src/shared/contracts/prepared-call-profile.ts",
@@ -5284,7 +5285,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "3518-coordinator",
-      "nextBoundary": "Recognizes the calls of the value bridge by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
+      "nextBoundary": "Recognizes the calls of the sources that the compiler joins to a program by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
     },
     {
       "path": "src/ir/modules/module-init-chunk-lowering.ts",
@@ -6742,7 +6743,17 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/page-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/value-bridge.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/value-bridge-text.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
     },
@@ -6758,6 +6769,22 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Takes the export descriptions as input; moves with the value bridge prelude."
+    },
+    {
+      "path": "src/ir-option/page-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/page-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
       "path": "src/ir-option/javascript-program.ts",
@@ -6857,6 +6884,11 @@
     },
     {
       "path": "src/shared/contracts/value-bridge-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/text-copy-abi.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -7803,6 +7835,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/page-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/host-time.ts",
       "state": "clean",
       "layer": "foundation"
@@ -7811,6 +7848,21 @@
       "path": "src/shared/contracts/build-preference.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/runtime/platform/embedder/host-services.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/host-functions.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/text-memory.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
     },
     {
       "path": "src/runtime/platform/wasi/command-module.ts",
@@ -8242,6 +8294,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-page.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-text-copies.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-time.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -8351,6 +8413,11 @@
     },
     {
       "path": "src/backend/linear/memory-image.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/host-regions.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

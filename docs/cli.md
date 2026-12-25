@@ -231,6 +231,24 @@ What it does not do yet:
 - `eval` and `new Function` throw, also with a literal text.
 - `Date.now()` and `new Date()` answer 0, as on the direct path without WASI.
 
+### `--js-string-builtins`
+
+On the IR path with `--target standalone`: a string that JavaScript passes to an export
+or gets from one is copied in one call, by the engine's own `wasm:js-string`
+functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`;
+with `ir: false` the option does nothing. Off by default, because the module then has two
+imports and runs only in an engine that has these functions, such as Chrome 130 or
+Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
+
+```js
+await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
+```
+
+It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
+Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
+they are. `--target linear` refuses the option: strings are always copied through its
+memory there, which needs no import.
+
 ### `--utf8-storage`
 
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,

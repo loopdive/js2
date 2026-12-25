@@ -22,6 +22,7 @@ import { evaluateStartup, type ProgramState, type StartedProgram } from "./evalu
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
+import { HostRegions } from "./host-regions.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { pagesOf } from "./memory-image.js";
@@ -97,6 +98,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   };
   readonly #image: StaticImage;
   readonly #allocator: BumpAllocator;
+  readonly #host: HostRegions;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
@@ -116,6 +118,13 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const calls = new CallGraph(program);
     this.allocating = new AllocatingCode(program, this.types, calls);
     this.loopFields = new LoopFields(program, this.types, calls);
+    this.#host = new HostRegions(
+      this,
+      this.types,
+      this.regions,
+      this.#allocator,
+      program.exports.map(({ name }) => name),
+    );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
     this.scans = new SequenceScans(this, this.layouts);
   }
@@ -136,7 +145,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
-    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc) }));
+    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     return {
       ...this.#output,
       ...this.functions.resources(),
@@ -162,10 +171,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
-  #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
+  #exported({ name, desc }: WasmExport): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func" || !this.#allocator.used) return desc;
-    return { ...desc, index: this.regions.entry(this.callee(desc.index)) };
+    return { ...desc, index: this.#host.entry(name, this.callee(desc.index)) };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {

@@ -18,6 +18,7 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
+import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
@@ -47,6 +48,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
   if (target === "wasi") reasons.push("the target 'wasi'");
+  if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
@@ -104,16 +106,23 @@ function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: C
   return [...programNeeds(ast), ...exports];
 }
 
-/** Joins the value bridge to the program and answers the new entry. */
-function addBridge(program: JavaScriptProgram, targets: readonly BridgedExport[], ast: MultiTypedAST): string {
+/** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
+function addBridge(
+  program: JavaScriptProgram,
+  targets: readonly BridgedExport[],
+  ast: MultiTypedAST,
+  more: string,
+  options: CompileOptions,
+): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+    requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
-  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry;
+  program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
 }
 
@@ -223,7 +232,12 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   if (lacks.length > 0) return failed(lacks);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
-  const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
+  const page = pageUse(ast);
+  if (page) joinPage(javaScript, page);
+  const entry =
+    page || ts.isExternalModule(ast.entryFile)
+      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "", options)
+      : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,
     entry,
@@ -234,6 +248,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
       exceptionKindExport: true,
+      hostServices: true,
     },
     (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
   );

@@ -10,3 +10,11 @@ export const CLOCK_NOW = "js.object.clock-now";
 export const AGENT_NOW = "js.object.agent-now";
 /** `(recorded, deadline) -> f64`: the agent's time once it has passed until `deadline`; at once without a clock. */
 export const AGENT_WAIT = "js.object.agent-wait";
+
+/** The capability `clock@1` as an embedder provides it: `() -> f64`, the milliseconds since the epoch. */
+export const EMBEDDER_CLOCK = {
+  capabilityId: "clock",
+  providerId: "embedder",
+  module: "env",
+  name: "__date_now",
+} as const;

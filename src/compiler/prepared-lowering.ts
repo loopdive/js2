@@ -4,6 +4,8 @@
 // backend, which decides how objects are stored.
 import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
+import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
+import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
@@ -42,7 +44,8 @@ export function lowerPreparedProgram(
   const program = neutralProgram(mod);
   const command = environment === "wasi";
   const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
-    if (backend === "linear") return lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start });
+    if (backend === "linear")
+      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start }));
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
@@ -68,7 +71,9 @@ export function lowerPreparedProgram(
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
   // What a command does on starting is for its host to see, so it does not start now.
-  return command ? toWasiCommand(finish(passed)) : finish(passed, startModule);
+  if (command) return toWasiCommand(finish(passed));
+  if (!options.hostServices) return finish(passed, startModule);
+  return withHostServices(finish(passed, (module) => startModule(trappingOnServices(module))));
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */

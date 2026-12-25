@@ -104,6 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
+  | { type: "page_exchange" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -545,6 +546,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */
   ir?: boolean;
+  /**
+   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
+   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
+   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
+   * it. With `ir: false` the option does nothing.
+   */
+  jsStringBuiltins?: boolean;
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
