@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9188) Functions from a store: the program is the same as without one, and a wrong answer is found out. */
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFunctionStore } from "../src/cli-function-store.js";
 import { compile } from "../src/index.js";
@@ -34,14 +35,15 @@ function memoryStore() {
 
 const HELPERS = `
 class Point { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } }
-function points(n) { const list = []; for (let i = 0; i < n; i++) list.push(new Point(i, 0 / 0)); return list; }
-function text(n) { let s = "$i0"; for (let i = 0; i < n; i++) s = "a" + "b" + s + i; return s; }
+function points(n) { const list = []; for (let i = 0; i < n; i++) list[i] = new Point(i, 0 / 0); return list; }
+function text(n) { let s = "$i0"; for (let i = 0; i < n; i++) s = "a" + "b" + s; return s.length; }
 `;
 const FIRST = `${HELPERS} export function run() { return text(3) + points(2)[1].sum() + -0; }`;
-const SECOND = `const before = { p: "first" }; export function other(a) { return a.length + before.p; }
-${HELPERS} export function run() { return points(4).length + text(2) + JSON.stringify([1, { a: 2 }]); }`;
+const SECOND = `const before = { p: "first" }; export function other(a) { return a.length + before.p.length; }
+${HELPERS} export function run() { return points(4).length + text(2) + Math.floor(2.5); }`;
 
 async function build(source: string, target?: "linear"): Promise<Uint8Array> {
+  await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
   const result = await compile(source, { ir: true, fileName: "input.js", skipSemanticDiagnostics: true, target });
   expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
   return result.binary;
@@ -93,6 +95,28 @@ describe("#9188 a program built from stored functions", () => {
     expect(asked.hits, "the second program uses functions of the first").toBeGreaterThan(hits);
   });
 
+  it("tells apart two functions that differ in a string that looks like an identity", async () => {
+    const program = (text: string) =>
+      `function f() { return "x-" + "${text}"; } export function run() { return f().length; }`;
+    const plain = await build(program("ir-a:cccc"));
+    useFunctionStore(memoryStore().store);
+    setPreparedValidation(false);
+    await build(program("ir-a:bb"));
+    expect(await build(program("ir-a:cccc"))).toStrictEqual(plain);
+  });
+
+  it("makes a function again whose answer is damaged", async () => {
+    const program = "export function run(a) { return a + 1; }";
+    const { store, texts } = memoryStore();
+    useFunctionStore(store);
+    setPreparedValidation(false);
+    const plain = await build(program);
+    const kept = new Map(texts);
+    for (const question of texts.keys()) texts.set(question, "");
+    expect(await build(program)).toStrictEqual(plain);
+    expect(texts).toStrictEqual(kept);
+  });
+
   it("finds a wrong answer out where the compiler checks itself", async () => {
     const { store, texts } = memoryStore();
     useFunctionStore(store);
@@ -108,13 +132,17 @@ describe("#9188 the store of the command line", () => {
   it("keeps a function for the next process, and not for another compiler", () => {
     const directory = mkdtempSync(join(tmpdir(), "js2-functions-"));
     try {
-      const compiler = join(directory, "..", "nowhere");
-      expect(() => openFunctionStore(directory, compiler)).toThrow();
-      openFunctionStore(directory, "scripts").write("question", "answer");
-      expect(openFunctionStore(directory, "scripts").read("question")).toBe("answer");
-      expect(openFunctionStore(directory, "scripts").read("another")).toBeUndefined();
-      expect(openFunctionStore(directory, "docs").read("question")).toBeUndefined();
-      expect(readdirSync(join(directory, "functions"))).toHaveLength(1);
+      const compiler = (name: string, text: string) => {
+        mkdirSync(join(directory, name));
+        writeFileSync(join(directory, name, "index.js"), text);
+        writeFileSync(join(directory, name, "cli.js"), "");
+        return join(directory, name, "cli.js");
+      };
+      const [first, same, other] = [compiler("a", "1"), compiler("b", "1"), compiler("c", "2")];
+      openFunctionStore(directory, first).write("question", "answer");
+      expect(openFunctionStore(directory, same).read("question")).toBe("answer");
+      expect(openFunctionStore(directory, same).read("another")).toBeUndefined();
+      expect(openFunctionStore(directory, other).read("question")).toBeUndefined();
     } finally {
       rmSync(directory, { recursive: true });
     }

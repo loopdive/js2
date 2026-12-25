@@ -61,15 +61,26 @@ export function functionStage(
       return run(fn);
     const question = `${variant} ${state.finished.has(fn)}\n${text}`;
     const stored = known.read(question);
-    if (stored !== undefined && !preparedValidationEnabled()) return replay(JSON.parse(stored), fn, symbols, state);
+    const checked = preparedValidationEnabled();
+    const usable = checked ? undefined : answerIn(stored);
+    if (usable) return replay(usable, fn, symbols, state);
     const before = { ...state.counters };
     const result = run(fn);
     const answer = answerOf(fn, result, before, symbols, state);
-    if (stored !== undefined && stored !== answer)
+    if (checked && stored !== undefined && stored !== answer)
       throw new Error(`function store: ${variant} has another result for ${fn.name}`);
     if (answer !== undefined) known.write(question, answer);
     return result;
   };
+}
+
+/** A damaged file, after a power cut for example, is no answer: the function is made again and written over it. */
+function answerIn(stored: string | undefined): StageAnswer | undefined {
+  try {
+    return stored === undefined ? undefined : JSON.parse(stored);
+  } catch {
+    return undefined;
+  }
 }
 
 function answerOf(

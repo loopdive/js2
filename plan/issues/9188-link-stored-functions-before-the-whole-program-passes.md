@@ -55,9 +55,10 @@ This is the split that ThinLTO makes.
 A *stage* is a run of passes that reads one function and nothing else. With a
 store it answers from there. What reads the whole program (inlining, call
 frequencies, integer ranges, tagged unions, unused functions) is not a stage
-and always runs. So the output is the same by construction: a stored answer is
-exactly what the stage would have returned for that input, and the input of
-each stage already contains the effect of the whole-program passes before it.
+and always runs. A stored answer is what the stage returned for the same input,
+and that input already contains the effect of the whole-program passes before
+it. This holds only if the question names all that a stage reads; that is what
+the types and the self-check below are for.
 
 A stage also changes three things beside the function, and its answer carries
 them: allocation sites that are retired or merged, the GVN counters, and
@@ -71,11 +72,13 @@ With `JS2WASM_VALIDATE_PREPARED=1` every hit is computed again and compared.
 1. `src/ir/function-objects/relocatable-function.ts`: text and back.
 2. `src/ir/function-objects/function-stage.ts`: the store contract and
    `functionStage`.
-3. `program-middleend-ir.ts`: the two inline `map` bodies become the stages
-   "before inlining" and "after inlining". Their choices are listed in one
-   place and are part of the key.
-4. `src/cli-function-store.ts`: one directory per compiler build, one file per
-   function. `--ir --cache-dir <dir>` turns it on.
+3. `src/ir/prepared-program/function-passes.ts`: the per-function passes move
+   out of `program-middleend-ir.ts` and become the stages "before inlining" and
+   "after inlining". The module sees its choices only through
+   `FunctionPassChoices`, which is part of the question, so a choice that is
+   missing there does not typecheck.
+4. `src/cli-function-store.ts`: one directory per compiler (hash of its files),
+   one file per function. `--ir --cache-dir <dir>` turns it on.
 
 Acceptance: byte-identical output with and without the store on both backends;
 one mechanism for every stage and no copy of a pass; the pass order stays in
@@ -85,7 +88,7 @@ the middle end.
 
 - The 805 proving programs (`tests/helpers/prepared-proving-programs.ts`) have
   the same bytes without a store, while it fills, and from it. The first build
-  of a program finds about half of its functions already there (2,208 of 4,554
+  of a program finds about half of its functions already there (2,210 of 4,554
   questions over all programs).
 - Size and speed of the output are therefore those of a whole-program build.
 - Build time, 2026-12-25, in one process: printing one object 13.0 to 14.6 s
@@ -100,6 +103,14 @@ Two findings on the way:
 - The bytes of a program that folds `0 / 0` depend on the processor: x86 gives
   a NaN with the sign bit set, others do not, and the encoder writes either.
   The store keeps the bits. The compiler itself is unchanged here.
+
+Review (fresh context, 2026-12-25) found a wrong result in the first version: a
+string of the program that looks like an identity (`"ir-a:bb"`) was taken for
+one, so two functions shared an answer. Identities are now known by the field
+that holds them. It also found that a damaged file stopped the build and that
+the compiler was told apart by file times. All three are fixed and tested.
+The store stays a switch of the process, like the self-check switch: compile
+options are frozen plain data and cannot carry it.
 
 ## Next
 

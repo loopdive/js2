@@ -2,27 +2,33 @@
 //
 // (#9188) The function store of the command line: a directory with one file per function and stage.
 
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FunctionStore } from "./ir/function-objects/function-stage.js";
 
-const COMPILER = dirname(fileURLToPath(import.meta.url));
-
-/** Another compiler may give another answer, so each has a directory of its own, named by its files. */
-function fingerprintOf(directory: string): string {
+/**
+ * Another compiler may give another answer, so each has a directory of its own, named by the content of its files: all
+ * beside the command line, or that one file where it holds the whole compiler (`scripts/build-standalone-cli.mjs`).
+ */
+function fingerprintOf(commandLine: string): string {
+  const beside = dirname(commandLine);
+  const isWhole = !existsSync(join(beside, `index${extname(commandLine)}`));
+  const files = isWhole
+    ? [commandLine]
+    : readdirSync(beside, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && extname(entry.name) === extname(commandLine))
+        .map((entry) => join(entry.parentPath, entry.name))
+        .sort();
   const hash = createHash("sha256");
-  for (const name of readdirSync(directory, { recursive: true, encoding: "utf8" }).sort()) {
-    const { size, mtimeMs } = statSync(join(directory, name));
-    hash.update(`${name} ${size} ${mtimeMs}\n`);
-  }
+  for (const file of files) hash.update(readFileSync(file)).update("\0");
   return hash.digest("hex").slice(0, 16);
 }
 
 /** A directory that cannot be read or written makes the build slower, not wrong and not a failure. */
-export function openFunctionStore(cacheDir: string, compiler: string = COMPILER): FunctionStore {
-  const directory = join(cacheDir, "functions", fingerprintOf(compiler));
+export function openFunctionStore(cacheDir: string, commandLine = fileURLToPath(import.meta.url)): FunctionStore {
+  const directory = join(cacheDir, "functions", fingerprintOf(commandLine));
   const fileOf = (question: string) => join(directory, `${createHash("sha256").update(question).digest("hex")}.json`);
   return {
     read(question) {
@@ -34,7 +40,7 @@ export function openFunctionStore(cacheDir: string, compiler: string = COMPILER)
     },
     write(question, answer) {
       const file = fileOf(question);
-      const unfinished = `${file}.${process.pid}`;
+      const unfinished = `${file}.${randomUUID()}`;
       try {
         mkdirSync(directory, { recursive: true });
         writeFileSync(unfinished, answer);

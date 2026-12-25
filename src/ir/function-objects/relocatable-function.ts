@@ -35,8 +35,8 @@ export class FunctionSymbols {
   }
 }
 
-/** The identities of sources, units, bindings and classes (`src/ir/identity.ts`). */
-const IDENTITY = /^ir-[a-z-]+:/;
+/** The fields that hold an identity (`src/ir/identity.ts`). Known by name: a string of the program may look like one. */
+const IDENTITY_FIELDS = new Set(["unitId", "parentId", "bindingId", "classId"]);
 
 const NUMBER = new DataView(new ArrayBuffer(8));
 
@@ -78,7 +78,7 @@ function spelled(key: string, value: unknown): unknown {
 export function relocatableText(fn: IrFunction, { identities, sites }: FunctionSymbols): string | undefined {
   try {
     return JSON.stringify(fn, (key, value: unknown) => {
-      if (typeof value === "string" && IDENTITY.test(value)) return `$i${identities.numberOf(value)}`;
+      if (typeof value === "string" && IDENTITY_FIELDS.has(key)) return `$i${identities.numberOf(value)}`;
       if (key === "alloc" && typeof value === "number") return `$a${sites.numberOf(value as AllocSiteId)}`;
       return spelled(key, value);
     });
