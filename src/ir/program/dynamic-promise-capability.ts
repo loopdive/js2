@@ -19,11 +19,19 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import { argumentOf, callbackCall, namedKey, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import {
+  argumentOf,
+  callbackCall,
+  namedKey,
+  realmCall,
+  setElement,
+  typeErrorAnswer,
+  vectorOf,
+} from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { readSpecies } from "./dynamic-symbol.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
 
@@ -109,12 +117,9 @@ export function capabilityExecutor(
   const [resolveSlot, rejectSlot] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const resolveUnset = b.holds(instr, resolveSlot.value, ["undefined"]);
   const rejectUnset = b.holds(instr, rejectSlot.value, ["undefined"]);
-  const [first, second] = [b.fresh(), b.fresh()];
   const store: Arm = (r) => [
-    numberConst(0, first),
-    realmCall("js.object.promise-record-set", [record, first, resolve]),
-    numberConst(1, second),
-    realmCall("js.object.promise-record-set", [record, second, reject]),
+    ...setElement(b, record, 0, resolve),
+    ...setElement(b, record, 1, reject),
     b.intrinsic(instr, "js.value.undefined", [], r),
   ];
   const settled: Arm = (r) => typeErrorAnswer(b, instr, "Promise executor has already been invoked", r);
