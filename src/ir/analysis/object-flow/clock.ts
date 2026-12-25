@@ -21,12 +21,14 @@ export class Clock {
   #stores = AFTER_THE_FILE;
   /** (#9165) The moment at which each file starts. */
   readonly #starts = new Map<ts.SourceFile, number>();
+  readonly #storing = new Map<number, ts.Statement>();
 
   /** `sources` run in this order, and count as one file. */
   constructor(sources: Iterable<ts.SourceFile>) {
     let start = 0;
     for (const source of sources) {
       this.#starts.set(source, start);
+      for (const statement of source.statements) this.#storing.set(start + statement.pos + LAST, statement);
       start += source.end + 1;
     }
   }
@@ -67,6 +69,11 @@ export class Clock {
     return this.at(start, run, start + LAST);
   }
 
+  /** The statement at the top of a file that stores at `moment`, itself and not a function that it calls. */
+  storingAt(moment: number): ts.Statement | undefined {
+    return this.#storing.get(moment);
+  }
+
   /** The statement at the top of the file that runs now calls a function with these steps, as the call of this turn. */
   inOrder<T>(steps: readonly T[], turn: Turn, run: (step: T) => void): void {
     const statement = this.#now;
@@ -83,9 +90,6 @@ export class Clock {
     return !(isInside(read, statement) && read.pos >= declaration.end);
   }
 }
-
-/** Whether `statement` at the top of the file stores at `moment`, itself and not a function that it calls. */
-export const isStoredBy = (statement: ts.Node, moment: number): boolean => moment === statement.pos + LAST;
 
 /** The statement at the top of the file that `node` is part of. */
 export const topStatementOf = (node: ts.Node): ts.Node =>

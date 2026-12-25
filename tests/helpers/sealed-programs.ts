@@ -15,12 +15,13 @@ import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.
 /** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
 type Claims = "real" | "none" | "no-calls" | "wrong";
 
-const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[] };
+const structs = { claims: "real" as Claims, names: [] as string[], calls: [] as string[], hasArrays: false };
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   const real = sealedFacts(known);
   if (structs.claims === "none") return { ...real, constructors: [] };
   structs.names = real.constructors.map(({ layout }) => layout.name).sort();
+  structs.hasArrays = real.arrays.exist;
   if (structs.claims === "no-calls") {
     const constructions = new Map(
       [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
@@ -58,6 +59,7 @@ async function binaryWith(claims: Claims, compiling: () => Promise<Compiled>): P
   structs.claims = claims;
   structs.names = [];
   structs.calls = [];
+  structs.hasArrays = false;
   const result = await compiling();
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
   return result.binary;
@@ -76,6 +78,9 @@ async function answerIn(binary: Uint8Array): Promise<string> {
   for (let i = 0, code = unit(0); code >= 0; code = unit(++i)) answer += String.fromCharCode(code);
   return answer;
 }
+
+/** (#9383) Whether the compiler made Wasm arrays for some arrays of the last program. */
+export const hadArrays = (): boolean => structs.hasArrays;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
 export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
