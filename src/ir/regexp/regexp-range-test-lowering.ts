@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { RegExpLineTerminatorRangePlan } from "../analysis/regexp-line-terminator-range.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -17,6 +18,7 @@ export function lowerRegExpLineTerminatorRange(
   receiver: IrValueId,
   ordinary: () => IrValueId,
 ): IrValueId {
+  if (forcesMiss()) return ordinary();
   const keys = plan.keys.map((key) => b.emitStringConst(key));
   return regexpBooleanProbe(
     b,

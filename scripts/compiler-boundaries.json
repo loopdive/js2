@@ -4690,6 +4690,14 @@
       "nextBoundary": "Declares proven types of parameters and results in a checked program (#8886, #9065); moves with src/checker/index.ts."
     },
     {
+      "path": "src/checker/misread-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9200 leaf of src/checker/parse-user-source.ts (valid syntax that TypeScript's parser misreads); it depends only on the TS wrapper and the strictness of a node and moves with its parent."
+    },
+    {
       "path": "src/checker/parse-user-source.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8868,6 +8876,11 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/shared/contracts/forced-misses.ts",
+      "state": "clean",
+      "layer": "foundation"
     },
     {
       "path": "src/shared/numeric-loop-index.ts",
@@ -22716,6 +22729,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-typed-array-chain.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/program/dynamic-number-steps.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -23171,6 +23189,11 @@
     },
     {
       "path": "src/shared/contracts/dom-capability-ops.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/date-parse.ts",
       "state": "clean",
       "layer": "foundation"
     },

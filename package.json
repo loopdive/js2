@@ -141,6 +141,7 @@
     "check:godfiles": "node scripts/profile-godfiles.mjs --check",
     "check:orphaned-scripts": "node scripts/check-orphaned-scripts.mjs",
     "check:prepared-bytes": "tsx scripts/prepared-byte-identity.mts",
+    "random:forced-misses": "tsx scripts/random-forced-misses.mts",
     "annotate:ir": "tsx scripts/annotate-ir.mts",
     "annotate:types": "tsx scripts/annotate-types.mts",
     "profile:godfiles": "node scripts/profile-godfiles.mjs",
