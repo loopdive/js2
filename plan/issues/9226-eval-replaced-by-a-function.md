@@ -42,4 +42,5 @@ Two ES2015 files fail on the Prepared path (measured 2026-12-25 on #9193's branc
 - Both files pass, 100,000 tail calls deep.
 - Where a callee under a `with` turns out to be the realm's own function (`with ({}) { parseFloat("3"); }`, `eval`), the
   program ends at the call: the realm cannot call those through a value yet. Before, such a program was refused.
-- Not covered: a local `var eval` in a program that also assigns the global one.
+- Not covered: a local `var eval` in a program that also assigns the global one, and `globalThis.eval = f` or `delete eval` as
+  the only change of the name. Such a program is still refused, by a refusal that names the unresolved `eval`.

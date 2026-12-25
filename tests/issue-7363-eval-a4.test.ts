@@ -7,6 +7,7 @@
 // Prepared entry with the census's options (scripts/ir-census/prepared-census.mts).
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { WRITTEN_NAME_PREFIX } from "../src/ir/eval/written-names.js";
 import { compile, requiredPreparedEmission, requiredPreparedFailure } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
@@ -30,6 +31,7 @@ const options = {
 } as const;
 
 const NOT_PRISTINE = "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>";
+const NOT_IN_SCOPE = `ir/from-ast: identifier "eval" is not in scope in <module-init>`;
 const NO_PROVIDER = "ir/from-ast: eval statement has no eval provider in <module-init>";
 
 type Result = Awaited<ReturnType<typeof compile>>;
@@ -63,15 +65,24 @@ describe("#7363 A4 — a write of the global eval anywhere refuses the site by n
   // A top-level `var eval` or `function eval(){}` binds the call's `eval` in the source, so it is no site at all
   // (slice 1's rows).
   it.each([
-    ["an assignment", "eval = f;"],
     ["a compound assignment", 'eval += "";'],
-    ["a destructuring target", "[eval] = [f];"],
-    ["an assignment in a function beside another's own eval", "function g() { eval = f; }\nfunction h(eval) {}"],
     ["a member write through globalThis", "globalThis.eval = f;"],
     ["a member write through this", "this.eval = f;"],
     ["delete", "delete eval;"],
   ])("%s", async (_label, write) => {
-    expect(await gaps(`var f = 0;\neval("1");\n${write}`)).toEqual([NOT_PRISTINE]);
+    expect(await gaps(`var f = 0;\neval("1");\n${write}`)).toEqual([NOT_IN_SCOPE]);
+  });
+
+  // (#9226) The site asks for its callee where the program assigns the name.
+  it.each([
+    ["an assignment", "eval = f;"],
+    ["a destructuring target", "[eval] = [f];"],
+    ["an assignment in a function beside another's own eval", "function g() { eval = f; }\nfunction h(eval) {}\ng();"],
+  ])("runs what the callee is after %s", async (_label, write) => {
+    const site = 'if (eval("1") !== 1) throw 1;';
+    const source = `var f = function () { return 9; };\n${site}\n${write}\nif (eval("1") !== 9) throw 1;`;
+    expect(node(source)).toBe("returned");
+    expect(run(await compiled(source))).toBe("returned");
   });
 
   // (#8806) A function's own `eval` is not the global one, written or not.
@@ -120,8 +131,9 @@ describe("#7363 A4 — admission decides a site before lowering (RV7502 2)", () 
   });
 
   // The refusal is at select, and the program falls back to the compile without texts, main's, which refuses too.
+  // (#9226) A program with a name of the eval rewrite is not rewritten, so its sites meet the admission.
   it("is a select-time refusal of the program, answered when main's compile refuses too", async () => {
-    const result = await compiled('var f = 0;\neval("1");\neval = f;');
+    const result = await compiled(`var f = 0, ${WRITTEN_NAME_PREFIX}f;\neval("1");\neval = f;`);
     expect(requiredPreparedFailure(result)).toMatchObject({
       kind: "unsupported",
       failure: { code: "literal-eval-site-unsupported", stage: "select", detail: NOT_PRISTINE },
@@ -264,7 +276,7 @@ describe("#7363 A4 — the proof's boundary (#7503)", () => {
 
   it("refuses a literal site when a member write on globalThis names eval", async () => {
     const source = `function replacement() { return 9; } globalThis.eval = replacement; ${VALUE_SITE}`;
-    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
+    expect(await gaps(source)).toEqual([NOT_IN_SCOPE]);
   });
 });
 
