@@ -111,7 +111,8 @@ export function handleBridge(
   const asTask = (call: string): string =>
     names(QUEUES_JOBS) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
-  const bridged = targets.filter((target) => !takesOnlyNumbers(target));
+  // A caller without the bridge still gets a number of a result that may be something else.
+  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
   if (bridged.length > 0) addValueFunctions(sources, bridged, names);
   return sources.finish(specifiers.bridge);
 }

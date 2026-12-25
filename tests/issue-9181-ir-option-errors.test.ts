@@ -61,6 +61,18 @@ describe("#9181 a function of numbers with `ir: true`", () => {
     expect(printed(exports)).toBe("end\nafter\n");
   });
 
+  it("settles a promise that a later call of a number function resolves", async () => {
+    const { api } = await load(
+      `let done: () => void = () => {};
+      export async function main(): Promise<string> { await new Promise<void>((resolve) => { done = resolve; }); return "done"; }
+      export function finish(): void { done(); }`,
+    );
+    const answer = api.main();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    api.finish();
+    expect(await answer).toBe("done");
+  });
+
   it("runs them also when the call throws", async () => {
     const { api, exports } = await load(
       `export function main(): void { Promise.resolve(1).then(() => console.log("job")); throw new Error("t"); }`,
