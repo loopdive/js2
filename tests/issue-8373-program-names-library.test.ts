@@ -142,11 +142,18 @@ it(
     for (const source of [
       `// Toolbox\nvar o = { a: 1 }; if (o.a !== 1) throw 1;`,
       `(function () { let Toolbox = 1; class C { m() { return Toolbox; } } if (new C().m() !== 1) throw 1; })();`,
+      `(function () { class Toolbox {} var api = {}; api.Toolbox = Toolbox; if (!new api.Toolbox()) throw 1; })();`,
       `var k = "Toolbox"; if (k.length !== 7) throw { label: "Toolbox" };`,
     ])
       expect((await binary(source, true)).equals(await binary(source, false)), source).toBe(true);
     const plain = (await binary(`0;`, false)).length;
-    for (const source of [`Toolbox;`, `this["Toolbox"];`, `"Toolbox" in this;`, `Date.prototype["toToolbox"];`])
+    for (const source of [
+      `Toolbox;`,
+      `this["Toolbox"];`,
+      `var g = globalThis; g.Toolbox;`,
+      `"Toolbox" in this;`,
+      `Date.prototype["toToolbox"];`,
+    ])
       expect((await binary(source, true)).length, source).toBeGreaterThan(plain);
   },
   TIMEOUT,
@@ -199,10 +206,17 @@ var { "Toolbox": U } = globalThis; add(typeof U); var { ["Toolbox"]: V } = globa
     await agrees(`var g = this; add("Toolbox" in g); add(g.hasOwnProperty("Toolbox"));
 function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } add(has(g, "Toolbox"));`);
     await yieldToRpc();
-    await agrees(`add(new Function("return typeof Tool\\\\u0062ox")());`);
-    await yieldToRpc();
     await agrees(`Toolbox.extra = 5; add(Toolbox.extra); Toolbox.Point.from = function () { return 6; };
 add(Toolbox.Point.from(1));`);
+  },
+  2 * TIMEOUT,
+);
+
+it(
+  "is found by a name in dynamic code",
+  async () => {
+    await yieldToRpc();
+    await agrees(`add(new Function("return typeof Tool\\\\u0062ox")());`);
     await yieldToRpc();
     await agrees(`add(eval("1 + 1")); add(typeof Toolbox); add(typeof eval("Toolbox"));`);
   },

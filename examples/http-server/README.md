@@ -3,7 +3,7 @@
 `server.cjs` is an ordinary Node server: a text, a JSON API with `GET` and
 `POST`, and server-sent events. js2wasm compiles it together with the original
 files of Node v24.24.0 (`lib/_http_server.js`, `lib/net.js`, streams, buffers and
-timers) to one WebAssembly module without any import.
+timers) to one WebAssembly module, whose only imports are the clock and the timers of its host.
 
 | File | What it is |
 | --- | --- |
@@ -58,7 +58,6 @@ node node_modules/binaryen/bin/wasm-opt --all-features --disable-custom-descript
 
 ## Limits
 
-- The `Date` header says 1970: `new Date()` does not ask the host for the time yet.
 - The host here is a small Node program. Nothing in the module depends on that; a
   WASI host is the next step.
 - No TLS, no HTTP/2, no files or connections of the real system.
