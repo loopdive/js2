@@ -11,7 +11,11 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName, STANDALONE_ABSENT_GLOBAL_NAMES } from "../../shared/contracts/provided-global-name.js";
-import { isModuleInitVarList, isUntypedTopLevelVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
+import {
+  isModuleInitVarList,
+  isTopLevelStatementDeclaration,
+  type RepeatedGlobals,
+} from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -206,7 +210,7 @@ export function scriptVarProperties({
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
-        const symbol = checker.getSymbolAtLocation(name);
+        const symbol = identifierValueSymbol(checker, name);
         if (
           libraryNames.includes(name.text) &&
           symbol &&
@@ -216,14 +220,13 @@ export function scriptVarProperties({
           createdSymbols.add(symbol);
           continue;
         }
-        if ((dynamicScope && !withGlobalObject) || !(globalEscapes || observed.has(name.text))) continue;
+        const isRead = withGlobalObject || observed.has(name.text);
+        if (!isRead && !globalEscapes) continue;
+        // Where the object only escapes, a `var` of a block or loop stays a binding, since a loop counter as a
+        // property is slow: reading its key aborts.
         if (
-          isProvidedGlobalName(name.text) ||
-          REALM_GLOBAL_NAMES.has(name.text) ||
-          name.text === "globalThis" ||
-          !isUntypedTopLevelVar(declaration) ||
-          moduleDeclares(script, name.text, true) ||
-          annexBWritesScriptBinding(script, name.text) ||
+          (!isRead && !isTopLevelStatementDeclaration(declaration)) ||
+          !canBeProperty(script, name.text, declaration) ||
           !symbol?.declarations?.includes(declaration)
         ) {
           unavailable.add(name.text);
@@ -323,6 +326,8 @@ export function scriptVarProperties({
       libraryVars.has(declaration) || declarations.has(declaration) || blockVars?.owns(declaration) === true,
     resolves: (node: ts.Identifier) => {
       if (resolvesImplicit(node)) return true;
+      // The declared name itself: a `with` body's initializer writes it as a reference.
+      if (ts.isVariableDeclaration(node.parent) && node.parent.name === node) return declarations.has(node.parent);
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
       if (blockVars?.resolves(node)) return true;
       const resolved = identifierValueSymbol(checker, node)?.declarations;
@@ -344,6 +349,26 @@ export function scriptVarProperties({
       readsUnstoredKey || (receiverMayEscape && receiverProperties.size > 0),
   };
 }
+
+/**
+ * Whether the `var` `name` of the Script can be its property: no name of the realm's, a function's or a block
+ * function's, and no pattern leaf or for-in or for-of head, whose stores write a binding.
+ */
+const canBeProperty = (
+  script: ts.SourceFile,
+  name: string,
+  declaration: ts.VariableDeclaration | ts.BindingElement,
+): declaration is ts.VariableDeclaration =>
+  !isProvidedGlobalName(name) &&
+  !REALM_GLOBAL_NAMES.has(name) &&
+  name !== "globalThis" &&
+  ts.isVariableDeclaration(declaration) &&
+  !declaration.type &&
+  isModuleInitVarList(declaration.parent, "with-for-in-of-heads") &&
+  !ts.isForInStatement(declaration.parent.parent) &&
+  !ts.isForOfStatement(declaration.parent.parent) &&
+  !moduleDeclares(script, name, true) &&
+  !annexBWritesScriptBinding(script, name);
 
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */
 const isRealmGlobalKey = (name: string): boolean =>
