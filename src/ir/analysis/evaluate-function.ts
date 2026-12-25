@@ -218,21 +218,21 @@ class Frame {
   }
 
   private answer(instr: IrInstr): IrConst | null | undefined {
-    const valueOf = (id: IrValueId): IrConst => this.valueOf(id);
+    const valueIn = (id: IrValueId): IrConst => this.valueOf(id);
     switch (instr.kind) {
       case "const":
         return instr.value;
       case "binary":
       case "unary":
-        return foldOperator(instr, valueOf);
+        return foldOperator(instr, valueIn);
       case "intrinsic":
-        return foldNumberFunction(instr, valueOf);
+        return foldNumberFunction(instr, valueIn);
       case "select":
         return this.valueOf(this.isTrue(instr.condition) ? instr.whenTrue : instr.whenFalse);
       case "slot.read":
         return this.slots[instr.slotIndex];
       case "call":
-        return foldNumberFunction(instr, valueOf) ?? this.call(instr, instr.args.map(valueOf));
+        return foldNumberFunction(instr, valueIn) ?? this.call(instr, instr.args.map(valueIn));
       default:
         return this.globalValue(instr);
     }
