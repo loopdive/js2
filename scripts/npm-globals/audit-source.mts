@@ -16,6 +16,6 @@ export function auditSource(text: string, isKeyGuarded = false): Finding[] {
   };
   const program = ts.createProgram([FILE], options, host);
   const audit = new Audit(isKeyGuarded);
-  knownTypes(source, program.getTypeChecker(), undefined, audit);
+  knownTypes(source, program.getTypeChecker(), { audit });
   return audit.findings;
 }

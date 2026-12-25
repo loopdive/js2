@@ -126,10 +126,10 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
   };
 }
 
-/** By a stand-in: the public module whose program holds Node's own file instead, because there it is more than asked. */
-const NOT_BESIDE: ReadonlyMap<string, string> = new Map([
-  ["internal/process/task_queues", "timers"],
-  ["internal/url", "url"],
+/** By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. */
+const NOT_BESIDE: ReadonlyMap<string, readonly string[]> = new Map([
+  ["internal/process/task_queues", ["timers"]],
+  ["internal/url", ["url", "internal/blob", "internal/fs/utils", "internal/worker"]],
 ]);
 
 /** Node's `lib/` and js2's part of Node, each file read once. */
@@ -182,7 +182,9 @@ export abstract class LibraryFiles {
       for (const { name, lazy } of file?.requires ?? []) if (!lazy) enter(name);
     };
     for (const id of ids) enter(id);
-    const replaced = [...NOT_BESIDE].flatMap(([id, beside]) => (entered.has(beside) && !nodesOwn.has(id) ? [id] : []));
+    const replaced = [...NOT_BESIDE].flatMap(([id, askers]) =>
+      askers.some((asker) => entered.has(asker)) && !nodesOwn.has(id) ? [id] : [],
+    );
     if (replaced.length > 0) return this.closure(ids, new Set([...nodesOwn, ...replaced]));
     return {
       files: [...entered.values()].filter((file) => file !== undefined),

@@ -86,6 +86,13 @@ interface Exits {
   readonly continue: State[];
 }
 
+type EffectsCache = Map<IrInstr, ReturnType<typeof effectsOf>>;
+
+/** Whether an instruction of `fn` touches slots that it does not name: `raw.wasm`, or a generator operation. */
+export function hidesSlotUses(fn: IrFunction, effects: EffectsCache = new Map()): boolean {
+  return fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots));
+}
+
 /**
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
  * walk cannot see: a block that branches back, a suspension plan, or an
@@ -93,9 +100,8 @@ interface Exits {
  * With the definitions of the values, it says what the branches in front of a read tested.
  */
 export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
-  if (fn.asyncPlan) return undefined;
-  const effects = new Map<IrInstr, ReturnType<typeof effectsOf>>();
-  if (fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots))) return undefined;
+  const effects: EffectsCache = new Map();
+  if (fn.asyncPlan || hidesSlotUses(fn, effects)) return undefined;
 
   const slotCount = fn.slots?.length ?? 0;
   const unknownState = (): SlotDef[] => new Array<SlotDef>(slotCount).fill(UNKNOWN);

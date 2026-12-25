@@ -15,7 +15,15 @@ import type { IrPreparationFailure } from "./ir-preparation-failure.js";
 export type IrSourceKind = "entry" | "source" | "library" | "realm-library" | "synthetic";
 
 /** Compiler-created class roles live in a namespace separate from source classes. */
-export type IrSyntheticClassRole = `compiler-class:${CompilerSourceProducer}:${string}`;
+export type IrSyntheticClassRole =
+  | `compiler-class:${CompilerSourceProducer}:${string}`
+  /** (#8948) The struct of a sealed constructor's instances, and the header all of them start with. */
+  | "sealed-instance"
+  | "sealed-header"
+  /** (#9151) A struct between the header and those of several constructors. */
+  | "sealed-family"
+  /** (#9115, #9151) The struct of a proven array, under the same header. */
+  | "sealed-array";
 
 export type IrUnitKind =
   | "top-level-function"

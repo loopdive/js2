@@ -42,6 +42,8 @@ import {
   IrVecAccess,
   irFnctor,
   irTypeEquals,
+  mapDirectUses,
+  mapTerminatorUses,
 } from "./nodes.js";
 import { irFnctorShapeEquals, validateIrFnctorShape, type IrFnctorShape } from "./fnctor-abi.js";
 import { copyIrPreparationData, type AllocSiteRegistry } from "./alloc-registry.js";
@@ -73,6 +75,27 @@ interface OpenBlock {
   readonly blockArgTypes: IrType[];
   readonly instrs: IrInstr[];
 }
+
+/** The operators whose NaN is a quiet one (Wasm core §4.3.3, NaN propagation). */
+const QUIET_OPERATORS: ReadonlySet<string> = new Set([
+  "f64.add",
+  "f64.sub",
+  "f64.mul",
+  "f64.div",
+  "f64.convert_i32_s",
+  "f64.convert_i32_u",
+]);
+/** The operators that give the same for every NaN, up to which quiet one it is. */
+const NAN_BLIND_OPERATORS: ReadonlySet<string> = new Set([
+  ...QUIET_OPERATORS,
+  "f64.eq",
+  "f64.ne",
+  "f64.lt",
+  "f64.le",
+  "f64.gt",
+  "f64.ge",
+  "i32.trunc_sat_f64_s",
+]);
 
 export class IrFunctionBuilder {
   private readonly allocator = new IrValueIdAllocator();
@@ -262,7 +285,8 @@ export class IrFunctionBuilder {
     return cur.blockArgs[slot];
   }
 
-  terminate(terminator: IrTerminator): void {
+  terminate(given: IrTerminator): void {
+    const terminator = mapTerminatorUses(given.kind === "return" ? this.convertedReturn(given) : given, this.made);
     const cur = this.requireBlock();
     this.finished.push({
       id: cur.id,
@@ -274,11 +298,18 @@ export class IrFunctionBuilder {
     this.current = null;
   }
 
+  private convertedReturn(terminator: Extract<IrTerminator, { kind: "return" }>): IrTerminator {
+    const [given = null] = terminator.values;
+    const value = this.returned(given);
+    return value === given ? terminator : { ...terminator, values: value === null ? [] : [value] };
+  }
+
   // --- instructions -------------------------------------------------------
 
   emitConst(value: IrConst, resultType: IrType): IrValueId {
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "const", value, result, resultType });
+    if (value.kind === "f64") this.quietNumbers.add(result);
     return result;
   }
 
@@ -357,7 +388,9 @@ export class IrFunctionBuilder {
 
   emitBinary(op: IrBinop, lhs: IrValueId, rhs: IrValueId, resultType: IrType): IrValueId {
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "binary", op, lhs, rhs, result, resultType });
+    const operand = (value: IrValueId): IrValueId => (NAN_BLIND_OPERATORS.has(op) ? this.beforeQuiet(value) : value);
+    this.pushInstr({ kind: "binary", op, lhs: operand(lhs), rhs: operand(rhs), result, resultType });
+    if (QUIET_OPERATORS.has(op)) this.quietNumbers.add(result);
     return result;
   }
 
@@ -377,8 +410,15 @@ export class IrFunctionBuilder {
       if (exactI32 !== undefined) return exactI32;
     }
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "unary", op, rand, result, resultType });
+    this.pushInstr({
+      kind: "unary",
+      op,
+      rand: NAN_BLIND_OPERATORS.has(op) ? this.beforeQuiet(rand) : rand,
+      result,
+      resultType,
+    });
     if (op === "f64.convert_i32_s") this.exactI32Widenings.set(result, rand);
+    if (QUIET_OPERATORS.has(op)) this.quietNumbers.add(result);
     return result;
   }
 
@@ -425,14 +465,16 @@ export class IrFunctionBuilder {
     elseValue: IrValueId;
     resultType: IrType;
   }): IrValueId {
+    const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
+    const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
     const result = this.freshValue(args.resultType);
     this.pushInstr({
       kind: "if",
       cond: args.cond,
-      then: args.then,
-      thenValue: args.thenValue,
-      else: args.else,
-      elseValue: args.elseValue,
+      then,
+      thenValue,
+      else: orElse,
+      elseValue,
       result,
       resultType: args.resultType,
     });
@@ -585,7 +627,79 @@ export class IrFunctionBuilder {
     const result = this.freshValue(toType);
     const alloc = this.allocId("box", toType);
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
+    this.noteBox(result, value);
     return result;
+  }
+
+  private readonly deferred = new Map<IrValueId, () => IrValueId>();
+
+  /**
+   * (#9045) A value that `make` emits at each use, so one that only a rare path uses costs nothing elsewhere. `make` has
+   * no effect, and depends on nothing but values that are in scope here.
+   */
+  deferValue(type: IrType, make: () => IrValueId): IrValueId {
+    const value = this.freshValue(type);
+    this.deferred.set(value, make);
+    return value;
+  }
+
+  /** `value`, made here where it is a deferred one: what a call and the read of its method share has to be one value. */
+  made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
+
+  /** An arm's value is made in the arm. */
+  private madeInArm(body: readonly IrInstr[], value: IrValueId): [readonly IrInstr[], IrValueId] {
+    let result = value;
+    const making = this.collectBodyInstrs(() => {
+      result = this.made(value);
+    });
+    return result === value ? [body, value] : [[...body, ...making], result];
+  }
+
+  private readonly boxOperands = new Map<IrValueId, IrValueId>();
+
+  /** (#9045) The value that the dynamic `box` was made of, which is in scope wherever `box` is. */
+  boxOperand(box: IrValueId): IrValueId | undefined {
+    return this.boxOperands.get(box);
+  }
+
+  noteBox(box: IrValueId, operand: IrValueId): void {
+    this.boxOperands.set(box, operand);
+  }
+
+  private readonly numberContents = new Map<IrValueId, IrValueId>();
+
+  /** (#9115) The f64 of a dynamic value that is a number or, as a hole, undefined. It is in scope wherever that is. */
+  numberContent(value: IrValueId): IrValueId | undefined {
+    return this.numberContents.get(value);
+  }
+
+  noteNumberContent(value: IrValueId, content: IrValueId): void {
+    this.numberContents.set(value, content);
+  }
+
+  /** Numbers whose NaN, if they are one, is quiet: what arithmetic gives, and constants. */
+  private readonly quietNumbers = new Set<IrValueId>();
+  private readonly quieted = new Map<IrValueId, IrValueId>();
+
+  /** (#9115) `value`, whose NaN, if it is one, is no marker of `undefined`: those are signaling. */
+  emitQuietNumber(value: IrValueId): IrValueId {
+    if (this.quietNumbers.has(value)) return value;
+    const f64 = irVal({ kind: "f64" });
+    const quiet = this.emitBinary("f64.add", value, this.emitConst({ kind: "f64", value: -0 }, f64), f64);
+    this.quieted.set(quiet, value);
+    return quiet;
+  }
+
+  private beforeQuiet = (value: IrValueId): IrValueId => this.quieted.get(value) ?? value;
+
+  /** (#9115) The i32 that the f64 `value` was widened from. */
+  wordOf = (value: IrValueId): IrValueId | undefined => this.exactI32Widenings.get(value);
+
+  private returned = (value: IrValueId | null): IrValueId | null => value;
+
+  /** (#9045) Every later return gives what `convert` makes of its value: the function's result, or null for none. */
+  convertReturns(convert: (value: IrValueId | null) => IrValueId | null): void {
+    this.returned = convert;
   }
 
   /**
@@ -886,6 +1000,8 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynToNumber operand ${value} is not dynamic — carrier ToNumber applies only to the boxed-any carrier (#2949 S5.3) (func ${this.id.name})`,
       );
     }
+    const content = this.numberContent(value);
+    if (content !== undefined) return this.emitQuietNumber(content);
     const resultType = irVal({ kind: "f64" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.to_number", value, result, resultType });
@@ -1699,8 +1815,9 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
+    const complete = this.deferred.size > 0 ? mapDirectUses(instr, this.made) : instr;
     const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
-    buffer.push(loweringTrace.placed(instr));
+    buffer.push(loweringTrace.placed(complete));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------
@@ -1710,7 +1827,7 @@ export class IrFunctionBuilder {
    * the slot's stable index, usable with `slot.read` / `slot.write`.
    * `type` must be a primitive ValType (no struct refs in slice 6).
    */
-  declareSlot(name: string, type: ValType, role: Pick<IrSlotDef, "stringBuilder"> = {}): number {
+  declareSlot(name: string, type: ValType, role: Pick<IrSlotDef, "stringBuilder" | "typeRef"> = {}): number {
     const index = this.slotDefs.length;
     this.slotDefs.push({ index, name, type, ...role });
     return index;
@@ -2086,7 +2203,8 @@ export class IrFunctionBuilder {
    * `IrInstrEarlyReturn` for the soundness scope (no try/finally, no
    * iterator-protocol for-of, no generators — selector/from-ast enforced).
    */
-  emitEarlyReturn(value: IrValueId | null): void {
+  emitEarlyReturn(given: IrValueId | null): void {
+    const value = this.returned(given);
     this.pushInstr({ kind: "early.return", value, result: null, resultType: null });
   }
 

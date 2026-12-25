@@ -6,3 +6,5 @@ for (const name of ["clone", "deserialize", "transfer", "transfer_list"])
 // Where the async hooks keep the ids of a resource and what it stands for.
 for (const name of ["async_id", "owner", "resource", "trigger_async_id"])
   module.exports[`${name}_symbol`] = Symbol(`${name}_symbol`);
+// What the ports of `MessageChannel` call, and the answer of one without a message.
+for (const name of ["handle_onclose", "no_message_symbol", "oninit"]) module.exports[name] = Symbol(name);
