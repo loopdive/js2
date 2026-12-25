@@ -273,6 +273,9 @@ export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: 
   return `<${kind}:${index}>.js`;
 }
 
+/** Whether `name` is one `literalDynamicCodeFileName` makes. */
+export const isLiteralDynamicCodeName = (name: string): boolean => /^<[\w-]+:\d+>\.js$/.test(name);
+
 /**
  * The scripts of the program's qualifying sites: the entry's in source order, read from a parse of its text alone,
  * then the `Function` sites' of the `others`.
