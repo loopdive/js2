@@ -39,7 +39,9 @@ export function divideIntegers(fn: IrFunction, ranges: IntegerRanges): IrFunctio
     const division = isRemainder ? signedRemainderOf(instr, defs) : roundedQuotientOf(instr, defs);
     if (!division || !isInt32(instr.result!)) return undefined;
     const { lhs, rhs, result } = division;
-    if (isInt32(lhs) && isInt32(rhs) && ranges.rangeOf(lhs)!.min >= 0) {
+    // The integer division rounds towards zero.
+    const roundsDown = "rounding" in division && division.rounding === "f64.floor";
+    if (isInt32(lhs) && isInt32(rhs) && (!roundsDown || ranges.rangeOf(lhs)!.min >= 0)) {
       const [op, toWord] = isRemainder ? (["i32.rem_s", lowHalfOf] as const) : (["i32.div_s", wordOf] as const);
       return answer({ kind: "binary", op, lhs: toWord(lhs, instr, out), rhs: toWord(rhs, instr, out) }, instr, out);
     }

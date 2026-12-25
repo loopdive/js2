@@ -28,6 +28,7 @@ import { functionsWithKnownCallers, ofCallee } from "./known-callers.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
+import { ProgramZeros } from "./zero-signs.js";
 
 type StorageAccess = IrInstrGlobalGet | IrInstrGlobalSet | IrInstrBufferGet | IrInstrBufferSet;
 
@@ -60,6 +61,7 @@ const MAX_HANDOVERS = 6;
 export class ProgramRanges {
   private readonly storage = new Map<string, Place>();
   private readonly calls: ReadonlyMap<IrUnitId, CallPlaces>;
+  private readonly zeros: ProgramZeros;
   private readonly functions = new Map<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
 
@@ -73,6 +75,7 @@ export class ProgramRanges {
         },
       ]),
     );
+    this.zeros = new ProgramZeros(functions, this.calls);
     for (const fn of functions) this.addFunction(fn);
     const waiting = new Set(this.functions.values());
     for (const ranges of waiting) {
@@ -106,9 +109,9 @@ export class ProgramRanges {
   rangesOfNarrowed(fn: IrFunction): IntegerRanges {
     const asInt32 = (found: Found | undefined): Found | undefined =>
       found && !found.orNaN && uint32Range(found) && !int32Range(found) ? INT32 : found;
-    const { stored, parameter, result } = this.placesOf(fn);
+    const { parameter, result, ...others } = this.placesOf(fn);
     const ranges = new IntegerRanges(fn, {
-      stored,
+      ...others,
       parameter: (index) => asInt32(parameter(index)),
       result: (call) => asInt32(result(call)),
     });
@@ -117,13 +120,14 @@ export class ProgramRanges {
     return ranges;
   }
 
-  private placesOf({ unitId }: IrFunction): ProgramPlaces {
-    const own = this.calls.get(unitId);
+  private placesOf(fn: IrFunction): ProgramPlaces {
+    const own = this.calls.get(fn.unitId);
     const heldBy = (place: Place | undefined): Found | undefined => (place ? place.join.found : null);
     return {
       stored: (read) => heldBy(this.storageOf(read)),
       parameter: (index) => heldBy(own?.parameters[index]),
       result: (call) => heldBy(ofCallee(this.calls, call)?.result),
+      areZerosAlike: this.zeros.of(fn),
     };
   }
 

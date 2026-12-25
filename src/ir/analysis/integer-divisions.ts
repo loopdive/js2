@@ -11,8 +11,14 @@ export interface RoundedQuotient extends IrInstrBinary {
 /** The operands of the quotient that `instr` rounds. */
 export function roundedQuotientOf({ op, rand }: IrInstrUnary, defs: Definitions): RoundedQuotient | undefined {
   if (op !== "f64.floor" && op !== "f64.trunc") return undefined;
-  const quotient = defs.get(rand);
-  return quotient?.kind === "binary" && quotient.op === "f64.div" ? { ...quotient, rounding: op } : undefined;
+  const quotient = quotientOf(rand, defs);
+  return quotient && { ...quotient, rounding: op };
+}
+
+/** The division that defines `value`. */
+export function quotientOf(value: IrValueId, defs: Definitions): IrInstrBinary | undefined {
+  const def = defs.get(value);
+  return def?.kind === "binary" && def.op === "f64.div" ? def : undefined;
 }
 
 /** The i64 remainder that `instr` answers as an f64, with the sign of the dividend. */
