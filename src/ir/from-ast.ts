@@ -1356,7 +1356,7 @@ export function lowerFunctionAstToIr(
   // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
   const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
   const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options, builder, derivedFrame));
-  const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
+  const functionObject = argumentObject.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the first parameter so its SSA index matches the
   // legacy `local 0` slot the pre-allocated typeIdx expects (`class-bodies.ts`); `this` is bound in scope to it.
   if (options.selfParam) {
@@ -1444,7 +1444,7 @@ export function lowerFunctionAstToIr(
     builder,
     argumentsFrame: options.moduleInitUnit
       ? undefined
-      : argumentObject.declarationArgumentsFrame(fn, parameterValues, options, builder, scope, name),
+      : argumentObject.declarationArgumentsFrame(fn, parameterValues, options, builder, scope, name, functionObject),
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
     ...(options.functionCodeStrict === undefined ? {} : { functionCodeStrict: options.functionCodeStrict }),
     scope,
@@ -13034,36 +13034,19 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 }
 
 /**
- * (#9223) The claims one question has answered. A claim asks for the claims of the conditionals in its arms, more than
- * once each: without these answers a chain `a ? 1 : b ? 2 : …` costs twice as much for every link.
- */
-type MixedPrimitiveConditionalClaims = Map<ts.ConditionalExpression, MixedPrimitiveConditionalProof | null>;
-
-/**
- * #5092 — the selector's `expr-mixed-conditional-proof` gate, restated at
- * build. This is the CLAIM predicate: when it holds, selection has already
- * committed the enclosing function to the IR route, so no consumer of this
- * shape may quietly step off it.
+ * #5092 — the selector's `expr-mixed-conditional-proof` gate, restated at build. This is the CLAIM predicate: when it
+ * holds, selection has already committed the enclosing function to the IR route, so no consumer of this shape may quietly
+ * step off it.
  */
 function mixedPrimitiveConditionalClaim(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
-  claims: MixedPrimitiveConditionalClaims = new Map(),
-): MixedPrimitiveConditionalProof | null {
-  let claim = claims.get(expr);
-  if (claim === undefined) claims.set(expr, (claim = computeMixedPrimitiveConditionalClaim(expr, cx, claims)));
-  return claim;
-}
-
-function computeMixedPrimitiveConditionalClaim(
-  expr: ts.ConditionalExpression,
-  cx: LowerCtx,
-  claims: MixedPrimitiveConditionalClaims,
+  leaves: CarrierLeaves = dynamicLeaves(cx),
 ): MixedPrimitiveConditionalProof | null {
   if (!cx.checker) return null;
   // (#7354 W) The checker types a script var by its declaration, but its dynamic home yields the dynamic value
   // (`undefined` before the initializer runs): an arm that may yield it has no single primitive representation.
-  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx, claims)))) return null;
+  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, leaves))) return null;
   const classifyPrimitive = makeIrPrimitiveExpressionClassifier(cx.checker);
   const classifyDeclared = makeIrDeclaredPrimitiveExpressionClassifier(cx.checker);
   const shadowed = (name: string) => cx.scope.has(name);
@@ -14050,7 +14033,7 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 }
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
-function dynamicLeaves(cx: LowerCtx, claims: MixedPrimitiveConditionalClaims = new Map()): CarrierLeaves {
+function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
@@ -14078,7 +14061,7 @@ function dynamicLeaves(cx: LowerCtx, claims: MixedPrimitiveConditionalClaims = n
       return regExpCall ? REGEXP_CARRIER_METHODS[regExpCall.method].result === "dynamic" : undefined;
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
-    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx, claims) !== null,
+    conditional: (conditional, leaves) => mixedPrimitiveConditionalClaim(conditional, cx, leaves) !== null,
     addsAsCarrier: (operand) => addsAsObject(operand, cx),
     boxedForItsUser: cx.resolver?.vectorNumberStaysDynamic,
   };
@@ -15919,7 +15902,7 @@ function liftClosureBody(
   // (#8329) A class member's closure has its unit's contract: the same leading parameters, bound the same way.
   const derivedFrame = takesDerivedFrame(expr, undefined);
   for (const [name, binding] of leadingEnvironment(expr, cx, builder, derivedFrame)) scope.set(name, binding);
-  const leadingFunctionObject = generatorClosures.leadingFunctionObject(expr, builder);
+  const leadingFunctionObject = argumentObject.leadingFunctionObject(expr, builder);
   const ownParams = signature.params.slice(signature.params.length - expr.parameters.length);
   // A named function expression owns a lexical self binding that is visible
   // only inside its body. Reuse the canonical closure carrier so recursive
@@ -16132,9 +16115,9 @@ function lowerGeneratorClosureStart(
 }
 
 /** (#8722) `ModuleInitLowering.startCoroutine`. */
-function startModuleCoroutine(statements: readonly ts.Statement[], cx: LowerCtx): IrValueId {
+function startModuleCoroutine(lowerStatements: (cx: LowerCtx) => void, cx: LowerCtx): IrValueId {
   const lowerBody = (body: LowerCtx) => {
-    for (const statement of statements) lowerStmt(statement, body);
+    lowerStatements(body);
     terminateImplicitSourceReturn(body, [body.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
   };
   const fn = cx.builder.emitDynUndefined();

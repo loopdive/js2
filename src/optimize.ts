@@ -142,7 +142,7 @@ const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
  */
 const ENLARGED_CALLER = ["--inline-max-combined-binary-size", 200_000] as const;
 
-/** What the compile options ask of Binaryen: nothing without a level or a preference. */
+/** What the compile options ask of Binaryen: nothing without a level or a preference, or for a quick build. */
 export function requestedOptimization({
   prefer,
   optimize = prefer !== undefined,
@@ -152,7 +152,7 @@ export function requestedOptimization({
   readonly prefer?: BuildPreference;
   readonly target?: string;
 }): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints"> | undefined {
-  return optimize
+  return optimize && buildLimits(prefer).optimizes
     ? { level: optimize === true ? 3 : optimize, prefer, staticBranchHints: target === "linear" }
     : undefined;
 }
