@@ -200,17 +200,15 @@ var out = r.join();`,
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it(
-  "aborts instead of overwriting a character of a String object the base constructor returned",
-  async () => {
-    const source = `class P { constructor(a) { return a; } }
+  "throws where it would overwrite a character of a String object the base constructor returned",
+  () =>
+    agreesWithNode(
+      `class P { constructor(a) { return a; } }
 class D extends P { 0 = "q"; }
-try { new D(new String("ab")); } catch (e) {}`;
-    await abortsAtRunTime(
-      source,
+var out = "", s = new String("ab"); try { new D(s); } catch (e) { out = e.name; } out += s[0];`,
+      true,
       runnerOptions(),
-      "an own-property operation on a String object with a key that may be an index",
-    );
-  },
+    ),
   SLOW,
 );
 

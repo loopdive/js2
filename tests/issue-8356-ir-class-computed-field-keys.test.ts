@@ -106,18 +106,16 @@ var out = [f(1), f(2), g(B, "x"), g(B, "y")].join();`,
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it(
-  "aborts instead of overwriting a character of a String object under a computed key",
-  async () => {
-    const source = `var k = "0";
+  "throws where it would overwrite a character of a String object under a computed key",
+  () =>
+    agreesWithNode(
+      `var k = "0";
 class P { constructor(a) { return a; } }
 class D extends P { [k] = "q"; }
-try { new D(new String("ab")); } catch (e) {}`;
-    await abortsAtRunTime(
-      source,
+var out = "", s = new String("ab"); try { new D(s); } catch (e) { out = e.name; } out += s[0];`,
+      true,
       runnerOptions(),
-      "an own-property operation on a String object with a key that may be an index",
-    );
-  },
+    ),
   SLOW,
 );
 

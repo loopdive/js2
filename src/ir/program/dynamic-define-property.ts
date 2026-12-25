@@ -66,19 +66,18 @@ export const orThrow =
   };
 
 /**
- * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
- * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
+ * Whether a String object takes the descriptor `fields` for its virtual index `key` (§10.4.3.2 step 2): only one that
+ * changes nothing, so no define follows, which would store a second property of that key.
  */
-export function unlessUnheldKey(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  property: OwnPropertyKey | undefined,
-  then: Arm,
-): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, property, then);
-  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
-}
+const stringIndexTakes =
+  (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, fields: IrValueId): Arm =>
+  (r) => {
+    const current = b.fresh();
+    return [
+      realmCall("js.object.own-descriptor", [object, key], current),
+      ...allowsChange(b, instr, current, fields)(r),
+    ];
+  };
 
 /**
  * DefinePropertyOrThrow(object, key, ToPropertyDescriptor(attributes)) on an object that is no proxy (the realm's
@@ -97,16 +96,28 @@ export const definePropertyOrThrow = (
 ): Arm => {
   const property = { key, known: constantArgumentOf(b.definitions, operand) };
   const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
-  const defineElement: Arm = (r) => {
-    const [fields, defined] = [b.fresh(), b.fresh()];
-    const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
-    return [
-      ...toPropertyDescriptor(b, attributes, fields),
-      ...defineTypedArrayElement(object, key, fields)(defined),
-      b.branch(defined, then, refused, r, CARRIER),
-    ];
-  };
-  const define = whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
+  /** The define of a key that is no stored property: `done` answers whether the object took the descriptor. */
+  const defineVirtual =
+    (done: (fields: IrValueId) => Arm, message: string): Arm =>
+    (r) => {
+      const [fields, defined] = [b.fresh(), b.fresh()];
+      const refused: Arm = (s) => typeErrorAnswer(b, instr, message, s);
+      return [
+        ...toPropertyDescriptor(b, attributes, fields),
+        ...done(fields)(defined),
+        b.branch(defined, then, refused, r, CARRIER),
+      ];
+    };
+  const defineElement = defineVirtual(
+    (fields) => defineTypedArrayElement(object, key, fields),
+    "Cannot redefine an element of a typed array",
+  );
+  const defineIndex = defineVirtual(
+    (fields) => stringIndexTakes(b, instr, object, key, fields),
+    "Cannot redefine a character of a String object",
+  );
+  const stored = unlessStringObject(b, instr, b.program, object, property, realmDefine, defineIndex);
+  const define = whereTypedArrayElement(b, object, property, () => defineElement, stored, CARRIER);
   const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
   const described = b.kinds.kindsOf(attributes).includes("proxy")
     ? byProxy(
@@ -118,7 +129,7 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, property, described);
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, described);
 };
 
 /** Whether `key` is the string "length", into `result`. */
@@ -171,7 +182,9 @@ export const ordinaryDefine = (
     ];
   };
   const element = boxed(defineTypedArrayElement(object, key, fields));
-  const defined = whereTypedArrayElement(b, object, property, () => element, boxed(define), CARRIER);
+  const index = boxed(stringIndexTakes(b, instr, object, key, fields));
+  const stored = unlessStringObject(b, instr, b.program, object, property, boxed(define), index);
+  const defined = whereTypedArrayElement(b, object, property, () => element, stored, CARRIER);
   return unlessUnheldOwnKey(b, instr, b.program, object, property, defined);
 };
 
