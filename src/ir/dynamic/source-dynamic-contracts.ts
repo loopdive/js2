@@ -104,7 +104,7 @@ import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-prop
 import { scriptVarEntries } from "../realm-library/demand.js";
 import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
-import { unseededGlobalFunctions } from "../realm/global-function-values.js";
+import { detachedGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
@@ -922,7 +922,7 @@ export function programDynamicContracts(
     scriptVarProperties: propertyVars,
     globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars, {
       ...globalNames,
-      unseeded: unseededGlobalFunctions(checker, sourceFiles, literalCallees),
+      ...detachedGlobalFunctions(checker, sourceFiles, literalCallees),
     }),
     ...globalVarTests(repeatedGlobals, propertyVars),
     declarationValues,

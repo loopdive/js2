@@ -146,4 +146,6 @@ export interface GlobalObjectKeys {
   readonly live: readonly string[];
   /** (#8213) The global functions of its catalog row whose property it lacks, so that an access of one aborts. */
   readonly unseeded: readonly string[];
+  /** (#9347) Those that a direct call takes for the built-in, so that a write or delete of one aborts. */
+  readonly pinned: readonly string[];
 }

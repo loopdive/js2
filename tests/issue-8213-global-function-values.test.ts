@@ -86,7 +86,8 @@ var out = typeof f + ":" + f.name + ":" + f.length;`,
   120000,
 );
 
-// The realm leaves out the property of a name whose other reads would not see it, so its access aborts by name.
+// The realm leaves out the property of a name that a script declares, and (#9347) lets no code change the one of a name
+// that a script calls, so either access aborts by name.
 it.each([
   `var isNaN = 4; out = globalThis.isNaN;`,
   `var eval = 1; g.eval = 6; out = eval;`,
@@ -113,6 +114,24 @@ it(
     agreesWithNode(
       `var isNaN = 4, g = globalThis;
 var out = typeof g.parseInt + isNaN + isFinite(3) + typeof g.isFinite + (g.parseFloat === parseFloat);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  120000,
+);
+
+// (#9347) `define` may write any key of the global object, so a write of a called name aborts, not its read.
+it(
+  "keeps the property of a function that a script calls beside a write of an unknown key",
+  () =>
+    agreesWithNode(
+      `var g = globalThis, copy = {};
+function define(object, key, value) { Object.defineProperty(object, key, { value: value, configurable: true }); }
+define(g, "mi" + "ne", 1);
+copy.parse = parseInt;
+var out = [parseInt("12px", 10), copy.parse === g.parseInt, parseFloat("2"), g.mine,
+  copy.parse.name, "parseInt" in g, typeof Object.getOwnPropertyDescriptor(g, "parseFloat").value].join();`,
       true,
       runnerOptions(),
       freshRealmOut,
