@@ -156,6 +156,17 @@ export function classifyIdentifierRead<Binding>(
 }
 
 /**
+ * Whether a write of `expr`, which no scope binds, stores into the global object's property of its name, where a read
+ * of it finds the store: a Script's property, or (#9370) a name every read asks the global object for, as a built-in's
+ * the program replaces (`Object = 12`, §9.1.1.4.5 SetMutableBinding of the object record).
+ */
+export const writesScriptProperty = (
+  expr: ts.Identifier,
+  resolver: Pick<IrFromAstResolver, "readsScriptVarProperty" | "unboundGlobalName"> | undefined,
+): boolean =>
+  resolver?.readsScriptVarProperty?.(expr) === true || resolver?.unboundGlobalName?.(expr) === "global-object";
+
+/**
  * (#7354 G1) The catalog id of the built-in object `expr` reads, on the lane where closures are function objects: a
  * realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) or (#7709) a realm plain object
  * the program holds (`Math`, `console`), named by the unchanged global (`builtin-global-binding.ts`), or (#7586) a
