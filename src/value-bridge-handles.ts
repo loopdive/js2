@@ -13,8 +13,12 @@ import {
   PLAIN_NUMBERS_PREFIX,
   RUN_REALM_JOBS,
   TEXT_CALLS,
+  TEXT_CALL_TYPES,
   VALUE_BRIDGE_PREFIX as B,
+  VALUES_BEGIN,
+  VALUES_END,
 } from "./shared/contracts/value-bridge-abi.js";
+import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
@@ -47,13 +51,19 @@ function ${B}keep(value) {
 }
 `;
 
+/** The string that is on its way, whole. */
+const openText = (helper: HelperWriter): string =>
+  [`let ${B}text = "";\n`, TEXT_CALL_TYPES, helper("text_end", {}, "any", `return ${B}text;`)].join("");
+
+/** Opens the text of a value and answers its length. */
+const openValue = (helper: HelperWriter): string =>
+  helper("text_open", { v: "any" }, "number", `${B}text = String(v); return ${B}text.length;`);
+
 /** (#9300) Carries a string in or out as three code units per call (`TEXT_PACK`), and the rest one by one. */
 function packedTextHelpers(helper: HelperWriter): string {
   const { create, put, unitAt } = TEXT_CALLS;
   return [
-    `let ${B}text = "";\n`,
-    // Never run (`compiler-calls.ts`), but what they return is the type of the calls.
-    `function ${create}(n) { return ""; }\nfunction ${put}(t, i, c) {}\nfunction ${unitAt}(t, i) { return 0; }\n`,
+    openText(helper),
     helper("text_start", { n: "number" }, "void", `${B}text = ${create}(+n);`),
     helper("text_put", { i: "number", c: "number" }, "void", `${put}(${B}text, +i, +c);`),
     helper(
@@ -62,8 +72,7 @@ function packedTextHelpers(helper: HelperWriter): string {
       "void",
       `const t = ${B}text; ${put}(t, +i, +p); ${put}(t, +i + 1, p / 65536); ${put}(t, +i + 2, p / 4294967296);`,
     ),
-    helper("text_end", {}, "any", `return ${B}text;`),
-    helper("text_open", { v: "any" }, "number", `${B}text = String(v); return ${B}text.length;`),
+    openValue(helper),
     helper("text_unit", { i: "number" }, "number", `return ${unitAt}(${B}text, +i);`),
     helper(
       "text_pack",
@@ -74,6 +83,61 @@ function packedTextHelpers(helper: HelperWriter): string {
     ),
   ].join("");
 }
+
+/** (#9314) Copies a whole string per call, with the engine's help (`text-copy-abi.ts`). */
+function mailboxHelpers(helper: HelperWriter): string {
+  const { receive, send } = MAILBOX_CALLS;
+  return [
+    openText(helper),
+    `function ${receive}(t) {}\nfunction ${send}(t) {}\n`,
+    helper("text_receive", { n: "number" }, "void", `${B}text = ${TEXT_CALLS.create}(+n); ${receive}(${B}text);`),
+    helper("text_send", { v: "any" }, "void", `${B}text = String(v); ${send}(${B}text);`),
+  ].join("");
+}
+
+/** (#9314) Tells where the units of a string lie in linear memory (`text-copy-abi.ts`). */
+function memoryHelpers(helper: HelperWriter): string {
+  return [
+    openText(helper),
+    `function ${ADDRESS_CALL}(t) { return 0; }\n`,
+    helper(
+      "text_create",
+      { n: "number" },
+      "number",
+      `${B}text = ${TEXT_CALLS.create}(+n); return ${ADDRESS_CALL}(${B}text);`,
+    ),
+    openValue(helper),
+    helper("text_address", {}, "number", `return ${ADDRESS_CALL}(${B}text);`),
+  ].join("");
+}
+
+/** Lets go of the values from the number `from` on. */
+const FORGET =
+  `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
+  `if (from < ${B}values.length) ${B}values.length = from;`;
+
+/**
+ * (#9352) With linear memory the values of a call go together, so nothing older may refer to them: the table is one of them,
+ * unless a promise of an earlier call still has a value there.
+ */
+function addMemoryScope(sources: BridgeSources): void {
+  sources.number(
+    VALUES_BEGIN,
+    [],
+    "void",
+    `if (${B}numbers === undefined || ${B}values.length === 0) { ${B}values = []; ${B}numbers = new Map(); }`,
+  );
+  sources.number(
+    VALUES_END,
+    ["from"],
+    "void",
+    `if (from > 0) { ${FORGET} } else ${B}values = ${B}numbers = undefined; ${B}text = ""; ${B}box = undefined;`,
+  );
+}
+
+/** What carries the strings of a module. */
+const TEXT_HELPERS = { packs: packedTextHelpers, mailbox: mailboxHelpers, memory: memoryHelpers } as const;
+export type TextWay = keyof typeof TEXT_HELPERS;
 
 /**
  * The IR path sets up the built-ins and the function values of a module where its statements run, and calls a value only
@@ -131,6 +195,7 @@ export function handleBridge(
   targets: readonly BridgedExport[],
   specifiers: { readonly program: string; readonly bridge: string },
   names: PreludeTarget["names"],
+  texts: TextWay = "packs",
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -146,7 +211,7 @@ export function handleBridge(
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
-  if (bridged.length > 0) addValueFunctions(sources, bridged, names);
+  if (bridged.length > 0) addValueFunctions(sources, bridged, names, texts);
   return sources.finish(specifiers.bridge);
 }
 
@@ -154,23 +219,20 @@ function addValueFunctions(
   sources: BridgeSources,
   targets: readonly BridgedExport[],
   names: PreludeTarget["names"],
+  texts: TextWay,
 ): void {
   const { helper } = sources;
   sources.add(TABLE);
+  const text = TEXT_HELPERS[texts];
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
-  sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text: packedTextHelpers }));
+  sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text }));
   helper("run_jobs", {}, "void", `${RUN_REALM_JOBS}();`);
   // The IR path tells typed arrays apart, so the caller need not know the declared type.
   const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
   if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
-  helper(
-    "release",
-    { from: "number" },
-    "void",
-    `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
-      `if (from < ${B}values.length) ${B}values.length = from;`,
-  );
+  if (texts === "memory") addMemoryScope(sources);
+  else sources.number(VALUES_END, ["from"], "void", FORGET);
 }
 
 const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;

@@ -3,7 +3,7 @@
 // #8995 — on the standalone Prepared path the code around a class owns the functions that its `extends` expression and
 // its computed keys make, as it evaluates both. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -108,14 +108,13 @@ var out = [Object.getPrototypeOf(new M().n()) === Object, new D().names].join();
   ],
 ])("%s", (_label, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
-it.each([
-  [
-    "a direct `eval` of a method",
-    "class Q { n() { return class { [(() => eval(String(Math.random())))()]() {} }; } }\nnew Q().n();",
-    "class Q has a direct `eval` call",
-  ],
-])(
-  "refuses %s in a function in the head of a class it holds, at select",
-  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
+// (#9075) Only the text is unknown, so the program stops at the call and runs without it.
+it(
+  "stops at a direct `eval` of an unknown text in a function in the head of a class a method holds",
+  async () => {
+    const source = "class Q { n() { return class { [(() => eval(String(Math.random())))()]() {} }; } }\n";
+    await abortsAtRunTime(source + "new Q().n();", runnerOptions());
+    await agreesWithNode(source + "var out = typeof Q.prototype.n;", true, runnerOptions());
+  },
   SLOW,
 );

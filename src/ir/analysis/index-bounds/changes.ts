@@ -13,6 +13,8 @@ export type Change = {
   | { readonly kind: "step"; readonly by: number }
   /** The array is a new one, with at least and at most so many elements. */
   | { readonly kind: "allocates"; readonly least: number; readonly most: number }
+  /** (#9377) The array is a new one with `size` elements, or the program throws. */
+  | { readonly kind: "measures"; readonly size: ts.Expression }
   /** The length grows by at least and at most so many elements. */
   | { readonly kind: "resizes"; readonly least: number; readonly most: number }
   /** `a[index] = v` */

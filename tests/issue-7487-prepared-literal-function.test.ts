@@ -69,6 +69,8 @@ describe("#7487 — the function site predicate", () => {
     expect(
       functionTexts('Function("return 1"); new Function("a", "b", "return a + b"); new Function; Function();'),
     ).toEqual([named(0, "", "return 1"), named(1, "a,b", "return a + b"), named(2, "", ""), named(3, "", "")]);
+    // (#9276) The global Function is not nullish.
+    expect(functionTexts('Function?.("return 1")')).toEqual([named(0, "", "return 1")]);
     // Anywhere in the entry: the function's scope is the global one, whatever the site's.
     expect(functionTexts("function f() { return Function(`return 2`); }")).toEqual([named(0, "", "return 2")]);
   });
@@ -84,7 +86,6 @@ describe("#7487 — the function site predicate", () => {
     ["a local `var Function` shadow", 'var Function; Function("return 1")'],
     ["a parameter named Function", 'function f(Function) { return Function("1"); }'],
     ["a site inside `with`", 'with (o) { Function("return 1"); }'],
-    ["an optional call", 'Function?.("return 1")'],
   ])("no site: %s", (_label, source) => {
     expect(functionTexts(source)).toEqual([]);
   });
@@ -146,9 +147,10 @@ describe("#7487 — the function site predicate", () => {
 });
 
 describe("#7487 — the virtual source", () => {
+  // (#8958) The `this` of an indirect text is not the caller's, so the text is not written into its caller.
   it.each(SETTINGS)("one script per site, after the entry, beside the eval sources (%s)", async (_s, settings) => {
-    const entry = deadSites('Function("a", "return a");', 'eval("1");', 'new Function("return 2");');
-    expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<eval:0>.js", "<function:0>.js", "<function:1>.js"]);
+    const entry = deadSites('Function("a", "return a");', '(0, eval)("this;");', 'new Function("return 2");');
+    expect(await sourcesOf(entry, settings)).toEqual(["test.js", "<function:0>.js", "<function:1>.js"]);
   });
 
   it.each(SETTINGS)("binds no name user code sees (%s)", async (_s, settings) => {
@@ -285,6 +287,11 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
       'Function("return 1")() + new Function("return 1")()',
     ],
     ["a write through script `this`", "this.Function = String;", 'Function("return 1")'],
+    [
+      "a write by an eval of a variable's text",
+      'var input = "this.Function = String"; (0, eval)(input);',
+      'Function("return 1")',
+    ],
   ])("a site makes its function before %s, as in node", async (_label, write, after) => {
     const source = `var f = Function("a", "return a + 1"); ${write} var out = f(1) + " " + (${after});`;
     await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -327,17 +334,31 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     expect(frame).toBe("native-realm:builtins:unmodelled:%GlobalObject%");
   });
 
-  it("refuses an unknown eval source beside a site", async () => {
-    const source = 'var input = "this.Function = 1"; (0, eval)(input); Function("return 1");';
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
-      "ir/from-ast: eval statement has no eval provider in <module-init>",
-    ]);
-  });
+  it("a site after an eval of a variable's text that writes the name calls what it holds", () =>
+    agreesWithNode(
+      `var input = "this.Function = 1"; (0, eval)(input); ${AFTER}`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ));
 
-  it("makes an eval site refuse when a dynamic body lets its own `this` escape", async () => {
-    expect(
-      errorsOf(await compile('var n = 0;\neval("1");\nFunction("return this");', options, undefined, "refuse")),
-    ).toEqual(["ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>"]);
+  // (#9071, #9132) The eval and the `Function` site both ask for their callee where they run.
+  it.each([
+    ["a computed key", 'Function("return this")()[key] = replacement;'],
+    ["a member", 'Function("return this")().eval = replacement;'],
+    ["Object.assign", 'Object.assign(new Function("return this")(), { eval: replacement });'],
+  ])("an eval after a site's result replaced it calls what the name holds: %s", (_label, write) =>
+    agreesWithNode(
+      `var key = "ev" + "al"; function replacement() { return 7; } ${write} var out = String(eval("1"));`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  );
+
+  it("takes an eval beside a dynamic body whose `this` replaces nothing", async () => {
+    const source = 'var n = 0;\neval("1");\nFunction("return this");';
+    expect(errorsOf(await compile(source, options, undefined, "refuse"))).toEqual([]);
   });
 
   // Since #7688 (a script var named like a lib global) the shadowing binding's call compiles as an ordinary call.
@@ -350,7 +371,7 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
   });
 
   it("keeps today's refusal for a site that is none", async () => {
-    for (const source of ["var p = 1;\nFunction(p);", `Function("'use strict'; 010");`, 'Function("l: l: ;");'])
+    for (const source of [`Function("'use strict'; 010");`, 'Function("l: l: ;");'])
       expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([NO_DYNAMIC_FUNCTION]);
   });
 });
@@ -360,9 +381,10 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   // RV-PR7556 finding 5: a failing Function text must not take the eval texts with it.
   it.each(SETTINGS)("keeps the eval texts when a Function text fails (%s)", async (_setting, settings) => {
+    // (#8958) The eval text stands in its caller, so no script of its own joins; `sourcesOf` runs the program.
     // The tagged template is a valid Function body whose IR unit cannot lower.
-    const source = 'eval("1;");\ndo { break; Function("tag", "return tag`x`"); } while (false);';
-    expect(await sourcesOf(source, settings)).toEqual(["test.js", "<eval:0>.js"]);
+    const source = 'if (eval("1;") !== 1) throw 1;\ndo { break; Function("tag", "return tag`x`"); } while (false);';
+    expect(await sourcesOf(source, settings)).toEqual(["test.js"]);
   });
 
   it("compiles a never-run site whose body does not lower exactly as without the site", async () => {

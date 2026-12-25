@@ -7,11 +7,14 @@ import { errorText } from "../ir-census/pool.mts";
 import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { type Entry, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
+import { END } from "../node-lib/commonjs.mts";
 import { NodeLibrary } from "../node-lib/lib-source.mts";
+import { compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
-import { loadTestGraph, type TestProgram } from "./graph.mts";
+import { loadTestGraph, type TestGraph } from "./graph.mts";
+import type { StoredLibrary } from "./stored-library.mts";
 import { rejectedSources } from "./unverified.mts";
-import { type Phase, verdictOf } from "./verdict.mts";
+import { type Observation, type Phase, verdictOf } from "./verdict.mts";
 
 type CompileResult = Awaited<ReturnType<Entry["compileMulti"]>>;
 
@@ -21,14 +24,26 @@ interface Refusal {
   readonly refusedIn?: string;
 }
 
-/** The compile of `program`: its result, or why there is none. */
-async function compileTest(tools: Toolchain, program: TestProgram): Promise<CompileResult | Refusal> {
+/** Compiles `test`, on `library` where that has all it needs of Node. */
+function compileProgram(tools: Toolchain, { script, linked }: TestGraph, library: StoredLibrary | undefined) {
+  if (library && script?.parts.builtins.every((id) => library.builtins.has(id)))
+    return compileOnLibrary(script.onLibrary(), library.compiled, PREPARED_JS_OPTIONS);
+  const program = linked ?? script!.whole();
+  return tools.entry.compileMulti(program.files, program.entryKey, {
+    ...PREPARED_JS_OPTIONS,
+    projectResolutions: program.projectResolutions,
+  });
+}
+
+/** The compile of `test`: its result, or why there is none. */
+async function compileTest(
+  tools: Toolchain,
+  test: TestGraph,
+  library: StoredLibrary | undefined,
+): Promise<CompileResult | Refusal> {
   let result: CompileResult;
   try {
-    result = await tools.entry.compileMulti(program.files, program.entryKey, {
-      ...PREPARED_JS_OPTIONS,
-      projectResolutions: program.projectResolutions,
-    });
+    result = await compileProgram(tools, test, library);
   } catch (error) {
     return { refusal: `compiler crash: ${errorText(error)}` };
   }
@@ -39,13 +54,13 @@ async function compileTest(tools: Toolchain, program: TestProgram): Promise<Comp
   };
 }
 
-/** What the program threw or trapped with, or undefined when it and its microtasks returned. */
-function runTest(tools: Toolchain, result: CompileResult): string | undefined {
+/** What the program threw or trapped with, or undefined when it and its microtasks returned; its lines go to `lines`. */
+function runTest(tools: Toolchain, result: CompileResult, lines: string[]): string | undefined {
   let instance: WebAssembly.Instance | undefined;
   try {
     instance = tools.runtime.instantiatePreparedArtifact(result).instance;
     (instance.exports.__module_init as (() => void) | undefined)?.();
-    const drainError = drainAndCaptureNativeStdout(instance.exports, [], () => {});
+    const drainError = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => lines.push(line));
     if (drainError) throw drainError;
     return undefined;
   } catch (error) {
@@ -54,37 +69,51 @@ function runTest(tools: Toolchain, result: CompileResult): string | undefined {
   }
 }
 
-/** The row of `file` of the Node checkout at `checkout`; `enter` is told what the measurement is about to do. */
+/** Why a script that printed `lines` did not pass, if they tell: its last word is `END` and null. */
+export function endingOf(lines: readonly string[]): string | undefined {
+  const end = lines.findLast((line) => line.startsWith(END));
+  if (end === undefined) return "the program did not come to its end";
+  // `common.skip`, in the test's own words.
+  const skipped = lines.find((line) => line.startsWith("1..0 # Skipped"));
+  return (JSON.parse(end.slice(END.length)) as string | null) ?? skipped;
+}
+
+/**
+ * The row of `file` of the Node checkout at `checkout`; `enter` is told what the measurement is about to do. `library`
+ * holds Node's modules, compiled.
+ */
 export async function measureFile(
   tools: Toolchain,
   checkout: string,
   file: string,
   enter: (phase: Phase) => void,
+  library?: StoredLibrary,
 ): Promise<object> {
   const path = join(checkout, "test", file);
   const flags = /\/\/ Flags:\s+(--.*)/.exec(readFileSync(path, "utf8"))?.[1]?.trim();
-  const started = performance.now();
   const test = loadTestGraph(path, checkout, new NodeLibrary(checkout));
-  enter("compile");
-  const compiled = await compileTest(tools, test.program);
-  const compileMs = Math.round(performance.now() - started);
-  const { missingModules, conditionalModules, sources } = test;
-  const refused = "refusal" in compiled ? compiled : undefined;
-  let thrown: string | undefined;
-  let unverified = test.unverified;
-  if (!("refusal" in compiled) && missingModules.length + conditionalModules.length === 0) {
-    enter("run");
-    thrown = runTest(tools, compiled);
-    if (thrown === undefined) unverified = [...unverified, ...rejectedSources(sources)];
-  }
-  return {
+  const { missingModules, sources, script, unverified } = test;
+  // A script tells of these where it asks for one.
+  const conditionalModules = script ? [] : test.conditionalModules;
+  const row = (observed: Omit<Observation, "missingModules" | "conditionalModules">): object => ({
     file,
-    ...verdictOf({ missingModules, conditionalModules, refusal: refused?.refusal, thrown, unverified }),
+    ...verdictOf({ missingModules, conditionalModules, ...observed }),
     missingModules,
     conditionalModules,
-    ...refused,
-    unverified,
+    unverified: observed.unverified,
     flags,
-    compileMs,
-  };
+  });
+  // The verdict is known, and a script would be compiled without the library, which takes over ten minutes.
+  if (missingModules.length + conditionalModules.length > 0) return row({ unverified });
+  enter("compile");
+  const started = performance.now();
+  const compiled = await compileTest(tools, test, library);
+  const compileMs = Math.round(performance.now() - started);
+  if ("refusal" in compiled) return { ...row({ refusal: compiled.refusal, unverified }), ...compiled, compileMs };
+  enter("run");
+  const lines: string[] = [];
+  const thrown = runTest(tools, compiled, lines);
+  if (thrown !== undefined) return { ...row({ thrown, unverified }), compileMs };
+  const ending = script && endingOf(lines);
+  return { ...row({ ending, unverified: [...unverified, ...rejectedSources(sources)] }), compileMs };
 }

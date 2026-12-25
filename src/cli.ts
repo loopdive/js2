@@ -84,8 +84,7 @@ Options:
                     only.
   --no-ir           Use the legacy compiler. The default is the IR path (#9177),
                     which stops with an error at what it does not support yet
-                    (--target wasi, --link, --wit, --utf8-storage, the web page,
-                    timers).
+                    (--target wasi, --link, --wit, --utf8-storage, timers).
   --ir              Compile a program on the IR path without what it does not
                     support: that code throws when it is reached (#8980).
   --guard-keys      Let object[key] find only what the program stored, never
@@ -96,6 +95,11 @@ Options:
                     built-ins before the program runs, so that no code can
                     change what all code shares (#9262). Always compiles on the
                     IR path.
+  --js-string-builtins
+                    With WasmGC: copy strings between JavaScript and the module
+                    with the engine's own wasm:js-string functions (#9314).
+                    Faster for long strings, but the module then runs only in
+                    an engine that has them. Off by default.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -228,6 +232,7 @@ let utf8Storage = false;
 let ir: boolean | undefined;
 let guardKeys = false;
 let freezeBuiltIns = false;
+let jsStringBuiltins = false;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -325,6 +330,8 @@ for (let i = 0; i < args.length; i++) {
     guardKeys = true;
   } else if (arg === "--freeze-built-ins") {
     freezeBuiltIns = true;
+  } else if (arg === "--js-string-builtins") {
+    jsStringBuiltins = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -487,6 +494,11 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
 
+if (jsStringBuiltins && ir === false) {
+  console.error("--js-string-builtins works on the IR path only, without --no-ir");
+  process.exit(1);
+}
+
 const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
@@ -497,6 +509,7 @@ const compileOptions = {
   ...(ir === undefined ? {} : { ir }),
   ...(guardKeys ? { guardKeys: true } : {}),
   ...(freezeBuiltIns ? { freezeBuiltIns: true } : {}),
+  ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),

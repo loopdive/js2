@@ -7,14 +7,16 @@
  */
 import { ts } from "../../ts-api.js";
 import { hasDynamicScope } from "../../shared/binding-writes.js";
-import { lexicalListNames, lexicalNames } from "../functions/entry-lexicals.js";
+import { lexicalListNames, lexicalListOf, lexicalNames } from "../functions/entry-lexicals.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
+import { collectMutatedLetNames } from "../functions/function-hoisting.js";
 import type { ScopeBinding } from "../from-ast.js";
 
 interface ShadowingContext {
-  readonly resolver?: Parameters<typeof onPreparedDynamicLane>[0];
+  readonly resolver?: Parameters<typeof onPreparedDynamicLane>[0] & Parameters<typeof collectMutatedLetNames>[2];
   readonly scope: Map<string, ScopeBinding>;
   readonly moduleBindings?: ReadonlyMap<string, unknown>;
+  readonly mutatedLets: ReadonlySet<string>;
   readonly objectEnvironment?: unknown;
 }
 
@@ -30,13 +32,20 @@ function shadowingNames(scope: ShadowingScope, cx: ShadowingContext): readonly s
 
 /**
  * Drops the outer bindings of the names `scope` declares: the local ones from `cx.scope` itself, which is the scope's
- * own copy, the module ones (`<module-init>` only) from the context it answers.
+ * own copy, the module ones (`<module-init>` only) and what is known of writes to the outer ones from the context it
+ * answers.
  */
 export function hideShadowed<C extends ShadowingContext>(scope: ShadowingScope, cx: C): C {
   const names = shadowingNames(scope, cx);
   for (const name of names) cx.scope.delete(name);
-  if (!names.some((name) => cx.moduleBindings?.has(name))) return cx;
+  const hidesModuleBinding = names.some((name) => cx.moduleBindings?.has(name));
+  const hidesMutated = names.some((name) => cx.mutatedLets.has(name));
+  if (!hidesModuleBinding && !hidesMutated) return cx;
   const moduleBindings = new Map(cx.moduleBindings);
   for (const name of names) moduleBindings.delete(name);
-  return { ...cx, moduleBindings };
+  return {
+    ...cx,
+    ...(hidesModuleBinding ? { moduleBindings } : {}),
+    ...(hidesMutated ? { mutatedLets: collectMutatedLetNames(scope, true, cx.resolver) } : {}),
+  };
 }

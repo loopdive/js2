@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isLiftedBodyRole } from "../../shared/contracts/identity-values.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
@@ -660,7 +661,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
     if (
       binding.declarationOrdinal !== index ||
       span.start < end ||
-      !["var", "let", "const", "block-function"].includes(binding.declarationKind) ||
+      !["var", "let", "const"].includes(binding.declarationKind) ||
       binding.mutable !== (binding.declarationKind !== "const") ||
       binding.initialization !== (lexical ? "tdz" : "undefined-at-instantiation") ||
       binding.names.length !== 1 ||
@@ -1028,7 +1029,7 @@ function assertSourceMapDerivedSources(input: SourceMapInput): SourceMapDonorJoi
     const record = derived[0]!;
     const donor = originals[0]!;
     if (
-      record.role !== "lifted-closure" ||
+      !isLiftedBodyRole(record.role) ||
       !["arrow-function", "function-expression", "object-method", "object-getter", "object-setter"].includes(
         donor.kind,
       ) ||

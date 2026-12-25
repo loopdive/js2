@@ -63,6 +63,7 @@ export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
+  isScript?: boolean,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
@@ -72,9 +73,9 @@ export function provenTypes(
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
   const [source, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
   if (!source || others.length > 0) return proven;
-  const types = knownTypes(source, checker, (node) =>
-    ts.isParameter(node) && (numbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined,
-  );
+  const numberOf = (node: ts.Node) =>
+    ts.isParameter(node) && (numbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
+  const types = knownTypes(source, checker, { proven: numberOf, isScript });
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));

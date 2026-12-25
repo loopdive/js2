@@ -87,12 +87,23 @@ export function objectEnvironmentBodyRefusal(statement: ts.WithStatement): strin
       if (!carriesRecords(node)) refusal = "a declaration or class";
       else if (node.asteriskToken || node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
         refusal = "a generator or async function";
-    } else if (ts.isIdentifier(node) && !isNonReferenceName(node) && !preparedWithBindingName(node.text))
+    } else if (ts.isIdentifier(node) && resolvesName(node) && !preparedWithBindingName(node.text))
       refusal = `"${node.text}" may be unscopable`;
     if (refusal === undefined) forEachChild(node, visit);
   };
   visit(statement.statement);
   return refusal;
+}
+
+/** Whether running the body resolves `name`: a reference, or the name of a `var` that is given a value (§14.3.2.1). */
+function resolvesName(name: ts.Identifier): boolean {
+  if (!isNonReferenceName(name)) return true;
+  const { parent } = name;
+  if (ts.isBindingElement(parent)) return parent.name === name;
+  if (!ts.isVariableDeclaration(parent)) return false;
+  const list = parent.parent;
+  if (ts.isCatchClause(list) || !isVarDeclarationList(list)) return false;
+  return parent.initializer !== undefined || ts.isForInStatement(list.parent) || ts.isForOfStatement(list.parent);
 }
 
 /** Whether `fn` is a closure the body creates where it stands: a function expression or a member of an object literal. */

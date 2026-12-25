@@ -15,6 +15,7 @@ import { type ImportCall, importPhase, isImportExpression } from "../../shared/i
 import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
+import { constantStringValue } from "../../shared/literal-string-value.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
@@ -104,7 +105,7 @@ export function programDynamicImports({
   const moduleOf = programModuleOf(checker, sourceFiles);
   const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
   const named = new Map(
-    [...evaluating].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]),
+    [...evaluating].map(([source, held]) => [source, namedModules(checker, source, held, modules, moduleOf)]),
   );
   const evaluator = sourceFiles.find(({ fileName }) => isDeferredModulesFile(fileName));
   const evaluated = new Map(evaluator && evaluatedModules(evaluator, calls.get(evaluator)!, modules));
@@ -131,15 +132,20 @@ export function programDynamicImports({
     };
     add("evaluation", (held) => {
       const specifiers = named.get(source)!;
-      const unloadable = held.some(isComputed) ? foreignModules(source, specifiers, modules, imported) : [];
+      const unloadable = held.some((call) => isComputed(checker, call))
+        ? foreignModules(source, specifiers, modules, imported)
+        : [];
       return { targets: targetsOf(specifiers), unloadable };
     });
     add("defer", (held) => {
-      const named = targetsOf(spelledModules(source, held, modules, moduleOf));
+      const named = targetsOf(spelledModules(checker, source, held, modules, moduleOf));
       const holds = ({ module }: ImportTarget): boolean => deferredNamespaces.has(module);
       return { targets: named.filter(holds), unloadable: named.filter((target) => !holds(target)) };
     });
-    add("source", (held) => ({ targets: [], unloadable: targetsOf(spelledModules(source, held, modules, moduleOf)) }));
+    add("source", (held) => ({
+      targets: [],
+      unloadable: targetsOf(spelledModules(checker, source, held, modules, moduleOf)),
+    }));
     sitesOf.set(source, phases);
   }
 
@@ -227,8 +233,30 @@ export const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): reado
 const targetsOf = (named: NamedModules): readonly ImportTarget[] =>
   [...named].map(([module, names]) => ({ module, specifiers: [...names] }));
 
-const isComputed = ({ arguments: [specifier] }: ImportCall): boolean =>
-  !specifier || !ts.isStringLiteralLike(specifier);
+/** The string of the `const` that `name` reads, if its initializer spells it. */
+function constantText(checker: ts.TypeChecker, name: ts.Identifier): string | undefined {
+  const declaration = checker.getSymbolAtLocation(name)?.valueDeclaration;
+  return declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0 &&
+    declaration.initializer
+    ? constantStringValue(declaration.initializer)
+    : undefined;
+}
+
+/** Any path: a relative one, or a URL of a file. Every other text names a package or a module of a host. */
+const NAMES_FILE = /^(?:\.{0,2}\/|file:)/;
+
+/**
+ * Whether the specifier may name any module of the program: it is computed, and not a constant that names a package or
+ * a host's module (`const workers = "cloudflare:workers"`), which nobody has linked.
+ */
+const isComputed = (checker: ts.TypeChecker, { arguments: [specifier] }: ImportCall): boolean => {
+  if (!specifier) return true;
+  if (ts.isStringLiteralLike(specifier)) return false;
+  const text = constantStringValue(specifier, (name) => constantText(checker, name));
+  return text === undefined || NAMES_FILE.test(text);
+};
 
 function addName(named: NamedModules, module: ts.SourceFile, specifier: string): void {
   named.set(module, (named.get(module) ?? new Set()).add(specifier));
@@ -240,6 +268,7 @@ function addName(named: NamedModules, module: ts.SourceFile, specifier: string):
  * it is the package's own file, or the URL of a file the user names.
  */
 export function namedModules(
+  checker: ts.TypeChecker,
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
@@ -262,7 +291,7 @@ export function namedModules(
     if (target) for (const module of modules.filter(names)) addName(named, module, specifier.text);
   }
   const directory = packageDirectory(source.fileName);
-  if (held.some(isComputed))
+  if (held.some((call) => isComputed(checker, call)))
     for (const module of modules)
       if (directory === "" || packageDirectory(module.fileName) === directory)
         addName(named, module, spelledFrom(source, module));
@@ -291,12 +320,13 @@ function foreignModules(
  * of no `import.source()`, so its module is found by the path.
  */
 function spelledModules(
+  checker: ts.TypeChecker,
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
 ): NamedModules {
-  const named = namedModules(source, held, modules, moduleOf);
+  const named = namedModules(checker, source, held, modules, moduleOf);
   for (const module of modules) addName(named, module, spelledFrom(source, module));
   return named;
 }

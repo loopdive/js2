@@ -782,15 +782,22 @@ const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAM
 /** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
 export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
 
+type HeldGlobal = Pick<RealmConstructor | RealmObject, "name" | "id"> & { readonly family: RealmFamily };
+
 /**
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
- * realm holds only where the source names one (`console`).
+ * realm holds only where the source names one (`console`), nor a function of the object's own row (`GLOBAL_FUNCTION_IDS`).
  */
-export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject> = new Map(
-  [...REALM_CONSTRUCTORS.values(), ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined)].map((row) => [
-    row.name,
-    row,
-  ]),
+export const HELD_GLOBALS: ReadonlyMap<string, HeldGlobal> = new Map(
+  [
+    ...REALM_CONSTRUCTORS.values(),
+    ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
+    ...REALM_STRING_FUNCTION_NAMES.filter((name) => !GLOBAL_FUNCTION_IDS.has(name)).map((name) => ({
+      name,
+      id: intrinsicId(name),
+      family: "globalFunction" as const,
+    })),
+  ].map((row) => [row.name, row]),
 );
 
 /**

@@ -77,15 +77,18 @@ export const EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE: IntrinsicSignature = Obje
   result: Object.freeze({ kind: "val" as const, val: Object.freeze({ kind: "i32" as const, boolean: true as const }) }),
 });
 
-/**
- * `(externref) -> i32` — the exact ABI of the `__extern_is_undefined` probe,
- * shared by its host import and its host-free Wasm function (#4461 registered
- * both under exactly this signature).
- */
+/** `(externref) -> i32` — the length of a boxed string. */
 export const EXTERNREF_TO_I32_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
   version: INTRINSIC_SIGNATURE_VERSION,
   params: Object.freeze([EXTERNREF_TYPE]),
   result: I32_TYPE,
+});
+
+/** `(externref, externref) -> boolean`: `===` of two dynamic values, branded as {@link EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE} is. */
+const EXTERNREF_PAIR_TO_BOOLEAN_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
+  version: INTRINSIC_SIGNATURE_VERSION,
+  params: Object.freeze([EXTERNREF_TYPE, EXTERNREF_TYPE]),
+  result: EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE.result,
 });
 
 /** (#7354 L0a) `(string, string) -> i32` — the -1/0/1 code-unit order of two native strings. */
@@ -243,15 +246,15 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
   "js.number.unbox": definition("js.number.unbox", EXTERNREF_TO_F64_INTRINSIC_SIGNATURE),
   "js.boolean.box": definition("js.boolean.box", I32_TO_EXTERNREF_INTRINSIC_SIGNATURE),
   "js.boolean.unbox": definition("js.boolean.unbox", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
-  "js.extern.is_undefined": definition("js.extern.is_undefined", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
+  "js.extern.is_undefined": definition("js.extern.is_undefined", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.as_string": definition("js.value.as_string", EXTERNREF_TO_STRING_INTRINSIC_SIGNATURE),
-  "js.value.is_boolean": definition("js.value.is_boolean", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
-  "js.value.is_function": definition("js.value.is_function", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
-  "js.value.is_number": definition("js.value.is_number", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
-  "js.value.is_string": definition("js.value.is_string", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
-  "js.value.strict_eq": definition("js.value.strict_eq", EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE),
+  "js.value.is_boolean": definition("js.value.is_boolean", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
+  "js.value.is_function": definition("js.value.is_function", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
+  "js.value.is_number": definition("js.value.is_number", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
+  "js.value.is_string": definition("js.value.is_string", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
+  "js.value.strict_eq": definition("js.value.strict_eq", EXTERNREF_PAIR_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.string_compare": definition("js.value.string_compare", STRING_PAIR_TO_I32_INTRINSIC_SIGNATURE),
-  "js.value.to_boolean": definition("js.value.to_boolean", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
+  "js.value.to_boolean": definition("js.value.to_boolean", EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE),
   "js.value.try_i31_difference": definition("js.value.try_i31_difference", EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.undefined": definition("js.value.undefined", NULLARY_TO_EXTERNREF_INTRINSIC_SIGNATURE),
   "js.value.unsupported": definition("js.value.unsupported", NULLARY_TO_STRING_INTRINSIC_SIGNATURE),

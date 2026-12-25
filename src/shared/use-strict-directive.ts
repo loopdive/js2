@@ -100,3 +100,7 @@ export function evalBodyHasUseStrictDirective(stmts: ts.NodeArray<ts.Statement>)
   }
   return false;
 }
+
+/** Whether `statement` is a string literal alone, as each directive is. */
+export const isStringStatement = (statement: ts.Statement): boolean =>
+  ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression);

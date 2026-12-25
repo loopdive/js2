@@ -158,7 +158,7 @@ export function hasWithStatement(root: ts.Node): boolean {
  * `node` is the name a local declaration binds: a variable (a `catch (x)` binding is one), parameter, binding element,
  * function or class.
  */
-function isDeclaredLocalName(node: ts.Identifier): boolean {
+export function isDeclaredLocalName(node: ts.Identifier): boolean {
   const parent = node.parent;
   return (
     (ts.isVariableDeclaration(parent) ||
@@ -534,6 +534,11 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
     return undefined;
   }
 }
+
+/** Whether code under `node` stores into an identifier `name`, whichever binding that is. */
+export const isStoredInto = (node: ts.Node, name: string): boolean =>
+  identifierWritesOf(node).some(({ target }) => target.text === name) ||
+  ts.forEachChild(node, (child) => isStoredInto(child, name)) === true;
 
 /**
  * True when `target` — any expression, a member access included — is stored

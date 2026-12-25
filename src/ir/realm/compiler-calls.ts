@@ -3,10 +3,19 @@
  * The calls that the compiler's own JavaScript makes by a reserved name (`value-bridge-abi.ts`), each lowered as an
  * operation of the realm. (#8980) The value bridge's `RUN_REALM_JOBS()` runs the queued promise jobs: a caller outside
  * the module has no other way to run what a call queued. (#9300) Its `TEXT_CALLS` fill and read a string one code unit at
- * a time, without a string per unit. (#9315) The others are what the library behind `lockdown` and `harden` cannot say in
+ * a time, without a string per unit, and (#9314) `MAILBOX_CALLS` and `ADDRESS_CALL` let a whole string cross at once.
+ * (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply. (#9315) The others are what the library behind `lockdown` and `harden` cannot say in
  * JavaScript. In a source of the program the names mean nothing.
  */
 import { ts } from "../../ts-api.js";
+import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
+import {
+  ADDRESS_CALL,
+  MAILBOX_CALLS,
+  TEXT_ADDRESS,
+  TEXT_FROM_MAILBOX,
+  TEXT_TO_MAILBOX,
+} from "../../shared/contracts/text-copy-abi.js";
 import {
   BUILT_IN_KEYS,
   BUILT_IN_LINK,
@@ -74,9 +83,9 @@ const answerOf = (
     ),
 });
 
-/** An operation of the realm on a string, which takes the arguments as they are. */
-const textCall = (
-  contract: "js.object.string-buffer" | "js.object.string-buffer-put",
+/** An operation of the realm or of the host that takes the arguments as they are. */
+const directCall = (
+  contract: Parameters<typeof irIntrinsicFuncRef>[0],
   params: readonly IrType[],
   result: IrType | null,
 ): CompilerCall => ({
@@ -97,8 +106,8 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
       },
     },
   ],
-  [TEXT_CALLS.create, textCall("js.object.string-buffer", [F64], TEXT)],
-  [TEXT_CALLS.put, textCall("js.object.string-buffer-put", [TEXT, F64, F64], null)],
+  [TEXT_CALLS.create, directCall("js.object.string-buffer", [F64], TEXT)],
+  [TEXT_CALLS.put, directCall("js.object.string-buffer-put", [TEXT, F64, F64], null)],
   [
     TEXT_CALLS.unitAt,
     {
@@ -109,6 +118,10 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
       },
     },
   ],
+  [EXCHANGE_CALL, directCall(PAGE_EXCHANGE, [F64], F64)],
+  [ADDRESS_CALL, directCall(TEXT_ADDRESS, [TEXT], F64)],
+  [MAILBOX_CALLS.receive, directCall(TEXT_FROM_MAILBOX, [TEXT], null)],
+  [MAILBOX_CALLS.send, directCall(TEXT_TO_MAILBOX, [TEXT], null)],
   [BUILT_INS, answerOf("js.object.built-ins", [], ARRAY)],
   [BUILT_IN_KEYS, answerOf("js.object.built-in-keys", [irDynamic()], ARRAY)],
   [BUILT_IN_LINK, answerOf("js.object.built-in-link", [irDynamic()], irDynamic())],

@@ -27,8 +27,9 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
-import { spelledKeys } from "../analysis/object-flow/keys.js";
+import { spelledKeysOf } from "./guarded-keys.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
 import type { SourceNumberBuffers } from "./source-number-buffers.js";
@@ -91,7 +92,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { boundCodeStrictness, programAbsences, programFacts } from "./source-program-facts.js";
+import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
@@ -104,8 +105,6 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isPlainAssignmentTarget,
-  identifierValueSymbol,
-  importedSymbol,
   skipOuterExpressions,
   storesRightOperand,
   stripParens,
@@ -178,6 +177,9 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
 const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "json"] as const;
+const needsSharedFunctions = ({ sitesOf }: DynamicImports, { held, costs }: ProgramFacts): boolean =>
+  sitesOf.size > 0 ||
+  REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects: held, catches: costs.catches }, family));
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -785,10 +787,6 @@ function declarationReceivers(
   };
 }
 
-/** (#9190) {@link spelledKeys} of an access in the program of `checker`. */
-const spelledKeysOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
-  spelledKeys(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
-
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -819,6 +817,7 @@ export function programDynamicContracts(
     identity,
     propertyReadBase,
     moduleExports,
+    sealedFacts,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -828,6 +827,8 @@ export function programDynamicContracts(
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
+    /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -851,19 +852,18 @@ export function programDynamicContracts(
     runsTopLevelCode: (file) => identity.moduleInitUnitIdBySourceFile.has(file),
     imports,
   });
-  const receiverFree = (code: ts.Node): boolean =>
-    literalCode.isolatedEvalOwners?.has(code) === true || undefinedReceiver(code);
   const blockFunctions = functionObjects ? scriptBlockFunctions(ownStartup) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? ownStartup[0], input.entrySourceGoal, ownStartup);
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
   const freshStores = freshWithStoreSources(literalCode.evalCalls);
   const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(functionSources(literalCode));
   const entry = ownStartup[0];
   const isScript = entry !== undefined && sourceGoal(entry) === "script";
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
-    !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
-  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(new Set(functionSources(literalCode)));
+    beside.every((source) => source === entry || sources.has(source));
+  const onlyFunctionTexts = !globalEvalSources.size && onlyEntryAnd(literalFunctions);
   const scriptReceiverWrites = isScript && onlyFunctionTexts;
   // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
   const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
@@ -891,7 +891,9 @@ export function programDynamicContracts(
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
-        receivesGlobalObject,
+        // (#9143) The calls of a dynamic function are not followed: any may leave its receiver out, whoever holds it.
+        receivesGlobalObject: (fn) => receivesGlobalObject(fn) || literalFunctions.has(fn.getSourceFile()),
+        receivesObject: sealedFacts?.receivesObject ?? (() => false),
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);
@@ -899,7 +901,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      input,
+      { ...input, holdsScalar: sealedFacts?.holdsScalar },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
@@ -930,7 +932,7 @@ export function programDynamicContracts(
       declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
       (functionObjects && makesLiteralCodeFunctions(literalCode)),
-    receiverFree,
+    receiverFree: undefinedReceiver,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
@@ -955,15 +957,15 @@ export function programDynamicContracts(
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
   const literalCallees = literalDynamicCodeCallees(literalCode);
-  const codeStrictness = boundCodeStrictness(input.codeStrictness, functionObjects && objects.functions, receiverFree);
+  const codeStrictness = boundCodeStrictness(
+    input.codeStrictness,
+    functionObjects && objects.functions,
+    undefinedReceiver,
+  );
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
-    (builtinCaller ||
-    imports.sitesOf.size > 0 ||
-    REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects, catches: costs.catches }, family))
-      ? sharedFunctionFallback
-      : undefined);
+    (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
     ownStartup,
     sourceGoal,
@@ -1018,12 +1020,7 @@ export function programDynamicContracts(
             ownStartup.length === 1 &&
             !excludedGlobalKey(id.text) &&
             declaredOnlyByPropertyWrites(checker, id.text, outer),
-          unboundGlobalName: unboundProgramGlobal(
-            checker,
-            sourceFiles,
-            literalCallees,
-            literalCode.lexicalBlockEvalSources,
-          ),
+          unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
           ...closureContracts(policy, costs),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&

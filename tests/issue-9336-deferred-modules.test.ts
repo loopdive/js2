@@ -204,6 +204,13 @@ describe("#9336 import.defer()", () => {
 });
 
 describe("#9336 the added module", () => {
+  it("does not hide the error of a deferred import with a default one", async () => {
+    const importableModules = { "dep.mjs": `export default 1; export const x = 1;` };
+    const entry = `import defer x, * as ns from "./dep.mjs";`;
+    const { errors } = await compileAfterRpc(entry, { ...runnerOptions(), importableModules });
+    expect(errors.map(({ message }) => message).join()).toContain("A deferred import takes a namespace only");
+  });
+
   it("cannot wait for a module that awaits (#9209), which is refused by name", async () => {
     const entry = `import defer * as ns from "./dep.mjs"; console.log(String(ns.x));`;
     const files = { "dep.mjs": `export const x = await 1;`, "entry.mjs": entry };

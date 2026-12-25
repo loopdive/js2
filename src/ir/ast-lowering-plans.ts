@@ -50,6 +50,8 @@ import type {
 } from "./realm/ambient-global-function-call.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
+import type { SealedSites } from "./classes/sealed-instances.js";
+import type { SealedProgram } from "./classes/sealed-program.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
@@ -601,8 +603,6 @@ export interface IrFromAstResolver
   sourceClosureCallableParameter?(node: ts.FunctionTypeNode): boolean;
   /** (#7106 A2c) The runtime-eval function a certified global eval calls; absent: no provider (#7363, Prepared). */
   globalEvalTarget?(call: ts.CallExpression): IrFuncRef | null;
-  /** A verified global eval binds this function only in the entered block. */
-  isLexicalEvalBlockFunction?(node: ts.FunctionDeclaration): boolean;
   /** Exact pre-scanned sparse constructor sites. */
   isHoleyArrayConstructor?(expr: ts.NewExpression): boolean;
   /** Exact direct filter consumers of those sparse constructors. */
@@ -949,8 +949,8 @@ export interface IrFromAstResolver
   readsScriptVarProperty?(node: ts.Identifier): boolean;
   /** (#7372 slice 3) The script property `node` reads exists only after a sloppy write: absent, a read throws. */
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
-  /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
-  annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
+  /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
+  scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
   /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
   templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
   /**
@@ -1053,6 +1053,8 @@ export interface IrFromAstResolver
   iteratesByProtocol?(): boolean; // (#8109) a dynamic for-of and array pattern run `dynamic-iteration.ts`'s steps
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-program-facts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
+  readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
+  readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

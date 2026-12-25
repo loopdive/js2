@@ -4,15 +4,14 @@
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { isTypeScriptName } from "./javascript-program.js";
+import { isTypeScriptName, ownSources } from "./javascript-program.js";
+import { isGuarded, valueSymbol } from "./name-reads.js";
 
 /** What a program asks for, in words, and the first place that does. */
 export interface ProgramNeed {
@@ -70,60 +69,6 @@ function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
   return global?.declarations?.some(isDomDeclaration) === true;
 }
 
-/** What the identifier reads, or nothing where it only names a type, a member or a declaration. */
-function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | "none" | undefined {
-  const { parent } = name;
-  if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
-  if (ts.isPropertyAccessExpression(parent) && parent.name === name) {
-    const object = skipOuterExpressions(parent.expression);
-    return ts.isIdentifier(object) && object.text === "globalThis" ? undefined : "none";
-  }
-  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name)) return "none";
-  if (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) return "none";
-  const symbol = checker.getSymbolAtLocation(name);
-  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-}
-
-const SHORT_CIRCUITS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-]);
-
-const asksFor = (node: ts.Node, name: string): boolean =>
-  (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) ||
-  ts.forEachChild(node, (child) => asksFor(child, name)) === true;
-
-/** Whether an `if` in front of the statement asks for `name` and leaves. */
-function followsGuard(statement: ts.Node, name: string): boolean {
-  const { parent } = statement;
-  if (!ts.isBlock(parent) && !ts.isSourceFile(parent)) return false;
-  const leaves = (branch: ts.Statement): boolean => {
-    const last = ts.isBlock(branch) ? branch.statements.at(-1) : branch;
-    return last !== undefined && (ts.isReturnStatement(last) || ts.isThrowStatement(last));
-  };
-  return parent.statements
-    .slice(0, parent.statements.indexOf(statement as ts.Statement))
-    .some((before) => ts.isIfStatement(before) && leaves(before.thenStatement) && asksFor(before.expression, name));
-}
-
-/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
-function isGuarded(name: ts.Identifier): boolean {
-  if (ts.isTypeOfExpression(name.parent)) return true;
-  for (let node: ts.Node = name; node.parent; node = node.parent) {
-    const { parent } = node;
-    const question = ts.isIfStatement(parent)
-      ? parent.expression
-      : ts.isConditionalExpression(parent)
-        ? parent.condition
-        : ts.isBinaryExpression(parent) && SHORT_CIRCUITS.has(parent.operatorToken.kind)
-          ? parent.left
-          : node;
-    if (question !== node && asksFor(question, name.text)) return true;
-    if (followsGuard(node, name.text)) return true;
-  }
-  return false;
-}
-
 /** Whether `file` reads the imported `name` as a value: in TypeScript an import that only names types leaves no trace. */
 function readsValue(file: ts.SourceFile, name: string, checker: ts.TypeChecker): boolean {
   const reads = (node: ts.Node): boolean =>
@@ -169,13 +114,28 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): ProgramNe
   );
 }
 
-/** The needs, each once. `provided` are the globals of a library that joins the program. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST, provided: readonly string[] = []): ProgramNeed[] {
+/** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
+function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
+  const { parent } = name;
+  if (ts.isExpressionWithTypeArguments(parent)) return `a class that extends '${name.text}'`;
+  const isOwnMember =
+    ts.isPropertyAccessExpression(parent) &&
+    parent.expression === name &&
+    checker.getTypeAtLocation(name).getConstructSignatures().length > 0;
+  return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
+}
+
+/** The needs, each once. `joined` names the globals that the program gets from its page, and from a library. */
+export function programNeeds(
+  ast: MultiTypedAST,
+  joined: { readonly page?: ReadonlySet<string>; readonly library?: readonly string[] },
+): ProgramNeed[] {
+  const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
   const defined = new Set([
-    ...provided,
+    ...(joined.library ?? []),
     ...sourceFiles
       .filter((file) => !ts.isExternalModule(file))
       .flatMap((file) => declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))),
@@ -201,16 +161,17 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, provided: 
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
-      if (symbol !== "none" && !comesFromProgram(symbol) && !isGuarded(node)) add({ what: `'${node.text}'`, at: node });
+      // A property of `globalThis` has no symbol: the page's globals are names only.
+      const isOfPage = symbol !== undefined && joined.page?.has(node.text) === true;
+      const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
+      if (what && symbol !== "none" && !comesFromProgram(symbol) && !isGuarded(node)) add({ what, at: node });
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
       if (node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  for (const file of sourceFiles) {
-    // Node's library brings what it asks for.
-    if (file.isDeclarationFile || isNodeLibraryFile(file.fileName)) continue;
+  for (const file of ownSources(ast)) {
     missingModules(file, checker).forEach(add);
     visit(file);
   }

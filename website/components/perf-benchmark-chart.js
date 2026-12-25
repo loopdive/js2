@@ -152,13 +152,13 @@ class PerfBenchmarkChart extends HTMLElement {
 
         .bench-row {
           display: grid;
-          grid-template-columns: 112px 1fr;
+          grid-template-columns: var(--bench-name-width, 112px) 1fr;
           align-items: center;
           gap: 16px;
         }
 
         .bench-row-has-factor {
-          grid-template-columns: 112px minmax(0, 1fr) var(--bench-factor-width, max-content);
+          grid-template-columns: var(--bench-name-width, 112px) minmax(0, 1fr) var(--bench-factor-width, max-content);
         }
 
         .bench-name {

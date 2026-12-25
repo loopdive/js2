@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -78,7 +79,7 @@ import {
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
 import { templateHomes } from "../arrays/template-homes.js";
-import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import { scriptBlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import {
@@ -1342,6 +1343,12 @@ export function prepareIrProgramSources(
   }
 }
 
+type PreparedGlobal = IrProgramSourcePreparation["globals"][number];
+
+function addGlobals(globalById: Map<string, PreparedGlobal>, added: readonly PreparedGlobal[]): void {
+  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
+}
+
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
 function prepareInitializedSources(
   input: IrProgramSourceInput,
@@ -1379,7 +1386,7 @@ function prepareInitializedSources(
   const allocations = new AllocSiteRegistry();
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
-  const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
+  const globalById = new Map<string, PreparedGlobal>();
   const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
@@ -1403,9 +1410,12 @@ function prepareInitializedSources(
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
+    const own = ownSources(sourceFiles);
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
+      sealedFacts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
@@ -1513,9 +1523,8 @@ function prepareInitializedSources(
       diagnostic,
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
-    const own = ownSources(sourceFiles);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
-    const blockFunctionHomes = scriptBlockFunctionHomes(
+    const blockFunctionVars = scriptBlockFunctionVars(
       input.checker,
       own,
       identity,
@@ -1523,8 +1532,9 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
-    for (const global of [...(blockFunctionHomes?.globals ?? []), ...templates.values()])
-      globalById.set(global.binding.globalRef.binding.bindingId, global);
+    addGlobals(globalById, [...(blockFunctionVars?.globals ?? []), ...templates.values()]);
+    const storage = { startup, globalById, sourceMapRequest };
+    const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
@@ -1557,6 +1567,7 @@ function prepareInitializedSources(
       globals,
       globalByDeclaration,
       postStartupUnits,
+      sealed,
       moduleInitStatements,
       instantiatingUnit: instantiatingUnit(startup, identity, moduleExports),
       moduleExports,
@@ -1564,7 +1575,7 @@ function prepareInitializedSources(
       closureInvocations,
       closureCallableParameters,
       functionValues: values.filter(isFunctionDeclarationValue),
-      blockFunctionHomes,
+      blockFunctionVars,
       templateHomes: templates,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
@@ -1599,12 +1610,8 @@ function prepareInitializedSources(
     if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
-      derivedUnits.push({
-        ...readOrigin,
-        id: sharedReadBase.unitId,
-        sourceId: entryId,
-        terminalOwnerId: entryOwner.id,
-      });
+      const { unitId: id } = sharedReadBase;
+      derivedUnits.push({ ...readOrigin, id, sourceId: entryId, terminalOwnerId: entryOwner.id });
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;

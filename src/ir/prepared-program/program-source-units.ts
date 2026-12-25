@@ -8,6 +8,7 @@ import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { liftModuleHelper } from "../modules/import-call-lowering.js";
 import { asyncModuleInit, importCallPlan, sourceIndex } from "./program-module-plans.js";
+import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
@@ -17,9 +18,9 @@ import {
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
 import type { templateHomes } from "../arrays/template-homes.js";
-import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import type { BlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
-import { completesWithUndefined } from "../../frontend/eval/script.js";
+import { completesWithUndefined } from "../eval/eval-completion.js";
 import {
   checkerScalar,
   nativeDynamicLane,
@@ -37,7 +38,12 @@ import { ownSources } from "../realm-library/program-parts.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "../from-ast.js";
+import {
+  lowerFunctionAstToIr,
+  type CodeStrictness,
+  type IrFromAstResolver,
+  type IrFunctionSourceMapContext,
+} from "../from-ast.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
@@ -100,6 +106,8 @@ export interface SourceUnitLowering {
   }[];
   readonly globalByDeclaration: ReadonlyMap<ts.Node, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
+  /** (#8948) Where the program has sealed constructors. */
+  readonly sealed?: SealedProgram;
   /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The unit that makes a source's function objects and namespace object (`instantiatingUnit`). */
@@ -110,7 +118,7 @@ export interface SourceUnitLowering {
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
-  readonly blockFunctionHomes: BlockFunctionHomes | undefined;
+  readonly blockFunctionVars: BlockFunctionVars | undefined;
   readonly templateHomes: ReturnType<typeof templateHomes>;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   /** (#8855) `receiverlessFunctions` of the direct calls. */
@@ -141,9 +149,7 @@ export interface SourceUnitLowering {
     | "functionSites"
     | "knownFunctionSites"
     | "completionSources"
-    | "lexicalBlockEvalSources"
     | "publishingEvalSources"
-    | "callerEvalFunctions"
   >;
 }
 
@@ -151,6 +157,20 @@ type LoweredSourceUnit = {
   readonly lowered: ReturnType<typeof lowerFunctionAstToIr>;
   readonly functions: readonly IrFunction[];
 };
+
+/** (#8948) What the lowering asks in a program with sealed constructors. */
+function sealedResolver(
+  { sites: sealedSites, bodiesOf: sealedBodiesOf, changesType }: SealedProgram,
+  closureCodeStrictness: CodeStrictness,
+  { localNeedsDynamicCarrier }: Pick<IrFromAstResolver, "localNeedsDynamicCarrier">,
+): Partial<IrFromAstResolver> {
+  return {
+    sealedSites,
+    sealedBodiesOf,
+    closureCodeStrictness,
+    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || changesType(local),
+  };
+}
 
 /** (#8722) The sources that run code at startup, in order, without what an `eval`, `Function` or `import()` call runs. */
 const startupSourcesOf = ({ identity, literalCode, imports }: SourceUnitLowering): readonly ts.SourceFile[] =>
@@ -178,6 +198,34 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   );
   abortBodies.report(result.functions, sourceFunctionOf(identity, result.lowered.liftedUnitProvenance));
   return result;
+}
+
+/**
+ * The top-level `let` or `const` of the Script `source` that `node` names where a lib declaration hides it, which it can
+ * even when its own declaration has a source symbol.
+ */
+function hiddenScriptLexical(
+  { input, globalByDeclaration }: SourceUnitLowering,
+  source: ts.SourceFile,
+  node: ts.Identifier,
+  declarations: readonly (ts.Declaration | undefined)[],
+): SourceUnitLowering["globals"][number] | undefined {
+  if (
+    input.policy.target === "host" ||
+    !(source.flags & ts.NodeFlags.JavaScriptFile) ||
+    ts.isExternalModule(source) ||
+    source !== node.getSourceFile() ||
+    !declarations.some(Boolean) ||
+    declarations.some((declaration) => declaration && !declaration.getSourceFile().isDeclarationFile) ||
+    isNonReferenceName(node)
+  )
+    return undefined;
+  const matches = source.statements.flatMap((statement) =>
+    ts.isVariableStatement(statement) && statement.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
+      ? statement.declarationList.declarations.filter(({ name }) => ts.isIdentifier(name) && name.text === node.text)
+      : [],
+  );
+  return matches.length === 1 ? globalByDeclaration.get(matches[0]!) : undefined;
 }
 
 function lowerUnitOnce(
@@ -215,30 +263,10 @@ function lowerUnitOnce(
       : shorthand
         ? [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])]
         : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
-    // A lib declaration can hide a script lexical even when its own declaration has a source symbol.
-    const scriptLexical = () => {
-      if (
-        input.policy.target === "host" ||
-        !(source.flags & ts.NodeFlags.JavaScriptFile) ||
-        imported ||
-        ts.isExternalModule(source) ||
-        source !== node.getSourceFile() ||
-        !declarations.some(Boolean) ||
-        declarations.some((d) => d && !d.getSourceFile().isDeclarationFile) ||
-        isNonReferenceName(node)
-      )
-        return;
-      const matches = source.statements.flatMap((stmt) =>
-        ts.isVariableStatement(stmt) && stmt.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
-          ? stmt.declarationList.declarations.filter((d) => ts.isIdentifier(d.name) && d.name.text === node.text)
-          : [],
-      );
-      return matches.length === 1 ? lowering.globalByDeclaration.get(matches[0]!) : undefined;
-    };
     const global =
-      lowering.blockFunctionHomes?.resolve(node, symbol) ??
+      lowering.blockFunctionVars?.resolve(node, symbol) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
-      scriptLexical();
+      (imported ? undefined : hiddenScriptLexical(lowering, source, node, declarations));
     if (!global) return undefined;
     if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
@@ -247,6 +275,12 @@ function lowerUnitOnce(
       (home) => home && (ts.isSourceFile(home) || readsInnerClassName(input.checker, node, home)),
     );
     return unitBinding(global, initialized);
+  };
+  const { sealed } = lowering;
+  const codeStrictness: CodeStrictness = (code) => {
+    const strictness = dynamicContracts.codeStrictness(code);
+    const unitId = strictness.ambientThisStrict === false ? identity.unitIdByDeclaration.get(code) : undefined;
+    return unitId && sealed?.receivesObject(unitId) ? { ...strictness, ambientThisStrict: true } : strictness;
   };
   const resolver: IrFromAstResolver = {
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
@@ -285,22 +319,6 @@ function lowerUnitOnce(
       input.sourceFiles.filter(instantiates).flatMap((module) => importMetaHome(module) ?? []),
     importedNamespace: () => homeOf(source),
     asyncModuleInit: () => asyncModuleInit(lowering, source, unit.id),
-    isLexicalEvalBlockFunction: (fn) =>
-      lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
-      lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
-    literalCallerEval: (call) => {
-      const evaluation = lowering.literalCode.callerEvalFunctions.get(call);
-      if (!evaluation) return undefined;
-      const declaration = literalFunctionDeclaration(evaluation.source);
-      const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
-      if (!unit)
-        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
-      return {
-        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
-        returnType: contract.returnType,
-        inputs: evaluation.inputs,
-      };
-    },
     literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
@@ -367,7 +385,8 @@ function lowerUnitOnce(
       );
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
-    annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
+    scriptBlockFunctionVar: (declaration) =>
+      resolver.ownsEvalVar!(declaration) ? "property" : lowering.blockFunctionVars?.writtenBy(declaration),
     templateHome: (site) => lowering.templateHomes.get(site)?.binding.globalRef,
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
@@ -381,6 +400,7 @@ function lowerUnitOnce(
     ...dynamicContracts.resolver,
     // `startupPrologues` keeps an initializer for the program's own sources, so the first of these has it.
     freezesBuiltIns: () => input.freezesBuiltIns === true && source === ownSources(startupSourcesOf(lowering))[0],
+    ...(sealed && sealedResolver(sealed, codeStrictness, dynamicContracts.resolver)),
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
     // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
@@ -411,7 +431,7 @@ function lowerUnitOnce(
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
   const signature = lowering.signatures.get(unit.id);
-  const lowered = lowerFunctionAstToIr(declaration, {
+  const own = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
     ownerUnitId: unit.id,
     ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
@@ -419,7 +439,7 @@ function lowerUnitOnce(
     exported: lowering.exportedUnits.has(unit.id),
     ...(initializer
       ? { classInitializer: initializer, functionCodeStrict: true }
-      : dynamicContracts.codeStrictness(moduleInit ? source : declaration)),
+      : codeStrictness(moduleInit ? source : declaration)),
     identityContext: identity,
     checker: input.checker,
     oracle: input.oracle,
@@ -456,6 +476,7 @@ function lowerUnitOnce(
         ? "number"
         : undefined,
   });
+  const lowered = sealed ? sealed.withUnreached(unit.id, own, lowering.allocations) : own;
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
   if (
     lowering.certifiedDelays.has(unit.id) &&

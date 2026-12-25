@@ -12,6 +12,7 @@ import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-recor
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { ForkingMap } from "./forking-map.js";
 
 type Proof = {
   readonly nonNull?: boolean;
@@ -21,14 +22,18 @@ type Proof = {
 };
 // The same token denotes the same evaluated reference, even after another
 // local is reassigned. Refinements belong to the path, not to the token.
-type Value = { readonly initial: Proof; local?: number };
+type Value = { readonly id: number; readonly initial: Proof; local?: number };
 type FieldReadFrame = { open: boolean; tees?: Map<number, number> };
 type FieldRead = { frame: FieldReadFrame; position: number; type: ValType; local?: number };
 const MAX_FIELD_SCRATCH = 16;
 
 type Field<T> = { readonly value: T; readonly mutable: boolean };
 type Fields<T> = ReadonlyMap<number, Field<T>>;
-type State = { locals: Map<number, Value>; proofs: Map<Value, Proof>; fields: Map<Value, Fields<Value>> };
+/**
+ * What holds at one point of a path; every branch forks it (#9288). `locals` go by index. `proofs` go by the id of the
+ * value and stay when no local holds it any more.
+ */
+type State = { locals: ForkingMap<Value>; proofs: ForkingMap<Proof>; fields: Map<Value, Fields<Value>> };
 type Argument = Proof & { readonly fields?: Fields<Proof> };
 type Label = { loop?: true; incoming?: State; floor?: Proof; result?: Proof };
 type Condition = {
@@ -40,9 +45,13 @@ type Condition = {
 };
 
 const empty: Proof = {};
-const initial = (): State => ({ locals: new Map(), proofs: new Map(), fields: new Map() });
-const copy = (s: State): State => ({ locals: new Map(s.locals), proofs: new Map(s.proofs), fields: new Map(s.fields) });
-const fact = (s: State, value: Value): Proof => s.proofs.get(value) ?? value.initial;
+/** Counts the values of one function: small ids keep the map of proofs flat. */
+let lastValue = 0;
+const newValue = (proof: Proof): Value => ({ id: ++lastValue, initial: proof });
+const initial = (): State => ({ locals: ForkingMap.empty(), proofs: ForkingMap.empty(), fields: new Map() });
+const fork = (s: State): State => ({ locals: s.locals.fork(), proofs: s.proofs.fork(), fields: new Map(s.fields) });
+const fact = (s: State, value: Value): Proof => s.proofs.get(value.id) ?? value.initial;
+const prove = (s: State, value: Value, proof: Proof) => s.proofs.set(value.id, proof);
 const MAX_REJECTED_TYPES = 8;
 const STRUCT_HEAP_TYPE = -21;
 const ARRAY_HEAP_TYPE = -22;
@@ -91,18 +100,27 @@ function commonArgument(a: Argument, b: Argument): Argument {
   return fields.size ? { ...proof, fields } : proof;
 }
 
+const sameProof = (a: Proof, b: Proof) =>
+  a.nonNull === b.nonNull && a.type === b.type && a.rejects === b.rejects && a.global === b.global;
+
+/** {@link common}, as one of the two where it says the same: a join keeps what it finds unchanged. */
+function joinProofs(a: Proof, b: Proof): Proof {
+  const proof = common(a, b);
+  if (sameProof(proof, a)) return a;
+  return sameProof(proof, b) ? b : proof;
+}
+
 function join(a: State | undefined, b: State | undefined): State | undefined {
   if (!a || !b) return a ?? b;
-  const out = initial();
-  for (const [i, left] of a.locals) {
-    const right = b.locals.get(i);
-    if (!right) continue;
-    const proof = common(fact(a, left), fact(b, right));
-    if (left === right) {
-      out.locals.set(i, left);
-      out.proofs.set(left, proof);
-    } else if (hasProof(proof)) out.locals.set(i, { initial: proof });
-  }
+  const out: State = {
+    locals: ForkingMap.joined(a.locals, b.locals, (left, right) => {
+      const proof = common(fact(a, left), fact(b, right));
+      return hasProof(proof) ? newValue(proof) : undefined;
+    }),
+    // What only one way proved of a value is lost, and its initial proof holds.
+    proofs: ForkingMap.joined(a.proofs, b.proofs, joinProofs),
+    fields: new Map(),
+  };
   for (const [owner, row] of a.fields) {
     const other = b.fields.get(owner);
     if (!other) continue;
@@ -110,17 +128,15 @@ function join(a: State | undefined, b: State | undefined): State | undefined {
     for (const [index, cell] of row) {
       if (other.get(index)?.value !== cell.value) continue;
       fields.set(index, cell);
-      out.proofs.set(cell.value, common(fact(a, cell.value), fact(b, cell.value)));
     }
     if (fields.size) out.fields.set(owner, fields);
   }
   return out;
 }
 
-/** `owned`: the caller gives `s` up, so the label may keep it. */
-function record(label: Label, s: State | undefined, value?: Value, owned = false) {
+function record(label: Label, s: State | undefined, value?: Value) {
   if (!s || label.loop) return;
-  label.incoming = join(label.incoming, owned || label.incoming ? s : copy(s));
+  label.incoming = join(label.incoming, fork(s));
   if (label.floor) {
     const proof = value ? fact(s, value) : label.floor;
     label.result = label.result ? common(label.result, proof) : proof;
@@ -130,17 +146,17 @@ function record(label: Label, s: State | undefined, value?: Value, owned = false
 function reference(type: ValType | undefined): Value | undefined {
   switch (type?.kind) {
     case "ref":
-      return { initial: { nonNull: true, type: type.typeIdx } };
+      return newValue({ nonNull: true, type: type.typeIdx });
     case "ref_null":
-      return { initial: { type: type.typeIdx } };
+      return newValue({ type: type.typeIdx });
     case "ref_extern":
-      return { initial: { nonNull: true } };
+      return newValue({ nonNull: true });
     case "eqref":
-      return { initial: { type: COMPARABLE_OBJECT } };
+      return newValue({ type: COMPARABLE_OBJECT });
     case "anyref":
     case "externref":
     case "funcref":
-      return { initial: empty };
+      return newValue(empty);
   }
 }
 
@@ -530,23 +546,25 @@ function referenceAnalysis(mod: PhysicalModuleStorage<NeutralInstr>) {
   }
   const excludes = (proof: Proof, type: number | undefined) =>
     disjoint(proof.type, type) || proof.rejects?.some((rejected) => subtype(type, rejected)) === true;
-  /** The state on one side of `c`. `owned`: the caller gives `s` up, so its facts are refined in place. */
-  function refined(s: State, c: Condition | undefined, taken: boolean, owned = false): State | undefined {
+  /** The state on one side of `c`. */
+  function refined(s: State, c: Condition | undefined, taken: boolean): State | undefined {
     if (c?.known !== undefined && c.known !== taken) return;
-    const out = owned ? s : copy(s);
+    const out = fork(s);
     if (!c?.value) return out;
     const hit = taken !== !!c.inverted;
     const old = fact(s, c.value);
-    if (c.test === "null") out.proofs.set(c.value, { ...old, nonNull: !hit });
+    if (c.test === "null") prove(out, c.value, { ...old, nonNull: !hit });
     if (c.test === "type" && c.type !== undefined)
-      out.proofs.set(
+      prove(
+        out,
         c.value,
         hit
           ? { ...old, nonNull: true, type: narrow(old.type, c.type) }
           : { ...old, rejects: addRejection(old.rejects, c.type) },
       );
     if (c.test === "nullable-type" && c.type !== undefined)
-      out.proofs.set(
+      prove(
+        out,
         c.value,
         hit
           ? { ...old, type: narrow(old.type, c.type) }
@@ -709,7 +727,7 @@ function functionFacts(
     }
   }
   function weakened(s: State, ops: NeutralInstr[]) {
-    const out = copy(s);
+    const out = fork(s);
     forgetMutable(out);
     for (const index of writes.get(ops)!) out.locals.delete(index);
     return out;
@@ -793,29 +811,29 @@ function transferReference(
     }
     case "global.get": {
       const proof = globals[op.index];
-      if (proof) value = { initial: proof };
+      if (proof) value = newValue(proof);
       break;
     }
     case "object.null":
     case "value.null":
     case "function.null":
-      value = { initial: { nonNull: false } };
+      value = newValue({ nonNull: false });
       break;
     case "record.new":
     case "sequence.new":
     case "sequence.new_fixed":
     case "sequence.new_default":
-      value = { initial: { nonNull: true, type: op.type } };
+      value = newValue({ nonNull: true, type: op.type });
       if (operands && op.op === "record.new") {
         const type = definition(op.type);
         if (type?.kind === "struct") signatureEffect = [type.fields.length, 1];
       }
       break;
     case "integer.box":
-      value = { initial: { nonNull: true, type: SMALL_INTEGER } };
+      value = newValue({ nonNull: true, type: SMALL_INTEGER });
       break;
     case "function.value":
-      value = { initial: { nonNull: true } };
+      value = newValue({ nonNull: true });
       break;
     case "object.as":
     case "object.non_null": {
@@ -825,15 +843,15 @@ function transferReference(
         nonNull: op.op === "object.as" && op.nullable ? old?.nonNull : true,
         type: op.op === "object.non_null" ? old?.type : narrow(old?.type, op.type),
       };
-      value = top ?? { initial: proof };
-      if (top) state.proofs.set(top, proof);
+      value = top ?? newValue(proof);
+      if (top) prove(state, top, proof);
       break;
     }
     case "record.get":
     case "sequence.length":
     case "integer.unbox": {
       const owner = top && fact(state, top);
-      if (top && owner?.nonNull !== true) state.proofs.set(top, { ...owner, nonNull: true });
+      if (top && owner?.nonNull !== true) prove(state, top, { ...owner, nonNull: true });
       if (op.op === "record.get") {
         const type = definition(op.type);
         const field = type?.kind === "struct" ? type.fields[op.field] : undefined;
@@ -851,7 +869,7 @@ function transferReference(
               // The stored value can already be known on paths that
               // skip this read. Only a fresh field token may certify
               // the execution of this particular scratch producer.
-              value = { initial: fact(state, value) };
+              value = newValue(fact(state, value));
               rememberField(state, top, op.field, value, cell.mutable);
               producers.set(value, { frame, position: out.length, type: field.type });
             }
@@ -888,7 +906,7 @@ function transferReference(
         (simplePush(previous) && (source?.op === "local.get" || source?.op === "local.tee")
           ? local(state, source.index)
           : undefined);
-      if (owner) state.proofs.set(owner, { ...fact(state, owner), nonNull: true });
+      if (owner) prove(state, owner, { ...fact(state, owner), nonNull: true });
       if (op.op === "sequence.get") {
         const type = definition(op.type);
         if (type?.kind === "array") value = reference(type.element);
@@ -925,7 +943,7 @@ function transferReference(
       if (op.op === "return_call") {
         result(proof);
         state = undefined;
-      } else if (proof) value = { initial: proof };
+      } else if (proof) value = newValue(proof);
       break;
     }
   }
@@ -1072,20 +1090,20 @@ function referenceScanner(ctx: FunctionFacts) {
           labels.push(target);
           if (op.op === "if") {
             const yes = scan(op.then, refined(state, condition, true));
-            const noState = refined(state, condition, false, true);
+            const noState = refined(state, condition, false);
             const no = op.else ? scan(op.else, noState) : { state: noState, ops: undefined, last: undefined };
-            record(exit, yes.state, yes.last, true);
-            record(exit, no.state, no.last, true);
+            record(exit, yes.state, yes.last);
+            record(exit, no.state, no.last);
             if (yes.ops !== op.then || no.ops !== op.else)
               output = { ...op, then: yes.ops, ...(no.ops && { else: no.ops }) };
           } else {
             const body = scan(op.body, op.op === "loop" ? weakened(state, op.body) : state);
-            record(exit, body.state, body.last, true);
+            record(exit, body.state, body.last);
             if (body.ops !== op.body) output = { ...op, body: body.ops };
           }
           labels.pop();
           state = exit.incoming;
-          if (declared) value = exit.result ? { initial: strengthen(declared.initial, exit.result) } : declared;
+          if (declared) value = exit.result ? newValue(strengthen(declared.initial, exit.result)) : declared;
           break;
         }
         case "br_if":
@@ -1098,10 +1116,10 @@ function referenceScanner(ctx: FunctionFacts) {
             // br_on_non_null transfers the tested reference itself. For
             // br_if the condition was on top and the prior result is unknown.
             const payload = op.op === "br_on_non_null" ? last : undefined;
-            if (target) record(target, taken, payload, true);
+            if (target) record(target, taken, payload);
             else result(payload && fact(taken, payload));
           }
-          state = refined(state, c, false, true);
+          state = refined(state, c, false);
           break;
         }
         case "br":
@@ -1109,7 +1127,7 @@ function referenceScanner(ctx: FunctionFacts) {
           for (const depth of op.op === "br" ? [op.depth] : [op.defaultDepth, ...op.targets]) {
             const target = label(depth);
             const payload = op.op === "br" ? last : undefined;
-            if (target) record(target, state, payload, op.op === "br");
+            if (target) record(target, state, payload);
             else result(payload && fact(state, payload));
           }
           state = undefined;
@@ -1212,18 +1230,20 @@ export function carryLocalReferenceFacts<M extends PhysicalModuleStorage<Neutral
     redirects?: ReadonlyMap<Site, number>,
   ) {
     if (emit && !controls[id]!.optimize && !redirects) return fn;
+    lastValue = 0;
     const ctx = functionFacts(analysis, fn, id, sig, emit, redirects);
     const { result, scratch } = ctx;
     const scan = referenceScanner(ctx);
     const state = initial();
     for (const [i, proof] of entry.entries())
       if (hasProof(proof) || proof.fields) {
-        const owner = { initial: proof, local: i };
+        const owner = newValue(proof);
+        owner.local = i;
         state.locals.set(i, owner);
         if (proof.fields) {
           const row = new Map<number, Field<Value>>();
           for (const [index, cell] of proof.fields)
-            row.set(index, { value: { initial: cell.value }, mutable: cell.mutable });
+            row.set(index, { value: newValue(cell.value), mutable: cell.mutable });
           state.fields.set(owner, row);
         }
       }

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9190) Which computed keys `CompileOptions.guardKeys` leaves alone: every lowering of one asks here. */
+import { identifierValueSymbol, importedSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { ts } from "../../ts-api.js";
+import { spelledKeys } from "../analysis/object-flow/keys.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
@@ -12,6 +14,10 @@ export interface GuardedKeyContext {
   readonly builder: IrFunctionBuilder;
   readonly resolver?: Pick<IrFromAstResolver, "spelledKeys">;
 }
+
+/** {@link spelledKeys} of an access in the program of `checker`. */
+export const spelledKeysOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
+  spelledKeys(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
 
 /** `text` as a key that is a constant to its access. */
 const constantKey = ({ builder }: GuardedKeyContext, text: string): IrValueId =>

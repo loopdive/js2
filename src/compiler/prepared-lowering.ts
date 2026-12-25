@@ -4,6 +4,10 @@
 // backend, which decides how objects are stored.
 import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
+import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
+import { withTextMemory } from "../runtime/platform/text-memory.js";
+import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
+import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
@@ -38,21 +42,23 @@ export interface LoweredPreparedProgram {
 
 export function lowerPreparedProgram(
   mod: WasmModule,
-  { backend, target }: CompileTargetProfile,
+  { backend, environment }: CompileTargetProfile,
   options: PreparedProfileOptions,
   relocatableObject: boolean,
   onLibrary: boolean,
 ): LoweredPreparedProgram {
   const program = neutralProgram(mod);
-  const lower = (neutral: typeof program, start?: StartModule) => {
-    if (backend === "linear") return lowerToLinearMemory(neutral, start);
+  const command = environment === "wasi";
+  const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
+    if (backend === "linear")
+      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start }));
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
-  // The passes are for a closed module; a WASI program calls its host, and a library (#8635) is finished already.
-  if (target === "wasi" || onLibrary) return { module: finish(program), started: false };
+  // The passes are for a closed module, and a library (#8635) is finished already.
+  if (onLibrary) return { module: finish(program), started: false };
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,
@@ -70,9 +76,13 @@ export function lowerPreparedProgram(
     options.truthinessProfiling?.mode !== "map"
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
-  const module = finish(passed, startModule);
+  // What a command does on starting is for its host to see, so it does not start now.
+  if (command) return { module: toWasiCommand(finish(passed)), started: false };
+  const services = options.hostServices;
+  const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
-  return { module, started: passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx };
+  const started = passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
+  return { module: services ? withHostServices(module) : module, started };
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */

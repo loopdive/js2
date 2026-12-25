@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 describe("global eval block declarations with a lexical-only binding", () => {
   it.each([
@@ -34,6 +34,27 @@ describe("global eval block declarations with a lexical-only binding", () => {
       "function read(){try{f;throw 1;}catch(e){if(!(e instanceof ReferenceError))throw 2;}} read();eval('{let f=4;{function f(){}}}');read();",
     ],
     [
+      "leaves an existing global accessor alone",
+      "Object.defineProperty(this,'f',{get:function(){return 19;},configurable:false});eval('\"use strict\";{function f(){return 2;}if(f()!==2)throw 1;}');if(this.f!==19)throw 2;",
+    ],
+    ["creates no global property", "eval('\"use strict\";{function f(){}}');if('f' in this)throw 1;"],
+    [
+      "reads its own binding in the iterable before its initialization",
+      "try{eval('for(let f of f){{function f(){}}}');throw 1}catch(e){if(!(e instanceof ReferenceError))throw 2;}",
+    ],
+    [
+      "skips a lexical declaration in an earlier clause",
+      "try{eval('switch(1){case 0:let f=7;break;case 1:f;{function f(){}}}');throw 1}catch(e){if(!(e instanceof ReferenceError))throw 2;}",
+    ],
+    [
+      "closes over a lexical binding",
+      "eval('let f=4;this.out=function(){return f;};{function f(){return 2;}}');if(out()!==4)throw 1;",
+    ],
+    [
+      "publishes a sloppy declaration with a strict function body",
+      "eval('{function f(){\"use strict\";return 2;}}');if(f()!==2)throw 1;",
+    ],
+    [
       "keeps an independently shadowed parameter outside eval",
       "eval('\"use strict\";{function f(){}}'); function read(f){return f;} if(read(19)!==19)throw 1;",
     ],
@@ -56,48 +77,11 @@ describe("global eval block declarations with a lexical-only binding", () => {
     expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("threw");
   }, 30_000);
 
-  it.each([
-    [
-      "replaced global eval",
-      "var m=0; Object.defineProperty(this,'eval',{value:function(){m=1;}}); eval('let f=4;{function f(){return 2;}}');if(m!==1)throw 1;",
-      "global eval is not pristine",
-    ],
-    [
-      "existing global accessor descriptor",
-      "Object.defineProperty(this,'f',{get:function(){return 19;},configurable:false});eval('\"use strict\";{function f(){return 2;}if(f()!==2)throw 1;}');if(this.f!==19)throw 2;",
-      "unmodelled global object observation",
-    ],
-    [
-      "observed absence of a global property",
-      "eval('\"use strict\";{function f(){}}');if('f' in this)throw 1;",
-      "unmodelled global object observation",
-    ],
-    [
-      "the iterable reads its own uninitialized binding",
-      "eval('for(let f of f){{function f(){}}}');",
-      "no eval provider",
-    ],
-    [
-      "switch dispatch can skip a lexical declaration in an earlier clause",
-      "eval('switch(1){case 0:let f=7;break;case 1:f;{function f(){}}}');",
-      "no eval provider",
-    ],
-    ["read before lexical initialization", "eval('f; let f=4;{function f(){return 2;}}');", "no eval provider"],
-    [
-      "escaping lexical closure",
-      "eval('let f=4;this.out=function(){return f;};{function f(){return 2;}}');",
-      "no eval provider",
-    ],
-    [
-      "eligible sloppy declaration with a strict function body",
-      "eval('{function f(){\"use strict\";return 2;}}');if(f()!==2)throw 1;",
-      "no eval provider",
-    ],
-  ])(
-    "refuses %s before execution",
-    async (_label, source, refusal) => {
-      expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(refusal);
-    },
-    30_000,
-  );
+  it("calls what replaced the global eval", async () => {
+    // (#9071) The call asks for it where it runs.
+    const source =
+      "var m=0; Object.defineProperty(this,'eval',{value:function(){m=1;}}); eval('let f=4;{function f(){return 2;}}');if(m!==1)throw 1;";
+    expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
+    expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
+  }, 30_000);
 });
