@@ -158,7 +158,7 @@ function requireCompletedDependencies(tx: PhysicalModuleReservations, d: NativeO
 export function fillNativeObjectSameValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeObjectSameValueReservations,
-  identityCarriers?: Record<"ordinary" | "closure", TypeReservation>,
+  identityCarriers: Record<"ordinary" | "closure", TypeReservation>,
 ): void {
   const owner = requireOwner(tx, pack),
     d = owner.dependencies;
@@ -172,12 +172,10 @@ export function fillNativeObjectSameValueResources(
     body: buildObjectSameValueBody({
       numberEquality: "same-value",
       i31NumberEquality: true,
-      ...(identityCarriers && {
-        identityCarriers: {
-          ordinary: tx.physicalIndex(identityCarriers.ordinary),
-          closure: tx.physicalIndex(identityCarriers.closure),
-        },
-      }),
+      identityCarriers: {
+        ordinary: tx.physicalIndex(identityCarriers.ordinary),
+        closure: tx.physicalIndex(identityCarriers.closure),
+      },
       stringInputs: "any",
       typeofNumIdx: d.values.functions.isNumber.handle,
       typeofBoolIdx: d.booleans.isBoolean.handle,

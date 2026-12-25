@@ -4,6 +4,7 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
   branchOnBuiltinMetadata,
+  branchOnForgedBuiltin,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -198,10 +199,10 @@ export function buildHintedDataGet(
         miss,
         ...ready(),
         ...checkedKey(),
+        ...branchOnForgedBuiltin(d, base),
         get(base),
         { op: "object.as", type: d.rootTypeIdx },
         ...bag(d.rootTypeIdx, !sourceClosurePrototypeOnly),
-        ...rejectIdentityOnly(),
         // (#8121) A generator function's parent is %GeneratorFunction.prototype%, not Function.prototype: the lookup's.
         ...(d.generatorFunctionPrototype !== undefined
           ? [...testBrand(objectField(OBJECT_FIELD.flags), REALM_BRAND.generatorFunction), miss]
@@ -210,7 +211,7 @@ export function buildHintedDataGet(
         ...(d.derivedConstructorBag !== undefined
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
-        // A builtin's own data counts like a source closure's; its parent is the full lookup's.
+        // An authentic builtin's own data counts like a source closure's; its parent is the full lookup's.
         get(0),
         { op: "value.to_object" },
         set(base),

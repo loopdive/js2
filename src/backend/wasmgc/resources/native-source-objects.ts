@@ -381,7 +381,6 @@ function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, t
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
-    sameValue: d.sameValue,
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
   };
 }

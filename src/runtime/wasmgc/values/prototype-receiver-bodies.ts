@@ -48,18 +48,6 @@ export type PrototypeBrandRecipe = Generator<
   PrototypeBrandResponse
 >;
 const ENTRY_VALUE = 1;
-/** (#7844) The object or null in the dynamic `value` as a reference `object.same` compares. */
-export const asEq = (...value: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...value,
-  { op: "value.to_object" },
-  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
-];
-/** Whether the object or null in the dynamic `local` is the dynamic `held`: SameValue of objects is identity. */
-export const isHeldObject = (local: number, ...held: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...asEq({ op: "local.get", index: local }),
-  ...asEq(...held),
-  { op: "object.same" },
-];
 const OBJ_OFF = builtinBrandOffsetOf("Object")!;
 const ARR_OFF = builtinBrandOffsetOf("Array")!;
 const FUN_OFF = builtinBrandOffsetOf("Function")!;

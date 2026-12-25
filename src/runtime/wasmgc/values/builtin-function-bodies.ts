@@ -262,17 +262,36 @@ export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): 
     else: [{ op: "i32.const", value: 0 }],
   },
 ];
+/** `then`, which takes an i32, after the test of the closure in `candidate` for each builtin metadata layout. */
+const testBuiltinMetadata = (
+  d: Pick<BuiltinFunctionBodyOperands, "entries">,
+  candidate: number,
+  then: readonly NeutralInstr[],
+): NeutralInstr[] =>
+  [...new Set(d.entries.map((entry) => entry.metadataTypeIdx))].flatMap((typeIdx): NeutralInstr[] => [
+    get(candidate),
+    { op: "object.is", type: typeIdx },
+    ...structuredClone(then),
+  ]);
 /** After a closure-root proof, leave the current block for any builtin metadata layout,
  * including unauthenticated carriers. Only the fallthrough is a source closure. */
 export function branchOnBuiltinMetadata(
   d: Pick<BuiltinFunctionBodyOperands, "entries">,
   candidate: number,
 ): NeutralInstr[] {
-  const metadataTypes = new Set(d.entries.map((entry) => entry.metadataTypeIdx));
-  return [...metadataTypes].flatMap((typeIdx): NeutralInstr[] => [
-    get(candidate),
-    { op: "object.is", type: typeIdx },
-    { op: "br_if", depth: 0 },
+  return testBuiltinMetadata(d, candidate, [{ op: "br_if", depth: 0 }]);
+}
+/** After a closure-root proof, leave the current block for a builtin carrier that is not an entry's own singleton. */
+export function branchOnForgedBuiltin(
+  d: Pick<BuiltinFunctionBodyOperands, "entries" | "match">,
+  candidate: number,
+): NeutralInstr[] {
+  return testBuiltinMetadata(d, candidate, [
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [get(candidate), { op: "value.from_object" }, call(d.match), { op: "i32.eqz" }, { op: "br_if", depth: 1 }],
+    },
   ]);
 }
 /** The immutable metadata id selects a bucket, never an ordinal. Keep the

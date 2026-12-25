@@ -31,14 +31,17 @@ properties by name. Three causes:
 
 ## Implementation Plan
 
-- `hinted-data-get.ts`: test for a partial object, and for a built-in function, after the own table instead of before it.
+- `hinted-data-get.ts`: test for a partial object, and for a built-in function, after the own table instead of before it. A built-in
+  carrier that is not the realm's own function (a copy, a foreign one) still takes the lookup, which refuses it.
 - `object-same-value-body.ts`: SameValue of the native carriers uses the ordered families that strict equality has; the
   number rule is the only difference. `returnIfSameReference` of `native-object-same-value.ts` goes.
-- `isHeldObject` (`prototype-receiver-bodies.ts`): comparing with an object the realm holds is one reference
-  comparison. It replaces the calls of SameValue at these places and the two copies of the idiom in
-  `global-key-bodies.ts` and `realm-regexp-replace.ts`.
+- `isHeldObject` (`emit-idioms.ts`): comparing with an object the realm holds is one reference comparison. It replaces
+  the calls of SameValue at these places and the two copies of the idiom in `global-key-bodies.ts` and
+  `realm-regexp-replace.ts`.
 - `string-answer-flow.ts` becomes `carrier-kind-flow.ts` and runs in every function. A read of a slot holds what the
-  stores that reach it left there (`slotSsaOf`), not what any store left. `number-slots.ts` takes the unboxed slots out of
+  stores that reach it left there (`slotSsaOf`), not what any store left. A worklist judges a value again only when
+  something it reads grows, so the time stays linear. `prepared-value-flow.ts` solves a similar graph, but only with
+  edges that pass kinds on; a sum needs both its operands at once. `number-slots.ts` takes the unboxed slots out of
   `direct-string-calls.ts`, which keeps the string calls alone.
 
 Acceptance: the answers of the JS engine for reads, SameValue of every pair of kinds, and collected text on both
@@ -46,19 +49,22 @@ backends; no second copy of the SameValue dispatch over native carriers.
 
 ## Result
 
-136 sample calls, each the minimum of alternating processes, against main 659a5b1da: about 1.06 times faster in the
-geometric mean. The gains were confirmed with 6 rounds, and the apparent losses of the first pass were gone with 8.
+Sample calls, each the minimum of alternating processes, against main 659a5b1da:
 
 | Call | ns before | ns after |
 |---|---|---|
-| is-number[1] | 83 | 42 |
-| kind-of[5] | 915 | 491 |
-| kind-of[1] | 1,055 | 573 |
-| has-symbols[0] | 74 | 51 |
-| dset[0] | 2,441 | 1,730 |
+| kind-of[5] | 927 | 519 |
+| kind-of[1] | 1,069 | 623 |
+| is-number[1] | 85 | 55 |
+| dset[0] | 2,511 | 1,770 |
 | dlv[1] | 448 | 333 |
-| cookie[0] | 1,634 | 1,404 |
-| clsx[0] | 1,229 | 1,061 |
-| deepmerge[0] | 18,828 | 16,488 |
+| has-symbols[0] | 75 | 59 |
+| arg[0] | 5,465 | 4,631 |
+| deepmerge[0] | 19,438 | 16,893 |
+| clsx[0] | 1,258 | 1,094 |
+| cookie[0] | 1,662 | 1,447 |
 
-Module size of the 70 packages together: 0.5 % smaller.
+All 136 calls together are about 6 % faster in the geometric mean, measured before the test of forged carriers was added
+(it costs about 10 ns per read of a built-in's own property). No call was slower when measured again with 8 rounds, no
+answer was wrong. Compile time of a function with 3,000 joined stores is unchanged (6.3 s before, 6.1 s after), and the
+modules of the 70 packages are 0.5 % smaller together.

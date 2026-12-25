@@ -4,7 +4,7 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
-import { asEq } from "./prototype-receiver-bodies.js";
+import { asEq } from "./emit-idioms.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
 /**

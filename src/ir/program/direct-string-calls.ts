@@ -58,6 +58,7 @@ function answerTests(
   useCounts: ReadonlyMap<IrValueId, number>,
 ): Map<IrValueId, Truthy> {
   const tests = new Map<IrValueId, Truthy>();
+  if (calls.size === 0) return tests;
   for (const block of fn.blocks)
     for (const root of block.instrs)
       forEachInstrDeep(root, (instr) => {

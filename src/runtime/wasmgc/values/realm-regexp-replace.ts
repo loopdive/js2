@@ -23,10 +23,10 @@ import {
   localGet as get,
   localSet as set,
   localTee as tee,
+  isHeldObject,
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { objectFlags } from "./ordinary-object-descriptor-common.js";
-import { isHeldObject } from "./prototype-receiver-bodies.js";
 import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
@@ -385,7 +385,7 @@ export function regExpGlobalBody(d: {
     : [];
   const prototype: NeutralInstr[] = d.guard
     ? [
-        ...isHeldObject(0, { op: "global.get", index: d.guard.prototype }),
+        ...isHeldObject([get(0)], [{ op: "global.get", index: d.guard.prototype }]),
         {
           op: "if",
           blockType: { kind: "empty" },

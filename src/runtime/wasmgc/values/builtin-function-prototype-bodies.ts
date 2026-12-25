@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { isHeldObject } from "./prototype-receiver-bodies.js";
+import { isHeldObject } from "./emit-idioms.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -130,7 +130,7 @@ export function ordinaryParent(
       op: "if",
       blockType: empty,
       then: [
-        ...isHeldObject(cursor, { op: "global.get", index: d.objectPrototype }),
+        ...isHeldObject([get(cursor)], [{ op: "global.get", index: d.objectPrototype }]),
         ...object(d, cursor),
         { op: "record.get", type: d.objectTypeIdx, field: 4 },
         n(128),
