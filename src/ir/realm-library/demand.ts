@@ -7,6 +7,7 @@ import {
   isJsPropertyDeclarationTarget,
   isNonReferenceName,
   outermostParenthesized,
+  skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { takenPropertyName } from "../bindings/destructuring-pattern-shape.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
@@ -24,12 +25,20 @@ export interface RealmLibrary {
   readonly members: readonly string[];
 }
 
+/** What a program does with the global object. */
+export interface GlobalObjectUse {
+  /** The names of global objects that the realm lacks. */
+  readonly absent: ReadonlySet<string>;
+  /** Whether any file uses it as a value; asked only for a name that then may be its key. */
+  readonly isHeld: () => boolean;
+}
+
 /**
  * Whether the code of `entry` or of its literal dynamic-code `texts` names a key of `library`: a global by an
- * identifier the entry declares nowhere but as a Script's `var`, any key as the name of a property it accesses, a member
- * by its literal or as the name of a property it defines, which no other data spells, and a global so where the code
- * holds the global object as a value. A key that is computed at run time (`"Tem" + "poral"`) names nothing: such a
- * program sees a realm without the library. (#9312) Nor does a property of an `absent` global object.
+ * identifier the entry declares nowhere but as a Script's `var`, or as a key of the global object; a member as the
+ * name of any property or by its literal, and a global so where the program holds the global object as a value
+ * (`isHeld`). A key that is computed at run time (`"Tem" + "poral"`) names nothing: such a program sees a realm
+ * without the library. (#9312) Nor does a property of an `absent` global object.
  */
 export function namesLibrary(
   checker: ts.TypeChecker,
@@ -37,21 +46,19 @@ export function namesLibrary(
   texts: readonly ts.SourceFile[],
   scriptGoal: boolean,
   { globals, members }: RealmLibrary,
-  absent: ReadonlySet<string>,
+  { absent, isHeld }: GlobalObjectUse,
 ): boolean {
   // A Script's function of the name replaces the property (§16.1.7): of that global there is nothing left to read.
   const keys = new Set([...globals.filter((name) => !(scriptGoal && moduleDeclares(entry, name, true))), ...members]);
   const files = [entry, ...texts];
-  let holdsGlobal: boolean | undefined;
   const namesKey = (node: ts.Node): boolean => {
     if (!(ts.isStringLiteralLike(node) || ts.isIdentifier(node)) || !keys.has(node.text)) return false;
-    if (isPropertyKey(node)) return !isMemberOf(node, absent);
-    // Data that code may use as a key.
-    if ((ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeUsedAsKey(node.text)) return true;
+    // The name of a property, or data that code may use as one.
+    if ((isPropertyKey(node) || ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeKey(node)) return true;
     return ts.isIdentifier(node) && globals.includes(node.text) && readsGlobal(checker, entry, node, scriptGoal);
   };
-  const mayBeUsedAsKey = (key: string): boolean =>
-    members.includes(key) || (holdsGlobal ??= files.some((file) => holdsGlobalObject(file, mayBeGlobalObject)));
+  const mayBeKey = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+    members.includes(node.text) || isKeyOfGlobalObject(node) || (!isMemberOf(node, absent) && isHeld());
   const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
   return (
     files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
@@ -67,8 +74,13 @@ export const isGlobalObject = (node: ts.Node): boolean =>
 const mayBeGlobalObject = (node: ts.Node): boolean =>
   isGlobalObject(node) || globalFunctionThisBinder(node) !== undefined;
 
+/** `globalThis.k`, `globalThis["k"]`. */
+const isKeyOfGlobalObject = ({ parent }: ts.Node): boolean =>
+  (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+  mayBeGlobalObject(skipOuterExpressions(parent.expression));
+
 /** Whether the code below `node` uses an `isGlobal` object as more than the receiver of a member it spells. */
-export function holdsGlobalObject(node: ts.Node, isGlobal: (node: ts.Node) => boolean): boolean {
+export function holdsGlobalObject(node: ts.Node, isGlobal = mayBeGlobalObject): boolean {
   if (isGlobal(node)) {
     const { parent } = outermostParenthesized(node as ts.Expression);
     const isReceiver = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent);

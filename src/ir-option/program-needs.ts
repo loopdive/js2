@@ -154,7 +154,10 @@ export function programNeeds(
   const isCandidate = (name: string): boolean => {
     let known = candidates.get(name);
     if (known === undefined)
-      candidates.set(name, (known = !ofScripts.has(name) && (ambient.has(name) || isHostGlobal(name, checker))));
+      candidates.set(
+        name,
+        (known = !ofScripts.has(name) && (ambient.has(name) || ofPage.has(name) || isHostGlobal(name, checker))),
+      );
     return known;
   };
   const needs = new Map<string, ProgramNeed>();

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary, consoleLibraryAhead } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
+import { joinWebLibrary } from "../compiler/web-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   type DemandedLibraries,
@@ -648,7 +649,8 @@ function present(
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [...GLOBAL_LIBRARIES, ...(options.realmLibraries ?? [])] : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  const named = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  const demanded = { ...named, sources: joinWebLibrary(named.sources) };
   // (#8759) No source library joins a program on a compiled one.
   if (!options.allowJs || demanded.compiled) return compileWith(demanded);
   const ahead = consoleLibraryAhead(analyzedAst);

@@ -5,7 +5,12 @@
  */
 import type { MultiTypedAST } from "../checker/index.js";
 import { ts } from "../ts-api.js";
-import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
+import {
+  type GlobalObjectUse,
+  holdsGlobalObject,
+  namesLibrary,
+  type RealmLibrary,
+} from "../ir/realm-library/demand.js";
 import { absentGlobals } from "../ir/realm-library/absent-globals.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 import type { CompiledLibrary } from "./program-library.js";
@@ -13,8 +18,10 @@ import type { CompiledLibrary } from "./program-library.js";
 export interface SourceSupply {
   readonly library: RealmLibrary;
   readonly kind: "source";
-  /** An ES Module's text, which defines the library's keys itself. */
+  /** The code of an ES Module, which defines the library's keys itself. */
   readonly text: string;
+  /** The supplies whose keys the text names. */
+  readonly uses?: readonly SourceSupply[];
 }
 
 interface CompiledSupply {
@@ -32,10 +39,24 @@ export interface DemandedLibraries {
   readonly compiled?: CompiledLibrary;
 }
 
+/** The supply of a library whose code `text` defines `globals`, or adds `members` to objects of the realm. */
+export const librarySupply = (
+  name: string,
+  text: string,
+  globals: readonly string[],
+  { members = [], uses = [] }: { members?: readonly string[]; uses?: readonly SourceSupply[] } = {},
+): SourceSupply => ({ library: { name, globals, members }, kind: "source", text: `${text}export {};\n`, uses });
+
+/** `supply` after everything it uses. */
+export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
+  ...(supply.uses ?? []).flatMap(withUses),
+  supply,
+];
+
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
-/** The libraries of `supplies` that a source of the program or a literal dynamic-code text of it names. */
+/** The libraries of `supplies` that a source of the program or a literal dynamic-code text of it names, with those they use. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
@@ -43,14 +64,20 @@ export function demandedLibraries(
   dynamicCodeTexts: readonly string[],
 ): DemandedLibraries {
   const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
-  const absent = absentGlobals([...sourceFiles, ...texts]);
-  const demanded = supplies.filter(({ library }) =>
+  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...texts];
+  let isHeld: boolean | undefined;
+  const globalObject: GlobalObjectUse = {
+    absent: absentGlobals([...sourceFiles, ...texts]),
+    isHeld: () => (isHeld ??= files.some((file) => holdsGlobalObject(file))),
+  };
+  const named = supplies.filter(({ library }) =>
     sourceFiles.some((source) =>
-      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, absent),
+      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
     ),
   );
-  const sources = demanded.filter((supply) => supply.kind === "source");
-  const [compiled, ...others] = demanded.filter((supply) => supply.kind === "compiled");
+  const used = new Set(named.flatMap((supply) => (supply.kind === "source" ? withUses(supply) : [])));
+  const sources = supplies.filter((supply) => supply.kind === "source").filter((supply) => used.has(supply));
+  const [compiled, ...others] = named.filter((supply) => supply.kind === "compiled");
   if (compiled === undefined) return { sources };
   if (others.length || sources.length)
     throw new Error(`a program on the compiled realm library ${compiled.library.name} can have no other library`);

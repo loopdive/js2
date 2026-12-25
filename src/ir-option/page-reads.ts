@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9298) Finds the globals of its page that a program reads. */
 import { isDomDeclaration } from "../checker/index.js";
-import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
+import { LIBRARY_GLOBALS, LIBRARY_GLOBALS_BESIDE_PAGE } from "../compiler/global-libraries.js";
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
 import { isAmbient } from "./javascript-program.js";
@@ -54,11 +54,11 @@ function isAssigned(name: ts.Identifier): boolean {
 export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeChecker, forPage: boolean): PageReads {
   const own = scriptNames(files);
   const symbols = new Map<string, ts.Symbol | undefined>();
-  /** The page's global `name`, unless the realm, a library of js2 or the program has one. */
+  /** The page's global `name`, unless the realm, js2's clock or the program has one. */
   const symbolOf = (name: string): ts.Symbol | undefined => {
     if (!symbols.has(name)) {
       const global =
-        GLOBAL_VALUE_NAMES.has(name) || LIBRARY_GLOBALS.has(name) || own.has(name)
+        GLOBAL_VALUE_NAMES.has(name) || LIBRARY_GLOBALS_BESIDE_PAGE.has(name) || own.has(name)
           ? undefined
           : checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
       const isOfPage = global?.declarations?.some(isDomDeclaration) === true;
@@ -83,9 +83,10 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   const visit = (file: ts.SourceFile, node: ts.Node): void => {
     if (ts.isIdentifier(node) && symbolOf(node.text)) {
       const { text: name, parent } = node;
-      if (ts.isPropertyAccessExpression(parent) && parent.expression.getText(file) === "globalThis")
+      if (ts.isPropertyAccessExpression(parent) && parent.expression.getText(file) === "globalThis") {
+        if (LIBRARY_GLOBALS.has(name)) return;
         warnings.push({ at: node, message: `The IR path does not support 'globalThis.${name}' yet. Write '${name}'.` });
-      else if (valueSymbol(node, checker) === symbolOf(name)) {
+      } else if (valueSymbol(node, checker) === symbolOf(name)) {
         if (isAssigned(node)) {
           assigned.add(name);
           const message = `This assignment does not reach the page. Write 'window.${name}' for the page's '${name}'.`;
@@ -102,8 +103,10 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
     byFile.set(file.fileName, (byFile.get(file.fileName) ?? new Set()).add(name.text));
   const globals = new Set([...byFile.values()].flatMap((names) => [...names]));
   const used = reads.filter(({ name }) => !ts.isTypeOfExpression(name.parent));
-  const [first] = used;
-  if (globals.size === 0 || !(forPage || used.some(({ name }) => globals.has(name.text) && !isGuarded(name)))) {
+  // What js2 has itself needs no page, but where there is one its functions take only the page's objects.
+  const lacking = used.filter(({ name }) => !LIBRARY_GLOBALS.has(name.text));
+  if (globals.size === 0 || !(forPage || lacking.some(({ name }) => globals.has(name.text) && !isGuarded(name)))) {
+    const [first] = lacking;
     if (globals.size > 0 && first) {
       const message =
         `The program asks for '${first.name.text}' before it uses it, so it is compiled to run without a page. ` +

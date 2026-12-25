@@ -1,32 +1,38 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The libraries of the globals that every host has beyond the language: (#8917, #9257) to wait and to measure time
- * (`src/stdlib/timers`), (#9339) to turn text into bytes and back (`src/stdlib/encoding`).
- * Each is for a program that names one of its keys, a later one may use an earlier one.
+ * The libraries of the globals that every host has beyond the language: to wait and to measure time, (#9339) to turn
+ * text into bytes and back (`src/stdlib/encoding`), (#9351) and the classes of the web platform.
+ * Each is for a program that names one of its keys; one that uses another is after it.
  */
 import { TEXT_DECODER, TEXT_ENCODER } from "../stdlib/generated/encoding-library.js";
-import { MICROTASKS, PERFORMANCE, TIME_ORIGIN, TIMERS } from "../stdlib/generated/timers-library.js";
-import type { RealmLibrarySupply } from "./realm-library-supply.js";
+import { librarySupply, type SourceSupply, withUses } from "./realm-library-supply.js";
+import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIME_ORIGIN_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
+import { WEB_LIBRARY_PARTS } from "./web-library.js";
 
-const supply = (name: string, text: string, globals: string[], members: string[] = []): RealmLibrarySupply => ({
-  library: { name, globals, members },
-  kind: "source",
-  text: `${text}export {};\n`,
-});
-
-const TIMER_GLOBALS = ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "setImmediate", "clearImmediate"];
-
-/** The source of a program that may leave its host something to run later names one of these. */
-export const RUNS_LATER = new RegExp(`\\b(?:${[...TIMER_GLOBALS, "queueMicrotask", "waitAsync"].join("|")})\\b`);
-
-export const GLOBAL_LIBRARIES: readonly RealmLibrarySupply[] = [
-  supply("timers", TIMERS, TIMER_GLOBALS),
-  supply("microtasks", MICROTASKS, ["queueMicrotask"]),
-  supply("performance", PERFORMANCE, ["performance"]),
-  supply("time-origin", TIME_ORIGIN, [], ["timeOrigin"]),
-  supply("text-decoder", TEXT_DECODER, ["TextDecoder"]),
-  supply("text-encoder", TEXT_ENCODER, ["TextEncoder"]),
+const HOST_LIBRARIES: readonly SourceSupply[] = [
+  TIMER_LIBRARY,
+  MICROTASK_LIBRARY,
+  PERFORMANCE_LIBRARY,
+  TIME_ORIGIN_LIBRARY,
+  librarySupply("text-decoder", TEXT_DECODER, ["TextDecoder"]),
+  librarySupply("text-encoder", TEXT_ENCODER, ["TextEncoder"]),
 ];
 
-/** The globals of the page or of Node that js2 has itself: timers, `TextDecoder` and the like. */
-export const LIBRARY_GLOBALS: ReadonlySet<string> = new Set(GLOBAL_LIBRARIES.flatMap(({ library }) => library.globals));
+export const GLOBAL_LIBRARIES: readonly SourceSupply[] = [...HOST_LIBRARIES, ...WEB_LIBRARY_PARTS];
+
+const globalsOf = (supplies: readonly SourceSupply[]): ReadonlySet<string> =>
+  new Set(supplies.flatMap(({ library }) => library.globals));
+
+/** The globals of the page or of Node that js2 has itself: timers, `TextDecoder`, `URL` and the like. */
+export const LIBRARY_GLOBALS = globalsOf(GLOBAL_LIBRARIES);
+
+/** Those that a program with a page takes from js2 too: its page's functions take only the page's `Headers` or `Blob`. */
+export const LIBRARY_GLOBALS_BESIDE_PAGE = globalsOf(HOST_LIBRARIES);
+
+const defersWork = (supply: SourceSupply): boolean =>
+  withUses(supply).some((used) => used === TIMER_LIBRARY || used === MICROTASK_LIBRARY);
+
+/** The source of a program that may leave its host something to run later names one of these. */
+export const RUNS_LATER = new RegExp(
+  `\\b(?:${[...GLOBAL_LIBRARIES.filter(defersWork).flatMap(({ library }) => library.globals), "waitAsync"].join("|")})\\b`,
+);
