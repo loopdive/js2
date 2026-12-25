@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9027) What a build prefers where speed costs size: `CompileOptions.prefer`.
+ * (#9027) What a build prefers where speed costs size, or (#9354) the build's own time: `CompileOptions.prefer`.
  *
  * This is the one place that says how much a build spends on second versions of its code. A pass that adds one takes its
  * limit from {@link BuildLimits}; the issue has the size and the time measured for each value.
  */
-export type BuildPreference = "fast" | "compact";
+export type BuildPreference = "fast" | "compact" | "quick-build";
 
 export interface BuildLimits {
+  /** (#9354) Whether the passes over the IR and Binaryen run: what a program that runs once does not gain back. */
+  readonly optimizes: boolean;
   /** Whether a nest of number loops runs four outer iterations at once, beside the loop for the rest. */
   readonly jamsLoops: boolean;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
@@ -22,6 +24,7 @@ export interface BuildLimits {
 
 /** 20 is Binaryen's own default. */
 const BALANCED: BuildLimits = Object.freeze({
+  optimizes: true,
   jamsLoops: true,
   shrinks: false,
   copiedCallee: 20,
@@ -38,11 +41,18 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
     hintsBranches: false,
     fillsInliningBudget: false,
   }),
+  "quick-build": Object.freeze({ ...BALANCED, optimizes: false }),
 });
+
+export const BUILD_PREFERENCES = Object.keys(LIMITS) as readonly BuildPreference[];
+
+export const isBuildPreference = (value: string | undefined): value is BuildPreference =>
+  value !== undefined && Object.hasOwn(LIMITS, value);
 
 /** Without a preference: speed where it costs little size. */
 export function buildLimits(preference: BuildPreference | undefined): BuildLimits {
   if (preference === undefined) return BALANCED;
-  if (!Object.hasOwn(LIMITS, preference)) throw new TypeError(`prefer: '${preference}' is not "fast" or "compact"`);
+  if (!isBuildPreference(preference))
+    throw new TypeError(`prefer: '${preference}' is not ${BUILD_PREFERENCES.map((name) => `"${name}"`).join(" or ")}`);
   return LIMITS[preference];
 }

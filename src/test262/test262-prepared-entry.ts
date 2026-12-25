@@ -578,7 +578,7 @@ function present(
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const readable = mayRewriteScript ? readableScript(source) : undefined;
-  let libraries: DemandedLibraries = { sources: [] };
+  let libraries: readonly SourceSupply[] = [];
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -593,11 +593,11 @@ function present(
       },
       options.projectResolutions,
     );
-    markLibrarySources(ast.sourceFiles, libraries.sources);
+    markLibrarySources(ast.sourceFiles, libraries);
     if (readable) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
     return withoutDiagnostics(
       ast,
-      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(libraries.sources, diagnostic),
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(libraries, diagnostic),
     );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
@@ -638,23 +638,22 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (demanded: DemandedLibraries, onSourcesLowered?: SitesReader): CompileResult => {
-    libraries = demanded;
-    const { sources, compiled } = demanded;
-    const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
-    const programAst = sources.length ? analyze(programFiles) : analyzedAst;
+  const compileWith = ({ sources, compiled }: DemandedLibraries, onSourcesLowered?: SitesReader): CompileResult => {
+    libraries = joinWebLibrary(sources);
+    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed(request, graph, ast, added, compiled, onSourcesLowered),
     );
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [...GLOBAL_LIBRARIES, ...(options.realmLibraries ?? [])] : [];
-  const named = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const demanded = { ...named, sources: joinWebLibrary(named.sources) };
-  // (#8759) No source library joins a program on a compiled one.
-  if (!options.allowJs || demanded.compiled) return compileWith(demanded);
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  // (#8759) No source library joins a program on a compiled one, (#9338) which then needs that one's text.
+  const beside = demanded.compiled ? demanded.asSources : demanded.sources;
+  if (!options.allowJs || !beside) return compileWith(demanded);
   const ahead = consoleLibraryAhead(analyzedAst);
-  if (ahead) return compileWith({ sources: [...demanded.sources, ahead] });
+  if (ahead) return compileWith({ sources: [...beside, ahead] });
   try {
     return compileWith(demanded, (sites) => {
       const library = consoleLibrary(sites, analyzedAst);
@@ -662,7 +661,7 @@ function present(
     });
   } catch (demand) {
     if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
-    const inspecting = compileWith({ sources: [...demanded.sources, demand.library] });
+    const inspecting = compileWith({ sources: [...beside, demand.library] });
     return inspecting.success ? inspecting : compileWith(demanded);
   }
 }

@@ -935,8 +935,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**
    * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
-   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
-   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, without loops that run four iterations at
+   * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
   /**
