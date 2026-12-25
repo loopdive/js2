@@ -9,6 +9,7 @@
 //   - top-level FunctionDeclaration count (denominator for the claim rate),
 //   - wall-clock compile time per mode (aggregate; single-process, so only
 //     the RATIO is meaningful, not absolute ms).
+import "./lib/direct-path.mjs";
 import { readFileSync, readdirSync, lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

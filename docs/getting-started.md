@@ -119,11 +119,11 @@ for (const name of names) {
 }
 ```
 
-With `--target wasi` the program prints through WASI, the system interface that
+With `--no-ir --target wasi` the program prints through WASI, the system interface that
 WebAssembly runtimes such as Wasmtime provide:
 
 ```bash
-js2wasm hello.ts --target wasi
+js2wasm hello.ts --no-ir --target wasi
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 
@@ -163,12 +163,12 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 |------|--------------|
 | `-o, --out <dir>` | Output directory. It must exist; the default is the current directory. |
 | `--target standalone` | Pure WebAssembly GC with no imports from JavaScript. |
-| `--target wasi` | A program for WASI runtimes such as Wasmtime. |
+| `--target wasi` | A program for WASI runtimes such as Wasmtime. Needs `--no-ir` for now. |
 | `--target linear` | Linear memory instead of WebAssembly GC. |
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`; it needs `binaryen`. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
-| `--wit` | Also write a WIT interface file for the Component Model. |
+| `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |
 | `--define K=V` | Replace an identifier with a literal before compiling. |
 

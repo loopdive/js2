@@ -67,6 +67,7 @@
  * row per compiled test262 file naming its legacy units. Workers return their
  * rows inside the partial population; only the parent writes files.
  */
+import "./lib/direct-path.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";

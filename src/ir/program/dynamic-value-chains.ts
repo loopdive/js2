@@ -504,8 +504,6 @@ const SOURCE_TEXT = {
 } as const;
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
-const ROOTLESS_CHAIN =
-  "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
 const TAGGED_FAMILIES = [
   "collection",
@@ -545,23 +543,22 @@ export function conversionBuilders(
    * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
    * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
    * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
-   * (#8211) Where `setPrototypeOf` may run, the object's links say at run time whether the root's `toString` is its own.
+   * (#8211) Where `Object.create` or `setPrototypeOf` may run, the object's links say at run time whether it has the
+   * root's `toString`.
    */
   const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
     const { createsFromPrototype, setsPrototypeOf, deletes, argumentsObjects } = program.objects;
-    const rootless: Arm = (r) => builders.abort(instr, ROOTLESS_CHAIN, r);
     const tag = (object: IrValueId) => tagAnswer(builders, program, instr, object, ["object"]);
-    if (createsFromPrototype) return (_, r) => rootless(r);
-    if (setsPrototypeOf)
-      return (object, r) =>
-        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), rootless, CARRIER)(r);
+    if (createsFromPrototype || setsPrototypeOf)
+      return (object, absent) =>
+        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), absent, CARRIER);
     const tagged =
       deletes ||
       argumentsObjects ||
       admitted.includes("symbol") ||
       holdsRealmObject(program) ||
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
-    return tagged ? (object, r) => tag(object)(r) : undefined;
+    return tagged ? tag : undefined;
   };
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
   const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
