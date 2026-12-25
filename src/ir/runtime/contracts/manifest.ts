@@ -713,7 +713,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.clock-now",
   "js.object.agent-now",
   "js.object.agent-wait",
+  "js.object.agent-rest",
   "js.object.page-exchange",
+  "js.object.host-flush",
+  "js.object.host-exit",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -1004,7 +1007,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.clock-now",
   "native.js.object.agent-now",
   "native.js.object.agent-wait",
+  "native.js.object.agent-rest",
   "native.js.object.page-exchange",
+  "native.js.object.host-flush",
+  "native.js.object.host-exit",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

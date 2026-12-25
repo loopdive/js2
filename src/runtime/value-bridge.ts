@@ -44,7 +44,8 @@ function passedCount(args: readonly unknown[]): number {
 const bridges = new WeakMap<Exports, ValueBridge>();
 
 /** To call after a call of the module that did not go through its bridge: it may have settled a promise. */
-export const settleAfterCall = (exports: Exports): void => bridges.get(exports)?.checkpoint();
+export const settleAfterCall = (exports: Exports): void =>
+  (bridges.get(exports) ?? new ValueBridge(exports)).checkpoint();
 
 class ValueBridge {
   private pending: PendingPromise[] = [];

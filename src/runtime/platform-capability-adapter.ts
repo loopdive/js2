@@ -160,6 +160,8 @@ export function resolvePlatformCapabilityImport(
       return (specifier: unknown) => import(/* @vite-ignore */ specifier as string);
     case "date_now":
       return resolveClockCapabilityImport(context.explicitClockImport);
+    case "monotonic_now":
+      return () => performance.now();
     case "declared_global": {
       const dependency = deps?.[intent.name];
       if (dependency !== undefined) return () => dependency;

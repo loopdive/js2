@@ -3,17 +3,19 @@
  * (#8846) The waiters of `Atomics.waitAsync` (§25.4.1): a program is one agent, so each one is that agent's own promise,
  * which a later `Atomics.notify` or the end of its timeout fulfils. The specification's list per block and position is
  * here one list in the order of the waits, whose waiters name theirs: a linked list of records ({@link WAITER}) behind
- * the agent's one head ({@link HEAD}, `js.object.agent-waiters`).
+ * the agent's one head ({@link HEAD}).
  *
- * Time. The agent waits ({@link AGENT_WAIT}) only while it has nothing to run: in a blocking `wait`, and, until the
- * earliest deadline, when the job queue is empty (HostEnqueueTimeoutJob asks for at least the timeout, after the running
+ * Time. The agent waits only while it has nothing to run: in a blocking `wait` ({@link AGENT_WAIT}), and, until the
+ * earliest deadline ({@link AGENT_REST}), when the job queue is empty (HostEnqueueTimeoutJob asks for at least the timeout, after the running
  * job). Waiters so time out in the order of their deadlines and after every job already queued; one without a timeout,
  * never notified, stays pending.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { AGENT_NOW, AGENT_WAIT } from "../../shared/contracts/host-time.js";
+import { AGENT_NOW, AGENT_REST, AGENT_WAIT } from "../../shared/contracts/host-time.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
+import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
+import { throwUnhandledRejection } from "./dynamic-command-failures.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -50,34 +52,12 @@ function placeOf(b: ObjectStaticBuilders, { typedArray, index }: WaitedElement) 
   return { buffer, position, instrs };
 }
 
-/**
- * The elements of the head: the first waiter (null: none), the time (a Number of milliseconds, from 0) and (#4365) the
- * host's scheduler of its other agents (null: none, `__js2wasm_agent_scheduler`), where the program names it.
- */
-const HEAD = Object.freeze({ next: 0, now: 1, scheduler: 2 } as const);
 /** The elements of a waiter: the next one as the head's, its place ({@link placeOf}), its deadline and its promise. */
 const WAITER = Object.freeze({ next: 0, buffer: 1, position: 2, deadline: 3, promise: 4 } as const);
 
 /** Whether a program may hold a waiter: one that spells `waitAsync` holds both families (`source-plain-objects.ts`). */
 export const mayHoldWaiters = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "atomics") && holdsFamily(program, "promise");
-
-const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
-  const position = b.fresh();
-  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
-};
-
-/** The agent's head into `head`; it has the scheduler's element only in a program that names the scheduler. */
-function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
-  const [none, zero, start, initial] = Array.from({ length: 4 }, b.fresh);
-  return [
-    nullConst(none!),
-    numberConst(0, zero!),
-    b.intrinsic(instr, "js.number.box", [zero!], start!),
-    ...vectorOf(b, b.program.objects.schedulesAgents ? [none!, start!, none!] : [none!, start!], initial!),
-    realmCall("js.object.agent-waiters", [initial!], head),
-  ];
-}
 
 /** The time last recorded in `head`, into `recorded`; a program without waiters has no head and records none. */
 const recordedTime = (
@@ -93,20 +73,22 @@ function readNow(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId | unde
   return [...recordedTime(b, instr, head, recorded), realmCall(AGENT_NOW, [recorded], now)];
 }
 
-/** Lets the agent's time pass until `deadline`, and records it in `head`. */
+/** Lets the agent's time pass until `deadline` as `contract` does; the time then into `now`, and recorded in `head`. */
 function waitUntil(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   head: IrValueId | undefined,
   deadline: IrValueId,
+  contract: typeof AGENT_WAIT | typeof AGENT_REST,
+  now = b.fresh(),
 ): IrInstr[] {
-  const [recorded, now, boxed] = Array.from({ length: 3 }, b.fresh);
+  const [recorded, boxed] = Array.from({ length: 2 }, b.fresh);
   return [
     ...recordedTime(b, instr, head, recorded!),
-    realmCall(AGENT_WAIT, [recorded!, deadline], now!),
+    realmCall(contract, [recorded!, deadline], now),
     ...(head === undefined
       ? []
-      : [b.intrinsic(instr, "js.number.box", [now!], boxed!), ...setElement(b, head, HEAD.now, boxed!)]),
+      : [b.intrinsic(instr, "js.number.box", [now], boxed!), ...setElement(b, head, HEAD.now, boxed!)]),
   ];
 }
 
@@ -252,7 +234,7 @@ export function passTime(b: ObjectStaticBuilders, instr: IrInstr, timeout: IrVal
     ...(head === undefined ? [] : agentHead(b, instr, head)),
     ...readNow(b, instr, head, now!),
     sum(now!, timeout, later!),
-    ...waitUntil(b, instr, head, later!),
+    ...waitUntil(b, instr, head, later!, AGENT_WAIT),
   ];
 }
 
@@ -286,7 +268,7 @@ export function notifyWaiters(
  */
 function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValueId, until?: IrValueId): IrInstr[] {
   const earliest = b.slot("earliest deadline", INDEX);
-  const [head, infinity, deadline, one] = Array.from({ length: 4 }, b.fresh);
+  const [head, infinity, deadline, one, now] = Array.from({ length: 5 }, b.fresh);
   const lower = (waiter: IrValueId): Visit => {
     const [own, least, earlier] = Array.from({ length: 3 }, b.fresh);
     return {
@@ -302,20 +284,24 @@ function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValu
     const own = b.fresh();
     return [...numberElement(b, instr, waiter, WAITER.deadline, own), booleanOf("f64.eq", own, deadline!, result)];
   };
+  // A program that returns to its host also says that there is nothing to wait for.
+  const yields = until === undefined && b.program.objects.yieldsToHost === true;
+  const rest = (now: IrValueId): IrInstr[] => waitUntil(b, instr, head!, deadline!, AGENT_REST, now);
+  const timeout = [numberConst(1, one!), ...settleWaiters(b, instr, head!, isEarliest, one!, "timed-out", b.fresh())];
   return [
     ...agentHead(b, instr, head!),
     numberConst(Infinity, infinity!),
     writeSlot(earliest, infinity!),
     ...walkWaiters(b, head!, lower),
     readSlot(earliest, deadline!),
-    until === undefined
-      ? booleanOf("f64.lt", deadline!, infinity!, expired)
-      : booleanOf("f64.le", deadline!, until, expired),
-    statementIf(expired, [
-      ...waitUntil(b, instr, head!, deadline!),
-      numberConst(1, one!),
-      ...settleWaiters(b, instr, head!, isEarliest, one!, "timed-out", b.fresh()),
-    ]),
+    ...(yields
+      ? [...rest(now!), booleanOf("f64.le", deadline!, now!, expired), statementIf(expired, timeout)]
+      : [
+          until === undefined
+            ? booleanOf("f64.lt", deadline!, infinity!, expired)
+            : booleanOf("f64.le", deadline!, until, expired),
+          statementIf(expired, [...rest(now!), ...timeout]),
+        ]),
   ];
 }
 
@@ -336,11 +322,20 @@ function expireInOrder(b: ObjectStaticBuilders, instr: IrInstr, before: IrInstr[
 
 /**
  * The legalized helper call that ends the initializer: the realm's queued jobs ({@link drainJobs}), then, while a waiter
- * has a deadline, the earliest one's timeout and the jobs it queued.
+ * has a deadline, the earliest one's timeout and the jobs it queued. (#9257) Where the host has to run meanwhile, the call
+ * ends before a deadline that is not reached, and the host makes it again.
  */
 export function drainAgentJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
-  return mayHoldWaiters(b.program) ? [expireInOrder(b, instr, drainJobs(b, instr))] : drainJobs(b, instr);
+  const jobs = [...drainJobs(b, instr), ...throwUnhandledRejection(b, instr)];
+  return mayHoldWaiters(b.program) ? [expireInOrder(b, instr, jobs)] : jobs;
 }
+
+/**
+ * The legalized helper call after an error that ends the start: what is left to run runs. (#9157) A command ends with that
+ * error, so no time passes for it any more.
+ */
+export const drainLastJobs = (b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] =>
+  b.program.objects.isCommand ? drainJobs(b, instr) : drainAgentJobs(b, instr);
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 type EntryAlgorithm = readonly [name: string, algorithm: (b: ObjectStaticBuilders, instr: Call) => IrInstr[]];

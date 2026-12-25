@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import { PageHost, type PageRoot } from "./runtime/page-host.js";
+import type { PageRoot } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -170,7 +170,8 @@ import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } fro
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
 import { hostError, readThrownValue } from "./runtime/thrown-value.js";
-import { settleAfterCall, splitValueBridge } from "./runtime/value-bridge.js";
+import { embedderHostImport } from "./runtime/embedder-hosts.js";
+import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
 /**
@@ -4156,12 +4157,11 @@ export function buildImports(
   // parent registries — initialized in `instanceState` above (was module-level,
   // which crossed and retained concurrently-live instances).
 
-  const pageHost = (): PageHost =>
-    new PageHost({
-      root: options?.domRoot,
-      exports: callbackState.getExports,
-      afterCall: settleAfterCall,
-    });
+  const embedder = {
+    root: options?.domRoot,
+    exports: callbackState.getExports,
+    toHostError: moduleExceptionToHost,
+  };
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
@@ -4181,7 +4181,7 @@ export function buildImports(
     fn =
       domBinding ??
       clockBinding ??
-      (imp.intent.type === "page_exchange" ? pageHost().exchange : undefined) ??
+      embedderHostImport(imp.intent.type, embedder) ??
       resolveImport(
         imp.intent,
         deps,

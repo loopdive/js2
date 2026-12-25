@@ -4,6 +4,7 @@
 // graphs can synchronously occupy the compiler for longer than Vitest's worker
 // heartbeat, producing a false infrastructure failure after valid assertions.
 
+import "../../scripts/lib/direct-path.mjs";
 import { compileProject, validateEmittedBinary, type CompileOptions } from "../../src/index.js";
 
 export const COMPILE_PROJECT_PROBE_MARKER = "__JS2_COMPILE_PROJECT_PROBE__";

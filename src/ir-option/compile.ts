@@ -10,16 +10,20 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { requestedCompileTarget } from "../target-profile.js";
+import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
-import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
+import { handleBridge, JOBS_ENTRY, takesOnlyNumbers, TIMERS } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { startsWithMain } from "./command-main.js";
+import { hostNeeds } from "./host-needs.js";
+import { forwardedOptions, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
+import { suspendsAtAwait } from "../ir/async/generator-selection.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -28,29 +32,21 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = [
-  "target",
-  "platform",
-  "skipSemanticDiagnostics",
-  "allocator",
-  "prefer",
-  "deferTopLevelInit",
-] as const;
-const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
-
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
   return { message, line: 1, column: 1, severity, file };
 }
 
 /** What the caller asked for and this path does not have. */
-function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions): CompileError[] {
-  const reasons: string[] = REFUSED.filter((key) => options[key]).map((key) => `the option '${key}'`);
-  if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
+function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
+  const reasons: string[] = [];
+  const target = requestedCompileTarget(options);
+  // Its C ABI, input and output: only who names the path gets linear memory without them.
+  if (target === "linear" && !options.ir) reasons.push("all of the target 'linear'");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  return reasons.map((reason) => entryRow(entry, `The IR path does not support ${reason} yet.`, "error"));
+  return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
 /** The checker's errors in the TypeScript sources, as the default path grades them. */
@@ -70,29 +66,56 @@ function typeErrors(ast: MultiTypedAST): CompileError[] {
     });
 }
 
+const isWasiCommand = (options: CompileOptions): boolean => resolveCompileTargetProfile(options).environment === "wasi";
+
+/** A WASI host shares numbers only with a command, as the direct path's commands do. */
+const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
+
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
 function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
   const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
-  if (options.hostBridge === "off") return targets.filter(takesOnlyNumbers);
+  if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
   const mayAnswerOther = otherResults(checker, sourceFiles);
   return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
-function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {
+function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): ts.Symbol[] {
   const module = checker.getSymbolAtLocation(entryFile);
   const names = new Set(kept.map(({ exportName }) => exportName));
   const isValue = (symbol: ts.Symbol): boolean => {
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     return (target.flags & ts.SymbolFlags.Value) !== 0;
   };
-  return (module ? checker.getExportsOfModule(module) : [])
-    .filter((symbol) => !names.has(symbol.name) && isValue(symbol))
-    .map(({ name }) =>
-      entryRow(entryFile.fileName, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
-    );
+  return (module ? checker.getExportsOfModule(module) : []).filter(
+    (symbol) => !names.has(symbol.name) && isValue(symbol),
+  );
+}
+
+const isFunction = ({ flags }: ts.Symbol): boolean => (flags & ts.SymbolFlags.Function) !== 0;
+
+/**
+ * What the checked program asks for beyond its answers: things of the host, exports that take or return no data, and
+ * an importer that waits for a module, as the bridge would have to for `bridged`.
+ */
+function programLacks(
+  ast: MultiTypedAST,
+  lost: readonly ts.Symbol[],
+  bridged: boolean,
+  options: CompileOptions,
+): string[] {
+  const awaiting = ast.sourceFiles.filter(
+    (source) => !source.isDeclarationFile && source.statements.some(suspendsAtAwait),
+  );
+  const isImported = (source: ts.SourceFile): boolean => bridged || source !== ast.entryFile;
+  const functions = hasBridge(options) ? lost.filter(isFunction) : [];
+  return [
+    ...hostNeeds(ast, isWasiCommand(options)),
+    ...functions.map(({ name }) => `the export '${name}'`),
+    ...(awaiting.some(isImported) ? ["'await' at the top level of a module that is imported or has exports"] : []),
+  ];
 }
 
 /** A file {@link addBridge} made, which has no place in the user's source. */
@@ -103,17 +126,25 @@ function addBridge(
   program: JavaScriptProgram,
   targets: readonly BridgedExport[],
   ast: MultiTypedAST,
-  more: string,
+  { isCommand, callsMain, more }: { readonly isCommand: boolean; readonly callsMain: boolean; readonly more: string },
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+    isCommand ? { callsMain } : undefined,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
+}
+
+/** (#9257) Lets the host enter a module with timers again. The module stays the entry, so it may await at its top level. */
+function addJobsEntry({ files, entry }: JavaScriptProgram): void {
+  const name = `${VALUE_BRIDGE_PREFIX}jobs.ts`;
+  files[entry.slice(0, entry.lastIndexOf("/") + 1) + name] = JOBS_ENTRY;
+  files[entry] += `\nexport { ${VALUE_BRIDGE_PREFIX}run_jobs } from "./${name}";\n`;
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
@@ -138,9 +169,20 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
-export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
-  const refused = requestErrors(program, options);
-  if (refused.length > 0) return failResult(refused);
+/**
+ * The program compiled on the IR path. Where it is the default and nobody named it (`ir` left out), a request it lacks
+ * something for comes back as `lacks`, for the direct path to serve. An error in the program does not.
+ */
+export async function compileOnIrPath(
+  program: IrPathProgram,
+  options: CompileOptions,
+): Promise<CompileResult | { readonly lacks: readonly string[] }> {
+  rejectRemovedOptions(options);
+  const refused = requestLacks(program, options);
+  if (refused.length > 0) {
+    if (!options.ir) return { lacks: refused.map(({ what }) => what) };
+    return failResult(refused.map((lack) => entryRow(program.entry, unsupported(lack), "error")));
+  }
   const { define } = options;
   const files = Object.fromEntries(
     Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
@@ -149,7 +191,12 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     files,
     program.entry,
     undefined,
-    { allowJs: true, skipSemanticDiagnostics: options.skipSemanticDiagnostics, platform: options.platform },
+    {
+      allowJs: true,
+      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      platform: options.platform,
+      emulateNode: options.emulateNode,
+    },
     program.resolutions,
   );
   const errors = typeErrors(ast);
@@ -158,19 +205,30 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   if (ast.sourceFiles.some(fails)) return failResult(errors);
 
   const targets = programExports(ast, options);
+  const isCommand = isWasiCommand(options);
+  const callsMain = isCommand && startsWithMain(ast);
+  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // A module without a function for the outside starts by itself.
+  const hasFunctions = targets.length > 0 || callsMain || lost.some(isFunction);
+  const isModule = ts.isExternalModule(ast.entryFile);
+  const bridged = isModule && hasFunctions;
+  const lacks = options.ir ? [] : programLacks(ast, lost, bridged, options);
+  if (lacks.length > 0) return { lacks };
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const page = pageUse(ast);
   if (page) joinPage(javaScript, page);
-  const entry =
-    page || ts.isExternalModule(ast.entryFile)
-      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "")
-      : javaScript.entry;
+  const isWoken =
+    !isCommand && ast.sourceFiles.some(({ isDeclarationFile, text }) => !isDeclarationFile && TIMERS.test(text));
+  let { entry } = javaScript;
+  if (page || bridged || (isWoken && !isModule))
+    entry = addBridge(javaScript, targets, ast, { isCommand, callsMain, more: page ? PAGE_ENTRY : "" });
+  else if (isWoken) addJobsEntry(javaScript);
   const result = await compileMulti(
     javaScript.files,
     entry,
     {
       allowJs: true,
-      ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
+      ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
@@ -183,12 +241,14 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     ...result,
     errors: [
       ...errors,
-      ...lostExports(ast, targets),
+      ...lost.map(({ name }) =>
+        entryRow(program.entry, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
+      ),
       ...result.errors.map((error) => javaScript.locate(error)),
       ...unsupportedWarnings(result, program.entry),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };

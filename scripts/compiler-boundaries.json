@@ -20712,6 +20712,16 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/embedder-hosts.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/wake-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/value-bridge.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -20752,6 +20762,38 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Moves to the TypeScript frontend together with the analysis whose sources it strips."
+    },
+    {
+      "path": "src/ir-option/default-path.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with the package entry it chooses for; it reads the environment only."
+    },
+    {
+      "path": "src/ir-option/host-needs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the analysis it reads."
+    },
+    {
+      "path": "src/ir-option/options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with the package option's compile entry; it depends on the public option type only."
+    },
+    {
+      "path": "src/ir-option/command-main.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the analysis it reads."
     },
     {
       "path": "src/ir-option/compile.ts",
@@ -22991,6 +23033,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-console-line.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-console.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -23045,6 +23092,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/host-io.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/host-time.ts",
       "state": "clean",
       "layer": "foundation"
@@ -23071,6 +23123,11 @@
     },
     {
       "path": "src/runtime/platform/wasi/host-area.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/thrown-report.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -24432,6 +24489,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-io.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -24793,6 +24855,16 @@
       "path": "src/shared/contracts/test262-agent-entries.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-agent-head.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-command-failures.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-agent-waiters.ts",

@@ -36,5 +36,5 @@ export const waitForTime = (duration: Instr[], pollOneoff: number): Instr[] =>
     pollOneoff,
   );
 
-export const waitForWrite = (descriptor: number, pollOneoff: number): Instr[] =>
-  wait(EVENT_TYPE.fdWrite, storeAt("i32.store", HOST_AREA.subscription + 16, [i32Const(descriptor)]), pollOneoff);
+export const waitForWrite = (descriptor: Instr, pollOneoff: number): Instr[] =>
+  wait(EVENT_TYPE.fdWrite, storeAt("i32.store", HOST_AREA.subscription + 16, [descriptor]), pollOneoff);

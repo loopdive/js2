@@ -2,8 +2,36 @@
 
 ## Unreleased
 
+### Changed: the new compiler core is the default
+
+- **`compile()` and the command line use the IR path**, the compiler core that 0.72.0
+  offered as `ir: true`. It passes 46,300 of 48,735 test262 files in our full list, the
+  direct path 42,796. `ir: false` or `--no-ir` keeps the direct path of 0.72.0.
+- **What the IR path lacks stays on the direct path by itself**: `--target linear`,
+  source maps, WIT, `--link`, `--utf8-storage`, and programs that use the web
+  page, timers without WASI, Node's modules or functions of the host. The command line prints a note, and
+  `result.irPathLacks` gives the reasons. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has
+  the list.
+- **What gets worse.** About 1,300 test262 files pass only on the direct path (estimated
+  from a sample of 600):
+  - about 740 run a text through `eval` or `new Function`, which throws on the IR
+    path, also for a literal text;
+  - about 300 use a second realm, an environment of its own inside the test;
+  - about 260 are single cases, among them module features, iterator helpers and dates.
+  - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
+    as long to compile.
+  - Typed number code is slower: a loop over a `Float64Array` took 18 times as long in our
+    test, a recursive number function 4 times. `ir: false` keeps its speed.
+  - An error thrown by a function that takes and returns only numbers, or by the top
+    level, reaches JavaScript as a `WebAssembly.Exception` without its text.
+  - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
+    arrays and objects.
+
 ### Added
 
+- `--target wasi` on the IR path. The command starts with the exported `main`, writes
+  `console.error` to the error stream, waits for timers, and ends with status 1 after an
+  error or a rejected promise that nothing handles.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.

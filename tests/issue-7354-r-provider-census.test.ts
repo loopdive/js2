@@ -163,8 +163,11 @@ describe("#7354 R — the Prepared presentation's provider census", () => {
     );
     expect(result.success, messages(result).join("\n")).toBe(true);
     const module = new WebAssembly.Module(result.binary as BufferSource);
-    expect(WebAssembly.Module.imports(module)).toEqual([]);
-    const f = new WebAssembly.Instance(module).exports.f as (x: number) => number;
+    // (#9157) The host's calls report what leaves `_start`; none of them boxes the number.
+    const calls = WebAssembly.Module.imports(module).map(({ module: from, name }) => `${from}.${name}`);
+    expect(calls).toEqual(["fd_write", "poll_oneoff", "proc_exit"].map((name) => `wasi_snapshot_preview1.${name}`));
+    const host = { wasi_snapshot_preview1: { fd_write: () => 0, poll_oneoff: () => 0, proc_exit: () => {} } };
+    const f = new WebAssembly.Instance(module, host).exports.f as (x: number) => number;
     expect(f(1)).toBe(1);
     expect(() => f(2)).toThrow();
   });

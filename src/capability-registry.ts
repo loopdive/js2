@@ -4,6 +4,7 @@ import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
+import { EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
 import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
 import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
 
@@ -154,6 +155,12 @@ const CLOCK_EMBEDDER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract
     params: Object.freeze([]),
     results: Object.freeze(["f64"]),
   }),
+  Object.freeze({
+    name: EMBEDDER_MONOTONIC_CLOCK.name,
+    kind: "func" as const,
+    params: Object.freeze([]),
+    results: Object.freeze(["f64"]),
+  }),
 ]);
 
 /**
@@ -171,6 +178,19 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
         { name: "clock_time_get", kind: "func", params: ["i32", "i64", "i32"], results: ["i32"] },
       ]),
       provider("embedder", ["none", "unknown"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
+    ],
+  ),
+  wake: capability(
+    EMBEDDER_WAKE.capabilityId,
+    ["timers:schedule"],
+    [
+      provider(
+        EMBEDDER_WAKE.providerId,
+        ["none", "unknown"],
+        EMBEDDER_WAKE.module,
+        [{ name: EMBEDDER_WAKE.name, kind: "func", params: ["f64"], results: [] }],
+        true,
+      ),
     ],
   ),
   // (#9168) The numbers are the units of `page-abi.ts`.

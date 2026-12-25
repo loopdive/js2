@@ -366,6 +366,10 @@ export interface ProgramObjects {
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
   readonly schedulesAgents?: true;
+  /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
+  readonly isCommand?: true;
+  /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
+  readonly yieldsToHost?: true;
 }
 
 /**
