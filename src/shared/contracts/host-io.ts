@@ -5,3 +5,5 @@
  */
 /** `(stream) -> f64`: hands over all text printed so far, on the stream of this number; answers 0. */
 export const HOST_FLUSH = "js.object.host-flush";
+/** `(status) -> f64`: hands over the printed text and ends the program with this status; answers 0 where nobody ends it. */
+export const HOST_EXIT = "js.object.host-exit";

@@ -60,7 +60,6 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each<[string, CompileOptions, string]>([
-    ["wasi", { target: "wasi" }, "the target 'wasi'"],
     ["linear", { target: "linear" }, "all of the target 'linear'"],
     ["source maps", { sourceMap: true }, "the option 'sourceMap'"],
     ["WIT", { wit: true }, "the option 'wit'"],

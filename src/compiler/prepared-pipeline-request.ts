@@ -47,6 +47,7 @@ export function preparedPresentationRequest(
       deferTopLevelInit: defersTopLevelInit(options),
       ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
+      isCommand: targetProfile.environment === "wasi",
       literalDynamicCodeSources,
     },
     backendOptions,

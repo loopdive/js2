@@ -180,13 +180,14 @@ Without the flag, a request that needs something the IR path lacks is compiled o
 the direct path. The command line prints a note and the result lists the reasons in
 `irPathLacks`. That holds for:
 
-- `--target wasi` and `--target linear`, and the options in the list below;
-- a program that uses the web page (`document`, `window`), timers, `performance` or
-  `process`, unless a `typeof` test guards the use;
+- `--target linear`, and the options in the list below;
+- a program that uses the web page (`document`, `window`), `performance`, `process` or,
+  without `--target wasi`, timers, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program;
 - an exported function that takes or returns something other than data, such as a
-  callback.
+  callback;
+- `await` at the top level of a module that has exports or is imported.
 
 An error in the program is never a reason: it is reported, and the direct path is
 not tried. With `--ir` such a request is an error, or a warning about code that
@@ -210,7 +211,7 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
+- It lacks source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
@@ -230,7 +231,16 @@ What it does not do yet:
 - `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
   direct path.
 - `eval` and `new Function` throw, also with a literal text.
-- `Date.now()` and `new Date()` answer 0, as on the direct path without WASI.
+- `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
+- With `--target wasi` it lacks `process` and Node's modules, so it reads no input. A program
+  with timers is larger there: 440 KB, on the direct path 40 KB.
+
+With `--target wasi` both paths make a command. It runs the modules, then the exported
+`main` if that takes no arguments and returns nothing or a promise of nothing. On the IR
+path `console.error` and `console.warn` write to the error stream. An error that nothing
+catches, also one in a timer or in a rejected promise, is printed there and ends the
+command with status 1. A top-level `await` that nothing can end gives status 13, as in
+Node.
 
 ### `--utf8-storage`
 

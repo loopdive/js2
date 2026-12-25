@@ -5,6 +5,7 @@ import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
   markLibrarySources,
+  missesLibraryGlobal,
   type RealmLibrarySupply,
   withLibrarySources,
 } from "../compiler/realm-library-supply.js";
@@ -573,7 +574,10 @@ function present(
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
-    return withoutDiagnostics(ast, isPrivateChainDiagnostic);
+    return withoutDiagnostics(
+      ast,
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(libraries, diagnostic),
+    );
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;

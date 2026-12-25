@@ -18,7 +18,7 @@ import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instruction
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
-import { HOST_FLUSH } from "../../../shared/contracts/host-io.js";
+import { HOST_EXIT, HOST_FLUSH } from "../../../shared/contracts/host-io.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import { i32Const, localGet } from "../../wasmgc/values/emit-idioms.js";
@@ -76,6 +76,7 @@ class CommandModule {
   readonly #agentNow: number | undefined;
   readonly #agentWait: number | undefined;
   readonly #hostFlush: number | undefined;
+  readonly #hostExit: number | undefined;
   readonly #randomState: number | undefined;
   readonly #prints: boolean;
   /** Whether the program can end by an exception. */
@@ -88,11 +89,12 @@ class CommandModule {
     if (taken) throw new Error(`a WASI command exports its own \`${taken.name}\`: rename the export of that name`);
     this.#module = module;
     const { functions, globals } = module;
-    [this.#clockNow, this.#agentNow, this.#agentWait, this.#hostFlush] = [
+    [this.#clockNow, this.#agentNow, this.#agentWait, this.#hostFlush, this.#hostExit] = [
       CLOCK_NOW,
       AGENT_NOW,
       AGENT_WAIT,
       HOST_FLUSH,
+      HOST_EXIT,
     ].map((contract) => position(functions, `:${contract}`));
     this.#randomState = position(globals, MATH_RANDOM_STATE);
     this.#prints = this.#exported(PREPARE) !== undefined;
@@ -134,7 +136,7 @@ class CommandModule {
       poll_oneoff: this.#prints || this.#throws || waits,
       clock_time_get: waits || this.#agentNow !== undefined || this.#clockNow !== undefined,
       random_get: this.#randomState !== undefined,
-      proc_exit: this.#throws,
+      proc_exit: this.#throws || this.#hostExit !== undefined,
     };
     const module = this.#module;
     const calls = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name]);
@@ -168,6 +170,16 @@ class CommandModule {
         { op: "i32.trunc_sat_f64_s" },
         { op: "call", funcIdx: flush! },
         { op: "f64.const", value: 0 },
+      ],
+    });
+    this.#replaceBody(this.#hostExit, {
+      locals: [],
+      body: [
+        ...flushed,
+        localGet(0),
+        { op: "i32.trunc_sat_f64_s" },
+        { op: "call", funcIdx: call("proc_exit") },
+        { op: "unreachable" },
       ],
     });
   }

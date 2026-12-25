@@ -22,6 +22,7 @@ import { startsWithMain } from "./command-main.js";
 import { hostNeeds } from "./host-needs.js";
 import { forwardedOptions, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
+import { suspendsAtAwait } from "../ir/async/generator-selection.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -92,10 +93,26 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
   );
 }
 
-/** What the checked program asks for beyond its answers: things of the host, and exports that take or return no data. */
-function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: CompileOptions): string[] {
+/**
+ * What the checked program asks for beyond its answers: things of the host, exports that take or return no data, and
+ * an importer that waits for a module, as the bridge would have to for `bridged`.
+ */
+function programLacks(
+  ast: MultiTypedAST,
+  lost: readonly ts.Symbol[],
+  bridged: boolean,
+  options: CompileOptions,
+): string[] {
+  const awaiting = ast.sourceFiles.filter(
+    (source) => !source.isDeclarationFile && source.statements.some(suspendsAtAwait),
+  );
+  const isImported = (source: ts.SourceFile): boolean => bridged || source !== ast.entryFile;
   const functions = hasBridge(options) ? lost.filter(({ flags }) => flags & ts.SymbolFlags.Function) : [];
-  return [...hostNeeds(ast, isWasiCommand(options)), ...functions.map(({ name }) => `the export '${name}'`)];
+  return [
+    ...hostNeeds(ast, isWasiCommand(options)),
+    ...functions.map(({ name }) => `the export '${name}'`),
+    ...(awaiting.some(isImported) ? ["'await' at the top level of a module that is imported or has exports"] : []),
+  ];
 }
 
 /** A file {@link addBridge} made, which has no place in the user's source. */
@@ -180,10 +197,12 @@ export async function compileOnIrPath(
   const targets = programExports(ast, options);
   const callsMain = isWasiCommand(options) && startsWithMain(ast);
   const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
-  const lacks = options.ir ? [] : programLacks(ast, lost, options);
+  // A module without a function for the outside starts by itself.
+  const bridged = ts.isExternalModule(ast.entryFile) && (targets.length > 0 || callsMain);
+  const lacks = options.ir ? [] : programLacks(ast, lost, bridged, options);
   if (lacks.length > 0) return { lacks };
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
-  const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast, callsMain) : javaScript.entry;
+  const entry = bridged ? addBridge(javaScript, targets, ast, callsMain) : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,
     entry,

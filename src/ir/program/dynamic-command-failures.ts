@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9157) What ends a command in failure although its own code goes on, as in node: a rejected promise that nothing
+ * reacted to once the jobs have run (HostPromiseRejectionTracker, §27.2.1.9), and a module whose `await` nothing can
+ * settle. In any other program both are for the host to judge.
+ *
+ * The agent's head holds the rejected promises, the last one first: each record names the one before. A reaction of a
+ * promise that is rejected already joins its list of reactions, which is otherwise empty, so whether somebody reacted
+ * is asked only when the jobs have run.
+ */
+import { HOST_EXIT } from "../../shared/contracts/host-io.js";
+import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
+import { STREAM, printLine } from "./dynamic-console-line.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { argumentCount, argumentOf, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, booleanOf, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
+
+const REJECTION = Object.freeze({ before: 0, promise: 1 } as const);
+/** node's exit status for a module that still waits when nothing is left to run. */
+const UNSETTLED_AWAIT = 13;
+
+const isNull = (value: IrValueId, result: IrValueId): IrInstr => ({
+  kind: "unary",
+  op: "ref.is_null",
+  rand: value,
+  result,
+  resultType: BOOLEAN,
+});
+
+/** Notes that `promise` was rejected while it held `count` reactions. */
+export function noteRejection(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  count: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.isCommand) return [];
+  const [none, unhandled, head, rejection] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const before = argumentOf(b, head, HEAD.rejection);
+  return [
+    numberConst(0, none),
+    booleanOf("f64.eq", count, none, unhandled),
+    statementIf(unhandled, [
+      ...agentHead(b, instr, head),
+      ...before.instrs,
+      ...vectorOf(b, [before.value, promise], rejection),
+      ...setElement(b, head, HEAD.rejection, rejection),
+    ]),
+  ];
+}
+
+/** Notes that `reaction` handles the settled `promise`, which is in the f64 `state`. */
+export function noteReaction(
+  b: ObjectStaticBuilders,
+  promise: IrValueId,
+  state: IrValueId,
+  reaction: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.isCommand) return [];
+  const [rejected, isRejected] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(PROMISE_STATE.rejected, rejected),
+    booleanOf("f64.eq", state, rejected, isRejected),
+    statementIf(isRejected, [realmCall("js.object.promise-react", [promise, reaction])]),
+  ];
+}
+
+/** Once the jobs have run: throws the reason of the first promise that was rejected and that nothing reacted to. */
+export function throwUnhandledRejection(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
+  if (!b.program.objects.isCommand) return [];
+  const place = b.slot("rejection", VALUE);
+  const unhandled = b.slot("unhandled rejection", VALUE);
+  const [head, none, current, ended, more, rejection] = Array.from({ length: 6 }, b.fresh) as IrValueId[];
+  const [rejected, reason, reactions, count, zero, isUnhandled] = Array.from({ length: 6 }, b.fresh) as IrValueId[];
+  const [first, absent, thrown] = Array.from({ length: 3 }, b.fresh) as IrValueId[];
+  const last = argumentOf(b, head!, HEAD.rejection);
+  const promise = argumentOf(b, rejection!, REJECTION.promise);
+  const before = argumentOf(b, rejection!, REJECTION.before);
+  return [
+    ...agentHead(b, instr, head!),
+    ...last.instrs,
+    writeSlot(place, last.value),
+    nullConst(none!),
+    writeSlot(unhandled, none!),
+    ...setElement(b, head!, HEAD.rejection, none!),
+    {
+      kind: "while.loop",
+      cond: [
+        readSlot(place, current!, CARRIER),
+        isNull(current!, ended!),
+        { kind: "unary", op: "i32.eqz", rand: ended!, result: more!, resultType: BOOLEAN },
+      ],
+      condValue: more!,
+      body: [
+        readSlot(place, rejection!, CARRIER),
+        ...promise.instrs,
+        ...before.instrs,
+        // Settled again as it is, the promise answers the reactions it holds.
+        numberConst(PROMISE_STATE.rejected, rejected!),
+        realmCall("js.object.promise-result", [promise.value], reason!),
+        realmCall("js.object.promise-settle", [promise.value, rejected!, reason!], reactions!),
+        argumentCount(reactions!, count!),
+        numberConst(0, zero!),
+        booleanOf("f64.eq", count!, zero!, isUnhandled!),
+        statementIf(isUnhandled!, [writeSlot(unhandled, promise.value)]),
+        writeSlot(place, before.value),
+      ],
+      result: null,
+      resultType: null,
+    },
+    readSlot(unhandled, first!, CARRIER),
+    isNull(first!, absent!),
+    statementIf(
+      absent!,
+      [],
+      [
+        realmCall("js.object.promise-result", [first!], thrown!),
+        { kind: "throw", value: thrown!, result: null, resultType: null },
+      ],
+    ),
+  ];
+}
+
+/** Ends a command whose entry module still waits when nothing is left to run. */
+export function endUnsettled(b: ObjectStaticBuilders): IrInstr[] {
+  if (!b.program.objects.isCommand) return [];
+  const [warning, status] = [b.fresh(), b.fresh()];
+  return [
+    b.text("Warning: Detected unsettled top-level await\n", warning),
+    ...printLine(b, STREAM.error, warning),
+    numberConst(UNSETTLED_AWAIT, status),
+    realmCall(HOST_EXIT, [status], b.fresh()),
+  ];
+}

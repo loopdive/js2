@@ -3,7 +3,7 @@
  * (#8846) The waiters of `Atomics.waitAsync` (§25.4.1): a program is one agent, so each one is that agent's own promise,
  * which a later `Atomics.notify` or the end of its timeout fulfils. The specification's list per block and position is
  * here one list in the order of the waits, whose waiters name theirs: a linked list of records ({@link WAITER}) behind
- * the agent's one head ({@link HEAD}, `js.object.agent-waiters`).
+ * the agent's one head ({@link HEAD}).
  *
  * Time. The agent waits ({@link AGENT_WAIT}) only while it has nothing to run: in a blocking `wait`, and, until the
  * earliest deadline, when the job queue is empty (HostEnqueueTimeoutJob asks for at least the timeout, after the running
@@ -14,6 +14,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { AGENT_NOW, AGENT_WAIT } from "../../shared/contracts/host-time.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
+import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
+import { throwUnhandledRejection } from "./dynamic-command-failures.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -50,34 +52,12 @@ function placeOf(b: ObjectStaticBuilders, { typedArray, index }: WaitedElement) 
   return { buffer, position, instrs };
 }
 
-/**
- * The elements of the head: the first waiter (null: none), the time (a Number of milliseconds, from 0) and (#4365) the
- * host's scheduler of its other agents (null: none, `__js2wasm_agent_scheduler`), where the program names it.
- */
-const HEAD = Object.freeze({ next: 0, now: 1, scheduler: 2 } as const);
 /** The elements of a waiter: the next one as the head's, its place ({@link placeOf}), its deadline and its promise. */
 const WAITER = Object.freeze({ next: 0, buffer: 1, position: 2, deadline: 3, promise: 4 } as const);
 
 /** Whether a program may hold a waiter: one that spells `waitAsync` holds both families (`source-plain-objects.ts`). */
 export const mayHoldWaiters = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "atomics") && holdsFamily(program, "promise");
-
-const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
-  const position = b.fresh();
-  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
-};
-
-/** The agent's head into `head`; it has the scheduler's element only in a program that names the scheduler. */
-function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
-  const [none, zero, start, initial] = Array.from({ length: 4 }, b.fresh);
-  return [
-    nullConst(none!),
-    numberConst(0, zero!),
-    b.intrinsic(instr, "js.number.box", [zero!], start!),
-    ...vectorOf(b, b.program.objects.schedulesAgents ? [none!, start!, none!] : [none!, start!], initial!),
-    realmCall("js.object.agent-waiters", [initial!], head),
-  ];
-}
 
 /** The time last recorded in `head`, into `recorded`; a program without waiters has no head and records none. */
 const recordedTime = (
@@ -339,7 +319,8 @@ function expireInOrder(b: ObjectStaticBuilders, instr: IrInstr, before: IrInstr[
  * has a deadline, the earliest one's timeout and the jobs it queued.
  */
 export function drainAgentJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
-  return mayHoldWaiters(b.program) ? [expireInOrder(b, instr, drainJobs(b, instr))] : drainJobs(b, instr);
+  const jobs = [...drainJobs(b, instr), ...throwUnhandledRejection(b, instr)];
+  return mayHoldWaiters(b.program) ? [expireInOrder(b, instr, jobs)] : jobs;
 }
 
 type Call = Extract<IrInstr, { kind: "call" }>;

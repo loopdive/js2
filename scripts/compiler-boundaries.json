@@ -22981,6 +22981,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-console-line.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-console.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -23030,6 +23035,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/host-io.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/host-time.ts",
       "state": "clean",
       "layer": "foundation"
@@ -23046,6 +23056,11 @@
     },
     {
       "path": "src/runtime/platform/wasi/host-area.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/thrown-report.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -24397,6 +24412,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-io.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -24758,6 +24778,16 @@
       "path": "src/shared/contracts/test262-agent-entries.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-agent-head.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-command-failures.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-agent-waiters.ts",

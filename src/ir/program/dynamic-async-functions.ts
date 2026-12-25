@@ -13,6 +13,7 @@ import { AWAIT_FUNCTIONS, PROMISE_STATE, type AbstractFunction } from "../../sha
 import { ASYNC_FUNCTION_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { endUnsettled } from "./dynamic-command-failures.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { PROMISE_ID } from "./dynamic-promise-capability.js";
@@ -206,7 +207,10 @@ export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
     realmCall("js.object.promise-state", [promise], state),
     numberConst(PROMISE_STATE.pending, pending),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
-    statementIf(isPending, plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await")),
+    statementIf(isPending, [
+      ...endUnsettled(b),
+      ...plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await"),
+    ]),
     numberConst(PROMISE_STATE.rejected, rejected),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: rejected, result: isRejected, resultType: BOOLEAN },
     statementIf(isRejected, [
