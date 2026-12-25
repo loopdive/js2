@@ -107,7 +107,10 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
 
   const keyReads = [{ kind: "fused", index: reads.fused } as const, { kind: "get", index: reads.get } as const].map(
     (read) => {
-      const general = { ...read, ordinary: functions.push({ ...functions[read.index]!, exported: false }) - 1 };
+      const ordinary = functions.push({ ...functions[read.index]!, exported: false }) - 1;
+      // The copy reads the tables of prototypes too.
+      if (readers.has(read.index)) readers.add(ordinary);
+      const general = { ...read, ordinary };
       const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, general);
       return { ...general, reader: add(reader, [any, any, nullableRef(d.place)], any) };
     },
