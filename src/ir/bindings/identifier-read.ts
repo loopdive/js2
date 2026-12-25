@@ -183,7 +183,7 @@ export function realmIntrinsicRead(
 
 /**
  * (#7586, #9090) How `expr`, a name nothing binds, reads a property of `Object.prototype`: the built-in `"intrinsic"`, or
- * the `"property"` of that object where the program may replace the method or only the Object family holds it.
+ * the `"property"` of that object where the program may replace it or only the Object family holds it.
  */
 function inheritedGlobalRead(
   expr: ts.Identifier,
@@ -195,7 +195,7 @@ function inheritedGlobalRead(
   return unbound === "object-prototype" || unbound === "object-prototype-property" ? "property" : undefined;
 }
 
-/** (#9090) Whether `expr` reads a method the global object inherits off `Object.prototype` when it runs. */
+/** (#9090) Whether `expr` reads a property the global object inherits off `Object.prototype` when it runs. */
 export const readsInheritedGlobal = (expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
   resolver?.createsFunctionObjects?.() === true && inheritedGlobalRead(expr, resolver) === "property";
 

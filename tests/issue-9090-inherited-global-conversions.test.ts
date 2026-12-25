@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9090 — `toString`, `valueOf` and the other methods the global object inherits, by their bare names, in programs that
+// #9090 — `toString`, `valueOf` and the other properties the global object inherits, by their bare names, in programs that
 // may write a member under a computed key.
 import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
