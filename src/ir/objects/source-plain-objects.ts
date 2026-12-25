@@ -1024,7 +1024,7 @@ export function programObjects(
     }),
     ...entryFacts(identifiers, realmFamilies, lane),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
-    ...symbolKeyFacts(symbolKeys, namesSymbol && realmFamilies.has("date")),
+    ...symbolKeyFacts(symbolKeys, realmFamilies.has("symbol") && realmFamilies.has("date")),
     ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions: functions || functionValues.length > 0,

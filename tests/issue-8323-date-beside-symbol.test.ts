@@ -9,7 +9,7 @@ import { printedBy } from "./helpers/prepared-stdout.js";
 const SETUP = `const symbol = Symbol("s"); const id = (x) => x;\n`;
 
 async function printed(source: string): Promise<string> {
-  const result = await compile(SETUP + source, {
+  const result = await compile(source, {
     ir: true,
     fileName: "program.mjs",
     target: "standalone",
@@ -67,6 +67,12 @@ const CASES: readonly (readonly [name: string, source: string, expected: string]
 
 describe("conversion to a primitive in a program that holds a Symbol", { timeout: 60_000 }, () => {
   it.each(CASES)("%s", async (_, source, expected) => {
-    expect(await printed(source)).toBe(expected);
+    expect(await printed(SETUP + source)).toBe(expected);
+  });
+
+  it.each(["1", "Symbol.toPrimitive"])("converts a Date where Symbol is a parameter, read as %s", async (read) => {
+    const source = `const id = (x) => x; const f = (Symbol) => [Symbol, ${read}]; f({});
+      const d = new Date(7); console.log(id(d) + 1 === String(d) + "1", id(d) == String(d));`;
+    expect(await printed(source)).toBe("true true");
   });
 });

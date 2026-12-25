@@ -42,7 +42,9 @@ source spells `Symbol.toPrimitive`. What is left are the programs that hold Symb
 
 - The realm holds such a value where the source reads its key (`ProgramObjects.symbolKeys`). A `with` statement already
   counts as a read of @@unscopables, because the language reads it there. Likewise the conversion of an object reads
-  @@toPrimitive: `programObjects` adds it where the program holds Symbols and Dates.
+  @@toPrimitive: `programObjects` adds it where the realm holds `Symbol` and Dates.
+- The Date hint of the ordinary conversion is left out exactly where that lookup runs, no longer where the source reads the
+  key: `Symbol` may be a binding of the program's own (#8880), and then no lookup runs.
 - Nothing else changes: the method, its rung and its row are #8903's.
 
 Tried and dropped: leaving the lookup out where the program can define no method under the key. No survey of the source
@@ -55,4 +57,4 @@ Acceptance criteria
 
 ## Result
 
-`tests/issue-8323-date-beside-symbol.test.ts`, 13 programs with Node's results.
+`tests/issue-8323-date-beside-symbol.test.ts`, 15 programs with Node's results.
