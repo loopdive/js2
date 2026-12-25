@@ -1,14 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** A C program with its library as the typed IR program that the shared preparation, optimizer and backends take. */
-import { AllocSiteRegistry } from "../../ir/analysis/alloc-registry.js";
-import { createIrSourceId } from "../../shared/contracts/identity-values.js";
-import { type ProgramInput, programInput, sourceUnitId } from "../program-input.js";
+import type { DataSegment, HostStub } from "../addressed-module.js";
+import type { ProgramInput } from "../program-input.js";
 import { HEADERS } from "./library/headers.js";
 import { LIBRARY } from "./library/library.js";
-import { CModule, type HostStub } from "./module.js";
+import { CModule } from "./module.js";
 import { parseC } from "./parser.js";
 import { type CSource, type FindInclude, preprocess } from "./preprocessor.js";
-import type { DataSegment } from "./static-data.js";
 
 export interface CProgramOptions {
   /** Reads the files that the program includes with `#include "name"`. */
@@ -26,8 +24,6 @@ export interface CProgram {
   readonly memorySize: number;
 }
 
-const START = "<start>";
-
 export function cProgram(source: CSource, { include, defines = {} }: CProgramOptions = {}): CProgram {
   const find: FindInclude = (name, from) => {
     const own = from === undefined ? undefined : include?.(name, from);
@@ -36,20 +32,8 @@ export function cProgram(source: CSource, { include, defines = {} }: CProgramOpt
   };
   const unitOf = (file: CSource) => parseC(preprocess(file, find, defines), file.name);
   const { name: fileName } = source;
-  const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: fileName });
-  const allocations = new AllocSiteRegistry();
-  const module = new CModule([unitOf(source), unitOf({ name: "<library>", text: LIBRARY })], {
-    sourceId,
-    start: { unitId: sourceUnitId(sourceId, "module-init", 0), name: START },
-    allocations,
-    unitId: (ordinal) => sourceUnitId(sourceId, "top-level-function", ordinal),
-  });
-  const start = module.translate({ position: { file: fileName, line: 1, column: 1 } });
-  const { functions, globals, hosts, segments, data } = module;
-  return {
-    input: programInput({ sourceId, fileName, start, functions, globals, allocations }),
-    hosts,
-    segments,
-    memorySize: data.size,
-  };
+  const module = new CModule([unitOf(source), unitOf({ name: "<library>", text: LIBRARY })], fileName);
+  const input = module.translate({ position: { file: fileName, line: 1, column: 1 } });
+  const { hosts, segments, data } = module;
+  return { input, hosts, segments, memorySize: data.size };
 }

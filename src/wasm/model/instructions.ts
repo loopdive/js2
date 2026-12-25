@@ -165,8 +165,13 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i32.ctz" }
+  | { op: "i32.popcnt" }
+  | { op: "i32.rotl" }
   | { op: "i64.clz" }
   | { op: "i64.ctz" }
+  | { op: "i64.popcnt" }
+  | { op: "i64.rotl" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
   | { op: "i32.trunc_sat_f64_s" }
@@ -308,6 +313,7 @@ type InstrBase =
   | { op: "f32.sub" }
   | { op: "f32.mul" }
   | { op: "f32.div" }
+  | { op: "f32.copysign" }
   | { op: "f32.eq" }
   | { op: "f32.ne" }
   | { op: "f32.lt" }
@@ -315,6 +321,10 @@ type InstrBase =
   | { op: "f32.gt" }
   | { op: "f32.ge" }
   | { op: "f32.neg" }
+  | { op: "f32.ceil" }
+  | { op: "f32.floor" }
+  | { op: "f32.trunc" }
+  | { op: "f32.nearest" }
   | { op: "f32.abs" }
   | { op: "f32.sqrt" }
   | { op: "f32.convert_i32_s" }

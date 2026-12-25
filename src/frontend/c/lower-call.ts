@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Translates the calls of C. */
+import { irTypeOf } from "../addressed-module.js";
 import { builtinOf, NOTHING, writeBuiltin } from "./builtins.js";
-import { type CValue, irTypeOf } from "./code.js";
+import { type CValue } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import type { FunctionBody } from "./lower-function.js";
 import type { CallExpression } from "./syntax.js";

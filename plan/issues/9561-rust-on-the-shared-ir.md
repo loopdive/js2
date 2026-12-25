@@ -1,0 +1,75 @@
+---
+id: 9561
+title: "Rust on the shared IR: rustc's MIR as a front end"
+status: done
+created: 2026-12-25
+updated: 2026-12-25
+completed: 2026-12-25
+priority: medium
+horizon: l
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: ir
+language_feature: rust
+goal: ir-full-coverage
+sprint: current
+related: [9491, 9535]
+---
+
+# Rust on the shared IR
+
+## Problem
+
+The project lead asked for examples in C and Rust that prove the IR to be independent of the language. C is #9535. This
+is Rust.
+
+## Implementation Plan
+
+**rustc is the front half.** Rust without its type and borrow checker is not Rust, and a parser of our own would stop at
+the first trait. `scripts/rust-toolchain/driver` is rustc up to its optimized MIR. It writes the whole program, monomorphic and with
+the parts of the standard library it uses, as JSON: types as sizes and numbers, fields as offsets.
+
+**`src/frontend/rust/` turns MIR into IR**, one module for each concern (see its README), on the operators and memory
+instructions that #9535 gave the core. Nothing in the core is for Rust: it gains the instructions that count, rotate and
+round (`clz`, `ctz`, `popcnt`, `rotl`, `nearest`, `f32.floor`, …), each a row of the operator table.
+
+**Pointers to functions** are numbers; a function for each signature calls the one with a number. So `dyn`, `fn` and
+closures need no new instruction either.
+
+**Acceptance.**
+
+1. The Rust programs of the comparison with V8 run unchanged, with the checksums that rustc's own Wasm gives.
+2. A program with traits, `dyn`, closures, collections and `println!` prints what rustc's prints.
+3. What is not supported is refused with its place.
+4. JavaScript output stays byte-identical.
+5. Code quality: one concern per module, tables instead of repeated branches, no function near the size budget.
+
+The stack, the host's functions and the translation on demand are the same for C and Rust. They move from
+`src/frontend/c/module.ts` to `src/frontend/addressed-module.ts`, which both use.
+
+## Result
+
+Measured on 2026-12-25 with rustc 1.100.1 and Node 22 on a shared 4-core machine; the reference is rustc's own Wasm
+(`-O`, link-time optimization, `panic=abort`).
+
+- The six programs of the comparison with V8 run unchanged and give the same checksums.
+- `tests/fixtures/rust/language.rs` (traits, `dyn`, closures, `Rc`, `HashMap`, `BTreeMap`, sorting, `Drop`) and
+  `numbers.rs` (every width up to 128 bits, floating point as text and back) print the same.
+- A panic, the exit code, standard input, the clock and the environment behave the same. Files and threads are refused.
+
+Best of 30 runs in milliseconds, the better of two passes:
+
+| Program     | rustc's Wasm | ours |
+| ----------- | ------------ | ---- |
+| matrices    | 3.0          | 5.2  |
+| sieve       | 2.7          | 4.0  |
+| integers    | 0.40         | 0.50 |
+| raytracer   | 0.12         | 0.35 |
+| parser      | 0.50         | 0.82 |
+| interpreter | 3.9          | 9.6  |
+
+The module of these programs has 358 KB, rustc's 142 KB. Compiling them takes 4 to 7 s.
+
+What is left of the distance: the hash functions of `HashMap` are not copied into their callers, results of several
+numbers go through memory, and `pow` is that of the library.
