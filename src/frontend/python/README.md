@@ -47,6 +47,8 @@ line and the reason. Known differences:
   without end runs out of memory.
 - `<` between texts compares UTF-16 units. A text from TypeScript with characters
   beyond U+FFFF can come out before one with characters above U+E000.
+- Two tuples or lists with the same `nan` object are equal in Python, which looks at the object first. Here a `nan` equals
+  nothing, also in a tuple.
 - `bisect` and `heapq` do what their Python code does. CPython runs a version in C,
   which for an empty heap says "index out of range" instead of "pop from empty list".
 - The code has to be valid Python; not every syntax error is reported.
@@ -67,12 +69,12 @@ A value of the type `C` can always be None, whether the annotation says
 to an attribute checks it and raises Python's `AttributeError`.
 
 Supported: `int`, `float`, `bool`, `str`, lists of numbers,
-strings, lists and instances; functions with constant defaults, arguments by name, module variables;
-classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, b = x, y`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
+strings, lists, tuples and instances; tuples with the types of their elements (`tuple[int, str]`), whose index is a constant; functions with constant defaults, arguments by name, module variables;
+classes with `__init__`, `__str__`, `__repr__`, `__lt__` and methods; `a, (b, c) = value`, also behind `for`; `is`; `if`, `while`, `for` over `range`, `reversed(range(…))`, lists and strings;
 `raise` of a built-in exception with one text, and `try` with `except`, `else` and `finally`; f-strings without a format; `print`, `len`,
 `abs`, `min`, `max`, `int`, `float`, `str`, `repr`, `bool`, `math.sqrt`, `math.floor`.
 Not supported: inheritance, other special methods, class variables, properties,
-decorators, exceptions of the program's own, dictionaries, tuples, lists of `bool`, closures,
+decorators, exceptions of the program's own, dictionaries, empty tuples, lists of `bool`, closures,
 generators, slices, and everything else.
 
 ## Exceptions
@@ -84,7 +86,8 @@ handler. `except` asks for the names of the built-in exceptions below the one it
 text (`str(error)`, `print(error)`) and `is`; its attributes, such as `args`, and its `repr` are refused. After
 `except … as error`, `error` has no value, as in Python. `raise … from …` checks the cause and does not keep it.
 
-A file that TypeScript imports can raise exceptions, not handle them yet.
+A file that TypeScript imports can raise exceptions, not handle them yet. What takes, returns or holds a tuple stays in
+Python there: it is no export.
 
 ## Importing a Python file into TypeScript
 
@@ -181,13 +184,13 @@ refusal inside of a function stands at the call. These names win over a file of 
 | Module | Supported | Refused |
 | --- | --- | --- |
 | `bisect` | all | |
-| `heapq` | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop` | `merge`, `nlargest`, `nsmallest`: they need tuples and generators |
+| `heapq` | `heappush`, `heappop`, `heapify`, `heapreplace`, `heappushpop` | `merge`, `nlargest`, `nsmallest`: they need generators |
 
 ## Modules
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
 `lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
-`containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
+`containers.ts`, `tuples.ts`, `instances.ts`, `comparisons.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
 `builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
 `module.ts`; library: `library.ts`, `generic.ts`, `inference.ts`; types: `types.ts`,
 `classes.ts`) → `code.ts`, the code of one

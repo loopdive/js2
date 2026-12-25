@@ -6,7 +6,8 @@ import type { PythonBody, PythonValue } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { PythonFunction } from "./module.js";
-import type { Node } from "./syntax.js";
+import type { Node, OrderComparison } from "./syntax.js";
+import { isTuple } from "./tuples.js";
 import { isList, ownStorage, type ValueType } from "./types.js";
 
 export type InstanceValue = PythonValue & { readonly type: InstanceType };
@@ -99,32 +100,41 @@ export function construct(body: PythonBody, type: InstanceType, args: readonly P
   return present(body, { type, id: made });
 }
 
-/** `left < right` or `left > right`; undefined for a class that does not say it. */
+/** The method that can answer `operator` for two instances of `type`. */
+export const orderOf = (type: InstanceType, operator: OrderComparison): PythonFunction | undefined =>
+  operator === "<" || operator === ">" ? type.method("__lt__") : undefined;
+
+/** The order of two instances; undefined if their class has none. */
 export function ordered(
   body: PythonBody,
-  operator: "<" | ">",
+  operator: OrderComparison,
   left: InstanceValue,
   right: InstanceValue,
   at: Node,
-): PythonValue | undefined {
-  const { type } = left;
-  const method = type.method("__lt__");
+): IrValueId | undefined {
+  const method = orderOf(left.type, operator);
   if (!method) return undefined;
-  const { builder } = body;
   // Without `__gt__`, Python asks the right one whether it is less.
   const [asked, other] = operator === "<" ? [left, right] : [right, left];
-  if (!isPresent(body, asked)) {
-    const isNone = builder.emitRefIsNull(asked.id);
-    const fail = (condition: IrValueId, otherType: string): void => {
-      const types = operator === "<" ? ["NoneType", otherType] : [otherType, "NoneType"];
-      body.failIf(condition, "_no_order", operator, ...types);
-    };
-    if (!isPresent(body, other))
-      fail(builder.emitBinary("i32.and", isNone, builder.emitRefIsNull(other.id), irBool()), "NoneType");
-    fail(isNone, `${type}`);
-  }
-  return body.call(method, [present(body, asked), other], at);
+  if (!isPresent(body, asked))
+    body.rarely(body.builder.emitRefIsNull(asked.id), () => raiseNoOrder(body, operator, left, right));
+  return body.call(method, [present(body, asked), other], at)!.id;
 }
+
+/** Raise what Python raises for `left operator right` between values without an order. */
+export function raiseNoOrder(body: PythonBody, operator: string, left: PythonValue, right: PythonValue): void {
+  const { builder } = body;
+  const textOf = (text: string): PythonValue => ({ type: "str", id: builder.emitStringConst(text) });
+  const typeOf = (value: PythonValue): PythonValue => {
+    const name = (): IrValueId => textOf(nameOf(value.type)).id;
+    if (!isInstanceValue(value) || isPresent(body, value)) return textOf(nameOf(value.type));
+    return body.choose("str", isNotNone(body, value), name, () => textOf("NoneType").id);
+  };
+  body.runPrelude("_no_order", textOf(operator), typeOf(left), typeOf(right));
+}
+
+/** What `type(value).__name__` is for a value that is not None. */
+export const nameOf = (type: ValueType): string => (isTuple(type) ? "tuple" : isList(type) ? "list" : `${type}`);
 
 /** Whether two values of one class are the same instance, or both None. */
 export function isSame(body: PythonBody, left: InstanceValue, right: InstanceValue): IrValueId {

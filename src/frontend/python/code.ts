@@ -31,6 +31,7 @@ import { parsePython } from "./parser.js";
 import { PRELUDE } from "./prelude.js";
 import { reporting } from "./exception-values.js";
 import type { ImportedNames, Node, Statement } from "./syntax.js";
+import { TupleTypes } from "./tuples.js";
 import { F64, irTypeOf, isNumeric, type ResultType, sharedStorage, type ValueType } from "./types.js";
 
 type UnitName = Pick<IrFunction, "unitId" | "name">;
@@ -86,6 +87,7 @@ export class PythonCode implements ModuleStorage {
   private readonly byRef = new Map<IrFuncRef, PlacedFunction>();
   private readonly constructors = new Map<InstanceType, PlacedFunction>();
   private readonly libraries = new Map<string, PythonModule>();
+  readonly tuples = new TupleTypes(() => this.classId());
   private classCount = 0;
   /** The names that surely have a value once the module's own code has run. */
   private bound: ReadonlySet<string> = new Set();

@@ -10,7 +10,7 @@ import { emitNumberRemainder } from "../../ir/numeric/remainder-fast-path.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { IntRange, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
-import type { ArithmeticOperator, ComparisonOperator, Expression, NumberComparison } from "./syntax.js";
+import type { ArithmeticOperator, Expression, NumberComparison } from "./syntax.js";
 import { F64, isNumeric } from "./types.js";
 
 export const MAX_INT = Number.MAX_SAFE_INTEGER;
@@ -243,11 +243,11 @@ export function textsOrdered(
   operator: NumberComparison,
   left: PythonValue,
   right: PythonValue,
-): PythonValue {
+): IrValueId {
   const { builder } = body;
   const order = builder.emitIntrinsic("js.value.string_compare", [left.id, right.id])!;
   const sign = builder.emitUnary("f64.convert_i32_s", order, F64);
-  return { type: "bool", id: builder.emitBinary(COMPARISONS[operator], sign, floatConstant(body, 0), irBool()) };
+  return builder.emitBinary(COMPARISONS[operator], sign, floatConstant(body, 0), irBool());
 }
 
 /** The comparison of two numbers. */
@@ -256,10 +256,7 @@ export function compared(
   operator: NumberComparison,
   left: PythonValue,
   right: PythonValue,
-): PythonValue {
+): IrValueId {
   const [a, b] = [numberOf(body, left).id, numberOf(body, right).id];
-  return { type: "bool", id: body.builder.emitBinary(COMPARISONS[operator], a, b, irBool()) };
+  return body.builder.emitBinary(COMPARISONS[operator], a, b, irBool());
 }
-
-export const isNumberComparison = (operator: ComparisonOperator): operator is NumberComparison =>
-  Object.hasOwn(COMPARISONS, operator);

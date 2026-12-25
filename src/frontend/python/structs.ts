@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** The structs that carry instances and tuples. */
+import { irClassTypeRef } from "../../ir/abi-bindings.js";
+import { IR_CLASS_SHAPE_CELL, type IrClassFieldDescriptor, type IrType } from "../../ir/core/types.js";
+import type { IrClassId } from "../../shared/contracts/ir-identity.js";
+
+export interface StructTypes {
+  /** A reference that can be null. */
+  readonly irType: IrType;
+  /** A reference that is surely none. */
+  readonly present: Extract<IrType, { kind: "class" }>;
+}
+
+/** The types of a struct with `fields`, whose constructor takes them all. Both lists can still grow. */
+export function structTypes(
+  classId: IrClassId,
+  className: string,
+  fields: readonly IrClassFieldDescriptor[],
+  constructorParams: readonly IrType[],
+): StructTypes {
+  const shape = { [IR_CLASS_SHAPE_CELL]: true, classId, className, fields, methods: [], constructorParams } as const;
+  return {
+    irType: { kind: "val", val: { kind: "ref_null", typeIdx: 0 }, typeRef: irClassTypeRef(classId, className) },
+    present: { kind: "class", shape },
+  };
+}

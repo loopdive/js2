@@ -8,9 +8,10 @@ import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
 import { refuse } from "./diagnostics.js";
 import { isInstanceValue, isNotNone } from "./instances.js";
-import { floatConstant, rangeOf } from "./numbers.js";
+import { floatConstant, intConstant, rangeOf } from "./numbers.js";
 import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
+import { elementsOf, isTuple, isTupleValue, type TupleValue } from "./tuples.js";
 import { sharedStorage, F64, I32, isList, type ListType } from "./types.js";
 
 const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
@@ -26,6 +27,7 @@ export function newList(body: PythonBody, type: ListType, values: readonly Pytho
 /** The length as an `i32`; undefined for a value that has none. */
 function length(body: PythonBody, value: PythonValue): IrValueId | undefined {
   if (isListValue(value)) return body.builder.emitVecLenI32(value.id);
+  if (isTuple(value.type)) return i32(body, value.type.elements.length);
   if (value.type !== "str") return undefined;
   return body.builder.emitUnary("i32.trunc_sat_f64_s", body.builder.emitStringLen(value.id), I32);
 }
@@ -73,7 +75,30 @@ export function elementAt(body: PythonBody, of: PythonValue, place: IrValueId): 
 }
 
 export function indexed(body: PythonBody, of: PythonValue, index: PythonValue, at: Node): PythonValue {
+  if (isTupleValue(of)) return tupleElement(body, of, index, at);
   return elementAt(body, of, position(body, of, index, `_${isList(of.type) ? "list" : "string"}_index_error`, at));
+}
+
+function tupleElement(body: PythonBody, tuple: TupleValue, index: PythonValue, at: Node): PythonValue {
+  const { length } = tuple.type.elements;
+  const { min, max } = rangeOf(index);
+  if (index.type !== "int" || min !== max || min < -length || min >= length)
+    refuse(`the index of a ${tuple.type} has to be a constant from ${-length} to ${length - 1}`, at);
+  return elementsOf(body, tuple)(min < 0 ? min + length : min);
+}
+
+/** The values of `count` targets that `value` is assigned to. */
+export function unpacked(body: PythonBody, value: PythonValue, count: number, at: Node): readonly PythonValue[] {
+  const places = Array.from({ length: count }, (_, index) => index);
+  if (isTupleValue(value)) {
+    const { length } = value.type.elements;
+    if (length !== count) refuse(`${count} targets cannot take the ${length} values of a ${value.type}`, at);
+    return places.map(elementsOf(body, value));
+  }
+  if (!isListValue(value) && value.type !== "str") refuse(`a value of type ${value.type} has no elements`, at);
+  const size = lengthOf(body, value, at);
+  body.runPrelude("_require_count", size, intConstant(body, count));
+  return places.map((place) => elementAt(body, value, i32(body, place)));
 }
 
 export function storeElement(

@@ -323,6 +323,7 @@ class StatementParser extends ExpressionParser {
     if (this.accept("None")) return { kind: "none", position };
     const name = this.name();
     if (!this.accept("[")) return { kind: "name", name, position };
+    if (name === "tuple") return { kind: "tuple", elements: this.listUntil("]", () => this.annotation()), position };
     const element = this.annotation();
     if (name !== "list" || !this.accept("]")) refuse(`the type '${name}[...]' is not supported`, { position });
     return { kind: "list", element, position };

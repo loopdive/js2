@@ -6,7 +6,8 @@
 import type { PythonPosition } from "./diagnostics.js";
 
 export type ArithmeticOperator = "+" | "-" | "*" | "/" | "//" | "%" | "**" | "@" | "<<" | ">>" | "&" | "^" | "|";
-export type NumberComparison = "==" | "!=" | "<" | "<=" | ">" | ">=";
+export type OrderComparison = "<" | "<=" | ">" | ">=";
+export type NumberComparison = OrderComparison | "==" | "!=";
 export type ComparisonOperator = NumberComparison | "is" | "is not" | "in" | "not in";
 
 export interface Node {
@@ -122,6 +123,7 @@ export type Annotation = Node &
     | { readonly kind: "name"; readonly name: string }
     | { readonly kind: "none" }
     | { readonly kind: "list"; readonly element: Annotation }
+    | { readonly kind: "tuple"; readonly elements: readonly Annotation[] }
     /** `X | None` */
     | { readonly kind: "optional"; readonly type: Annotation }
     /** `"X"`, which Python does not evaluate. */

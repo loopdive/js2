@@ -6,26 +6,18 @@ import { boundArguments } from "./arguments.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
+import { comparison } from "./comparisons.js";
 import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { newException, objectOf } from "./exception-values.js";
 import { callGeneric, decided } from "./generic.js";
-import { construct, forTypeScript, isInstanceValue, isSame, methodOf, none, ordered, readField } from "./instances.js";
+import { construct, forTypeScript, isInstanceValue, methodOf, none, readField } from "./instances.js";
 import type { PythonFunction, PythonModule } from "./module.js";
-import {
-  calculated,
-  compared,
-  floatConstant,
-  intConstant,
-  isNumberComparison,
-  MAX_INT,
-  negated,
-  numberOf,
-  textsOrdered,
-} from "./numbers.js";
+import { calculated, floatConstant, intConstant, MAX_INT, negated, numberOf } from "./numbers.js";
 import { runtimeCall } from "./runtime-calls.js";
-import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
+import type { ArithmeticOperator, Expression, ExpressionOf, Node } from "./syntax.js";
 import { textOf } from "./texts.js";
+import { isTuple, newTuple } from "./tuples.js";
 import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
 
 type Lower<K extends Expression["kind"]> = (
@@ -43,7 +35,14 @@ const unsupported =
     refuse(`${what} not supported`, at);
 
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
-  tuple: unsupported("tuples are"),
+  tuple: (body, { elements, ...at }, expected) => {
+    if (!elements.length) refuse("an empty tuple is not supported", at);
+    const types = expected && isTuple(expected) ? expected.elements : [];
+    return newTuple(
+      body,
+      elements.map((each, index) => lowerExpression(body, each, types[index])),
+    );
+  },
   set: unsupported("sets are"),
   dict: unsupported("dictionaries are"),
   ellipsis: unsupported("'...' is"),
@@ -189,35 +188,6 @@ export function operated(
   if (operator === "+" && left.type === "str" && right.type === "str") return joined(body, [left.id, right.id]);
   if (operator === "*" && isList(left.type) && right.type === "int")
     return body.callListPrelude("_repeated", { ...left, type: left.type }, right);
-  return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
-}
-
-function comparison(
-  body: PythonBody,
-  operator: ComparisonOperator,
-  left: PythonValue,
-  right: PythonValue,
-  at: Expression,
-): PythonValue {
-  const { builder } = body;
-  if (isNumberComparison(operator) && isNumeric(left.type) && isNumeric(right.type))
-    return compared(body, operator, left, right);
-  if (operator === "in" || operator === "not in") refuse(`the operator '${operator}' is not supported`, at);
-  if ((operator === "<" || operator === ">") && isInstanceValue(left) && left.type === right.type) {
-    const result = ordered(body, operator, left, { ...right, type: left.type }, at);
-    if (result) return result;
-  }
-  const isEquality = operator === "==" || operator === "!=";
-  const isNegated = operator === "!=" || operator === "is not";
-  if (!isEquality && isNumberComparison(operator) && left.type === "str" && right.type === "str")
-    return textsOrdered(body, operator, left, right);
-  if (isEquality && left.type === "str" && right.type === "str")
-    return { type: "bool", id: builder.emitStringEq(left.id, right.id, isNegated) };
-  if ((isEquality || !isNumberComparison(operator)) && isInstanceValue(left) && left.type === right.type) {
-    // Without __eq__, two instances are equal if they are the same.
-    const same = isSame(body, left, { ...right, type: left.type });
-    return { type: "bool", id: isNegated ? builder.emitUnary("i32.eqz", same, irBool()) : same };
-  }
   return refuse(`'${operator}' between ${left.type} and ${right.type} is not supported`, at);
 }
 

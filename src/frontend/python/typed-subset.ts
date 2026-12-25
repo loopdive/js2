@@ -3,10 +3,6 @@
 import { refuse } from "./diagnostics.js";
 import type { ClassDefinition, Expression, FunctionDefinition, Node, Parameter, Statement } from "./syntax.js";
 
-/** The variable that `target` is. */
-export const nameOf = (target: Expression): string =>
-  target.kind === "name" ? target.name : refuse("only a name is supported here", target);
-
 export function requireTypedFunction(definition: FunctionDefinition): void {
   refuseDecorators(definition);
   for (const { rest, standard, annotation, name, position } of definition.parameters) {

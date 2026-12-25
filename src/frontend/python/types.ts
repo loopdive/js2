@@ -3,6 +3,7 @@
 import { irVal, irVec, type IrType } from "../../ir/core/types.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { InstanceType } from "./classes.js";
+import type { TupleType } from "./tuples.js";
 
 export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
@@ -14,7 +15,7 @@ const SCALARS = { int: F64, float: F64, bool: irBool(), str: STRING } as const s
 
 export type ScalarType = keyof typeof SCALARS;
 /** Every type exists once, so `===` compares them. */
-export type ValueType = ScalarType | ListType | InstanceType;
+export type ValueType = ScalarType | ListType | TupleType | InstanceType;
 /** What a function returns: a value or nothing. */
 export type ResultType = ValueType | "None";
 
@@ -29,7 +30,7 @@ export abstract class ReferenceType {
   private listed: ListType | undefined;
 
   /** The type of the lists of such values. */
-  asElement(this: ListType | InstanceType): ListType {
+  asElement(this: ListType | TupleType | InstanceType): ListType {
     this.listed ??= new ListType(this);
     return this.listed;
   }
@@ -65,5 +66,5 @@ export function listOf(element: ValueType): ListType | undefined {
   return typeof element === "string" ? SCALAR_LISTS[element] : element.asElement();
 }
 
-/** What a local variable or a field holds: an instance keeps its type there. */
+/** What a local variable or a field holds: an instance and a tuple keep their type there. */
 export const ownStorage = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));

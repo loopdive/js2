@@ -5,7 +5,8 @@ import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "../../ir/core/async-callables.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import type { PythonBody, PythonValue } from "./body.js";
-import { EXTERNREF, F64, STRING, type ValueType } from "./types.js";
+import { PRINTABLE_BORDERS } from "./printable.js";
+import { EXTERNREF, F64, I32, STRING, type ValueType } from "./types.js";
 
 /** The shortest text that reads back as the number, as JavaScript writes it. */
 export const numberText = (body: PythonBody, number: IrValueId): IrValueId =>
@@ -40,6 +41,12 @@ const RUNTIME_CALLS: Readonly<Record<string, RuntimeCall>> = {
     type: "str",
     id: numberText(body, value!),
   }),
+  _code: ({ builder }, [char]) => {
+    const start = builder.emitConst({ kind: "i32", value: 0 }, I32);
+    const callee = irIntrinsicFuncRef("js.object.string-char-code-at");
+    return { type: "int", id: builder.emitCall(callee, [builder.emitCoerceToExternref(char!), start], F64)! };
+  },
+  _printable_borders: ({ builder }) => ({ type: "str", id: builder.emitStringConst(PRINTABLE_BORDERS) }),
   _size: unary("float", "f64.abs"),
   _floor: unary("float", "f64.floor"),
   _whole: unary("int", "f64.trunc"),

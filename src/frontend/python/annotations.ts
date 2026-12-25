@@ -16,6 +16,9 @@ export function requireBound(body: PythonBody, annotation: Annotation, members?:
   else if (annotation.kind === "list") {
     requireName("list");
     requireBound(body, annotation.element, members);
+  } else if (annotation.kind === "tuple") {
+    requireName("tuple");
+    for (const element of annotation.elements) requireBound(body, element, members);
   } else if (annotation.kind === "optional") {
     if (annotation.type.kind === "quoted") refuse("write the quotes around the whole type: 'X | None'", annotation);
     requireBound(body, annotation.type, members);

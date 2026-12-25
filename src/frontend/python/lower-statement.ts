@@ -6,7 +6,7 @@ import { requireBound, requireMembers, requireSignature } from "./annotations.js
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
-import { elementAt, withinLength } from "./containers.js";
+import { elementAt, unpacked, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { decided } from "./generic.js";
 import { guarded } from "./handlers.js";
@@ -15,7 +15,6 @@ import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { raise } from "./raising.js";
 import type { ClassDefinition, Expression, ExpressionOf, Node, Statement, StatementOf } from "./syntax.js";
 import { isForeignField, targetOf, targetType } from "./targets.js";
-import { nameOf } from "./typed-subset.js";
 import { F64, I32, isList } from "./types.js";
 
 const NESTED_IMPORT = "an import inside of another statement is not supported";
@@ -69,14 +68,13 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   assign: (body, { target, annotation, value, also }, nested) => {
     if (also) refuse("an assignment to several targets is not supported", target);
-    if (target.kind === "tuple") {
+    if (isPattern(target)) {
       assignEach(body, target, value, !nested);
       return;
     }
-    const known = annotation ? body.typeNamed(annotation) : targetType(body, target);
-    const lowered = known
-      ? lowerAs(body, value, known, "the value", isForeignField(body, target))
-      : lowerExpression(body, value);
+    const lowered = annotation
+      ? lowerAs(body, value, body.typeNamed(annotation), "the value", isForeignField(body, target))
+      : valueFor(body, target, value);
     targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
     if (annotation && !body.owner) requireBound(body, annotation);
@@ -168,18 +166,38 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
 };
 
-/** `a, b = x, y`: all values first, then the targets from left to right. */
-function assignEach(body: PythonBody, target: ExpressionOf<"tuple">, value: Expression, once: boolean): void {
+const isPattern = (target: Expression): target is ExpressionOf<"tuple" | "list"> =>
+  target.kind === "tuple" || target.kind === "list";
+
+/** `a, b = value`: all values first, then the targets from left to right. */
+function assignEach(
+  body: PythonBody,
+  { elements, position }: ExpressionOf<"tuple" | "list">,
+  value: Expression,
+  once: boolean,
+): void {
+  // Two literals of the same length need no tuple between them.
+  if (value.kind === "tuple" && value.elements.length === elements.length) {
+    const values = value.elements.map((each, index) => valueFor(body, elements[index]!, each));
+    elements.forEach((each, index) => store(body, each, values[index]!, once));
+  } else store(body, { kind: "tuple", elements, position }, lowerExpression(body, value), once);
+}
+
+/** The value of `value`, which is assigned to `target`. */
+function valueFor(body: PythonBody, target: Expression, value: Expression): PythonValue {
+  const known = targetType(body, target);
+  return known ? lowerAs(body, value, known, "the value", isForeignField(body, target)) : lowerExpression(body, value);
+}
+
+/** Assign `value` to `target`, which can have parts that take its elements. */
+function store(body: PythonBody, target: Expression, value: PythonValue, once: boolean): void {
+  if (!isPattern(target)) {
+    targetOf(body, target, once).write(value);
+    return;
+  }
   const { elements } = target;
-  if (value.kind !== "tuple" || value.elements.length !== elements.length)
-    refuse("only as many values as targets can be assigned: a, b = 1, 2", value);
-  const values = value.elements.map((each, index) => {
-    const known = targetType(body, elements[index]!);
-    return known
-      ? lowerAs(body, each, known, "the value", isForeignField(body, elements[index]!))
-      : lowerExpression(body, each);
-  });
-  elements.forEach((each, index) => targetOf(body, each, once).write(values[index]!));
+  const values = unpacked(body, value, elements.length, target);
+  elements.forEach((each, index) => store(body, each, values[index]!, once));
 }
 
 function bindClass(body: PythonBody, { name, methods }: ClassDefinition): void {
@@ -221,14 +239,9 @@ interface Counting {
   value(count: IrValueId): PythonValue;
 }
 
-function counted(
-  body: PythonBody,
-  { target, body: statements, position }: StatementOf<"for">,
-  counting: Counting,
-): void {
-  const name = nameOf(target);
+function counted(body: PythonBody, { target, body: statements }: StatementOf<"for">, counting: Counting): void {
   const { builder } = body;
-  const slot = builder.declareSlot(`${name}$count`, { kind: counting.kind });
+  const slot = builder.declareSlot(`$count`, { kind: counting.kind });
   builder.emitSlotWrite(slot, counting.start);
   let condValue!: IrValueId;
   const cond = builder.collectBodyInstrs(() => {
@@ -236,7 +249,7 @@ function counted(
   });
   loop(body, body.bound, (loopLabel) => {
     const code = builder.collectBodyInstrs(() => {
-      body.assign(name, counting.value(builder.emitSlotRead(slot)), { position }, true);
+      store(body, target, counting.value(builder.emitSlotRead(slot)), true);
       lowerStatements(body, statements, true);
     });
     const update = builder.collectBodyInstrs(() =>

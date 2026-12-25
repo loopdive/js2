@@ -18,6 +18,7 @@ import type {
   Parameter,
   Statement,
 } from "./syntax.js";
+import type { TupleType, TupleTypes } from "./tuples.js";
 import { requireTypedClass, requireTypedFunction, typeOfParameter } from "./typed-subset.js";
 import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
 
@@ -59,6 +60,7 @@ export interface ModuleStorage {
    * an exception ends the program.
    */
   readonly raise: ((builder: IrFunctionBuilder, name: IrValueId, message: IrValueId) => void) | undefined;
+  readonly tuples: TupleTypes;
   /** The program has a `try`, so exceptions are objects. */
   readonly canHandle: boolean;
   /** What an import from a file of the program stands for, under its local names. */
@@ -272,6 +274,9 @@ export class PythonModule {
         // Every instance can be None.
         return isInstance(type) ? type : refuse(`'${type} | None' is not supported`, annotation);
       }
+      case "tuple":
+        if (this.givesMeaning("tuple")) refuse("the program gives 'tuple' another meaning", annotation);
+        return this.tupleOf(annotation.elements.map((each) => this.typeOf(each, element)));
       case "list": {
         if (this.givesMeaning("list")) refuse("the program gives 'list' another meaning", annotation);
         const inside = this.typeOf(annotation.element, element);
@@ -287,6 +292,10 @@ export class PythonModule {
           : refuse(`the type '${name}' is not supported`, annotation);
       }
     }
+  }
+
+  tupleOf(elements: readonly ValueType[]): TupleType {
+    return this.storage.tuples.of(elements);
   }
 
   /** Whether the program itself says what `name` is. */

@@ -37,7 +37,7 @@ const extreme =
     return args.reduce((best, next) =>
       body.choose(
         best.type,
-        compared(body, operator, next, best).id,
+        compared(body, operator, next, best),
         () => next.id,
         () => best.id,
       ),

@@ -210,6 +210,11 @@ export class PythonBody {
     return this.call(this.prelude.function(name)!, args, NOWHERE)!;
   }
 
+  /** Call the function `name` of the prelude, which returns nothing. */
+  runPrelude(name: string, ...args: PythonValue[]): void {
+    this.call(this.prelude.function(name)!, args, NOWHERE);
+  }
+
   /** Call the function `name` of the prelude for a list, whose elements are its `T`. */
   callListPrelude(name: string, list: ListValue, ...args: PythonValue[]): PythonValue {
     return this.call(this.prelude.function(name, list.type.element)!, [list, ...args], NOWHERE)!;
@@ -217,10 +222,15 @@ export class PythonBody {
 
   /** Raise what the prelude's function `failure` raises for the texts `about` if `condition` holds. */
   failIf(condition: IrValueId, failure: string, ...about: string[]): void {
-    const then = this.builder.collectBodyInstrs(() => {
+    this.rarely(condition, () => {
       const texts = about.map((text) => ({ type: "str", id: this.builder.emitStringConst(text) }) as const);
-      this.call(this.prelude.function(failure)!, texts, NOWHERE);
+      this.runPrelude(failure, ...texts);
     });
+  }
+
+  /** Run the code that `emit` emits if `condition` holds, which it does at most once. */
+  rarely(condition: IrValueId, emit: () => void): void {
+    const then = this.builder.collectBodyInstrs(emit);
     this.builder.emitIfStmt({ cond: condition, then, else: [], rare: "then" });
   }
 

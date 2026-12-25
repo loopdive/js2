@@ -51,7 +51,6 @@ it("refuses a call at its own place", () => {
     "from heapq import *": /'import \*' is not supported/,
     "def f() -> None:\n    heappop([1])\nf()\nfrom heapq import heappop": /f\(\) may run before 'heappop' has a value/,
     "from heapq import heappop\ndef heappop(x: int) -> None:\n    pass": /'heappop' is defined twice/,
-    "a, b = [1, 2]": /only as many values as targets/,
     "def g() -> int:\n    yield 1": /'yield' is not supported/,
     "print(3 & 1)": /'&' of numbers is not supported/,
     "n = 2\nprint(1 << n)": /has to be a constant from 0 to 64/,

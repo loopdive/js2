@@ -27,6 +27,12 @@ def _overflow() -> None:
 def _no_order(operator: str, left: str, right: str) -> None:
     raise TypeError(f"'{operator}' not supported between instances of '{left}' and '{right}'")
 
+def _require_count(count: int, wanted: int) -> None:
+    if count > wanted:
+        raise ValueError(f"too many values to unpack (expected {wanted})")
+    if count < wanted:
+        raise ValueError(f"not enough values to unpack (expected {wanted}, got {count})")
+
 def _division_by_zero() -> None:
     raise ZeroDivisionError("division by zero")
 
@@ -144,6 +150,44 @@ def _list_text(items: list[T]) -> str:
         text += repr(items[place]) if place == 0 else ", " + repr(items[place])
         place += 1
     return text + "]"
+
+def _str_repr(text: str) -> str:
+    quote = "'"
+    if _has(text, "'") and not _has(text, '"'):
+        quote = '"'
+    result = quote
+    for char in text:
+        code = _code(char)
+        if char == quote or char == "\\\\":
+            result += "\\\\" + char
+        elif char == "\\n":
+            result += "\\\\n"
+        elif char == "\\r":
+            result += "\\\\r"
+        elif char == "\\t":
+            result += "\\\\t"
+        elif 32 <= code < 127 or code > 160 and _is_printable(char):
+            result += char
+        elif code < 256:
+            result += "\\\\x" + _hex(code // 16) + _hex(code % 16)
+        else:
+            result += "\\\\u" + _hex(code // 4096) + _hex(code // 256 % 16) + _hex(code // 16 % 16) + _hex(code % 16)
+    return result + quote
+
+def _hex(digit: int) -> str:
+    return "0123456789abcdef"[digit]
+
+def _is_printable(char: str) -> bool:
+    borders = _printable_borders()
+    low = 0
+    high = len(borders)
+    while low < high:
+        middle = (low + high) // 2
+        if char < borders[middle]:
+            high = middle
+        else:
+            low = middle + 1
+    return low % 2 == 1
 
 def _new_list() -> list[T]:
     items: list[T] = []

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
 import type { Expression, Statement, StatementOf } from "./syntax.js";
-import { nameOf } from "./typed-subset.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -14,7 +13,7 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
   const locals: string[] = [];
   eachStatement(statements, (statement) => {
     if (statement.kind === "global") globals.push(...statement.names);
-    else if (statement.kind === "for") locals.push(nameOf(statement.target));
+    else if (statement.kind === "for") locals.push(...namesIn(statement.target));
     else if (statement.kind === "try") locals.push(...handledNames(statement));
     else if (statement.kind === "assign")
       locals.push(...[statement.target, ...(statement.also ?? [])].flatMap(namesIn));
