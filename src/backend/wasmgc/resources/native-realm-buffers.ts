@@ -89,6 +89,7 @@ import {
   type TypedArrayAccess,
   type TypedArrayAccessOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-access.js";
+import { buildElementHolderDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-chain.js";
 import {
   buildTypedArrayBufferDefinition,
   buildTypedArrayByteOffsetDefinition,
@@ -118,6 +119,7 @@ import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
+  GlobalReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
@@ -125,6 +127,7 @@ import type { NativeBigIntReservations } from "./native-bigint.js";
 import { bigIntCarriers } from "./native-bigint-operator-rows.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
@@ -218,14 +221,14 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.set-index": "set",
   "js.object.has": "has",
   "js.object.has-index": "has",
-  "js.object.has-own": "has",
+  "js.object.has-own": "has-own",
   "js.object.reflect-array-length": "element-unmodelled",
   "js.object.descriptor-define": "element-unmodelled",
   "js.object.define-element-data": "element-unmodelled",
   "js.object.descriptors-define": "object-unmodelled",
   "js.object.set-integrity": "integrity",
-  "js.object.create-with-prototype": "object-unmodelled",
-  "js.object.set-prototype-link": "prototype-unmodelled",
+  "js.object.create-with-prototype": "prototype-of-new",
+  "js.object.set-prototype-link": "prototype-of-object",
   "js.object.delete": "delete",
   "js.object.delete-index": "delete",
 };
@@ -242,6 +245,8 @@ interface TypedArrayFunctions {
   readonly integrity?: FunctionReservation;
   readonly unconvertedWrite: FunctionReservation;
   readonly unmodelled: FunctionReservation;
+  /** (#9247) Where the program links objects to a [[Prototype]]: `realm-typed-array-chain.ts`. */
+  readonly chain?: { readonly linked: GlobalReservation; readonly holder: FunctionReservation };
   readonly undecidedKey: FunctionReservation;
 }
 
@@ -310,6 +315,9 @@ export function reserveNativeRealmBuffers(
     ),
   ];
   const abort = (name: string) => reserve(name, [], []);
+  const linksPrototypes = ["js.object.create-with-prototype", "js.object.set-prototype-link"].some((contract) =>
+    features.includes(contract),
+  );
   return Object.freeze({
     carrier,
     firstSlot: firstSlot(object),
@@ -342,6 +350,12 @@ export function reserveNativeRealmBuffers(
         ...(features.includes("js.object.set-integrity") && {
           integrity: reserve("typed-array-integrity", [EXT, I32], []),
         }),
+        ...(linksPrototypes && {
+          chain: Object.freeze({
+            linked: tx.reserveGlobal(key + ":buffers:typed-array-linked", "__typed_array_linked", I32, true),
+            holder: reserve("typed-array-element-holder", [EXT, EXT], [EXT]),
+          }),
+        }),
         unconvertedWrite: abort("typed-array-element-write-of-an-unconverted-value"),
         unmodelled: abort("typed-array-internal-method-the-realm-does-not-model"),
         undecidedKey: abort("typed-array-numeric-key-of-more-than-15-digits"),
@@ -357,8 +371,8 @@ const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
 
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
   if (!typed) return [];
-  const { ownElements, ...functions } = typed;
-  return [...Object.values(functions), ...Object.values(ownElements)];
+  const { ownElements, chain, ...functions } = typed;
+  return [...Object.values(functions), ...Object.values(ownElements), ...(chain ? [chain.holder] : [])];
 };
 
 export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
@@ -369,12 +383,14 @@ export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
     ...(buffers.viewByteLength ? [buffers.viewByteLength] : []),
   ],
   types: [buffers.bytes, buffers.carrier],
+  globals: buffers.typedArrays?.chain ? [buffers.typedArrays.chain.linked] : [],
 });
 
 /** What the bodies read beyond the kernel: the realm's strings, and its Number, Boolean and BigInt carriers. */
 export interface RealmBufferDependencies {
   readonly bigints: NativeBigIntReservations;
   readonly flatten: NativeStringFlattenReservations;
+  readonly storage: NativeObjectStorageReservations;
   readonly values: NativeValueReservations;
 }
 
@@ -382,7 +398,7 @@ export function fillNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   buffers: NativeRealmBuffers,
   kernel: NativeBuiltinFunctionReservations,
-  { bigints, flatten, values }: RealmBufferDependencies,
+  { bigints, flatten, storage, values }: RealmBufferDependencies,
 ): void {
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const heldPrototype = (name: string) => d.objects.find(({ id }) => id === `%${name}.prototype%`)?.global;
@@ -461,7 +477,10 @@ export function fillNativeRealmBuffers(
   fill(typed.ownElements.count, buildOwnElementCountDefinition(operands));
   fill(
     typed.define,
-    buildElementDefineDefinition({ ...typedOperands, ...typedArrayAccessOperands(buffers, typed, values) }),
+    buildElementDefineDefinition({
+      ...typedOperands,
+      ...typedArrayAccessOperands(tx, typed, { buffers, storage, values }),
+    }),
   );
   if (typed.integrity)
     fill(
@@ -471,12 +490,23 @@ export function fillNativeRealmBuffers(
         unmodelled: typed.unmodelled.handle,
       }),
     );
+  if (typed.chain) {
+    tx.fillGlobal(typed.chain.linked, [{ op: "i32.const", value: 0 }]);
+    fill(
+      typed.chain.holder,
+      buildElementHolderDefinition({
+        ...typedOperands,
+        key: buffers.contracts["js.object.typed-array-key"]!.handle,
+        ownDescriptor: kernel.functions.ownDescriptor.handle,
+      }),
+    );
+  }
   if (bigIntArrays) fill(buffers.contracts[CONVERTED_SET], buildConvertedElementSetDefinition(bigIntArrays));
   for (const abort of [typed.unconvertedWrite, typed.unmodelled, typed.undecidedKey])
     fill(abort, { locals: [], body: [{ op: "unreachable" }] });
   fill(
     typed.delete,
-    withTypedArrayAccessOf({ buffers, values }, "js.object.delete", {
+    withTypedArrayAccessOf(tx, { buffers, storage, values }, "js.object.delete", {
       locals: [],
       body: [
         { op: "local.get", index: 0 },
@@ -501,10 +531,17 @@ const bigIntArrayOperands = (
   numberSet: buffers.contracts["js.object.typed-array-set"]!.handle,
 });
 
+/** What the realm's entries read beside the buffers. */
+interface TypedArrayAccessDependencies {
+  readonly buffers: NativeRealmBuffers;
+  readonly storage: NativeObjectStorageReservations;
+  readonly values: NativeValueReservations;
+}
+
 const typedArrayAccessOperands = (
-  buffers: NativeRealmBuffers,
+  tx: PhysicalModuleReservations,
   typed: TypedArrayFunctions,
-  { functions }: NativeValueReservations,
+  { buffers, storage, values: { functions } }: TypedArrayAccessDependencies,
 ): TypedArrayAccessOperands => ({
   ...elementKeyOf(buffers).elementKey!,
   firstSlot: buffers.firstSlot,
@@ -523,6 +560,14 @@ const typedArrayAccessOperands = (
   unconvertedWrite: typed.unconvertedWrite.handle,
   unmodelled: typed.unmodelled.handle,
   integrity: typed.integrity?.handle,
+  ...(typed.chain && {
+    chain: {
+      linked: tx.physicalIndex(typed.chain.linked),
+      holder: typed.chain.holder.handle,
+      ownElement: typed.ownElements.descriptor.handle,
+      createNull: storage.createNull.handle,
+    },
+  }),
 });
 
 /**
@@ -530,15 +575,16 @@ const typedArrayAccessOperands = (
  * the TypedArrays and the entry is one they change ({@link TYPED_ARRAY_ACCESS}).
  */
 export function withTypedArrayAccessOf(
-  { buffers, values }: { readonly buffers?: NativeRealmBuffers; readonly values: NativeValueReservations },
+  tx: PhysicalModuleReservations,
+  { buffers, ...others }: Omit<TypedArrayAccessDependencies, "buffers"> & { readonly buffers?: NativeRealmBuffers },
   feature: OrdinaryObjectRuntimeFeature,
   definition: Definition & { readonly ordinaryHits?: number },
 ): Definition {
   const access = TYPED_ARRAY_ACCESS[feature];
   const typed = buffers?.typedArrays;
-  if (!typed || !access) return definition;
+  if (!buffers || !typed || !access) return definition;
   return withTypedArrayAccess(
-    typedArrayAccessOperands(buffers, typed, values),
+    typedArrayAccessOperands(tx, typed, { buffers, ...others }),
     access,
     { params: declaration(feature).params.length, indexed: takesIndex(feature) },
     definition,

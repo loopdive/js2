@@ -22541,6 +22541,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-typed-array-chain.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/program/dynamic-number-steps.ts",
       "state": "clean",
       "layer": "ir-program"
