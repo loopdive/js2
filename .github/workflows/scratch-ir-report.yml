@@ -1,0 +1,104 @@
+name: Scratch, the report of run 51857799888
+on:
+  push:
+    branches: ["scratch/report-of-51857799888"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET: standalone
+      SHA: 9899689e9975937aa81a8e0465a38cfd1bc7bbf9
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: test262-measurement-ir-standalone-shard-*
+          path: ir-shards
+          merge-multiple: true
+          run-id: 51857799888
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: test262-ir-standalone-edition-measurement
+          path: ir-queue
+          run-id: 51856230016
+          github-token: ${{ github.token }}
+      - run: |
+          mkdir -p ir-measurement/ir/runs ir-editions-raw/runs
+          cat ir-shards/test262-measurement-ir-standalone-results-*.jsonl > ir-measurement/results.jsonl
+          node --experimental-strip-types scripts/test262-edition-scope.ts meta --scope full \
+            --compiler-path ir --target "$TARGET" --source-sha "$SHA" \
+            --test262-sha "$(git submodule status test262 | awk '{print $1}' | tr -d '+-')" \
+            --eval-engine quickjs --out ir-measurement/scope.json
+          node --experimental-strip-types scripts/test262-edition-scope.ts add-gated \
+            --results ir-measurement/results.jsonl --meta ir-measurement/scope.json --gated-dir ir-queue --test262 test262
+          node --experimental-strip-types scripts/generate-editions.ts \
+            --results ir-measurement/results.jsonl --output ir-editions-raw/test262-editions.json \
+            --host-free --feature-examples-out ir-editions-raw/feature-examples-standalone.json
+          node scripts/append-run-history.mjs --runs-dir ir-editions-raw/runs \
+            --standalone-editions ir-editions-raw/test262-editions.json --sha "$SHA"
+          node scripts/build-test262-report.mjs --input ir-measurement/results.jsonl \
+            --output ir-measurement/test262-standalone-ir-report.json --compiler-path ir \
+            --target "$TARGET" --baseline-sha "$SHA" --file-editions ir-editions-raw/test262-file-editions.json
+      - name: Record separate status and run history
+        env:
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          // IR_MEASUREMENT_ARTIFACTS_START
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync('ir-measurement/test262-standalone-ir-report.json', 'utf8'));
+          if (report.compilerPath !== 'ir' || report.requestedCompilerPath !== 'ir' ||
+              report.mode?.target !== process.env.TARGET || !['measured', 'unavailable'].includes(report.measurementState) ||
+              (report.measurementState === 'measured' && report.attemptedCases <= 0))
+            throw new Error('Report is not the requested IR result');
+          const { categories, ...metadata } = report;
+          const run = { ...metadata, runId: process.env.RUN_ID, runAttempt: process.env.RUN_ATTEMPT,
+            sourceSha: process.env.SOURCE_SHA, measuredAt: report.timestamp };
+          let reason;
+          if (report.measurementState === 'unavailable') {
+            const rows = readFileSync('ir-measurement/results.jsonl', 'utf8').split(/\n/).filter(Boolean).map(JSON.parse);
+            const refusal = rows.find(row => ['transport', 'infrastructure'].includes(row.compilerPathFailureKind));
+            reason = typeof refusal?.error === 'string' && refusal.error
+              ? refusal.error : 'The completed report records no admitted compiler-path measurement; no score is available.';
+          }
+          writeFileSync('ir-measurement/test262-standalone-ir-status.json', JSON.stringify({
+            ...run, schema: 'test262-compiler-path-status-v1', state: report.measurementState,
+            ...(reason ? { reason } : {}) }, null, 2));
+          // Keep raw report/JSONL evidence in the artifact, but never turn unavailable transport into a score/history.
+          if (report.measurementState === 'measured') {
+            writeFileSync('ir-measurement/ir/test262-standalone-categories.json', JSON.stringify({ ...run, categories }, null, 2));
+            writeFileSync('ir-measurement/ir/runs/standalone-index.json', JSON.stringify({ ...run, runs: [run] }, null, 2));
+            // Edition artifacts are optional: an absent one is unmeasured, never borrowed from the regular lane.
+            const raw = name => { try { return JSON.parse(readFileSync(`ir-editions-raw/${name}`, 'utf8')); } catch { return undefined; } };
+            const editions = raw('test262-editions.json');
+            if (Array.isArray(editions) && editions.length > 0) {
+              writeFileSync('ir-measurement/ir/test262-standalone-editions.json', JSON.stringify({ ...run, editions }, null, 2));
+              const snapshot = raw('runs/standalone-editions-index.json')?.at(-1);
+              if (snapshot) writeFileSync('ir-measurement/ir/runs/standalone-editions-index.json',
+                JSON.stringify({ ...run, runs: [{ ...snapshot, timestamp: report.timestamp }] }, null, 2));
+              for (const map of ['test262-category-editions.json', 'test262-file-editions.json']) {
+                const data = raw(map);
+                if (data) writeFileSync(`ir-measurement/ir/${map}`, JSON.stringify({ ...run, data }));
+              }
+              const features = raw('feature-examples-standalone.json')?.features;
+              if (features) writeFileSync('ir-measurement/ir/feature-examples-standalone.json', JSON.stringify({ ...run, features }));
+            }
+          }
+          // IR_MEASUREMENT_ARTIFACTS_END
+          NODE
+      - run: |
+          node -e "const r=require('./ir-measurement/test262-standalone-ir-report.json');console.log('SUMMARY',JSON.stringify(r.official_summary),JSON.stringify(r.scope_summaries))"
+          node -e "for(const e of [].concat(require('./ir-editions-raw/test262-editions.json')))console.log('EDITION',JSON.stringify(e).slice(0,200))"
