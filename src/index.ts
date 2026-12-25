@@ -105,6 +105,8 @@ export type ImportIntent =
   | { type: "date_method"; method: string }
   | { type: "date_now" }
   | { type: "page_exchange" }
+  | { type: "monotonic_now" }
+  | { type: "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -336,6 +338,8 @@ export interface CompileResult {
   capabilityProviderDiagnostics?: readonly import("./capability-registry.js").CapabilityProviderDiagnostic[];
   /** Stable provider/capability/value-boundary explanation derived from the frozen compile plan (#4382/#4398). */
   explanation?: import("./compile-explain.js").CompileExplanationV1;
+  /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
+  performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** C header file content (only present when abi: "c") */
   cHeader?: string;
   /** WIT interface definition (only present when wit option is enabled) */
@@ -344,6 +348,8 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  startedWhileCompiling?: boolean;
   /**
    * Per-export boundary classifications (#1700/#4399). Surfaced so
    * {@link wrapExports} can marshal typed arrays and native strings across the
@@ -529,6 +535,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
+  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
+  performanceReport?: boolean;
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -933,8 +941,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**
    * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
-   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
-   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, without loops that run four iterations at
+   * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
   /**

@@ -3,6 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { perSystemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -233,6 +234,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
+  // write of a Number to it was one of an element.
+  "js.object.typed-array-read-number": declaration("js.object.typed-array-read-number", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.typed-array-write-number": declaration(
+    "js.object.typed-array-write-number",
+    [EXTERNAL, FLAGS, FLAGS],
+    [BOOLEAN],
+  ),
   // (#8653) `typed-array-set` of a value converted by the TypedArray's [[ContentType]]: a Number or a BigInt.
   "js.object.typed-array-set-converted": declaration(
     "js.object.typed-array-set-converted",
@@ -283,6 +292,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.collection-after": declaration("js.object.collection-after", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.collection-entry": declaration("js.object.collection-entry", [EXTERNAL, FLAGS, I32], [EXTERNAL]),
   "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
@@ -396,6 +406,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
   // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
   "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
+  // (#9317) The same link where the heritage's `prototype` is %Function.prototype%, which is no ordinary object.
+  "js.object.link-function-prototype": declaration("js.object.link-function-prototype", [EXTERNAL], []),
   // (#8167) The same step's link of the derived class's constructor to its heritage, and (#9020, #9189) of any source
   // closure or bound function to a new [[Prototype]]: a function, an ordinary object or `null`.
   "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),
@@ -650,12 +662,25 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
   "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
   "js.object.text-address": declaration("js.object.text-address", [EXTERNAL], [FLAGS]),
   "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),
   "js.object.text-to-mailbox": declaration("js.object.text-to-mailbox", [EXTERNAL], []),
+  // (#9157) The host's part in what the program prints (`host-io.ts`).
+  "js.object.host-flush": declaration("js.object.host-flush", [FLAGS], [FLAGS]),
+  "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
+  "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
+  // (#9287) What `process` and `node:fs` of a command ask the system.
+  ...perSystemContract((contract, arity) =>
+    declaration(
+      contract,
+      Array.from({ length: arity }, () => FLAGS),
+      [FLAGS],
+    ),
+  ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

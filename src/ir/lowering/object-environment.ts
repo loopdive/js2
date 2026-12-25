@@ -13,7 +13,12 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { bindsBelow } from "../analysis/ast-scope.js";
-import { isInWithBody, isVarDeclarationList, preparedWithBindingName } from "../../shared/var-declaration-lists.js";
+import {
+  enclosingWithStatements,
+  isInWithBody,
+  isVarDeclarationList,
+  preparedWithBindingName,
+} from "../../shared/var-declaration-lists.js";
 import { PREPARED_WITH_BINDING, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { irBool } from "../numeric/boolean-brand.js";
@@ -122,14 +127,6 @@ export function bindingObjectName(depth: number): string {
 
 export function isBindingObjectName(name: string): boolean {
   return name.startsWith("%with");
-}
-
-/** The `with` statements whose bodies hold `node`, its functions crossed, outermost first. */
-function enclosingWithStatements(node: ts.Node): ts.WithStatement[] {
-  const statements: ts.WithStatement[] = [];
-  for (let child = node, parent = node.parent; parent; child = parent, parent = child.parent)
-    if (ts.isWithStatement(parent) && parent.statement === child) statements.unshift(parent);
-  return statements;
 }
 
 /**

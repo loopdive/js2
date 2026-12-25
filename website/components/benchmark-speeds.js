@@ -1,104 +1,59 @@
-// <benchmark-speeds series="acorn|octane|npm|small|wasmtime" view="all|near-v8|median" results="./benchmarks/results/">
+// <benchmark-speeds series="acorn|octane|npm|small|wasmtime" view="near-v8|median">
 //
-// Speed of compiled programs relative to V8, cold (blue) beside warm (red). All figures come from the files CI publishes
-// (benchmark-speed-data.js); a program that does not run is listed with the reason. While no program is near V8, the
-// view "near-v8" has nothing to show and the element is `hidden`, so that the page can leave out its group.
-import { allRows, medians, nearV8, SERIES } from "./benchmark-speed-data.js";
-import { SPEED_TINTS } from "./benchmark-tints.js";
+// The homepage's summary of a series: speed of compiled programs relative to V8, cold beside warm. All figures come from
+// the files CI publishes (benchmark-speed-data.js). Without a view it lists every row, a failed one with the reason. While no program is near V8, the view "near-v8" has nothing to show
+// and the element is `hidden`, so that the page can leave out its group.
+import { BAR_STYLE, element, speedBar, speedScale } from "./benchmark-bar.js";
+import { medians, nearV8, SERIES } from "./benchmark-speed-data.js";
 
-const VIEWS = { all: allRows, "near-v8": nearV8, median: medians };
+const VIEWS = { all: (rows) => rows, "near-v8": nearV8, median: medians };
 
 const SCENARIOS = ["cold", "warm"];
 
-const tintStyle = (name) => `
-  .${name} .track { background: ${SPEED_TINTS[name].track}; }
-  .${name} .fill { background: ${SPEED_TINTS[name].fill}; }`;
-
 const STYLE = `
-  :host { display: block; color: var(--fg, #fff); }
+  :host { display: block; color: var(--fg); }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: var(--mono, monospace); font-size: 13px; }
   th, td { padding: 8px 0; text-align: left; font-weight: 400; }
   * + th, * + td { padding-left: 24px; }
-  thead th { padding-bottom: 0; color: var(--fg-faint, rgba(255, 255, 255, 0.46)); font-size: 11px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; }
-  tbody th { color: var(--fg-soft, rgba(255, 255, 255, 0.65)); overflow-wrap: anywhere; }
+  thead th { padding-bottom: 0; }
+  .title { color: var(--fg-faint); font-size: 11px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; }
+  tbody th { color: var(--fg-soft); overflow-wrap: anywhere; }
   col.program { width: 24%; }
-  .build, .none, .error { color: var(--fg-faint, rgba(255, 255, 255, 0.46)); }
-  .build { display: block; font-size: 11px; }
-  .error { overflow-wrap: anywhere; font-size: 12px; }
-  .scale { position: relative; height: 28px; margin-right: 7ch; }
-  .scale > * { position: absolute; }
-  .track, .fill { height: 100%; border-radius: 4px; }
-  .fill { animation: grow 1.2s ease-out; }
-  .v8 { top: -10px; bottom: -10px; width: 2px; background: var(--fg-soft, rgba(255, 255, 255, 0.55)); }
-  .v8-label { bottom: 4px; transform: translateX(-50%); color: var(--fg-soft, rgba(255, 255, 255, 0.55)); letter-spacing: 0.05em; }
-  .value { top: 50%; margin-left: 10px; transform: translateY(-50%); font-size: 12px; font-weight: 600; }
-  .message { margin: 0; color: var(--fg-faint, rgba(255, 255, 255, 0.46)); font-size: 14px; line-height: 1.6; }
-  ${SCENARIOS.map(tintStyle).join("")}
-  @keyframes grow { from { width: 0; } }
-  @media (prefers-reduced-motion: reduce) { .fill { animation: none; } }
+  .build { display: block; font-size: 11px; color: var(--fg-faint); }
+  .problem { color: var(--fg-faint); font-size: 12px; overflow-wrap: anywhere; }
+  .message { margin: 0; color: var(--fg-faint); font-size: 14px; line-height: 1.6; }
+  ${BAR_STYLE}
+  .track { height: 28px; }
   @media (max-width: 640px) {
     table, thead, tbody { display: block; }
     tr { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
     * + th, * + td { padding-left: 0; }
     thead th:first-child { display: none; }
+    .problem { grid-column: 1 / -1; }
     tbody th { grid-column: 1 / -1; padding-bottom: 0; }
-    .error { grid-column: 1 / -1; }
     .build { display: inline; margin-left: 1ch; }
   }
 `;
 
-const element = (tag, className, ...children) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-};
+const scenarioTitle = (scenario) => element("th", "", element("span", "title", `${scenario} speed`), speedScale("JS"));
 
-const factor = (speed) => `${speed.toFixed(speed < 10 ? 2 : 1)}×`;
-
-/** Something at `speed` on a scale that ends at `end`. */
-function placed(className, property, speed, end, ...children) {
-  const node = element("div", className, ...children);
-  node.style[property] = `${(speed / end) * 100}%`;
-  return node;
-}
-
-/** A bar from the left, the line where V8 is, and the figure right of both. */
-function speedCell(scenario, speed, end) {
-  if (speed === null) return element("td", "none", "not measured yet");
-  const scale = element(
-    "div",
-    "scale",
-    placed("track", "width", 1, end),
-    placed("fill", "width", speed, end),
-    placed("v8", "left", 1, end),
-    placed("value", "left", Math.max(speed, 1), end, factor(speed)),
-  );
-  return element("td", scenario, scale);
-}
-
-const scenarioTitle = (scenario, end) =>
-  element("th", "", `${scenario} speed`, element("div", "scale", placed("v8-label", "left", 1, end, "JS")));
-
-function tableRow({ program, build, problem, ...speeds }, showBuild, end) {
+function tableRow({ program, build, problem, ...speeds }, showBuild) {
   const name = element("th", "", program, ...(showBuild ? [element("span", "build", build)] : []));
   name.scope = "row";
   if (speeds.warm !== null) {
-    return element("tr", "", name, ...SCENARIOS.map((scenario) => speedCell(scenario, speeds[scenario], end)));
+    return element("tr", "", name, ...SCENARIOS.map((kind) => element("td", "", speedBar(kind, speeds[kind]))));
   }
-  const reason = element("td", "error", problem);
-  reason.colSpan = 2;
+  const reason = element("td", "problem", problem);
+  reason.colSpan = SCENARIOS.length;
   return element("tr", "", name, reason);
 }
 
 function table(rows) {
   const columns = element("colgroup", "", element("col", "program"), element("col"), element("col"));
-  // One scale for all bars of a table, so that cold and warm can be compared.
-  const end = Math.max(1, ...rows.flatMap(({ cold, warm }) => [cold ?? 0, warm ?? 0]));
-  const titles = [element("th", "", "Program"), ...SCENARIOS.map((scenario) => scenarioTitle(scenario, end))];
+  const titles = [element("th", "", element("span", "title", "Program")), ...SCENARIOS.map(scenarioTitle)];
   for (const title of titles) title.scope = "col";
   const showBuild = new Set(rows.map(({ build }) => build)).size > 1;
-  const body = rows.map((row) => tableRow(row, showBuild, end));
+  const body = rows.map((row) => tableRow(row, showBuild));
   return element(
     "table",
     "",
@@ -122,9 +77,7 @@ class BenchmarkSpeeds extends HTMLElement {
     const view = this.getAttribute("view") ?? "all";
     const { file, rows: toRows } = SERIES[this.getAttribute("series")];
     try {
-      const response = await fetch(`${this.getAttribute("results") ?? "./benchmarks/results/"}${file}`, {
-        cache: "no-store",
-      });
+      const response = await fetch(`./benchmarks/results/${file}`, { cache: "no-store" });
       if (response.status === 404) return view === "near-v8" ? null : element("p", "message", "Not measured yet.");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const rows = VIEWS[view](toRows(await response.json()));

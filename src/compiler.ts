@@ -116,7 +116,12 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
+import {
+  defersTopLevelInit,
+  preparedBackendTarget,
+  rejectRemovedOptions,
+  resolveCompileTargetProfile,
+} from "./target-profile.js";
 import { needsConsolePrelude } from "./compiler/console-prelude.js";
 import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
@@ -1340,9 +1345,16 @@ function finalizePipelineModule(
   };
   /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
   let encodingModule = mod;
+  let startedWhileCompiling = false;
   try {
     if (input.preparedStartup)
-      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
+      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
+        mod,
+        targetProfile,
+        options,
+        relocatableObject,
+        library !== undefined,
+      ));
   } catch (e) {
     return emitFailed(e);
   }
@@ -1522,6 +1534,7 @@ function finalizePipelineModule(
     wit: witOutput,
     hasMain: mod.exports.some((e) => e.name === "main" && e.desc.kind === "func"),
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
+    startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
     exportBoundaryPolicies,
     adapterManifest,
