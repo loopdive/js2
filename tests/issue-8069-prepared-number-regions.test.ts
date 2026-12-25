@@ -17,7 +17,7 @@ import { counter } from "./helpers/prepared-wasm-counter.js";
 import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
 import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
-// Only this version reads a property on several primitive receiver types.
+// (#9025) Every read off an unknown value shares its base selector. Only this version runs its primitive arms.
 const receivers = `
 function read(v) { return v.marker; }
 Number.prototype.marker = 1; String.prototype.marker = 2;
@@ -93,7 +93,7 @@ function instrument(captured: WasmModule) {
   return new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
 }
 
-it("preserves numeric results, coercion order and throws with and without property-read normalization", async () => {
+it("preserves numeric results, coercion order and throws with and without reads off primitives", async () => {
   const names = cases.map((_, i) => "row" + i);
   const driver =
     `import { ${names.join(", ")} } from "./scanner.mjs";\n` +
@@ -123,7 +123,7 @@ it("preserves numeric results, coercion order and throws with and without proper
       expect(WebAssembly.Module.imports(binary)).toEqual([]);
       const captured = spy.mock.calls.at(-1)?.[0];
       if (!captured) throw new Error("Missing Prepared emission");
-      expect(captured.functions.some((fn) => fn.name === "__property_read_base")).toBe(withReads);
+      expect(captured.functions.some((fn) => fn.name === "__property_read_base")).toBe(true);
       const counted = instrument(captured);
       for (const [i, expression] of cases.entries()) {
         const expected: unknown = runInNewContext('"use strict";\n' + source + "\n(function() {" + bodies[i] + "})();");

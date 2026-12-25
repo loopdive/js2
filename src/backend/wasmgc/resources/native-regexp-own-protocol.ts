@@ -10,15 +10,21 @@ import type { PhysicalModuleReservations } from "../../../wasm/physical/module-r
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 
-/** What tells that a RegExp's `test` and `exec` are the realm's; `undefined` where the realm does not hold both. */
-export function ownRegExpProtocol({ kernel, regexp }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+const METHOD_IDS = { test: REGEXP_TEST_ID, exec: REGEXP_EXEC_ID };
+
+/** What tells that these methods of a RegExp are the realm's; `undefined` where the realm does not hold them. */
+export function ownRegExpProtocol(
+  { kernel, regexp }: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  methods: readonly (keyof typeof METHOD_IDS)[] = ["test", "exec"],
+) {
   const operands = nativeBuiltinFunctionOperands(tx, kernel);
   const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
-  const holds = (key: string, id: string) =>
+  const holds = (method: keyof typeof METHOD_IDS) =>
     prototype?.properties.some(
-      (property) => property.key === key && property.value.kind === "intrinsic" && property.value.id === id,
+      ({ key, value }) => key === method && value.kind === "intrinsic" && value.id === METHOD_IDS[method],
     );
-  if (!regexp || !prototype || !holds("test", REGEXP_TEST_ID) || !holds("exec", REGEXP_EXEC_ID)) return;
+  if (!regexp || !prototype || !methods.every(holds)) return;
   return { ...operands, regexpType: regexp.carrier.typeIndex, regexpPrototype: prototype.global };
 }
 /** {@link ownRegExpProtocol} with what finds where a search begins. */

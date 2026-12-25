@@ -112,6 +112,26 @@ most aggressive. `-O3` is the default level used by bare `-O` and by default.
 js2wasm add.ts -O2
 ```
 
+A higher level is not always faster: on 20 test programs `-O4` made modules about 40%
+larger than `-O3`, and on average they ran slower. To trade size for speed, use `--prefer`.
+
+### `--prefer <fast|compact>`
+
+What to prefer where speed costs size; `--prefer=<p>` also works. Without it the
+build keeps a balance.
+
+| Value | Description |
+|-------|-------------|
+| `fast` | Copies more small functions into their callers. Larger and usually faster. |
+| `compact` | Runs `wasm-opt -Oz` in place of the `-O` level. Smaller and slower. |
+
+The choice never changes what the program computes. With the `compile()` API it is
+`{ prefer: "fast" }`, which also turns `optimize` on unless that is `false`.
+
+```bash
+js2wasm add.ts --prefer compact
+```
+
 ## Target flags
 
 ### `--target <t>`
@@ -175,6 +195,9 @@ What it does not do yet:
 - It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
 - Exported values that are no functions are left out, with a warning.
+- A function whose result you declare as `number` or `boolean`, or that is called
+  without `wrapCompiledExports`, answers a number even where it returns something
+  else: `NaN` for a string.
 - The module can be larger and slower. TypeScript types do not speed it up: code
   with typed arrays took 9 times as long as on the default path in our test, and a
   recursive number function 8 times.

@@ -33,8 +33,8 @@ export interface DirectMatcherOperands {
   readonly stack: GlobalHandle;
   /** Makes the stack in the global, or doubles it. */
   readonly growStack: FuncHandle;
-  /** Throws the step-cap RangeError; must not fall through. */
-  readonly stepCapThrow: X;
+  /** Behind the last step of the budget: the step-cap RangeError, or an answer that says so; must not fall through. */
+  readonly outOfSteps: X;
 }
 
 /** The parameters: subject data, offset and length, the first position, whether it is the only one, the capture slots. */

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { mayNeedLinearSearch } from "../../../runtime/contracts/regexp-step-bound.js";
 import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
@@ -41,9 +42,17 @@ const slotKey = (key: string, words: readonly number[]) => `${key}:words:${words
 /** (#8969) The function that answers a long table's slot. */
 const readerKey = (slot: string) => `${slot}:reader`;
 
-/** (#8988) What a literal's carrier holds: a program with a function of its own only names it and needs no classes. */
-const storedProgram = (program: NativeRegExpLiteralProgram, index: number): NativeRegExpLiteralProgram =>
-  directPatternSteps(program) ? { ...program, prog: [REGEX_DIRECT_MARKER, index], classTable: [0] } : program;
+/**
+ * (#8988) What a literal's carrier holds: a program with a function of its own only names it and needs no classes, unless
+ * the linear search may have to go on with the program itself (`dispatch-body.ts`).
+ */
+function storedProgram(program: NativeRegExpLiteralProgram, index: number): NativeRegExpLiteralProgram {
+  if (!directPatternSteps(program)) return program;
+  const named = [REGEX_DIRECT_MARKER, index];
+  return mayNeedLinearSearch(program)
+    ? { ...program, prog: [...named, ...program.prog] }
+    : { ...program, prog: named, classTable: [0] };
+}
 
 /** (#8640) The constructor takes the number of a literal in this table, so its key says which literals, in order. */
 const matcherKey = (key: string, programs: readonly NativeRegExpLiteralProgram[]) =>
@@ -67,6 +76,7 @@ export function declareNativeRegExpLiteralResources(
     {
       key: matcherKey(key, programs),
       role: ["regexp-literals", "matcher"],
+      owner: "program",
       space: "function",
       name: "__regexp_create_matcher",
       signature: { params: [{ kind: "i32" }], results: [{ kind: "ref", typeKey: carrierKey }] },
@@ -82,6 +92,7 @@ export function declareNativeRegExpLiteralResources(
       declarations.push({
         key: slot,
         role: ["regexp-literals", String(index), table],
+        owner: "program",
         space: "global",
         name: `__regexp_${table}_${index}`,
         valueType: { kind: long ? "ref_null" : "ref", typeKey: wordsKey },

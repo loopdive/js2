@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { consoleLibrary } from "../compiler/console-library.js";
+import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -42,6 +44,7 @@ import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control
 import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
+type Pipeline = typeof runPreparedIrPipelinePresentation;
 type UnlowerableBodies = "abort" | "refuse" | "throw";
 
 export interface RequiredPreparedRequest {
@@ -530,6 +533,7 @@ function present(
   singleSource = false,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
+  pipeline: Pipeline = runPreparedIrPipelinePresentation,
   located?: LocatePlace,
 ): CompileResult {
   const importable = importableNames(options.importableModules);
@@ -617,15 +621,25 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  if (singleSource && options.realmLibraries)
-    libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-  const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
-  return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-    presentAnalyzed(request, graph, ast, added),
-  );
+  const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
+    libraries = supplies;
+    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+    return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
+      presentAnalyzed(request, graph, ast, added),
+    );
+  };
+  // The libraries are JavaScript.
+  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  const result = compileWith(demanded);
+  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
+  const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;
+  if (inspection === undefined) return result;
+  const inspecting = compileWith([...demanded, inspection]);
+  return inspecting.success ? inspecting : result;
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
@@ -639,6 +653,7 @@ interface PresentRequest {
   readonly located?: LocatePlace;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
+  readonly pipeline: Pipeline;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
@@ -669,7 +684,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -708,7 +723,7 @@ function presentAnalyzed(
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
   const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
-  const outcome = runPreparedIrPipelinePresentation(
+  const outcome = pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
@@ -825,22 +840,23 @@ function presentAnalyzed(
 }
 
 /**
- * `elide` and `unlowerableBodies` are test seams only: a test passes the identity to compare the gate's verdict without
- * the elision, and "refuse" to compare the program's refusal without abort bodies. A program picks
- * `"throw"` with the option `unsupportedCode`.
+ * `elide`, `unlowerableBodies` and `pipeline` are test seams only: a test passes the identity to compare the gate's
+ * verdict without the elision, "refuse" to compare the program's refusal without abort bodies, and (#8635) a pipeline
+ * that compiles a library or a program on one. A program picks `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
   options?: Test262CompileOptions,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies?: UnlowerableBodies,
+  pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compile(source, options);
   const captured = strictOptions(undefined, options);
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
-  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
+  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies, pipeline);
 }
 /** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(
@@ -850,7 +866,7 @@ export async function compileMulti(
   located?: LocatePlace,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, located);
+  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, undefined, located);
 }
 /** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
 export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {

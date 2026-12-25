@@ -56,7 +56,7 @@ export function buildDirectMatcherBody(
   slots: number,
   operands: DirectMatcherOperands,
 ): RegExpVmBody {
-  const { words, units, stack, growStack, stepCapThrow } = operands;
+  const { words, units, stack, growStack, outOfSteps } = operands;
   const frame = matcherFrame(operands, slots);
   const { locals, from, at, end, unit, state, top, work, budget, frames, slotLocals, reloadStack } = frame;
   const entered = enteredSteps(steps);
@@ -68,7 +68,7 @@ export function buildDirectMatcherBody(
   const backtrack: X = [
     ...brIf("attempt", eqz(get(top))),
     ...inc(work),
-    ...if_(gt(get(work), get(budget)), stepCapThrow),
+    ...if_(gt(get(work), get(budget)), outOfSteps),
     ...inc(top, -2),
     ...set(at, [...get(frames), ...get(top), { op: "sequence.get", type: words }]),
     ...set(state, [...get(frames), ...add(get(top), c(1)), { op: "sequence.get", type: words }]),

@@ -46,7 +46,12 @@ import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrV
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
+import {
+  type IdentifierRead,
+  readsGlobalFunction,
+  readsInheritedGlobal,
+  realmIntrinsicRead,
+} from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
@@ -101,6 +106,8 @@ export interface FunctionObjectLoweringHost {
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
+  /** (#9204) `source` is a string literal or a local variable of its own, which nobody sees being read. */
+  readonly runsNoCode: (source: ts.Expression) => boolean;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
   /** `String(v)`'s conversion of the evaluated `source`. */
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
@@ -628,6 +635,7 @@ export function lowerDynamicMemberCall(
     const [argument] = expr.arguments;
     return lowerRegExpMethodCall(cx.builder, access.name.text, receiver, {
       callee: readCallee,
+      argumentRunsNoCode: cx.runsNoCode(argument!),
       argument: () => functionObjectDynamicValue(cx.lowerExpression(argument!), argument!, cx),
       call: (callee, subject) =>
         callFunctionObject(
@@ -704,7 +712,8 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
     readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
     resolver?.readsScriptVarProperty?.(node) === true ||
-    resolver?.unboundGlobalName?.(node) === "global-object"
+    resolver?.unboundGlobalName?.(node) === "global-object" ||
+    readsInheritedGlobal(node, resolver)
   );
 }
 

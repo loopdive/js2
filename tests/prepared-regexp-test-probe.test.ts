@@ -107,9 +107,9 @@ it("tests the live RegExp directly where its methods are the realm's, and keeps 
       const misses = (exports.regexpMisses as WebAssembly.Global).value;
       const others = (exports.otherMethods as WebAssembly.Global).value;
       if (name === "parser" || name === "postWrite" || name === "deleteTest")
-        expect([hits, misses, others]).toEqual([1, 0, 1]);
+        expect([hits, misses, others]).toEqual([1, 1, 0]);
       if (name === "receiverGetter") expect([hits, misses, others]).toEqual([1, 0, 0]);
-      if (name === "argument") expect([hits, misses, others]).toEqual([0, 1, 1]);
+      if (name === "argument") expect([hits, misses, others]).toEqual([0, 2, 0]);
       if (name === "indexObject") expect([hits, misses, others]).toEqual([0, 1, 0]);
     }
   } finally {
