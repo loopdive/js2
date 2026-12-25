@@ -95,7 +95,12 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
 }
 
 /** What the checked program needs beyond its answers, and its exports that take or return more than data. */
-function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: CompileOptions): Lack[] {
+function programLacks(
+  ast: MultiTypedAST,
+  lost: readonly ts.Symbol[],
+  ofPage: ReadonlySet<string>,
+  options: CompileOptions,
+): Lack[] {
   const isFunction = (symbol: ts.Symbol): boolean =>
     ast.checker.getTypeOfSymbolAtLocation(symbol, ast.entryFile).getCallSignatures().length > 0;
   const functions = options.hostBridge === "off" ? [] : lost.filter(isFunction);
@@ -103,7 +108,7 @@ function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: C
     what: `the export '${symbol.name}', which takes or returns more than data,`,
     at: declarationOf(symbol, ast),
   }));
-  return [...programNeeds(ast), ...exports];
+  return [...programNeeds(ast, ofPage), ...exports];
 }
 
 /** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
@@ -228,11 +233,11 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
 
   const targets = programExports(ast, options);
   const lost = lostExports(ast, targets);
-  const lacks = options.ir ? [] : programLacks(ast, lost, options);
+  const { joined: page, warnings } = pageUse(ast, options.platform === "web");
+  const lacks = options.ir ? [] : programLacks(ast, lost, page?.globals ?? new Set(), options);
   if (lacks.length > 0) return failed(lacks);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
-  const page = pageUse(ast);
   if (page) joinPage(javaScript, page);
   const entry =
     page || ts.isExternalModule(ast.entryFile)
@@ -267,6 +272,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       })),
       ...result.errors.map(locate),
       ...unsupportedWarnings(result, program.entry),
+      ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],
     // The bridge adds a statement and exports of its own.
     hasMain: targets.some(({ exportName }) => exportName === "main"),

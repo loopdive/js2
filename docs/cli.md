@@ -180,8 +180,7 @@ Where a request needs something the IR path does not support yet, it stops with 
 error that names it, the place in the source and `--no-ir`. That holds for:
 
 - `--target wasi` and the options in the list below;
-- a program that uses the web page (`document`, `window`), timers, `performance` or
-  `process`, unless a `typeof` test guards the use;
+- a program that uses timers, `performance` or `process`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program;
 - an exported function that takes or returns something other than data, such as a

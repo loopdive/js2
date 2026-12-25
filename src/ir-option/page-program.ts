@@ -1,38 +1,70 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9168) Finds what a program uses of its page, and joins the page library to it. */
+/** (#9168, #9298) Finds what a program uses of its page, and joins the page library to it. */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
 import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
+import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import type { JavaScriptProgram } from "./javascript-program.js";
-import { type MemberKind, PAGE_NAMES, pageLibrary } from "./page-library.js";
+import {
+  CALLED_BY_PAGE,
+  type LibraryPart,
+  type MemberKind,
+  pageGlobal,
+  pageLibrary,
+  type PageNames,
+} from "./page-library.js";
+import { pageReads, type PageWarning } from "./page-reads.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
+/** What joins a program that needs its page. */
+interface JoinedPage extends PageNames {
+  /** The page's globals that each file reads. */
+  readonly files: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
 export interface PageUse {
-  /** The files that read `document`. */
-  readonly files: ReadonlySet<string>;
-  /** The names the program uses that objects of a page have. */
-  readonly members: ReadonlyMap<string, MemberKind>;
+  readonly joined?: JoinedPage;
+  readonly warnings: readonly PageWarning[];
 }
 
 const kindOf = (declaration: ts.Node): MemberKind => (ts.isMethodSignature(declaration) ? "method" : "property");
 
-const isAmbient = (declaration: ts.Declaration): boolean =>
-  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
+interface PageMember {
+  readonly kind: MemberKind;
+  /** How the page's interfaces declare it. */
+  readonly declared: string;
+}
 
 /** Every member of the page's interfaces, by name. */
-function pageMembers(library: ts.SourceFile): Map<string, MemberKind> {
+function pageMembers(library: ts.SourceFile): Map<string, PageMember> {
   const interfaces = library.statements.filter(ts.isInterfaceDeclaration).filter(isDomDeclaration);
-  const kinds = new Map<string, MemberKind>();
+  const all = new Map<string, PageMember>();
   for (const member of interfaces.flatMap(({ members }) => [...members])) {
     if (!member.name || !ts.isIdentifier(member.name)) continue;
-    const { text } = member.name;
     const kind = kindOf(member);
-    kinds.set(text, (kinds.get(text) ?? kind) === kind ? kind : "property");
+    const known = all.get(member.name.text);
+    all.set(member.name.text, {
+      kind: (known?.kind ?? kind) === kind ? kind : "property",
+      declared: `${known?.declared ?? ""}${member.getText(library)}\n`,
+    });
   }
-  return kinds;
+  return all;
 }
+
+/** Adds the parts of the library that the page's declaration `text` calls for. */
+function addParts(parts: Set<LibraryPart>, text: string): void {
+  if (/\bPromise\b/.test(text)) parts.add("promises");
+  // A stream stays an object of the page.
+  if (/\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""))) parts.add("bytes");
+}
+
+/** Whether `node` reads a member of the window by the window's name. */
+const isOfWindow = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) &&
+  ts.isIdentifier(node.expression) &&
+  (node.expression.text === "window" || node.expression.text === "self");
 
 /** The name of the member that `node` reads or writes. */
 function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undefined {
@@ -51,47 +83,48 @@ function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
 }
 
-/** What the program uses of its page, or nothing when it does not read the page's `document`. */
-export function pageUse({ sourceFiles, checker }: MultiTypedAST): PageUse | undefined {
-  const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
-  const document = checker.resolveName("document", undefined, ts.SymbolFlags.Value, false);
-  const ofPage = document?.declarations?.find(isDomDeclaration);
-  // A script's own declaration joins the library's.
-  if (!ofPage || !document!.declarations!.every(isAmbient)) return undefined;
-  const isDocument = (node: ts.Node): boolean =>
-    ts.isIdentifier(node) &&
-    node.text === "document" &&
-    (ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node)) === document;
-  const reads = (node: ts.Node): boolean =>
-    (isDocument(node) && !ts.isTypeOfExpression(node.parent)) || ts.forEachChild(node, reads) === true;
-  const files = own.filter(reads);
-  if (files.length === 0) return undefined;
+const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "Uint8Array";
 
-  const all = pageMembers(ofPage.getSourceFile());
+/** What the program uses of its page, or nothing when it needs none. */
+export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
+  const { checker } = ast;
+  const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
+  const { files, globals, declarationOf, library, warnings } = pageReads(own, checker, forPage);
+  if (!library) return { warnings };
+
+  const all = pageMembers(library);
   const members = new Map<string, MemberKind>();
+  const realm = new Set<string>();
+  const parts = new Set<LibraryPart>();
   const visit = (node: ts.Node): void => {
-    const name = memberName(node);
-    // The name says what the member is, also where the checker does not know the object.
-    const kind = name && (all.get(name.text) ?? (namesEntry(node, checker) ? "property" : undefined));
-    if (kind) members.set(name.text, kind);
+    const name = memberName(node)?.text;
+    if (name !== undefined) {
+      // The name says what the member is, also where the checker does not know the object.
+      const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
+      if (kind) members.set(name, kind);
+      else if (GLOBAL_VALUE_NAMES.has(name) && isOfWindow(node)) realm.add(name);
+    }
+    if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
+    if (ts.isIdentifier(node) && isUint8(node.text)) parts.add("bytes");
     ts.forEachChild(node, visit);
   };
   own.forEach(visit);
-  return { files: new Set(files.map(({ fileName }) => fileName)), members };
+  for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
+  for (const name of globals) addParts(parts, declarationOf(name)!.getText());
+  return { warnings, joined: { files, globals, members, realm, parts } };
 }
 
 /** Joins the page library to the program. */
-export function joinPage({ files, nameOf }: JavaScriptProgram, use: PageUse): void {
-  for (const name of use.files) {
+export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage): void {
+  for (const [file, globals] of use.files) {
+    const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.
-    files[nameOf(name)] += `\nimport { ${PAGE_NAMES.document} as document } from "${LIBRARY}";\n`;
+    files[nameOf(file)] += `\nimport { ${names} } from "${LIBRARY}";\n`;
   }
-  files[LIBRARY] = pageLibrary(use.members);
+  files[LIBRARY] = pageLibrary(use);
 }
 
 /** The typed export through which the page calls a function of the program. */
-export const PAGE_ENTRY = `import { ${PAGE_NAMES.callBack} } from "${LIBRARY}";
-export function ${CALL_BACK}(number: number): void { ${PAGE_NAMES.callBack}(number); }
+export const PAGE_ENTRY = `import { ${CALLED_BY_PAGE} } from "${LIBRARY}";
+export function ${CALL_BACK}(number: number): void { ${CALLED_BY_PAGE}(number); }
 `;

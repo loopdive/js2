@@ -2,7 +2,8 @@
 /**
  * (#9168) The page's side of `page-abi.ts`: does on the page what a program asks for. A program reaches the element
  * its embedder gave it and what is in there, not the document around it. That keeps programs apart that mean well. It
- * is no protection from a hostile one, which can add a `<script>` to its element.
+ * is no protection from a hostile one, which can add a `<script>` to its element. A program whose root is a document
+ * reaches all of its window.
  */
 import {
   CALL_BACK,
@@ -11,30 +12,37 @@ import {
   type PageRequest,
   SEND,
   unitAt,
+  WINDOW,
   type Wire,
 } from "../shared/contracts/page-abi.js";
+import type { ImportIntent } from "../index.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
+import { bytesOf, type Holder, isError, isHolder, isList, isRecord, tagOf, textOfBytes } from "./page-values.js";
+import { settleAfterCall } from "./value-bridge.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
-type Holder = Record<string, any>;
+export type PageGlobals = Readonly<Record<string, unknown>>;
 
-export interface PageHostOptions {
-  /** Without one the program has no `document`. */
-  readonly root: PageRoot | undefined;
-  /** The program's exports, once its instance exists. */
-  exports(): Record<string, Function> | undefined;
-  /** Runs after a call the page makes, which may have settled a promise that JavaScript waits for. */
-  afterCall(exports: Record<string, Function>): void;
+export interface PageOptions {
+  /** The program's element, or the document. Without one the program has no `document`. */
+  domRoot?: PageRoot;
+  /** (#9298) Globals of the page, such as `fetch` or `localStorage`, for a program whose `domRoot` is an element. */
+  pageGlobals?: PageGlobals;
 }
 
-/** Lists the page keeps up to date; a program gets the entries of now, as an array. */
-const LISTS = new Set(["NodeList", "HTMLCollection", "DOMRectList", "FileList", "RadioNodeList"]);
+/** The program's exports, once its instance exists. */
+type ProgramExports = () => Record<string, Function> | undefined;
 
-const isHolder = (value: unknown): value is Holder =>
-  value !== null && (typeof value === "object" || typeof value === "function");
+/** What the import of `intent` calls, if that is the page. */
+export const pageBinding = (
+  intent: ImportIntent,
+  options: PageOptions | undefined,
+  exports: ProgramExports,
+): Function | undefined =>
+  intent.type === "page_exchange" ? new PageHost(options ?? {}, exports).exchange : undefined;
 
 /** What the page's document makes for a program that lives in an element. A range, say, would reach around that. */
 const MAKERS = new Set([
@@ -46,23 +54,54 @@ const MAKERS = new Set([
   "createEvent",
 ]);
 
+/**
+ * What the window has for a program that lives in an element: the classes of events, nodes and observers, times and
+ * sizes. What stores data or reaches the network is for the embedder to give.
+ */
+const PART_OF_WINDOW = new RegExp(
+  `^(?:${[
+    "(?:[A-Z]\\w*)?(?:Element|Event|Observer)",
+    "EventTarget|Node|Text|Comment|DocumentFragment|ShadowRoot|DOMException|Image|Option",
+    "AbortController|Blob|FormData|Headers|TextDecoder|TextEncoder|URL|URLSearchParams",
+    "getComputedStyle|matchMedia|performance|atob|btoa",
+    "(?:add|remove)EventListener|(?:request|cancel)AnimationFrame|(?:set|clear)(?:Interval|Timeout)|queueMicrotask",
+    "(?:inner|outer)(?:Height|Width)|devicePixelRatio|scroll[XY]",
+  ].join("|")})$`,
+);
+
 /** Methods that move the nodes they are given. */
 const MOVERS =
   /^(?:append|appendChild|prepend|insertBefore|insertAdjacentElement|replaceChild|replaceChildren|replaceWith|after|before)$/;
 
-const isList = (value: Holder): boolean =>
-  Array.isArray(value) || LISTS.has(Object.prototype.toString.call(value).slice(8, -1));
+const DOCUMENT_NODE = 9;
+
+const isObject = (value: unknown): value is Holder => isHolder(value) && typeof value === "object";
+
+/** Stands for an object of the page that cannot be read, such as the storage of a page without an origin. */
+class Unreadable {
+  constructor(readonly reason: unknown) {}
+}
 
 /** `document` for a program that lives in `root`. */
 function documentOf(root: PageRoot): Holder {
-  if ("body" in root) return root;
+  if (!("nodeType" in root) || root.nodeType === DOCUMENT_NODE) return root;
   const byId = (id: unknown): Element | null => root.querySelector(`[id=${JSON.stringify(String(id))}]`);
   return { body: root, getElementById: byId };
 }
 
+type CallRequest = Extract<PageRequest, readonly ["call" | "new", ...unknown[]]>;
+
+const isCall = (request: PageRequest): request is CallRequest => request[0] === "call" || request[0] === "new";
+
 export class PageHost {
   private readonly document: Holder | undefined;
+  /** The window of the page, or only what the embedder gave where there is no page. */
+  private readonly window: Holder;
+  /** What the program finds in its window before all else. */
+  private readonly given: Holder;
   private readonly body: Holder | undefined;
+  /** Whether the program has the page to itself. */
+  private readonly isWhole: boolean;
   private readonly part: DomSubtree | undefined;
   private readonly objects: Holder[] = [];
   private readonly numbers = new Map<Holder, number>();
@@ -75,13 +114,28 @@ export class PageHost {
   private request = "";
   private reply = "";
 
-  constructor(private readonly options: PageHostOptions) {
-    const { root } = options;
-    if (!root) return;
-    this.document = documentOf(root);
-    this.body = this.document.body as Holder;
-    this.part = new DomSubtree("nodeType" in root ? root : this.body);
-    this.numberOf(this.document);
+  constructor(
+    { domRoot: root, pageGlobals: globals = {} }: PageOptions,
+    private readonly exports: ProgramExports,
+  ) {
+    this.isWhole = root !== undefined && "nodeType" in root && root.nodeType === DOCUMENT_NODE;
+    if (root) {
+      this.document = documentOf(root);
+      this.body = this.document.body as Holder;
+      this.part = new DomSubtree("nodeType" in root ? root : this.body);
+    }
+    const window = this.body?.ownerDocument?.defaultView as Holder | undefined;
+    // A function of the window works on the window alone.
+    const bound = Object.entries(globals).map(([name, value]) => [
+      name,
+      typeof value === "function" ? value.bind(window) : value,
+    ]);
+    this.given = Object.fromEntries(bound);
+    this.window = window ?? this.given;
+    Object.assign(this.given, { document: this.document, window: this.window, self: this.window });
+    // What the embedder gives is the program's as it is.
+    this.objects.push(this.document ?? {}, this.window, ...Object.values(globals).filter(isObject));
+    this.objects.forEach((object, number) => this.numbers.set(object, number));
   }
 
   /** The import: takes a unit of a request, sends the request, or answers a unit of the reply. */
@@ -103,53 +157,69 @@ export class PageHost {
   private answer(request: PageRequest): PageReply {
     this.answering++;
     try {
-      return { value: this.perform(request) };
+      return isCall(request) ? this.run(request) : { value: this.perform(request) };
     } catch (error) {
-      const { name = "Error", message = String(error) } = isHolder(error) ? error : {};
-      return { error: { name, message } };
+      return { error: this.toProgram(error) };
     } finally {
       this.answering--;
     }
   }
 
-  private perform(request: PageRequest): Wire {
+  private perform(request: Exclude<PageRequest, CallRequest>): Wire {
     switch (request[0]) {
-      case "open":
-        return this.document !== undefined;
+      case "global":
+        try {
+          return this.read(WINDOW, request[1]);
+        } catch (error) {
+          return { o: this.numberOf(new Unreadable(error)) };
+        }
+      case "settle": {
+        const [, id, resolve, reject] = request;
+        (this.object(id) as Promise<unknown>).then(this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
+        return null;
+      }
       case "arguments":
         return this.toProgram(this.calls.at(-1)!.args);
       case "answer":
         return this.finish(() => this.fromProgram(request[1]));
-      case "throw": {
-        const [, value, name] = request;
+      case "throw":
         return this.finish(() => {
-          throw name === null ? this.fromProgram(value) : hostError(name, String(value));
+          throw this.fromProgram(request[1]);
         });
-      }
-      case "get": {
-        const [, id, member] = request;
-        const value = this.receiver(id, member)[member];
-        const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
-        return isMethod ? { o: id, m: member } : this.toProgram(value);
-      }
+      case "get":
+        return this.read(request[1], request[2]);
       case "set": {
         const [, id, member, value] = request;
         const receiver = this.receiver(id, member);
-        if (receiver === this.body && setsOutside(member)) throw this.outside(member);
+        const isOutside = receiver === this.body ? setsOutside(member) : id === WINDOW && !this.isWhole;
+        if (isOutside) throw this.outside(member);
         receiver[member] = this.fromProgram(value);
         return null;
       }
-      case "call": {
-        const [, id, member, wires] = request;
-        const receiver = this.receiver(id, member);
-        const args = wires.map((wire) => this.fromProgram(wire));
-        if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
-        if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-        if (typeof receiver[member] !== "function")
-          throw new TypeError(`${member} is not a function of the page's object`);
-        return this.toProgram(receiver[member](...args));
+      case "instance": {
+        const [, id, member, value] = request;
+        return this.fromProgram(value) instanceof this.receiver(id, member)[member];
       }
     }
+  }
+
+  private read(id: number, member: string): Wire {
+    const value = this.receiver(id, member)[member];
+    const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
+    return isMethod ? { o: id, m: member } : this.toProgram(value);
+  }
+
+  private run([operation, id, member, wires]: CallRequest): PageReply {
+    const receiver = this.receiver(id, member);
+    const args = wires.map((wire) => this.fromProgram(wire));
+    if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
+    if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
+    if (typeof receiver[member] !== "function") throw new TypeError(`${member} is not a function of the page's object`);
+    const value = this.toProgram(
+      operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
+    );
+    const written = args.map((arg) => (isHolder(arg) ? textOfBytes(arg) : undefined) ?? null);
+    return written.some((text) => text !== null) ? { value, written } : { value };
   }
 
   /** Says how the call that the page is making ends. */
@@ -163,10 +233,14 @@ export class PageHost {
   }
 
   /**
-   * What the document of a part of a page lacks: the page's own makes new nodes and events, and the element answers the
-   * rest, such as `querySelector`.
+   * The holder of a member. What the document of a part of a page lacks: the page's own makes new nodes and events, and
+   * the element answers the rest, such as `querySelector`.
    */
   private receiver(id: number, member: string): Holder {
+    if (id === WINDOW)
+      return Object.hasOwn(this.given, member) || !(this.isWhole || PART_OF_WINDOW.test(member))
+        ? this.given
+        : this.window;
     const object = this.object(id);
     if (id !== DOCUMENT || member in object) return object;
     return MAKERS.has(member) ? this.body!.ownerDocument : this.body!;
@@ -175,6 +249,7 @@ export class PageHost {
   /** The object the program knows as `id`, which the page may have moved since. */
   private object(id: number): Holder {
     const object = this.objects[id]!;
+    if (object instanceof Unreadable) throw object.reason;
     if (!this.isReachable(object)) throw new Error("The page has moved this node out of the program's element");
     return object;
   }
@@ -190,8 +265,10 @@ export class PageHost {
 
   /** Whether the program may have `object`: not a window, and no node of the page outside its element. */
   private isReachable(object: Holder): boolean {
-    if (object === this.document) return true;
-    return this.part!.isNode(object) ? this.part!.holds(object) : object.window !== object;
+    if (object === this.document || object === this.window) return true;
+    // An event names the storage of the page.
+    if (tagOf(object) === "Storage" && !this.isWhole) return this.numbers.has(object);
+    return this.part?.isNode(object) ? this.part.holds(object) : object.window !== object;
   }
 
   private toProgram(value: unknown): Wire {
@@ -203,6 +280,12 @@ export class PageHost {
     if (!isHolder(value))
       return typeof value === "bigint" || typeof value === "symbol" ? String(value) : (value as Wire);
     if (isList(value)) return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
+    const bytes = textOfBytes(value);
+    if (bytes !== undefined) return { b: bytes, t: tagOf(value) };
+    if (isError(value)) return { e: [String(value.name), String(value.message), tagOf(value) === "DOMException"] };
+    if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
+    if (!this.numbers.has(value) && isRecord(value))
+      return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
     return this.isReachable(value) ? { o: this.numberOf(value) } : null;
   }
 
@@ -210,6 +293,11 @@ export class PageHost {
     if (wire === null || typeof wire !== "object") return wire;
     if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
+    if ("e" in wire) {
+      const [name, message] = wire.e as readonly [string, string, boolean];
+      return hostError(name, message);
+    }
+    if ("b" in wire) return bytesOf(wire.b as string, wire.t as string);
     if ("v" in wire) return wire.v === "undefined" ? undefined : Number(wire.v);
     if ("r" in wire)
       return Object.fromEntries(Object.entries(wire.r).map(([key, value]) => [key, this.fromProgram(value)]));
@@ -230,9 +318,12 @@ export class PageHost {
   }
 
   private callProgram(number: number, args: readonly unknown[]): unknown {
-    const exports = this.options.exports();
+    const exports = this.exports();
     if (!exports)
-      throw new Error("The page called a program that is still starting, or whose imports got no setInstance");
+      throw new Error(
+        "The page called a program that has no instance yet. Call setInstance of its imports. A program whose start " +
+          "makes the page call it also needs the compile option deferTopLevelInit, and then a call of __module_init",
+      );
     const call = { args, finish: (): unknown => undefined };
     this.calls.push(call);
     try {
@@ -241,7 +332,8 @@ export class PageHost {
     } finally {
       this.calls.pop();
       // Promise jobs wait while code of the program does.
-      if (this.answering === 0) this.options.afterCall(exports);
+      // It may have settled a promise that JavaScript waits for.
+      if (this.answering === 0) settleAfterCall(exports);
     }
   }
 }
