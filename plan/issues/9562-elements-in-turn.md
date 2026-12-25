@@ -66,6 +66,9 @@ A review with fresh context found that the range was taken of arrays that were n
 a `pop` in another function, a head whose name takes another value), and proofs that asked each other again and again: 12
 arrays, each the key of the next, took 21 s to compile. Both are fixed: that program takes 0.6 s, as before the change.
 
+A second review found no wrong answer, but more arrays that are vectors reach an old fault: `monomorphize` cloned a
+function that neither reads its parameter nor returns anything, and then aborted. It now leaves such a function alone.
+
 ## Not covered
 
 - `const [i, x] of a.entries()`, spread (`[...a]`, `Math.max(...a)`), `shift` and `join` keep the hash table.

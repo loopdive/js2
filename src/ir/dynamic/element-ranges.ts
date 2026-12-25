@@ -7,6 +7,7 @@ import { bitwiseRange } from "../analysis/index-bounds/values.js";
 import { type IntegerRange, unionRange } from "../analysis/integer-range.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { remembered } from "./remembered-answers.js";
 import type { VectorIndexProof } from "./vector-index-proof.js";
 import { iteratedAs } from "./vector-iteration.js";
 import type { StoredValue, VectorGroup } from "./vector-uses.js";
@@ -38,9 +39,9 @@ interface StoredRange {
 export function elementRanges(program: ElementRangeProgram): (read: ts.Expression) => IntegerRange | undefined {
   const { oracle, solved, groupOf, groupsAround, storedValues, takesFromOthers } = program;
   const { isNatural, isVector, isGapless, hasElement } = program;
-  const known = new Map<VectorGroup, StoredRange | undefined>();
 
-  const storedRange = ({ value, vector }: StoredValue): StoredRange | undefined => {
+  // Groups that hold the same vectors share what is stored, and so the questions about it.
+  const storedRange = remembered(({ value, vector }: StoredValue): StoredRange | undefined => {
     const range = value && staticIntegerRange({ oracle }, value);
     if (range) return { range, dividends: [] };
     const node = value && skipOuterExpressions(value);
@@ -52,8 +53,8 @@ export function elementRanges(program: ElementRangeProgram): (read: ts.Expressio
     const divisor = staticIntegerRange({ oracle }, node.right);
     if (!vector || !divisor || divisor.min <= 0) return undefined;
     return { range: { min: 0, max: divisor.max - 1 }, dividends: [{ value: node.left, vector }] };
-  };
-  const storedRangeIn = (group: VectorGroup): StoredRange | undefined => {
+  });
+  const rangeIn = remembered((group: VectorGroup): StoredRange | undefined => {
     const groups = [...groupsAround(group)];
     if (groups.some(takesFromOthers)) return undefined;
     const [first, ...others] = groups.flatMap(storedValues).map(storedRange);
@@ -63,11 +64,7 @@ export function elementRanges(program: ElementRangeProgram): (read: ts.Expressio
       all = { range: unionRange(all.range, other.range), dividends: [...all.dividends, ...other.dividends] };
     }
     return all;
-  };
-  const rangeIn = (group: VectorGroup): StoredRange | undefined => {
-    if (!known.has(group)) known.set(group, storedRangeIn(group));
-    return known.get(group);
-  };
+  });
 
   const isNoNatural = solved(({ value, vector }: Required<StoredValue>): boolean => !isNatural(value, vector));
   const isOutside = solved((read: ts.Expression): boolean => {

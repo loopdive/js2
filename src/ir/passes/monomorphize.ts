@@ -453,15 +453,15 @@ function buildLocalTypeOf(fn: IrFunction): (v: IrValueId) => IrType | null {
  *   - body ≤ MAX_CALLEE_SIZE instructions
  *   - body instructions do NOT reference any parameter as an operand
  *     (so retyping params cannot invalidate any operation)
- *   - terminator is a `return` (and single-block means that's the only
- *     terminator shape)
+ *   - terminator is a `return` of one value (and single-block means that's
+ *     the only terminator shape)
  */
 function isMonomorphizable(fn: IrFunction): boolean {
   if (hasCountedStringAppend(fn)) return false;
   if (fn.blocks.length !== 1) return false;
   const block = fn.blocks[0]!;
   if (block.instrs.length > MAX_CALLEE_SIZE) return false;
-  if (block.terminator.kind !== "return") return false;
+  if (block.terminator.kind !== "return" || block.terminator.values.length !== 1) return false;
 
   const paramIds = new Set<IrValueId>();
   for (const p of fn.params) paramIds.add(p.value);

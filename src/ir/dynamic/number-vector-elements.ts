@@ -9,11 +9,12 @@ import { isStoreTarget, outermostParenthesized } from "../../shared/binding-writ
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
-import { sameVector } from "../arrays/vector-methods.js";
-import { someVectorUse, type StoredValue, storedValues, type VectorGroup } from "./vector-uses.js";
+import { sameVector, type VectorMethodCall } from "../arrays/vector-methods.js";
 import { elementRanges } from "./element-ranges.js";
+import { remembered } from "./remembered-answers.js";
 import { type SizedVectors, sizedVectors } from "./sized-vectors.js";
 import { vectorIndexProof, type VectorIndexProgram, type VectorOrigin } from "./vector-index-proof.js";
+import { someVectorUse, storedValues, type VectorGroup } from "./vector-uses.js";
 
 export interface VectorGroups extends Omit<VectorIndexProgram, "allocationOf" | "isShared" | "elementRange"> {
   readonly oracle: TypeOracle;
@@ -82,11 +83,7 @@ export function vectorElements(program: VectorGroups): VectorElements {
     return { allocation, isReceiver };
   };
   const isShared = (vector: ts.Expression): boolean => sharedWith(groupOf(vector)!).length > 0;
-  const stored = new Map<VectorGroup, readonly StoredValue[]>();
-  const storedIn = (group: VectorGroup): readonly StoredValue[] => {
-    if (!stored.has(group)) stored.set(group, storedValues(groupOf, group, bodyOf(group)));
-    return stored.get(group)!;
-  };
+  const storedIn = remembered((group: VectorGroup) => storedValues(groupOf, group, bodyOf(group)));
   const elementRange = elementRanges({
     ...program,
     groupsAround: (group) => {
@@ -95,7 +92,7 @@ export function vectorElements(program: VectorGroups): VectorElements {
       return groups;
     },
     storedValues: storedIn,
-    takesFromOthers: (group) => makesVector(group, () => true),
+    takesFromOthers: remembered((group) => someUse(group, { call: (called) => makesVector(called, group) })),
     isNatural: (value, vector) => indexes.isNatural(value, vector),
     isGapless: (vector) => isGapless(vector),
     hasElement: (element) => hasElement(element),
@@ -117,17 +114,15 @@ export function vectorElements(program: VectorGroups): VectorElements {
   const opensGap = solved((group: VectorGroup): boolean => sharedWith(group).some(opensGap) || opensGapItself(group));
   const opensGapItself = (group: VectorGroup): boolean =>
     storedIn(group).some(({ value }) => value && mayBeMissing(value)) ||
-    someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
+    someUse(group, {
       store: (element) => !isWithin(element, 0),
       sized: (array) => !startsWithoutHole(array),
-      call: () => false,
-    }) ||
-    makesVector(group, (receiver) => !isGapless(receiver));
-  /** A method makes a vector of the group out of one that `isOf` accepts. */
-  const makesVector = (group: VectorGroup, isOf: (receiver: ts.Expression) => boolean): boolean =>
-    someVectorUse(groupOf, (used) => used === group, bodyOf(group), {
-      call: ({ call, receiver, method }) => method.result === "vector" && groupOf(call) === group && isOf(receiver),
+      call: (called) => makesVector(called, group) && !isGapless(called.receiver),
     });
+  const someUse = (group: VectorGroup, asked: Parameters<typeof someVectorUse>[3]): boolean =>
+    someVectorUse(groupOf, (used) => used === group, bodyOf(group), asked);
+  const makesVector = ({ call, method }: VectorMethodCall, group: VectorGroup): boolean =>
+    method.result === "vector" && groupOf(call) === group;
   const isGapless = (vector: ts.Expression): boolean => {
     const group = groupOf(vector);
     return group !== undefined && !opensGap(group);

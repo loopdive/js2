@@ -49,6 +49,9 @@ describeVectorPrograms(
     "keys computed from keys": f(
       `const b = [], c = [], d = []; for (let i = 0; i < a.length; i++) b.push((a[i] + a[i] * 2) % 7); for (let i = 0; i < b.length; i++) c.push((b[i] + b[i] * 2) % 7); for (let i = 0; i < 7; i++) d.push(0); for (const x of c) if (x < d.length) d[x]++; ${TELL}`,
     ),
+    "an array handed to a function that neither reads it nor returns anything": f(
+      `const p = [1, 2, n]; g(p); for (const x of p) q += x; return q; }\nfunction g(p) { k(p); }\nfunction k(p) { const o = { a: 1 }; o.a = 2;`,
+    ),
     "a key that names the next element": f(`const p = [0, 1, 2], d = [5, 6]; for (const x of p) d[x] = 3; ${TELL}`),
   },
   {
