@@ -12,7 +12,6 @@ import {
   int32Range,
   keepingNaN,
   multiplyRanges,
-  rangeBetween,
   safeRange,
   subtractRanges,
   withoutNaN,
@@ -26,15 +25,15 @@ const TRUTH: IntegerRange = { min: 0, max: 1 };
 
 type Range = IntegerRange | undefined;
 
-/** Of two truth values, `&&` answers the smaller one, and `||` the greater one. */
-function truthRange(answer: typeof Math.min, left: IntegerRange, right: IntegerRange): Range {
+/** `&&` of two truth values. */
+function bothHold(left: IntegerRange, right: IntegerRange): Range {
   const areTruths = [left, right].every(({ min, max }) => min >= 0 && max <= 1);
-  return areTruths ? { min: answer(left.min, right.min), max: answer(left.max, right.max) } : undefined;
+  return areTruths ? { min: Math.min(left.min, right.min), max: Math.min(left.max, right.max) } : undefined;
 }
 
 /**
- * The integer that `rounding` makes of a quotient. f64 has rounded the quotient before, but one of two safe integers
- * never to the next integer. Towards zero, a small negative one becomes `-0`.
+ * The integer that `rounding` makes of a quotient. The f64 division has rounded it already, but where both operands are
+ * safe integers, a quotient below an integer never becomes that integer. `f64.trunc` makes `-0` of one between -1 and 0.
  */
 export function quotientRange(rounding: "f64.floor" | "f64.trunc", left: Range, right: Range): Range {
   if (!safeRange(left) || !safeRange(right) || right!.min <= 0) return undefined;
@@ -46,11 +45,10 @@ export function quotientRange(rounding: "f64.floor" | "f64.trunc", left: Range, 
   };
 }
 
-/** The remainder has the sign of the dividend, and stays below the divisor. */
+/** The remainder stays below the divisor. That of a negative dividend may be `-0` once it is a number again. */
 function remainderRange(left: IntegerRange, right: IntegerRange): Range {
-  if (right.min <= 0) return undefined;
-  const below = right.max - 1;
-  return rangeBetween(Math.max(Math.min(left.min, 0), -below), Math.min(Math.max(left.max, 0), below));
+  if (left.min < 0 || right.min <= 0) return undefined;
+  return { min: 0, max: Math.min(left.max, right.max - 1) };
 }
 
 /** The result of a step or a sum in f64 or i32: an i32 one past int32 wraps, and has no range here. */
@@ -61,8 +59,7 @@ const ARITHMETIC: ReadonlyMap<IrBinop, (left: IntegerRange, right: IntegerRange)
   ["i32.add", (left, right) => int32Range(addRanges(left, right))],
   ["i32.sub", (left, right) => int32Range(subtractRanges(left, right))],
   ["i32.mul", (left, right) => int32Range(multiplyRanges(left, right))],
-  ["i32.and", (left, right) => truthRange(Math.min, left, right)],
-  ["i32.or", (left, right) => truthRange(Math.max, left, right)],
+  ["i32.and", bothHold],
   ["i32.div_s", (left, right) => quotientRange("f64.trunc", left, right)],
   ["i32.rem_s", remainderRange],
   ["i64.rem_s", remainderRange],

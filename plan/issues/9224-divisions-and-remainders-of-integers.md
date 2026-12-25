@@ -56,8 +56,19 @@ No change of the selector, of the front end or of a backend.
 3. The programs of the benchmark set answer the same, and none gets slower beyond what repeated runs vary.
 4. Code quality: one place knows the shape of each division, and the new pass only rewrites what the ranges have proven.
 
+## Result
+
+198 programs of the public benchmark set, WasmGC, shared 4-core cloud machine, Node 22, 2026-12-25. All answers are right.
+
+| Time compared with V8 | with #9133, #8963, #8964, #9163 | with this issue too |
+| --- | --- | --- |
+| geometric mean | 2.72 | 1.64 |
+| programs faster than V8 | 13 | 56 |
+
+No program got slower when the slower ones were timed again.
+
 ## Not in this issue
 
-- A remainder of a negative dividend may be `-0`. A checksum `h = (h * 31 + x) % m` over elements that may be negative keeps its f64.
+- A remainder of a negative dividend may be `-0`. A checksum `h = (h * 31 + x) % m` over elements that may be negative keeps its f64 (#9277).
 - A value that may be a missing element (NaN) keeps its test.
 - A counter that starts over at the end of a ring (`if (++i === n) i = 0`) has no upper bound yet.

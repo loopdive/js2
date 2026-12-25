@@ -3,16 +3,13 @@
  * (#9224) A method of `Math` that a single instruction computes becomes that operator, so that the analyses of numbers
  * have one form of it to look at.
  */
+import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { IrFunction, IrUnop } from "../core/nodes.js";
 import { rewriteBlocks } from "./rewriting.js";
 
-const OPERATORS: ReadonlyMap<string, IrUnop> = new Map([
-  ["math.abs", "f64.abs"],
-  ["math.ceil", "f64.ceil"],
-  ["math.floor", "f64.floor"],
-  ["math.sqrt", "f64.sqrt"],
-  ["math.trunc", "f64.trunc"],
-]);
+const OPERATORS: ReadonlyMap<string, IrUnop> = new Map(
+  Object.values(NUMERIC_MATH_METHODS).flatMap((method) => ("op" in method ? [[method.intrinsic, method.op]] : [])),
+);
 
 export function mathToOperators(fn: IrFunction): IrFunction {
   const blocks = rewriteBlocks(fn, (instr, out) => {

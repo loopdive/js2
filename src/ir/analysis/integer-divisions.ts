@@ -18,7 +18,8 @@ export function roundedQuotientOf({ op, rand }: IrInstrUnary, defs: Definitions)
 /** The i64 remainder that `instr` answers as an f64, with the sign of the dividend. */
 export function signedRemainderOf({ op, lhs, rhs }: IrInstrBinary, defs: Definitions): IrInstrBinary | undefined {
   if (op !== "f64.copysign") return undefined;
-  const remainder = defs.get(convertedBy("f64.convert_i64_s", lhs, defs)!);
+  const wide = convertedBy("f64.convert_i64_s", lhs, defs);
+  const remainder = wide === undefined ? undefined : defs.get(wide);
   if (remainder?.kind !== "binary" || remainder.op !== "i64.rem_s") return undefined;
   return convertedBy("i64.trunc_f64_s", remainder.lhs, defs) === rhs ? remainder : undefined;
 }

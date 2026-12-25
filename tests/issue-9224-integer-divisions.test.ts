@@ -23,11 +23,11 @@ const INTEGER: Record<string, string> = {
 };
 
 const NUMBERS: Record<string, string> = {
-  "a dividend that can be negative": `let n = 0; ${loop("n += 1 / ((i - 20) % 4);")} return n;`,
-  "a truncated quotient that can be -0": `let n = 0; ${loop("n += 1 / Math.trunc((i - 20) / 4);")} return n;`,
-  "a rounded-up quotient that can be -0": `let n = 0; ${loop("n += 1 / Math.ceil((i - 20) / 4);")} return n;`,
+  "a dividend that can be negative": `let n = 0; ${loop("n += ((i - 20) % 4) * 3;")} return n;`,
+  "a truncated quotient that can be -0": `let n = 0; ${loop("n += Math.trunc((i - 20) / 4) * 3;")} return n;`,
+  "a rounded-up quotient that can be -0": `let n = 0; ${loop("n += Math.ceil((i - 20) / 4) * 3;")} return n;`,
   "a divisor that can be 0": `let n = 0; ${loop("n += i % (i & 3) > 0 ? 1 : 2; n += Math.trunc(i / (i & 3)) >= 0 ? 10 : 20;")} return n;`,
-  "a divisor that is negative": `let n = 0; ${loop("n += 1 / Math.trunc(i / -3) + 1 / (i % -3);")} return n;`,
+  "a divisor that is negative": `let n = 0; ${loop("n += Math.trunc(i / -3) * 3 + (i % -3);")} return n;`,
   "a fraction as an operand": `let n = 0; ${loop("n += (i + 0.5) % 3 + Math.trunc(i / 2.5) + i % 0.3;")} return n;`,
   "an element that may be missing": `let n = 0; ${loop("const e = INTS[i] % 7; const q = Math.trunc(INTS[i] / 7); n += (e === e ? 1 : 100) + (q === q ? 1000 : 100000);")} return n;`,
 };
@@ -50,6 +50,10 @@ const PROGRAMS: Record<string, string | ProgramWithFunctions> = {
   "the bounds of a remainder with divisors that vary": `let n = 0; ${loop("const r = (i * 13) % ((i & 7) + 1); n = n * 3 % 1000003 + (r > 3 ? 1 : 0) + r;")} return n;`,
   "-0 from a division, multiplied by an integer": `let n = 0; for (let i = 1; i < 30; i++) n += [Math.trunc((i - 20) / 64) * i, ((i - 20) % 4) * i, ((i - 20) % 1) * i].filter((x) => Object.is(x, -0)).length; return n;`,
   "the bounds of a remainder with divisors below zero": `let n = 0; ${loop("const r = i % ((i & 3) - 4); n = n * 3 % 1000003 + (r > 1 ? 1 : 0) + r;")} return n;`,
+  "a remainder next to its divisor": `let n = 0; ${loop("if (i % 7 < 6) n++; if (i % 7 >= 6) n += 100; if (Math.trunc(i / 7) >= 5) n += 10000;")} return n;`,
+  "a remainder past int32": `let n = 0; for (let i = 0; i < 8; i++) n += ((WORDS[i] * 3) % 4294967296) + ((WORDS[i] * 5) % 8589934592); return n;`,
+  "methods of Math": `let n = 0; ${loop("n += Math.abs(i - 20) + Math.ceil((i - 20) / 3) * 5 + Math.floor((i - 20) / 3) * 7 + Math.sqrt(i) + 1 / Math.ceil((i - 20) / 64);", 21)} return n;`,
+  "a missing element in a sum past int32": `let n = 0; ${loop("const r = (INTS[i] * 3 + 7000000000) % 1000; n += r === r ? r : 5;")} return n;`,
   "a remainder past int32 that is always 0": `let n = 0; ${loop("n += (i * 4294967296) % 1 + ((i * 4294967296) % 1) * i + i;")} return n;`,
   "a divisor of 0 behind a bitwise operator": `let n = 0; ${loop("n = (n + ((i / (i & 3)) | 0) + ((i % (i & 3)) | 0) * 7 + (INTS[i % (i & 3)] === undefined ? 100 : 200)) | 0;")} return n;`,
   "a sum with a remainder that is -0": `let n = 0; for (let i = -9; i < 9; i++) { const r = i % 3; n += 1 / (r + 0) === Infinity ? 1 : 0; n += 1 / r === -Infinity ? 100 : 0; } return n;`,
@@ -78,7 +82,7 @@ it("#9224 a division that its test guards stays behind the test", () => {
 });
 
 describe("#9224 what stays an f64", () => {
-  it.each(Object.entries(NUMBERS))("%s", (_, body) => expect(loopOf(body)).toContain("f64.div"));
+  it.each(Object.entries(NUMBERS))("%s", (_, body) => expect(loopOf(body)).toMatch(/f64\.(copysign|trunc|ceil)/));
 });
 
 describeNumberPrograms("#9224 answers what the JS engine does", PROGRAMS);

@@ -67,9 +67,9 @@ export class WideValues {
     return !this.isEitherWay(number) && !this.staysNumber(number);
   }
 
-  /** `conversion` answers the i64 that its number is computed as, or that it is there as too. */
+  /** `conversion` answers the i64 of a number that has one. It traps for NaN, so it only runs where that is ruled out. */
   isWideConversion({ op, rand }: IrInstrUnary): boolean {
-    return op === "i64.trunc_f64_s" && !this.canBeNaN(rand) && !this.staysNumber(rand);
+    return op === "i64.trunc_f64_s" && !this.staysNumber(rand);
   }
 
   isWideSlot(slot: number): boolean {
@@ -177,7 +177,7 @@ export class WideValues {
         return this.staysNumber(user.result!);
       case "unary":
         if (isRounding(user)) return this.staysNumber(user.result!);
-        if (user.op === "i64.trunc_f64_s") return this.canBeNaN(user.rand);
+        if (user.op === "i64.trunc_f64_s") return false;
         return !this.takesLowBits(user);
       case "binary":
         if (isWordOperator(user.op)) return false;

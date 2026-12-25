@@ -176,6 +176,7 @@
         "src/ir/analysis/counter-bounds.ts",
         "src/ir/analysis/value-ranges.ts",
         "src/ir/analysis/operator-ranges.ts",
+        "src/ir/analysis/integer-divisions.ts",
         "src/ir/analysis/range-join.ts",
         "src/ir/analysis/loop-growth.ts",
         "src/ir/analysis/program-ranges.ts",
@@ -23568,6 +23569,11 @@
     },
     {
       "path": "src/ir/analysis/slot-tests.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/integer-divisions.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

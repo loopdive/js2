@@ -357,6 +357,8 @@ function foldUnary(op: IrUnop, rand: IrConst): IrConst | null {
       if (v === null) return null;
       return { kind: "bool", value: v === 0 };
     }
+    case "i32.wrap_i64":
+      return rand.kind === "i64" ? { kind: "i32", value: Number(BigInt.asIntN(32, rand.value)) } : null;
     case "i32.trunc_sat_f64_s": {
       // Slice 12 (#1169o) — saturating f64 → i32. Match Wasm semantics:
       //   NaN → 0, +∞ → INT32_MAX, -∞ → INT32_MIN, otherwise truncate

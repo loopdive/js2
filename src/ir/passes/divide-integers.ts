@@ -2,7 +2,7 @@
 /**
  * Divides integers as integers (#9224). `a % b` comes with a test at run time whether both are integers, and
  * `Math.trunc(a / b)` divides as f64. Where the ranges answer the test and the result is an int32, it is computed as one,
- * so that `narrowIntegers` can go on with it.
+ * so that `narrowIntegers` can go on with it. Any other branch between two values that the ranges decide goes too.
  */
 import { int32Range } from "../analysis/integer-range.js";
 import { convertedBy, roundedQuotientOf, signedRemainderOf } from "../analysis/integer-divisions.js";
@@ -19,14 +19,18 @@ export function divideIntegers(fn: IrFunction, ranges: IntegerRanges): IrFunctio
   const { defs } = ranges;
   const isInt32 = (value: IrValueId): boolean => int32Range(ranges.rangeOf(value)) !== undefined;
 
-  /** The i32 of an operand, which is an f64, or an i64 that was converted from one. */
-  const wordOf = (value: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId => {
-    const constant = ranges.constantOf(value);
-    const computation: Computation =
-      constant === undefined
-        ? { kind: "unary", op: "i32.trunc_sat_f64_s", rand: convertedBy("i64.trunc_f64_s", value, defs) ?? value }
-        : { kind: "const", value: { kind: "i32", value: constant } };
-    return fresh.answer(computation, I32, user, out);
+  const answer = (computation: Computation, user: IrInstr, out: IrInstr[]): IrValueId =>
+    fresh.answer(computation, I32, user, out);
+
+  const wordOf = (rand: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId =>
+    answer({ kind: "unary", op: "i32.trunc_sat_f64_s", rand }, user, out);
+
+  /** The i32 of an i64 operand: a constant, or converted from an f64. */
+  const lowHalfOf = (rand: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId => {
+    const number = convertedBy("i64.trunc_f64_s", rand, defs);
+    return number === undefined
+      ? answer({ kind: "unary", op: "i32.wrap_i64", rand }, user, out)
+      : wordOf(number, user, out);
   };
 
   /** The i32 of what `instr` divides, if that and its operands are known to be integers in range. */
@@ -34,23 +38,18 @@ export function divideIntegers(fn: IrFunction, ranges: IntegerRanges): IrFunctio
     const isRemainder = instr.kind === "binary";
     const division = isRemainder ? signedRemainderOf(instr, defs) : roundedQuotientOf(instr, defs);
     if (!division || !isInt32(instr.result!)) return undefined;
-    const { lhs, rhs } = division;
+    const { lhs, rhs, result } = division;
     if (isInt32(lhs) && isInt32(rhs) && ranges.rangeOf(lhs)!.min >= 0) {
-      const words = { lhs: wordOf(lhs, instr, out), rhs: wordOf(rhs, instr, out) };
-      return fresh.answer({ kind: "binary", op: isRemainder ? "i32.rem_s" : "i32.div_s", ...words }, I32, instr, out);
+      const [op, toWord] = isRemainder ? (["i32.rem_s", lowHalfOf] as const) : (["i32.div_s", wordOf] as const);
+      return answer({ kind: "binary", op, lhs: toWord(lhs, instr, out), rhs: toWord(rhs, instr, out) }, instr, out);
     }
-    return isRemainder
-      ? fresh.answer({ kind: "unary", op: "i32.wrap_i64", rand: division.result! }, I32, instr, out)
-      : undefined;
+    return isRemainder ? answer({ kind: "unary", op: "i32.wrap_i64", rand: result! }, instr, out) : undefined;
   };
 
   const blocks = rewriteBlocks(fn, (instr, out) => {
-    if (instr.kind === "if") {
-      const taken = ranges.constantOf(instr.cond);
-      const value = { kind: "i32" as const, value: taken! };
-      out.push(
-        taken === undefined ? instr : { ...instr, cond: fresh.answer({ kind: "const", value }, I32, instr, out) },
-      );
+    const taken = instr.kind === "if" ? ranges.constantOf(instr.cond) : undefined;
+    if (instr.kind === "if" && taken !== undefined) {
+      out.push({ ...instr, cond: answer({ kind: "const", value: { kind: "i32", value: taken } }, instr, out) });
       return;
     }
     const rand = instr.kind === "unary" || instr.kind === "binary" ? dividedBy(instr, out) : undefined;

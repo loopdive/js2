@@ -21,7 +21,7 @@ import {
   type IrTerminatorReturn,
   type IrValueId,
 } from "../core/nodes.js";
-import { irVal } from "../core/types.js";
+import { asVal, irVal } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { FreshValues, rewriteBuffer, withArmValues, type Computation } from "./rewriting.js";
 
@@ -92,9 +92,9 @@ class IntegerNarrowing {
     const { values, rename } = this;
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
     if (values.isLeftOver(instr)) return;
-    // Where a comparison has one answer only, constant folding takes the arm it decides.
-    const constant =
-      instr.kind === "binary" && instr.op !== "i64.rem_s" ? this.ranges.constantOf(instr.result!) : undefined;
+    // Where an operator has one answer only, constant folding goes on from it. An i64 is left to that.
+    const isWide = asVal(instr.resultType ?? I32)?.kind === "i64";
+    const constant = instr.kind === "binary" && !isWide ? this.ranges.constantOf(instr.result!) : undefined;
     if (constant !== undefined) {
       const { result, resultType, site } = instr;
       const kind = values.isF64(result!) ? "f64" : "i32";
