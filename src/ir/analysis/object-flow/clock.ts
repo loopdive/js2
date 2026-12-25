@@ -75,8 +75,8 @@ export class Clock {
     steps.forEach((step, index) => this.at(moment(2 * index + 1), () => run(step), moment(2 * index + 2)));
   }
 
-  /** Whether the code at `read` can run before `declaration`, a `var` of a statement at the top of the file, has stored its value. */
-  isBefore(declaration: ts.VariableDeclaration, read: ts.Node): boolean {
+  /** Whether the code at `read` can run before `declaration`, part of a statement at the top of the file, has stored its value. */
+  isBefore(declaration: ts.Declaration, read: ts.Node): boolean {
     const statement = topStatementOf(declaration);
     const [now, start] = [Math.floor(this.#now), this.#startOf(statement)];
     if (now !== start) return now < start;

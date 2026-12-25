@@ -5468,10 +5468,13 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "top-level-function":
         return functionObjects.lowerTopLevelFunctionValue(read.plan, functionObjectLoweringHost(cx));
       case "module-binding": {
-        const constant = cx.resolver?.sealedSites?.constantOf(expr);
-        return constant === undefined
-          ? lowerResolvedModuleBindingRead(expr.text, read.binding, cx)
-          : cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const sites = cx.resolver?.sealedSites;
+        const constant = sites?.constantOf(expr);
+        if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const binding = sites?.isInitialized(expr)
+          ? { ...read.binding, omitTdzReadCheck: true as const }
+          : read.binding;
+        return lowerResolvedModuleBindingRead(expr.text, binding, cx);
       }
       case "realm-intrinsic":
         return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);

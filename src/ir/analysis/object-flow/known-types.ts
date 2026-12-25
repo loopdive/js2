@@ -23,6 +23,8 @@ export interface KnownTypes {
   declared(node: Solved): Known;
   /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
   onlyValue(name: ts.Identifier): ts.Expression | undefined;
+  /** (#9178) `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
+  isInitialized(name: ts.Identifier): boolean;
   /** What the file declares the name with. */
   declarationOf(name: ts.Identifier): ts.Declaration | undefined;
   /** Whether there is one binding of the declaration, which all code of the file can reach. */
@@ -128,10 +130,11 @@ export function knownTypesWhile(
       return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
     },
     isAtTop: index.isAtTop,
+    isInitialized: (name) => names.isInitialized(name),
     onlyValue(name) {
       const symbol = evaluation.imported(identifierValueSymbol(checker, name));
       const declaration = symbol?.valueDeclaration;
-      return declaration && api.isVariableDeclaration(declaration) && names.isWrittenOnce(symbol)
+      return declaration && api.isVariableDeclaration(declaration) && names.hasOneValue(symbol, name)
         ? declaration.initializer
         : undefined;
     },

@@ -304,6 +304,7 @@ export interface SealedSites {
   /** The primitive type that every value of `expr` has by the facts, also where the checker says `any`. */
   primitiveOf(expr: ts.Expression): Primitive | undefined;
   constantOf: SealedView["constantOf"];
+  isInitialized: SealedView["isInitialized"];
   /** Whether every value of `expr` is an int32, and none is -0. */
   isInt32(expr: ts.Expression): boolean;
   /** Whether the local starts with a value of one proven type and later gets another, so only the dynamic value fits. */
@@ -346,6 +347,7 @@ export function sealedSites(
       return access && new SealedMember(access, shapes, homes);
     },
     constantOf: facts.constantOf,
+    isInitialized: facts.isInitialized,
     primitiveOf: (expr) => primitiveOf(facts.typeOf(expr)),
     isInt32(expr) {
       const { kind, nullable } = facts.typeOf(expr);

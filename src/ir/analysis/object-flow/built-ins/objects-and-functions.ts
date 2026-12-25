@@ -11,6 +11,8 @@ const forKeys = (call: Call, run: (key: Key) => void): void =>
   call.in.keysAt(call.at, 1, argument(call.args, 1)).forEach(run);
 
 function defineProperty({ at, in: { machine } }: Call, target: Known, key: Key, descriptor: Known): void {
+  // A getter of the descriptor runs.
+  for (const flag of ["enumerable", "configurable", "writable"]) machine.read(descriptor, flag, at);
   machine.store(target, key, machine.stored(descriptor, "value", at));
   for (const object of machine.outside.changed(target)) typeof key === "string" ? object.fix(key) : object.freeze();
   for (const accessor of ["get", "set"] as const)

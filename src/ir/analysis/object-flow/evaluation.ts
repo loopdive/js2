@@ -229,6 +229,13 @@ export class Evaluation {
     if (api.isStringLiteralLike(node)) return STRING;
     if (api.isRegularExpressionLiteral(node))
       return this.flow.construct(this.flow.builtIns.global("RegExp")!, { listed: [] }, node);
+    if (api.isMetaProperty(node)) {
+      const isTarget = node.keywordToken === api.SyntaxKind.NewKeyword;
+      return join(
+        open("new.target or import.meta", node),
+        isTarget ? this.flow.read(this.self(node), "constructor", node) : NONE,
+      );
+    }
     switch (node.kind) {
       case api.SyntaxKind.ThisKeyword:
         return this.self(node);

@@ -53,6 +53,8 @@ export interface SealedView {
   typeOfLocal(local: ts.VariableDeclaration): FieldType;
   /** The number that every read of the name gives, where it is a constant of the program. */
   constantOf(name: ts.Identifier): number | undefined;
+  /** `name` reads a `let`, `const` or class at the top of a file, and its declaration has run by then. */
+  isInitialized(name: ts.Identifier): boolean;
 }
 
 export interface SealedFacts extends SealedView {
@@ -162,6 +164,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       typeOf,
       typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
       constantOf: constantVars(known, typeOf),
+      isInitialized: known.isInitialized,
     };
   };
   const all = viewIn(undefined, places);
