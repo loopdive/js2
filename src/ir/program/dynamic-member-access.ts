@@ -70,7 +70,7 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
-import { UNPINNED_KEY, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
+import { UNPINNED_KEY, keyPathReaches, unlessUnpinned, unmodelledKeyPath } from "./unmodelled-keys.js";
 import type { ProtoAccessor } from "./dynamic-proto-accessor.js";
 import {
   constantIndex,

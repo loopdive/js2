@@ -18,6 +18,7 @@
  *   parameter its entry does not bind (`entryBindingRefusal`), reads `arguments`, or calls `eval` directly.
  */
 import { partOf } from "../realm-library/program-parts.js";
+import { anyNode } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
@@ -262,10 +263,4 @@ function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration)
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
   }
   return undefined;
-}
-
-/** Whether `root` or any node under it, nested functions and classes included, is one `test` accepts. */
-function anyNode(root: ts.Node, test: (node: ts.Node) => boolean): boolean {
-  const visit = (child: ts.Node): boolean => test(child) || (ts.forEachChild(child, visit) ?? false);
-  return visit(root);
 }
