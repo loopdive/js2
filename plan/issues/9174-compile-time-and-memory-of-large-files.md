@@ -13,7 +13,6 @@ goal: spec-completeness
 related: [8962, 7172, 7380]
 loc-budget-allow:
   - src/ir/core/nodes.ts
-  - src/compiler.ts
 ---
 
 # #9174 — Compile time and memory of large files on the IR path
@@ -47,8 +46,7 @@ Acceptance:
 - Correctness: three.js gives the same bytes as on main; the programs of `scripts/prepared-byte-identity.mts` too.
 - Quality: no new index and no new module; each cause is removed and not cached.
 
-Budget: `src/ir/core/nodes.ts` and `src/compiler.ts` grow by a few lines (2026-12-25). The first gains the list both
-walks share, the second passes one input on.
+Budget: `src/ir/core/nodes.ts` grows by 8 lines (2026-12-25), the list of buffers both walks share.
 
 ## Result (2026-12-25, container with 4 cores)
 

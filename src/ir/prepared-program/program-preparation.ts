@@ -118,7 +118,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
   try {
     result = prepareTypedIrProgram(
       typed,
-      { policy: input.policy, runtimePolicies: policies, controls },
+      { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.libraryRole && true },
       counters,
       inlineHeat,
     );

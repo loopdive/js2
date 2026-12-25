@@ -378,7 +378,7 @@ export const ITERATOR_OBJECT_FAMILIES = {
   RegExpString: "regexpStringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
-const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
+export const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
 /** (#8361) Whether `name` is that of a method making an iterator over others. */
 export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
 /** (#9039) Whether a program holds the iterator method `name` only where it may read an iterator's. */
@@ -511,6 +511,10 @@ export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyNames, "function" | "proxy">>;
 export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
   ctor.family !== "function" && ctor.family !== "proxy";
+/** (#9028) One that code constructs with another newTarget only where the source names it: any value may be a TypedArray's. */
+export type NamedConstructor = RealmConstructor<Exclude<HeritageConstructor["family"], "typedArray" | "bigintArray">>;
+export const isNamedConstructor = (ctor: RealmConstructor): ctor is NamedConstructor =>
+  isHeritageConstructor(ctor) && !isTypedArrayFamily(ctor.family);
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
