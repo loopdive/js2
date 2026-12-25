@@ -73,8 +73,6 @@ export const MACHINE_UNARY = {
   "i64.clz": calculates("i64"),
   "i64.ctz": calculates("i64"),
   "i64.popcnt": calculates("i64"),
-  "f32.reinterpret_i32": converts("i32", "f32"),
-  "i32.reinterpret_f32": converts("f32", "i32"),
   "f32.demote_f64": converts("f64", "f32"),
   "f64.promote_f32": converts("f32", "f64"),
   "f32.convert_i32_s": converts("i32", "f32"),
@@ -86,6 +84,8 @@ export const MACHINE_UNARY = {
   "i32.trunc_sat_f64_u": converts("f64", "i32"),
   "i64.trunc_sat_f64_s": converts("f64", "i64"),
   "i64.trunc_sat_f64_u": converts("f64", "i64"),
+  "i32.reinterpret_f32": converts("f32", "i32"),
+  "f32.reinterpret_i32": converts("i32", "f32"),
 } as const satisfies Readonly<Record<string, MachineOperator>>;
 
 export type MachineBinop = keyof typeof MACHINE_BINARY;
