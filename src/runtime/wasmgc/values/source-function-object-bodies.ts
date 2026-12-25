@@ -138,7 +138,7 @@ const defineData = (
  * `js.object.init-function(closure, name, length, constructor, ownsCaller)`: the bag, an ordinary object with a null
  * [[Prototype]] (the closure's own [[Prototype]] is %Function.prototype%, which the kernel answers); then
  * OrdinaryFunctionCreate's `length` and SetFunctionName's `name` (the builtin seeding); then (#7489), for a sloppy
- * constructor, V8's own `caller` (`null`, read only); then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
+ * constructor, an own read-only `caller` in V8's shape whose value is `d.caller.value`; then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
  * a function declaration or expression, or (#7840) a class), MakeConstructor's `prototype`, a fresh ordinary object
  * whose `constructor` is the closure. Own keys are therefore in the specification's order, with `caller` where V8 puts
  * it. (#7354 O2) A function without [[Construct]] gets the bag's not-a-constructor bit instead, which `new` asks.
@@ -148,7 +148,12 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly create: SourceObjectCreateOperands;
   readonly prototypeKey: readonly NeutralInstr[];
   readonly constructorKey: readonly NeutralInstr[];
-  readonly callerKey: readonly NeutralInstr[];
+  /**
+   * (#9371) The own `caller` of a sloppy function: its key and its value, `undefined`. The value is
+   * implementation-defined (§17.1 forbids only a strict function); `undefined` is the answer a program that does not
+   * track its active caller can give, and the one test262's ES5 caller tests accept ("extension not supported").
+   */
+  readonly caller: { readonly key: readonly NeutralInstr[]; readonly value: readonly NeutralInstr[] };
   readonly methodBagType?: number;
   /** (#8038) Where the realm holds generator functions: the global of %GeneratorPrototype%. */
   readonly generatorPrototype?: number;
@@ -188,7 +193,7 @@ export function buildSourceFunctionInitDefinition(d: {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: defineData(kernel, bag, d.callerKey, [{ op: "value.null" }], word(CALLER_DESCRIPTOR)),
+        then: defineData(kernel, bag, d.caller.key, d.caller.value, word(CALLER_DESCRIPTOR)),
       },
       ...generatorOr(d, bag, prototype, [
         get(3),
