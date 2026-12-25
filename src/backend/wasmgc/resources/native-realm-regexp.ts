@@ -6,12 +6,13 @@ import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/nat
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
-  ordinaryObjectStorageFields,
+  filledStorageFields,
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
 import {
   builtinTypeError,
   builtinUndefined,
+  readBuiltinRealmGlobal,
   type BuiltinFunctionBodyOperands,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildSourceObjectSetDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
@@ -24,6 +25,10 @@ import {
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
 import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import { newArray } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
+import { knownDataEntry } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
+import { knownPropertyTable } from "../../../runtime/wasmgc/values/known-property-table.js";
+import { heldPrototype } from "./native-builtin-functions.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
@@ -48,13 +53,6 @@ import type {
   NativeStringValueDeclaration,
 } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
-
-const LAST_INDEX_DESCRIPTOR =
-  DESCRIPTOR_WORD.writable |
-  DESCRIPTOR_WORD.writableSpecified |
-  DESCRIPTOR_WORD.enumerableSpecified |
-  DESCRIPTOR_WORD.configurableSpecified |
-  DESCRIPTOR_WORD.hasValue;
 
 /** (#8640) `create` takes the number of a literal in the table of `createMatcher`, so each table has its own `create`. */
 const createKey = (key: string, createMatcher: string) => `${key}:create:${createMatcher}`;
@@ -115,6 +113,7 @@ export function reserveNativeRealmRegExpResources(
   inputs: {
     readonly object: TypeReservation;
     readonly propMap: TypeReservation;
+    readonly propEntry: TypeReservation;
     readonly literals: ReturnType<typeof reserveNativeRegExpLiteralResources>;
     /** (#7699) Where the program constructs a RegExp from strings: the run-time pattern compiler. */
     readonly compiler?: NativeRegExpPatternCompiler;
@@ -122,7 +121,7 @@ export function reserveNativeRealmRegExpResources(
     readonly recompiles: boolean;
   },
 ) {
-  const { object, propMap, compiler, recompiles } = inputs;
+  const { object, propMap, propEntry, compiler, recompiles } = inputs;
   const { carrier: matcher, matcher: createMatcher } = inputs.literals;
   const carrier = reserveSlotCarrier(tx, key + ":object", "$RegExpObject", object, [
     { name: "[[RegExpMatcher]]", type: { kind: "ref", typeIdx: matcher.typeIndex }, mutable: recompiles },
@@ -148,34 +147,33 @@ export function reserveNativeRealmRegExpResources(
     readonly prototype: GlobalReservation;
     readonly lastIndexKey: readonly NeutralInstr[];
     readonly boxNumber: FunctionReservation;
-    readonly defineData: FunctionReservation;
     /** (#7699) What a construct body throws: its SyntaxError. */
     readonly construction: NativeRealmRegExpConstruction;
   }) {
-    const { initialize, prototype, lastIndexKey, boxNumber, defineData } = dependencies;
+    const { initialize, prototype, lastIndexKey, boxNumber } = dependencies;
+    const types = { mapTypeIdx: propMap.typeIndex, entryTypeIdx: propEntry.typeIndex };
+    const zero: readonly NeutralInstr[] = [
+      { op: "f64.const", value: 0 },
+      { op: "call", funcIdx: boxNumber.handle },
+    ];
     // A new realm RegExp object over the matcher, its own `lastIndex` 0.
     tx.fillFunction(wrap, {
-      locals: [{ name: "regexp", type: { kind: "externref" } }],
+      locals: [],
       body: [
         { op: "call", funcIdx: initialize.handle },
         { op: "global.get", index: tx.physicalIndex(prototype) },
         ...asOrdinaryObject(object.typeIndex),
-        ...ordinaryObjectStorageFields(
-          propMap.typeIndex,
-          NATIVE_OBJECT_INITIAL_CAPACITY,
+        ...filledStorageFields(
+          knownPropertyTable(types, NATIVE_OBJECT_INITIAL_CAPACITY, [
+            ["lastIndex", knownDataEntry(propEntry.typeIndex, lastIndexKey, zero, DESCRIPTOR_WORD.writable, 0)],
+          ]),
+          1,
           matcherField,
           REALM_BRAND.regexp,
         ),
         { op: "local.get", index: 0 },
         { op: "record.new", type: carrier.typeIndex },
         { op: "value.from_object" },
-        { op: "local.tee", index: 1 },
-        ...structuredClone(lastIndexKey),
-        { op: "f64.const", value: 0 },
-        { op: "call", funcIdx: boxNumber.handle },
-        { op: "f64.const", value: LAST_INDEX_DESCRIPTOR },
-        { op: "call", funcIdx: defineData.handle },
-        { op: "local.get", index: 1 },
       ],
     });
     tx.fillFunction(create, {
@@ -387,7 +385,16 @@ export function reserveNativeRealmRegExpMatch(
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
       Pick<
         BuiltinFunctionBodyOperands,
-        "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal" | "createNull"
+        | "text"
+        | "boxNumber"
+        | "typeError"
+        | "exceptionTag"
+        | "undefinedGlobal"
+        | "createNull"
+        | "lengthKey"
+        | "objects"
+        | "state"
+        | "initializer"
       >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly NeutralInstr[];
@@ -446,6 +453,18 @@ export function reserveNativeRealmRegExpMatch(
               key: kernel.text,
               boxNumber: kernel.boxNumber,
               createArray: create.handle,
+              newArray: (length, properties) =>
+                newArray(
+                  { ...dense.types, objectTypeIdx: kernel.objectTypeIdx, mapTypeIdx: kernel.mapTypeIdx },
+                  {
+                    prototype: readBuiltinRealmGlobal(kernel, heldPrototype(kernel.objects, "%Array.prototype%")),
+                    lengthKey: kernel.lengthKey,
+                    boxNumber: kernel.boxNumber,
+                    length,
+                    entry: allocate("length-entry", { kind: "ref_null", typeIdx: dense.types.entryTypeIdx }),
+                  },
+                  properties,
+                ),
               defineArray: define.handle,
               arrays: denseArrayOperations(dense),
               createNull: kernel.createNull,
