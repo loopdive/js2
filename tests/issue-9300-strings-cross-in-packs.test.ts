@@ -3,7 +3,7 @@
  * (#9300, #9314) On the IR path a string crosses between JavaScript and the module as several code units per call with
  * WasmGC, and through the memory at once with linear memory.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
 import { TEXT_PACK } from "../src/shared/contracts/value-bridge-abi.js";
@@ -13,6 +13,7 @@ export function same(x) { return x; }
 export function count(text) { return text.length; }
 export function join(a, b) { return a + "-" + b; }
 export function reversed(text) { return text.split("").reverse().join(""); }
+export function middle(text) { return text.slice(2, -2).slice(1); }
 export function big(text) { return BigInt(text) + 1n; }
 `;
 
@@ -74,7 +75,7 @@ describe.each(["standalone", "linear"] as const)("#9300 strings across the bound
       string,
       (...args: unknown[]) => unknown
     >;
-    return { api, calls, module };
+    return { api, calls, module, result };
   })();
 
   it("keeps every code unit", async () => {
@@ -82,8 +83,27 @@ describe.each(["standalone", "linear"] as const)("#9300 strings across the bound
     for (const text of TEXTS) {
       expect(api.same!(text)).toBe(text);
       expect(api.count!(text)).toBe(text.length);
+      expect(api.middle!(text)).toBe(text.slice(2, -2).slice(1));
       expect(api.reversed!(text)).toBe(text.split("").reverse().join(""));
     }
+  });
+
+  it("carries a string that needs more memory, also without a decoder for it", async () => {
+    const { module, result } = await loaded;
+    vi.stubGlobal(
+      "TextDecoder",
+      class {
+        constructor() {
+          throw new RangeError("only utf-8");
+        }
+      },
+    );
+    const { same } = wrapCompiledExports(result, new WebAssembly.Instance(module, {}).exports) as {
+      same(text: string): string;
+    };
+    vi.unstubAllGlobals();
+    const long = "0123456789abcdef".repeat(1 << 16);
+    expect(same(long) === long).toBe(true);
   });
 
   it("keeps two strings apart, and those inside objects", async () => {

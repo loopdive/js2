@@ -16,8 +16,8 @@ import { VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { Import } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { isDropped } from "../../../wasm/physical/started-module.js";
 import {
+  askedPosition,
   contractPosition,
   type HostFunction,
   importHostFunctions,
@@ -115,10 +115,8 @@ function paramsOf({ functions, types }: Module, at: number): readonly ValType[] 
 /** `program` with the services it asks its embedder for; its instructions belong to the new module afterwards. */
 export function withHostServices<M extends Module>(program: M): M {
   const asked = SERVICES.flatMap((service) => {
-    const at = contractPosition(program, service.contract);
-    return at === undefined || isDropped(program.functions[at]!)
-      ? []
-      : [{ ...service, at, host: service.host(paramsOf(program, at)) }];
+    const at = askedPosition(program, service.contract);
+    return at === undefined ? [] : [{ ...service, at, host: service.host(paramsOf(program, at)) }];
   });
   if (asked.length === 0) return program;
   const module = openModule(program);

@@ -25,10 +25,9 @@ import type {
 
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
-
 const F64 = { kind: "f64" } as const;
 
-/** `(units, …more) -> result`, still without a use for them. */
+/** `(units, …more) -> result`: only a place for the body that the finished module gets. */
 const unitsHelper = (
   name: string,
   more: readonly ValType[],

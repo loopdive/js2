@@ -3,6 +3,7 @@
 import { inLiveShiftRange } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
 import type { FuncHandle, ValType } from "../../wasm/model/instructions.js";
+import { isDropped } from "../../wasm/physical/started-module.js";
 import type { Import, WasmFunction } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 
@@ -70,3 +71,9 @@ export function position(
 /** Where the program's function for a contract of `host-time.ts` is. The realm it belongs to starts its name. */
 export const contractPosition = ({ functions }: PhysicalModuleStorage, contract: string): number | undefined =>
   position(functions, contract, (name) => name.endsWith(`:${contract}`));
+
+/** The same for a program that still uses that function. */
+export function askedPosition(program: PhysicalModuleStorage, contract: string): number | undefined {
+  const at = contractPosition(program, contract);
+  return at === undefined || isDropped(program.functions[at]!) ? undefined : at;
+}

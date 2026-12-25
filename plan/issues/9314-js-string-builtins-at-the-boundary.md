@@ -91,3 +91,5 @@ Tests: `tests/issue-9314-js-string-copy.test.ts`, and `tests/issue-9300-strings-
 
 - Packs of three units for the page's requests: measured, 100 rows 2.95 → 2.78 ms. Not worth another protocol.
 - Keeping JavaScript's string itself for one that is only passed through.
+- Linear memory never gives back a string that crossed: the bridge keeps it past the end of the call, and the allocator cannot
+  free below what is still in use. 5,000 calls with 16,384 units grow the memory by 160 MB. The same before this change.

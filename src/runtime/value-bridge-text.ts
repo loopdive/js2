@@ -87,22 +87,28 @@ function byMailbox(helper: Helpers, mailbox: WebAssembly.Global): TextTransfer {
   };
 }
 
-/** Turns units into a string about four times as fast as `String.fromCharCode`; some shells of engines have none. */
-const DECODER =
-  typeof TextDecoder === "undefined" ? undefined : new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
-
-function decoded(units: Uint16Array): string {
+/** Turns well-formed units into a string about four times as fast as `String.fromCharCode`; not every host has it. */
+function utf16Decoder(): TextDecoder | undefined {
   try {
-    if (DECODER) return DECODER.decode(units);
+    return new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
   } catch {
-    // A lone half of a surrogate pair is no text for a decoder.
+    return undefined;
   }
-  return joined(units.length, (from, count) => units.subarray(from, from + count));
 }
 
 /** (#9314) The units lie in the module's memory. */
 function byMemory(helper: Helpers, memory: WebAssembly.Memory): TextTransfer {
   const [create, open, address] = ["text_create", "text_open", "text_address"].map(helper);
+  const decoder = utf16Decoder();
+  /** A lone half of a surrogate pair is an error for the decoder. */
+  const textOf = (own: Uint16Array): string => {
+    try {
+      if (decoder) return decoder.decode(own);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+    return joined(own.length, (from, count) => own.subarray(from, from + count));
+  };
   let units = new Uint16Array();
   /** Where the open string starts in `units`, which covers the memory that a call may have replaced by a larger one. */
   const locate = (at: number): number => {
@@ -117,7 +123,7 @@ function byMemory(helper: Helpers, memory: WebAssembly.Memory): TextTransfer {
     read(handle) {
       const length: number = open(handle);
       const first = locate(address());
-      return decoded(units.subarray(first, first + length));
+      return textOf(units.subarray(first, first + length));
     },
   };
 }
