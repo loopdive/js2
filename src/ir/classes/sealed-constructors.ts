@@ -115,7 +115,8 @@ function gettersOf(
     if (instance.names()!.includes(name)) return undefined;
     const holder = settledPrototypes(instance)?.find((above) => above.offers(name));
     const getter = holder?.onlyGetter(name);
-    if (!getter || !isMemberOf(holder, getter, known) || !hasPlainBody(getter, known, receivesObject)) return undefined;
+    if (!holder || !getter || !isMemberOf(holder, getter, known) || !hasPlainBody(getter, known, receivesObject))
+      return undefined;
     getters.set(name, getter);
   }
   return getters;

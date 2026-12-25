@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9512: reading a getter of a class whose instances are structs is a direct call. */
 import { describe, expect, it } from "vitest";
-import { check, checkCalls, checkModules, engineAnswerOf, run, textOf } from "./helpers/sealed-programs.js";
+import { check, checkModules, engineAnswerOf, run, textOf } from "./helpers/sealed-programs.js";
 
 const ACCOUNT = `class Account { constructor(cents) { this.cents = cents; this.reads = 0; }
   get euros() { this.reads++; return this.cents / 100; } get self() { return this; } get nothing() {} }`;
@@ -35,13 +35,13 @@ describe("#9512 getters of classes", { timeout: 120_000 }, () => {
       ["A", "B", "C"],
     ));
 
-  it("leave the inherited methods of a derived class direct calls", () =>
-    checkCalls(
-      `class A { constructor(n) { this.n = n; } get v() { return this.n; } twice() { return this.v * 2; } }
-       class B extends A { constructor(n) { super(n); this.m = 1; } }
-       var b = new B(4); function test() { return [b.twice(), b.v].join(); }`,
-      ["b.twice", "super"],
-    ));
+  it("leave the inherited methods of a derived class direct calls", async () => {
+    const source = `class A { constructor(n) { this.n = n; } get v() { return this.n; } twice() { return this.v * 2; } }
+      class B extends A { constructor(n) { super(n); this.m = 1; } }
+      function sum(b) { return b.twice() + b.v; } function test() { return String(sum(new B(4))); }`;
+    expect(await run(source)).toEqual({ answer: "12", sealed: ["B"] });
+    expect(await textOf(source, "sum")).not.toMatch(/call_fn_method|get_with_property/);
+  });
 
   it("stand beside fields, inherited values and other objects under the same key", () =>
     check(
