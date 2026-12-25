@@ -1,4 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { ElementType } from "./types.js";
+
+/** The support code of lists of one element type. */
+const listSupport = (element: ElementType): string => `
+def _${element}_list_text(items: list[${element}]) -> str:
+    text = "["
+    for place in range(len(items)):
+        text += str(items[place]) if place == 0 else f", {items[place]}"
+    return text + "]"
+
+def _repeated_${element}s(items: list[${element}], count: int) -> list[${element}]:
+    result: list[${element}] = []
+    length = len(items)
+    for _ in range(count):
+        for place in range(length):
+            result.append(items[place])
+    return result
+`;
+
 /**
  * The support code of Python programs, written in the Python this frontend compiles. A program gets the functions it
  * uses. The functions it calls and does not define are those of `runtime-calls.ts`.
@@ -109,32 +128,4 @@ def _float_text(value: float) -> str:
     if stop > start + 1:
         digits += "." + _part(text, start + 1, stop)
     return sign + digits + (f"e+{length - 1}" if start == 0 else f"e-0{start - 1}")
-
-def _int_list_text(items: list[int]) -> str:
-    text = "["
-    for place in range(len(items)):
-        text += str(items[place]) if place == 0 else f", {items[place]}"
-    return text + "]"
-
-def _float_list_text(items: list[float]) -> str:
-    text = "["
-    for place in range(len(items)):
-        text += str(items[place]) if place == 0 else f", {items[place]}"
-    return text + "]"
-
-def _repeated_ints(items: list[int], count: int) -> list[int]:
-    result: list[int] = []
-    length = len(items)
-    for _ in range(count):
-        for place in range(length):
-            result.append(items[place])
-    return result
-
-def _repeated_floats(items: list[float], count: int) -> list[float]:
-    result: list[float] = []
-    length = len(items)
-    for _ in range(count):
-        for place in range(length):
-            result.append(items[place])
-    return result
-`;
+${(["int", "float"] as const).map(listSupport).join("")}`;

@@ -16,6 +16,9 @@ type Lower<K extends Expression["kind"]> = (
   expected?: ValueType,
 ) => PythonValue;
 
+/** What engines let one instruction take off the stack. */
+const MAX_ELEMENTS = 10_000;
+
 const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
   int: (body, at) =>
     at.value <= MAX_INT ? intConstant(body, at.value) : refuse("an integer beyond 2**53 - 1 is not supported", at),
@@ -46,6 +49,7 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
         at,
       );
     if (values.some((value) => value.type !== type)) refuse("the elements of a list have to be of one type", at);
+    if (values.length > MAX_ELEMENTS) refuse(`a list of more than ${MAX_ELEMENTS} elements is not supported`, at);
     return newList(body, type, values);
   },
   format: (body, { parts }) =>
@@ -199,7 +203,7 @@ function lowerAttributeCall(
   at: ExpressionOf<"call">,
   { object, name }: ExpressionOf<"attribute">,
 ): PythonValue | undefined {
-  if (object.kind === "name" && body.module.imports.has(object.name) && !body.isVariable(object.name)) {
+  if (object.kind === "name" && body.module.imports.has(object.name) && !isOwnName(body, object.name)) {
     body.useOfModule(object.name, object);
     const library = LIBRARY[object.name]!;
     if (!Object.hasOwn(library, name)) refuse(`${object.name}.${name} is not supported`, at);

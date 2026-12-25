@@ -4,7 +4,7 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { joined, lengthOf, textOf, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { asFloat, compared, numberOf, rangeOf } from "./numbers.js";
+import { asFloat, compared, floatConstant, numberOf, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
 import type { ComparisonOperator, Expression } from "./syntax.js";
 import { F64, isNumeric } from "./types.js";
@@ -71,8 +71,7 @@ const BUILTINS: Readonly<Record<string, Builtin>> = {
 const MATH: Readonly<Record<string, Builtin>> = {
   sqrt: ofNumber("math.sqrt", (body, value) => {
     const { builder } = body;
-    const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
-    body.failIf(builder.emitBinary("f64.lt", value.id, zero, irBool()), "_math_domain_error");
+    body.failIf(builder.emitBinary("f64.lt", value.id, floatConstant(body, 0), irBool()), "_math_domain_error");
     return { type: "float", id: builder.emitUnary("f64.sqrt", value.id, F64) };
   }),
   floor: ofNumber("math.floor", (body, value) =>

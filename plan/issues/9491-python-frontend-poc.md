@@ -1,9 +1,10 @@
 ---
 id: 9491
 title: "Python frontend as a proof of concept: a second source language on the shared IR"
-status: in-progress
+status: done
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -56,18 +57,25 @@ loads TypeScript. A Python frontend produces it; optimizer, runtime, both backen
 
 - Fixtures (`tests/issue-9491-python-frontend.test.ts`) and three random programs (13,097 lines of integer, float and
   mixed operations and number texts, CPython 3.13.18 as the oracle) print the same on both backends.
-- Median run time in ms, Node 22, the same machine, one run of the whole comparison. CPython is the median of 3 calls,
-  the others of 9. "JS" is a hand-written equivalent in V8, not compiled by js2.
+- Median run time in ms, Node 22, the same machine, the last of three runs of the whole comparison (Collatz and the
+  matrix product varied by up to 1.6 times between runs). CPython is the median of 3 calls, the others of 9. "JS" is a
+  hand-written equivalent in V8, not compiled by js2.
 
 | Program | CPython | WasmGC | Linear | JS |
 | --- | ---: | ---: | ---: | ---: |
-| `fib(27)` | 16.3 | 1.4 | 1.4 | 1.7 |
-| sieve to 1,000,000 | 61.7 | 23.7 | 21.9 | 10.5 |
-| Mandelbrot 200 × 200 | 72.5 | 2.2 | 2.2 | 2.2 |
-| Collatz below 30,000 | 149.8 | 17.7 | 17.7 | 7.3 |
-| matrix product 110 × 110 | 74.7 | 6.4 | 6.3 | 1.7 |
+| `fib(27)` | 16.4 | 1.3 | 1.4 | 1.7 |
+| sieve to 1,000,000 | 65.5 | 24.8 | 23.9 | 11.3 |
+| Mandelbrot 200 × 200 | 72.7 | 2.6 | 3.0 | 2.9 |
+| Collatz below 30,000 | 148.3 | 17.7 | 17.7 | 7.2 |
+| matrix product 110 × 110 | 75.2 | 6.4 | 6.4 | 1.7 |
 
-  The module with all five is 5,740 bytes (WasmGC) and 9,767 bytes (linear).
+  The module with all five is 5,756 bytes (WasmGC) and 9,791 bytes (linear).
+
+- JavaScript output: all 805 programs of `scripts/prepared-byte-identity.mts` have the same outcome as on main 131bea67.
+- A review with fresh context found three silent differences (one-line blocks over several lines, `*=` on a list, a
+  function that replaces an imported name) and smaller faults. All are fixed or refused and have a test, except two that
+  the README lists: very long `elif` chains, and module variables the host reads before they have a value. Its 400
+  random control-flow programs showed no difference to CPython.
 
 ## What the trial says about the core
 

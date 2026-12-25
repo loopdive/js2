@@ -111,12 +111,10 @@ class StatementParser extends ExpressionParser {
     return statements;
   }
 
-  /** The statements behind the colon of a block that stands on one line. */
+  /** The statements behind the colon of a block that stands on one line, which can go on behind a line break. */
   private line(): readonly Statement[] {
-    const { line } = this.token.position;
-    const statements: Statement[] = [];
-    while (this.token.position.line === line && !this.atA("end") && !this.atA("dedent"))
-      statements.push(this.statement());
+    const statements = [this.statement()];
+    while (this.last.kind !== "newline") statements.push(this.statement());
     return statements;
   }
 

@@ -30,6 +30,11 @@ line and the reason. Known differences:
 - An `int` is exact up to ±(2^53 − 1). Beyond that it raises `OverflowError`,
   where Python goes on with a longer integer.
 - Recursion that is too deep is a host error, not `RecursionError`.
+- A list literal has at most 10,000 elements. A chain of many hundred `elif`
+  can end the compiler with a stack overflow.
+- The host has to start the module before it calls a function. A function it
+  calls reads a module variable that was never assigned as zero or a trap, not
+  as `NameError`.
 - The code has to be valid Python; not every syntax error is reported.
 
 Types come from the annotations of parameters and results and from the first

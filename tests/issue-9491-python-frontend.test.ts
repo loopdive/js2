@@ -4,6 +4,8 @@
  * `tests/fixtures/python/`.
  */
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { compilePython, outcomeOf, runPython } from "../src/compiler/python-program.js";
 import { pythonProgram } from "../src/frontend/python/program.js";
@@ -41,6 +43,9 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
       "print(int(1e308 * 10.0))": "OverflowError: cannot convert float infinity to integer",
       "def check(n: int) -> int:\n    if n < 0:\n        raise ValueError(f'negative: {n}')\n    return n\ncheck(-1)":
         "ValueError: negative: -1",
+      "raise ValueError('')": "ValueError",
+      "def text(n: int) -> str:\n    return 'a\\0b' if n else ''\nraise ValueError(text(1))": "ValueError: a\0b",
+      "def text(n: int) -> str:\n    return 'a\\0b' if n else ''\nraise ValueError(text(0))": "ValueError",
       "raise RuntimeError": "RuntimeError",
     };
     for (const [source, expected] of Object.entries(failures)) {
@@ -51,6 +56,13 @@ describe.each(["wasmgc", "linear"] as const)("Python on %s", (backend) => {
         error: expected,
       });
     }
+  });
+
+  it("reads a block on one line to the end of its logical line", async () => {
+    const { output } = await run(
+      "if False: print(1); \\\n  print(2)\nfor i in range(2): print(i); print(\n'a'); print('b')",
+    );
+    expect(output).toBe("0\na\nb\n1\na\nb\n");
   });
 
   it("exports the functions of numbers to the host", async () => {
@@ -79,6 +91,9 @@ it("refuses what it would not run as Python does", () => {
     "def f(x) -> int:\n    return x": /the parameter 'x' needs a type/,
     "x = []": /an empty list needs a type/,
     "x = [[1]]": /a list of list\[int\] is not supported/,
+    "x = [1]\nx *= 2": /'\*=' on a list/,
+    "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
+    [`x = [${"1, ".repeat(10_001)}]`]: /more than 10000 elements/,
     "x = {1: 2}": /'\{' is not supported here/,
     "x = 9007199254740992": /beyond 2\*\*53 - 1/,
     "print('a' < 'b')": /'<' between str and str is not supported/,
@@ -92,6 +107,20 @@ it("refuses what it would not run as Python does", () => {
   };
   for (const [source, message] of Object.entries(refusals))
     expect(() => pythonProgram(source, "main.py")).toThrow(message);
+});
+
+it("loads no TypeScript", async () => {
+  const { metafile } = await build({
+    entryPoints: [fileURLToPath(new URL("../src/frontend/python/program.ts", import.meta.url))],
+    bundle: true,
+    write: false,
+    metafile: true,
+    platform: "node",
+    packages: "external",
+  });
+  const modules = Object.keys(metafile.inputs);
+  expect(modules.some((path) => path.endsWith("frontend/python/parser.ts"))).toBe(true);
+  expect(modules.filter((path) => path.endsWith("ts-api.ts"))).toEqual([]);
 });
 
 it("needs no instruction of the JavaScript dialect", () => {

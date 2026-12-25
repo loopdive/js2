@@ -4,13 +4,13 @@ import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
-import { elementAt, indexed, joined, storeElement, truth, withinLength } from "./containers.js";
+import { elementAt, indexed, joined, lengthOf, storeElement, textOf, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
 import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
-import { annotatedType, F64, I32 } from "./types.js";
+import { annotatedType, F64, I32, isList } from "./types.js";
 
 /** The exceptions whose message is the text they are raised with. */
 const EXCEPTIONS: ReadonlySet<string> = new Set(
@@ -19,8 +19,8 @@ const EXCEPTIONS: ReadonlySet<string> = new Set(
   ),
 );
 /**
- * Stands in the program's output in front of the text of what was raised. Nothing can catch an exception yet, so each
- * one ends the program, and its text is the last thing the host reads.
+ * Nothing can catch an exception yet, so each one ends the program, and the last thing in its output is the text of what
+ * was raised, then this mark and the length of the text.
  */
 export const RAISED_MARK = "\0";
 
@@ -58,7 +58,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   },
   augmented: (body, { target, operator, value }) => {
     if (target.kind === "name") {
-      const result = operated(body, operator, body.read(target.name, target), lowerExpression(body, value), target);
+      const old = body.read(target.name, target);
+      if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
+      const result = operated(body, operator, old, lowerExpression(body, value), target);
       return body.assign(target.name, result, target, false);
     }
     const parts = elementTarget(target);
@@ -99,8 +101,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     if (iterable.kind === "call" && callee === "range" && !isOwnName(body, callee))
       return forRange(body, statement, iterable);
     const values = lowerExpression(body, iterable);
-    if (values.type !== "str" && !values.type.startsWith("list"))
-      refuse(`a loop over ${values.type} is not supported`, iterable);
+    if (values.type !== "str" && !isList(values.type)) refuse(`a loop over ${values.type} is not supported`, iterable);
     const { builder } = body;
     counted(body, statement, {
       kind: "i32",
@@ -124,8 +125,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   raise: (body, { error }) => {
     const { builder } = body;
     const text = raisedText(body, error);
-    writeText(body, joined(body, [builder.emitStringConst(RAISED_MARK), text]).id);
-    builder.emitThrow(builder.emitCoerceToExternref(text));
+    const length = textOf(body, text.length ?? lengthOf(body, text, error));
+    writeText(body, joined(body, [text.id, builder.emitStringConst(RAISED_MARK), length]).id);
+    builder.emitThrow(builder.emitCoerceToExternref(text.id));
     body.bound = undefined;
   },
   break: (body, at) => {
@@ -241,23 +243,22 @@ function forRange(body: PythonBody, statement: StatementOf<"for">, call: Express
   });
 }
 
-/** `ValueError: what is wrong`, as Python's own report ends. */
-function raisedText(body: PythonBody, error: Expression): IrValueId {
-  const call = error.kind === "call" ? error : undefined;
-  const kind = call ? call.callee : error;
-  if (
-    kind.kind !== "name" ||
-    !EXCEPTIONS.has(kind.name) ||
-    isOwnName(body, kind.name) ||
-    call?.keywords.length ||
-    (call && call.args.length > 1)
-  )
-    return refuse("only a built-in exception with one text can be raised", error);
+/** `ValueError: what is wrong`, as Python's own report ends; without the colon if there is no text. */
+function raisedText(body: PythonBody, error: Expression): PythonValue & { readonly length?: PythonValue } {
+  const [callee, args, keywords] = error.kind === "call" ? [error.callee, error.args, error.keywords] : [error, [], []];
+  if (callee.kind !== "name" || !EXCEPTIONS.has(callee.name) || isOwnName(body, callee.name))
+    return refuse("only a built-in exception can be raised", error);
+  if (args.length > 1 || keywords.length) refuse("an exception takes one text", error);
   const { builder } = body;
-  const text = call?.args[0];
-  if (!text) return builder.emitStringConst(kind.name);
-  return joined(body, [
-    builder.emitStringConst(`${kind.name}: `),
-    lowerAs(body, text, "str", "the text of an exception").id,
-  ]).id;
+  const [given] = args;
+  if (!given || given.kind === "str") {
+    const text = given?.value ? `${callee.name}: ${given.value}` : callee.name;
+    return {
+      ...lowerExpression(body, { kind: "str", value: text, position: error.position }),
+      length: intConstant(body, text.length),
+    };
+  }
+  const text = lowerAs(body, given, "str", "the text of an exception");
+  const full = (): IrValueId => joined(body, [builder.emitStringConst(`${callee.name}: `), text.id]).id;
+  return body.choose("str", truth(body, text), full, () => builder.emitStringConst(callee.name));
 }

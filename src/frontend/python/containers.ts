@@ -142,8 +142,10 @@ export function textOf(body: PythonBody, value: PythonValue): IrValueId {
   switch (value.type) {
     case "str":
       return value.id;
-    case "int":
-      return numberText(body, value.id);
+    case "int": {
+      const { min, max } = rangeOf(value);
+      return min === max ? builder.emitStringConst(String(min)) : numberText(body, value.id);
+    }
     case "bool":
       return builder.emitIfElseValue(
         value.id,

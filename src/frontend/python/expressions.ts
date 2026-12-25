@@ -22,6 +22,11 @@ export class ExpressionParser {
     return this.tokens[this.index]!;
   }
 
+  /** The token taken last. */
+  protected get last(): Token {
+    return this.tokens[this.index - 1]!;
+  }
+
   protected atA(kind: Token["kind"]): boolean {
     return this.token.kind === kind;
   }
@@ -75,6 +80,13 @@ export class ExpressionParser {
       whenFalse: this.expression(),
       position,
     };
+  }
+
+  /** The expression that is all there is. */
+  whole(): Expression {
+    const value = this.expression();
+    if (!this.atA("newline")) refuse(`'${this.token.text}' in an f-string is not supported`, this.token);
+    return value;
   }
 
   private disjunction(): Expression {
@@ -236,15 +248,5 @@ function partsOf(token: Extract<Token, { kind: "str" | "format" }>): Expression[
 
 /** The value between the braces of an f-string, at the position of the string. */
 function formatted(source: string, position: PythonPosition): Expression {
-  const tokens = tokenize(source.trim()).map((token) => ({
-    ...token,
-    position,
-  }));
-  return new (class extends ExpressionParser {
-    whole(): Expression {
-      const value = this.expression();
-      if (this.token.kind !== "newline") refuse(`'${this.token.text}' in an f-string is not supported`, this.token);
-      return value;
-    }
-  })(tokens).whole();
+  return new ExpressionParser(tokenize(source.trim()).map((token) => ({ ...token, position }))).whole();
 }
