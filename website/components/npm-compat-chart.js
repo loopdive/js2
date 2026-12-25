@@ -441,7 +441,7 @@ class NpmCompatChart extends HTMLElement {
         const latest = item.points.at(-1);
         const result = latest ? this._perfLabel(latest.ratio) : { text: "not measured", cls: "muted" };
         return `<span class="chart-legend-item ${latest ? "" : "unavailable"}">
-          <span class="legend-swatch" style="--series-color:${item.color}"></span>
+          <span class="legend-swatch" style="--series-color:${item.color};--series-width:${item.key === "dynamic" ? 3 : 1}px"></span>
           <span>${item.label}</span>
           <strong class="${result.cls}">${result.text}</strong>
         </span>`;
@@ -1195,10 +1195,7 @@ class NpmCompatChart extends HTMLElement {
         .chart-legend-item.unavailable { opacity: 0.48; }
         .legend-swatch {
           width: 14px;
-          border-top: 1px solid var(--series-color);
-        }
-        .chart-legend-item:last-child .legend-swatch {
-          border-top-width: 3px;
+          border-top: var(--series-width) solid var(--series-color);
         }
         .chart-scale {
           padding: 5px 8px 0;
