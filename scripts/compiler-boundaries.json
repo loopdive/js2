@@ -9782,6 +9782,14 @@
       "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
     },
     {
+      "path": "src/resolve/created-require.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "JSON files an ES module loads with createRequire (#9612); moves with src/resolve/cjs-loader-graph.ts."
+    },
+    {
       "path": "src/ir/passes/convert-indexes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

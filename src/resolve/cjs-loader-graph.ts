@@ -23,12 +23,14 @@ import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { wrapperNames } from "../cjs-wrapper-names.js";
 import { isPythonFile } from "../compiler/python-modules.js";
 import { getDefaultEnvironment } from "../env.js";
+import { commonJsImport } from "../shared/contracts/typed-module.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
 import type { ModuleResolver } from "../resolve.js";
 import { ts } from "../ts-api.js";
 import { leadingCode } from "./cjs-leading-code.js";
 import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
+import { withJsonImports } from "./created-require.js";
 import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
 
 /** The specifier under which a module made for a file imports that file. */
@@ -98,7 +100,7 @@ class CjsLoaderGraph {
     if (isPythonFile(filePath)) return this.addPython(filePath);
     const file = this.visit(filePath);
     if (!file?.isCommonJs) return file && filePath;
-    return this.addModule(`${filePath}.__import.js`, filePath, () => commonJsFacade(SELF, this.exportNames(filePath)));
+    return this.addModule(commonJsImport(filePath), filePath, () => commonJsFacade(SELF, this.exportNames(filePath)));
   }
 
   /** (#9504) A Python file, which loads nothing of the graph. */
@@ -152,13 +154,15 @@ class CjsLoaderGraph {
   }
 
   private linkImports(filePath: string, { source, imports, loads, importsStandForRequires }: LoadedFile): void {
-    const edge = importsStandForRequires ? undefined : "esm-import";
     for (const statement of source.statements) {
       const specifier = importSpecifier(statement);
-      const target = specifier === undefined ? null : this.resolver.resolve(specifier, filePath, edge);
+      if (specifier === undefined) continue;
+      const target = importsStandForRequires
+        ? (this.resolver.resolveRequire(specifier, filePath) ?? this.resolver.resolve(specifier, filePath))
+        : this.resolver.resolve(specifier, filePath, "esm-import");
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
-      imports.set(specifier!, module);
+      imports.set(specifier, module);
       if (this.visited.has(target!)) loads.push({ target: target!, leading: true });
     }
   }
@@ -193,11 +197,12 @@ class CjsLoaderGraph {
     const source = this.read(filePath);
     if (source === undefined) return undefined;
     const isCommonJs = this.isCommonJs(filePath, source);
-    // Node has no `require` in an ES module, but TypeScript and bundlers do.
-    const text = isCommonJs ? source.text : rewriteCjsRequire(source.text);
-    const importsStandForRequires = text !== source.text;
+    const own = (isCommonJs ? undefined : withJsonImports(source)) ?? source.text;
+    // Node has no other `require` in an ES module, but TypeScript and bundlers do.
+    const text = isCommonJs ? own : rewriteCjsRequire(own);
+    const importsStandForRequires = text !== own;
     return {
-      source: importsStandForRequires ? parseModule(filePath, text) : source,
+      source: text === source.text ? source : parseModule(filePath, text),
       isCommonJs,
       importsStandForRequires,
       loads: [],

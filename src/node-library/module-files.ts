@@ -80,6 +80,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
     (resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier));
+  if (name.endsWith(".json")) return [];
   const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
   let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {

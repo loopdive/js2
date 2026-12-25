@@ -14,6 +14,7 @@ import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.j
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
 import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { requestedType } from "../../shared/requested-module.js";
@@ -100,12 +101,13 @@ export function programDynamicImports({
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
+  const nameable = modules.filter(({ fileName }) => !isValueBridgeFile(fileName));
   const awaits = modules.some((source) => source !== entrySource && source.statements.some(suspendsAtAwait));
   if (!awaits && [...calls.values()].every((held) => held.length === 0)) return NO_DYNAMIC_IMPORTS;
   const moduleOf = programModuleOf(checker, sourceFiles);
   const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
   const named = new Map(
-    [...evaluating].map(([source, held]) => [source, namedModules(checker, source, held, modules, moduleOf)]),
+    [...evaluating].map(([source, held]) => [source, namedModules(checker, source, held, nameable, moduleOf)]),
   );
   const evaluator = sourceFiles.find(({ fileName }) => isDeferredModulesFile(fileName));
   const evaluated = new Map(evaluator && evaluatedModules(evaluator, calls.get(evaluator)!, modules));
@@ -133,18 +135,18 @@ export function programDynamicImports({
     add("evaluation", (held) => {
       const specifiers = named.get(source)!;
       const unloadable = held.some((call) => isComputed(checker, call))
-        ? foreignModules(source, specifiers, modules, imported)
+        ? foreignModules(source, specifiers, nameable, imported)
         : [];
       return { targets: targetsOf(specifiers), unloadable };
     });
     add("defer", (held) => {
-      const named = targetsOf(spelledModules(checker, source, held, modules, moduleOf));
+      const named = targetsOf(spelledModules(checker, source, held, nameable, moduleOf));
       const holds = ({ module }: ImportTarget): boolean => deferredNamespaces.has(module);
       return { targets: named.filter(holds), unloadable: named.filter((target) => !holds(target)) };
     });
     add("source", (held) => ({
       targets: [],
-      unloadable: targetsOf(spelledModules(checker, source, held, modules, moduleOf)),
+      unloadable: targetsOf(spelledModules(checker, source, held, nameable, moduleOf)),
     }));
     sitesOf.set(source, phases);
   }
