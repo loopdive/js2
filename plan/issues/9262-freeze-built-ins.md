@@ -43,12 +43,16 @@ silence.
 
 The fourth row is where it is not `Object.freeze`: by the language, a read-only property of a prototype keeps every
 object below from getting its own by assignment, and many programs assign `toString`, `constructor` or `name`. The
-property is marked (`frozenBuiltIn`), and only the property's own object refuses the write.
+property is marked (`frozenBuiltIn`): its own object refuses the write, another Receiver takes the value.
 
 ### Limits
 
-- The timer functions and the methods of a `console` that prints objects are JavaScript of the compiler's: they cannot
-  be replaced, but the functions take new properties.
+- The global object takes new globals, so it also takes another prototype (`Object.setPrototypeOf(globalThis, o)`),
+  which adds or hides inherited names.
+- A timer object gets no own property of a timer method's name (`timer.unref = f`): its library freezes with plain
+  `Object.freeze`, which leaves no mark.
+- `Object.isFrozen` of a *proxy* of a built-in whose keys the realm does not all hold is a "Not supported" error: the
+  proxy asks for the own keys, which the flags cannot answer. Without the option it finds an extensible object first.
 - Frozen is what the language made. What modules share otherwise (exports, globals of the program) is not.
 - It holds for a whole program, not for one package of it.
 
@@ -56,25 +60,30 @@ property is marked (`frozenBuiltIn`), and only the property's own object refuses
 
 - **One step at startup.** `js.object.freeze-built-ins` runs in the prologue of the program's first own initializer,
   after the realm libraries, which define built-ins themselves (`startup-prologues.ts`, `module-init-chunk-lowering.ts`).
-- **Real attributes, no second mechanism.** The step (`frozen-built-ins-body.ts`) walks every object and function the
-  realm holds, clears `writable` and `configurable` of the stored entries and sets the object's integrity flags. Every
-  route that writes already obeys them: [[Set]], define, delete, `Reflect`, `Object.assign`, proxies, array methods.
-- **OrdinarySet** asks `writable` of an own property as before, and `writable | frozenBuiltIn` of an inherited one, with
-  the same function (`refuseUnlessWritable`). Its fast proof of an absent key skips frozen prototypes as plain ones.
+- **Real attributes.** The step (`frozen-built-ins-body.ts`) walks every object and function the realm holds, clears `writable` and `configurable` of the stored entries and sets the object's integrity flags. The
+  routes that write obey them already: [[Set]], define, delete, `Reflect`, `Object.assign`, proxies, array methods.
+- **OrdinarySet** has two implementations, and each needs the exception for an inherited property.
+  The one in the runtime asks `writable` of an own property as before, and `writable | frozenBuiltIn` of an inherited
+  one, with the same function (`refuseUnlessWritable`). Its fast proof of an absent key skips frozen prototypes as plain
+  ones.
+  The one for a Receiver that is not the object (`dynamic-ordinary-set.ts`: `Reflect.set`, proxies, `super.x = v`) sees
+  a descriptor, which has no mark, so it asks `js.object.may-override` where the descriptor is not writable.
+- **Libraries.** The timers and the printing `console` are JavaScript of the compiler's. Each names what it makes in
+  `RealmLibrarySupply.freeze`, statements that join its text only with the option.
 - **Integrity questions** answer for a frozen built-in from its flags, also where the realm does not know all own keys.
 - **Reused:** the prologue and its rule for a source without code, `scanLivePropertyEntries`, `argumentVectorEach`. The
   tests for a run-time guard at the API's entries become one (`guardOf` in `src/index.ts`).
-- **Quality criterion:** one module for the step, no branch at any write site, and byte-identical output without the
-  option.
+- **Quality criterion:** one module for the step, no branch at a write site of the program, and byte-identical output
+  without the option.
 
 ## Result
 
 Measured on 2026-12-25 on this branch, against the same tree without the option.
 
-- **Programs.** 30 ways to change a built-in fail with a TypeError on both backends, and 12 bodies that give their own
+- **Programs.** 30 ways to change a built-in fail with a TypeError on both backends, and 19 bodies that give their own
   objects a built-in's name answer the same with and without it (`tests/issue-9262-freeze-built-ins.test.ts`).
 - **Packages.** Of the npm corpus' sample calls, 187 work without the option and the same 187 with it (134 packages,
   standalone).
 - **Size.** 60 to 600 bytes more, for programs of 4 kB to 1 MB; on Linear up to 2.2 kB where the program has no other
-  use of the realm's arguments.
+  use of the realm's arguments. A program with timers: 2.2 kB more, of 413 kB.
 - **Speed.** Creating objects with new properties: 2 to 8 % slower. Array methods, strings and calls: within the noise.

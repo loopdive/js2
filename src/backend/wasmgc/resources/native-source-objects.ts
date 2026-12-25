@@ -85,6 +85,7 @@ import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/valu
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
   buildFreezeBuiltInsDefinition,
+  buildMayOverrideDefinition,
   isFrozenBuiltIn,
 } from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
 import { buildFindsBuiltInDefinition, LINK_KEYS } from "../../../runtime/wasmgc/values/built-in-key-bodies.js";
@@ -1219,6 +1220,10 @@ const ROWS = {
   "js.object.freeze-built-ins": {
     signature: { params: [], results: [] },
     body: ({ kernel }, tx) => buildFreezeBuiltInsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
+  "js.object.may-override": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildMayOverrideDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },

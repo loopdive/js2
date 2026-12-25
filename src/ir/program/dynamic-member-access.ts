@@ -103,6 +103,8 @@ export interface MemberAccessBuilders
   readonly sharesComputedAccess: boolean;
   /** (#9190) Whether the source's accesses by a computed key are {@link MemberSite.guarded}. */
   readonly guardsKeys: boolean;
+  /** (#9262) Whether the program's start freezes the built-ins. */
+  readonly freezesBuiltIns: boolean;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,

@@ -462,6 +462,8 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#9190) The build guards computed keys (`CompileOptions.guardKeys`). */
   readonly guardsKeys?: boolean;
+  /** (#9262) The build freezes the built-ins (`CompileOptions.freezeBuiltIns`). */
+  readonly freezesBuiltIns?: boolean;
 }
 
 /** A program that builds no ordinary object. */

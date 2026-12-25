@@ -213,7 +213,11 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
   const flags = [
-    ...(["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects", "forInKeys", "brandsBuiltIns"] as const),
+    "completeOwnNames",
+    "completeOwnKeys",
+    "nonExtensibleObjects",
+    "forInKeys",
+    "brandsBuiltIns",
     "freezesBuiltIns",
   ] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalKeys", ...flags].includes(key)))

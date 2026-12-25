@@ -22,11 +22,29 @@ const answers =
   (answer: boolean): Arm =>
   (r) => [booleanConst(answer, r)];
 
-/** Whether the own property `own` takes a value (into `result`): it is `absent`, or a writable data property. */
-const takesValue = (b: ObjectStaticBuilders, instr: IrInstr, own: IrValueId, absent: IrValueId, result: IrValueId) => [
-  ...b.kindTest(instr, "undefined", own, absent),
-  b.branch(absent, answers(true), (r) => descriptorFlag(b, instr, own, "writable", r), result, BOOLEAN),
-];
+/**
+ * Whether the own property `own` takes a value (into `result`): it is `absent`, or `writable`, as a rule a writable data
+ * property.
+ */
+const takesValue = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  own: IrValueId,
+  absent: IrValueId,
+  result: IrValueId,
+  writable: Arm = (r) => descriptorFlag(b, instr, own, "writable", r),
+) => [...b.kindTest(instr, "undefined", own, absent), b.branch(absent, answers(true), writable, result, BOOLEAN)];
+
+/** (#9262) A property that the Receiver would inherit takes a value too where the start made it read-only. */
+const isOverridable =
+  (b: ObjectStaticBuilders, instr: IrInstr, own: IrValueId, object: IrValueId, key: IrValueId): Arm =>
+  (r) => {
+    const writable = b.fresh();
+    return [
+      ...descriptorFlag(b, instr, own, "writable", writable),
+      b.branch(writable, answers(true), (s) => [realmCall("js.object.may-override", [object, key], s)], r, BOOLEAN),
+    ];
+  };
 
 /** Steps 2.b-2.e: the Receiver stores the value as its own data property; `false` where it is no object or refuses. */
 function storeOnReceiver(b: ObjectStaticBuilders, instr: IrInstr, operands: OrdinarySetOperands): Arm {
@@ -129,12 +147,13 @@ export const setOnOther =
   (result) => {
     const [object, key, value, receiver] = operands;
     const [own, absent, takes, parent, last] = Array.from({ length: 5 }, b.fresh);
+    const writable = b.memberAccess.freezesBuiltIns ? isOverridable(b, instr, own, object, key) : undefined;
     const settled: Arm = (r) => [
       b.branch(takes, storeOnReceiver(b, instr, operands), callSetter(b, instr, own, operands), r, BOOLEAN),
     ];
     return [
       realmCall("js.object.own-descriptor", [object, key], own),
-      ...takesValue(b, instr, own, absent, takes),
+      ...takesValue(b, instr, own, absent, takes, writable),
       b.branch(absent, parentOf, (r) => [b.intrinsic(instr, "js.value.undefined", [], r)], parent, CARRIER),
       ...b.anyKind(instr, ["undefined", "null"], parent, last),
       b.branch(

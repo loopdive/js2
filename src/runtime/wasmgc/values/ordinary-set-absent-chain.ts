@@ -5,7 +5,7 @@ import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./bui
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { proveHashedOwnAbsence } from "./hashed-own-absence.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { FROZEN_OBJECT, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
 const empty = { kind: "empty" } as const;
@@ -37,7 +37,7 @@ export function inheritedSetCheck(
     field: fieldIdx,
   });
   // A prototype with one of these flags has no other properties than its map's. (#9262) A frozen one, too.
-  const plainFlags = flags.nullPrototype | (d.freezesBuiltIns ? flags.nonExtensible | flags.sealed | flags.frozen : 0);
+  const plainFlags = flags.nullPrototype | (d.freezesBuiltIns ? FROZEN_OBJECT : 0);
   const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
   const excludeString = (depth: number): NeutralInstr[] =>
     stringWrapperType === undefined

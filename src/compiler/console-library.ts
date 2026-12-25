@@ -65,5 +65,6 @@ export function consoleLibrary(sites: readonly AbortSiteRow[], ast: MultiTypedAS
     library: { name: "console", globals: [], members: CONSOLE_METHODS },
     kind: "source",
     text: `${[CONSOLE_INSPECTION, ...parts, CONSOLE_OUTPUT].join("")}export {};\n`,
+    freeze: `for (const name of ${JSON.stringify(CONSOLE_METHODS)}) Object.freeze(console[name]);\n`,
   };
 }

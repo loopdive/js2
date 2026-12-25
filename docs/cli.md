@@ -240,8 +240,8 @@ object: a TypeError in strict code, nothing in sloppy code. Implies `--ir`; from
   in a subclass of Error. With `Object.freeze(Object.prototype)` in JavaScript, both would fail.
 - A program that extends or replaces a built-in stops working: a polyfill, `Array.prototype.last = …`.
 - The global object takes new properties, but the built-ins on it cannot be replaced or deleted.
-- `setTimeout` and the other timer functions, and the methods of `console` where it prints objects, are
-  written in JavaScript themselves. Nobody can replace them, but the functions take new properties.
+  Its prototype can be replaced, which adds or hides names that it inherits.
+- The object that `setTimeout` returns cannot get its own property of a timer method's name (`timer.unref = f`).
 - The globals that the program itself adds, and the objects that its modules share, are not frozen.
 
 It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.

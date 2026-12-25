@@ -521,6 +521,7 @@ export function legalizeDynamicValues(
     propertyReadBase: readBase.target,
     sharesComputedAccess: sharesConverting(program),
     guardsKeys: program.guardsKeys === true,
+    freezesBuiltIns: program.freezesBuiltIns === true,
     sharedPropertyErrors: program.sharedToPrimitive === true,
     errors,
     objects: program.objects,

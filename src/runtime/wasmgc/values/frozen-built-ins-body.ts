@@ -5,10 +5,12 @@ import { argumentVectorEach, argumentVectorElement } from "./argument-vector-bod
 import { buildArgumentVector } from "./builtin-caller-bodies.js";
 import { ensureBuiltinRealm } from "./builtin-function-bodies.js";
 import { BUILTIN_FIXED_FLAG } from "./builtin-function-layouts.js";
+import { entryField } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { i32Const as n, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
+  FROZEN_OBJECT,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
   objectFlags,
@@ -74,7 +76,7 @@ export function buildFreezeBuiltInsDefinition(d: BuiltinFunctionPrototypeOperand
     ...field(object, d.objectTypeIdx, OBJECT_FIELD.flags),
     n(~BUILTIN_FIXED_FLAG),
     { op: "i32.and" },
-    n(flags.nonExtensible | flags.sealed | flags.frozen),
+    n(FROZEN_OBJECT),
     { op: "i32.or" },
     { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
   ];
@@ -97,9 +99,8 @@ export function buildFreezeBuiltInsDefinition(d: BuiltinFunctionPrototypeOperand
         ...argumentVectorElement(d, [get(vector)], [get(position)]),
         { op: "call", funcIdx: d.bag },
         ...asOrdinaryObject(d.objectTypeIdx),
-        tee(object),
-        { op: "object.non_null" },
-        { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.props },
+        set(object),
+        ...field(object, d.objectTypeIdx, OBJECT_FIELD.props),
         tee(map),
         { op: "object.non_null" },
         { op: "sequence.length" },
@@ -125,9 +126,30 @@ export function buildFreezeBuiltInsDefinition(d: BuiltinFunctionPrototypeOperand
   };
 }
 
-/** Whether (an i32, not 0) the object or function in parameter 0 is one that the start froze. */
+/** Whether (an i32, not 0) the object or function in parameter 0 is frozen by its flags, as every built-in is. */
 export const isFrozenBuiltIn = (d: BuiltinFunctionPrototypeOperands): NeutralInstr[] => [
   ...objectFlags(d.objectTypeIdx, [get(0), { op: "call", funcIdx: d.bag }]),
   n(flags.frozen),
   { op: "i32.and" },
 ];
+
+/**
+ * `js.object.may-override(object, key) -> i32`: whether the start made the own property `key` of `object` read-only,
+ * which then does not keep another object from having its own (`mayOverride` of `js.object.set`).
+ */
+export const buildMayOverrideDefinition = (d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition => ({
+  locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+  body: [
+    get(0),
+    get(1),
+    { op: "call", funcIdx: d.findOwn },
+    tee(2),
+    { op: "object.is_null" },
+    ifEmpty([n(0), { op: "return" }]),
+    ...entryField(d, 2, PROP_ENTRY_FIELD.flags),
+    n(flags.frozenBuiltIn),
+    { op: "i32.and" },
+    n(0),
+    { op: "i32.ne" },
+  ],
+});

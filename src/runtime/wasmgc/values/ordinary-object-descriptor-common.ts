@@ -41,6 +41,12 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   setterSpecified: DESCRIPTOR_WORD.setterSpecified,
 });
 
+/** The object flags of the integrity level frozen, which includes the levels below it. */
+export const FROZEN_OBJECT =
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nonExtensible |
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING.sealed |
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING.frozen;
+
 /** Descriptor bits that can refuse a verified nonnull own data entry. */
 export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): NeutralInstr[] {
   const { accessor, tombstone, writable: writableBit } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;

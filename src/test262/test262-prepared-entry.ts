@@ -626,7 +626,9 @@ function present(
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
     libraries = supplies;
-    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programFiles = libraries.length
+      ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
+      : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed(request, graph, ast, added),

@@ -71,6 +71,18 @@ const STAYS: Record<string, string> = {
   "a subclass of Array": "class A extends Array {} const a = new A(); a.push(4); a.at = 1; return a.length === 1;",
   "an own method of an array": "const a = [1]; a.map = () => 2; a.length = 0; return a.map() === 2;",
   "Reflect.set on a program's object": 'const o = {}; return Reflect.set(o, "valueOf", 4) && o.valueOf === 4;',
+  "Reflect.set for another receiver":
+    'const o = {}; return Reflect.set(Object.prototype, "toString", 5, o) && Reflect.set({}, "valueOf", 4, o) &&' +
+    "o.toString + o.valueOf === 9;",
+  "a proxy": "const o = {}; new Proxy(o, {}).toString = 5; return o.toString === 5;",
+  "a proxy of an array": "const a = []; new Proxy(a, {}).map = 5; return a.map === 5;",
+  "a copy into a proxy": "const o = {}; Object.assign(new Proxy(o, {}), { valueOf: 1 }); return o.valueOf === 1;",
+  "an object below a proxy of a built-in":
+    'const o = Object.create(new Proxy(Array.prototype, {})); o.push = 5; return Object.hasOwn(o, "push");',
+  "a super property":
+    'class E extends Error { constructor() { super(); super.name = "E"; } } return new E().name === "E";',
+  "a super property of Object.prototype":
+    'class A { m() { super.toString = () => "own"; } } const a = new A(); a.m(); return String(a) === "own";',
   "a program's prototype": "class A {} A.prototype.m = () => 3; return new A().m() === 3;",
   "a property that was read-only before":
     "const m = new Map(), t = Symbol.toStringTag; try { m[t] = 1; } catch { return !Object.hasOwn(m, t); } return false;",
@@ -97,15 +109,14 @@ describe.each(["standalone", "linear"] as const)("#9262 freezeBuiltIns on %s", (
     expect(answers(api, "f", CHANGES)).toEqual(all(CHANGES, "TypeError"));
   }, 120_000);
 
-  it("leaves the program's own objects alone", async () => {
-    const source = cases("f", STAYS, (text) => `const stays = () => { ${text} }; return stays() ? "true" : "false";`);
-    const [without, frozen] = await Promise.all([
-      load(source, { target, ir: true }),
-      load(source, { target, freezeBuiltIns: true }),
-    ]);
-    expect(answers(without, "f", STAYS)).toEqual(all(STAYS, "true"));
-    expect(answers(frozen, "f", STAYS)).toEqual(all(STAYS, "true"));
-  }, 120_000);
+  it.each([{ ir: true }, { freezeBuiltIns: true }] as const)(
+    "leaves the program's own objects alone: %o",
+    async (option) => {
+      const source = cases("f", STAYS, (text) => `const stays = () => { ${text} }; return stays() ? "true" : "false";`);
+      expect(answers(await load(source, { target, ...option }), "f", STAYS)).toEqual(all(STAYS, "true"));
+    },
+    120_000,
+  );
 
   it("answers questions about integrity, and Reflect without an exception", async () => {
     const api = await load(
@@ -137,6 +148,17 @@ describe.each(["standalone", "linear"] as const)("#9262 freezeBuiltIns on %s", (
   }, 120_000);
 });
 
+/** Strict statements that change what the timer library, JavaScript of the compiler's, made. */
+const TIMER_CHANGES: Record<string, string> = {
+  "a global": "globalThis.setTimeout = 1;",
+  "a property of a function": "setTimeout.call = 1;",
+  "a delete": "delete setInterval.name;",
+  "the prototype of a function": "Object.setPrototypeOf(clearTimeout, {});",
+  "the prototype all timers share": "Object.getPrototypeOf(setTimeout(() => {}, 1)).close = 1;",
+  "a method all timers share": "setTimeout(() => {}, 1).unref.last = 1;",
+  "the class of timers": "setTimeout(() => {}, 1).constructor.last = 1;",
+};
+
 describe("#9262 the option", () => {
   const source = `export function f() { ${WRITE} return r; }`;
 
@@ -153,12 +175,20 @@ describe("#9262 the option", () => {
     expect(() => compileToObject(source, { freezeBuiltIns: true })).toThrow(/freezeBuiltIns/);
   }, 120_000);
 
-  it("lets the realm's own libraries define their globals first", async () => {
+  it("freezes what the timer library made, after it made it", async () => {
+    const attempt = (text: string) => `try { ${text} } catch (e) { return e.name; } return "changed";`;
     const api = await load(
-      `export function f() { try { globalThis.setTimeout = 1; } catch (e) { return typeof setTimeout + e.name; } }`,
+      `${cases("f", TIMER_CHANGES, attempt)}
+       export const own = () => { const t = setTimeout(() => {}, 1); clearTimeout(t); t.mine = 1; return typeof t.mine; };`,
       { freezeBuiltIns: true },
     );
-    expect(api.f!()).toBe("functionTypeError");
+    expect(answers(api, "f", TIMER_CHANGES)).toEqual(all(TIMER_CHANGES, "TypeError"));
+    expect(api.own!()).toBe("number");
+  }, 120_000);
+
+  it("freezes the methods of a console that prints objects", async () => {
+    const change = `console.log({ a: 1 }); try { console.log.last = 1; } catch (e) { return e.name; } return "changed";`;
+    expect((await load(`export function f() { ${change} }`, { freezeBuiltIns: true })).f!()).toBe("TypeError");
   }, 120_000);
 
   it("is a flag of the command line", async () => {
