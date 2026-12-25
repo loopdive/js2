@@ -882,7 +882,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
             // compiler diagnostics, but its source rewrites are not a
             // conformance oracle: they can delete checks or turn top-level
             // globals into function locals.
-            const harnessAssembly = assembleOriginalHarness(source, meta);
+            const harnessAssembly = assembleOriginalHarness(source, meta, { hasIterator: REQUIRED_PREPARED });
             // (#3461) Fast native-harness oracle (host lane). When active, the
             // worker path below compiles ONLY `bindingShim + body` and runs the
             // harness prefix natively. The in-process FIXTURE path (rare, ~172
