@@ -368,6 +368,8 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
+  /** (#8162) A value may be a module namespace object. */
+  readonly moduleNamespaces?: true;
 }
 
 /**

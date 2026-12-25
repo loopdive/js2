@@ -11,7 +11,7 @@ import {
   unboundProgramGlobal,
 } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 const PUT = `function put(o, k, v) { o[k] = v; return o; }\n`;
@@ -51,9 +51,14 @@ Object.defineProperty(Object.prototype, "to" + "String", saved);`,
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
-it("a program that can put the name on the global object is refused, not answered from Object.prototype", async () => {
+it("a program that puts the name on the global object calls what it put there", async () => {
   const shadowed = `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`;
-  expect(await refusal(shadowed, runnerOptions())).toContain("toString");
+  try {
+    await agreesWithNode(shadowed, true, runnerOptions());
+  } finally {
+    // node runs the program in this worker's realm.
+    Reflect.deleteProperty(globalThis, "toString");
+  }
 });
 
 it("importing or exporting under such a name holds no more than another name does", () => {
@@ -72,14 +77,16 @@ it("importing or exporting under such a name holds no more than another name doe
   expect(holds(`import { a } from "./u.js"; export const x = [a, toString];`)).toBe(true);
 });
 
-it("a name another module declares is not bound here, but one a direct eval may see is", () => {
-  const read = (other: string) => {
-    const files = { "./entry.ts": `import "./other.js"; hidden;`, "./other.ts": other };
-    const ast = analyzeMultiSource(files, "./entry.ts");
+it("a name another module declares is not bound here, but may be in the text of its direct eval", () => {
+  const read = (other: string, reader = `import "./other.js"; hidden;`) => {
+    const ast = analyzeMultiSource({ "./entry.ts": reader, "./other.ts": other }, "./entry.ts");
     const entry = ast.sourceFiles.find((file) => file.fileName.endsWith("entry.ts"))!;
     const { expression } = entry.statements.at(-1) as ts.ExpressionStatement;
     return unboundProgramGlobal(ast.checker, ast.sourceFiles, new Set())(expression as ts.Identifier);
   };
   expect(read(`const hidden = 1; export const x = hidden;`)).toBe("absent");
-  expect(read(`const hidden = 1; export const x = eval("hidden");`)).toBe(undefined);
+  // (#9243) A direct eval in the module changes nothing for another one. A source that is no module may be its text.
+  const evaluating = `const hidden = 1; export const x = eval("hidden");`;
+  expect(read(evaluating)).toBe("global-object");
+  expect(read(evaluating, `hidden;`)).toBe(undefined);
 });
