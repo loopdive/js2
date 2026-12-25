@@ -23,18 +23,24 @@ export const ABORT = `${BUILT_IN}("")`;
  * the object of a `with` may hold the callee, which its call then gets as `this`.
  */
 export const guardedEvalCall = (call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string =>
-  guardedCall(call, BUILT_IN, inlined, declaresInCaller || isInWithBody(call, true) ? ABORT : undefined);
+  guardedCall(call, [{ builtIn: BUILT_IN, inlined }], declaresInCaller || isInWithBody(call, true) ? ABORT : undefined);
 
-/** `inlined` where the callee is the realm's function that the name `builtIn` holds, and `other`, or the call itself, where not. */
+/** The code `inlined` that a call runs where its callee is the realm's function that the name `builtIn` holds. */
+interface GuardedArm {
+  readonly builtIn: string;
+  readonly inlined: string;
+}
+
+/** The arm of the function the callee is, and `other`, or the call itself, where it is none of theirs. */
 export function guardedCall(
   call: ts.CallExpression | ts.NewExpression,
-  builtIn: string,
-  inlined: string,
+  arms: readonly GuardedArm[],
   other?: string,
 ): string {
   const args = (call.arguments ?? []).map((argument) => argument.getText()).join(", ");
   const ownCall = `${ts.isNewExpression(call) ? "new " : ""}${CALLEE}(${args})`;
-  return `((${CALLEE}) => ${CALLEE} === ${builtIn} ? ${inlined} : ${other ?? ownCall})(${call.expression.getText()})`;
+  const guarded = arms.map(({ builtIn, inlined }) => `${CALLEE} === ${builtIn} ? ${inlined} : `).join("");
+  return `((${CALLEE}) => ${guarded}${other ?? ownCall})(${call.expression.getText()})`;
 }
 
 /** Whether `name` is the callee that {@link guardedEvalCall} reads: it evaluates nothing, for its text is written. */
