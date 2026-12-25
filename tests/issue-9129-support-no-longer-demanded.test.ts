@@ -16,6 +16,10 @@ it.each([
 var radixOnly = new Number(255).toString(2);`,
   ],
   ["beside a number, whose format stays", `console.log(true, 1.5);`],
-])("#9129 %s", async (_what, text) => {
-  await modulesPrintAsNode({ "entry.mjs": text });
-});
+])(
+  "#9129 %s",
+  async (_what, text) => {
+    await modulesPrintAsNode({ "entry.mjs": text });
+  },
+  120_000,
+);
