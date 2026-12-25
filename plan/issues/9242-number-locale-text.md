@@ -34,10 +34,9 @@ zero: `1.0005` prints `1.001`, though the double lies below it. So the text the 
   `"en-US"`, compared at run time, give this format. Another locale (also `"en"` and a list of locales), or options, end
   the program by name: the realm has no Intl. They were ignored before, which was right only where the number needs no
   grouping and the locale or the options change nothing, as for `(5).toLocaleString("de-DE")`.
-- `src/ir/objects/inherited-member-reads.ts`: `toLocaleString` is no longer left out of the members that hold a
-  primitive's prototype (#9147), so `(1234.5).toLocaleString()` runs in a program that names nothing else of Number.
 
-A BigInt still ends by name where the program does not hold its prototype, and is not grouped where it does.
+Not covered: a BigInt ends by name where the program does not hold its prototype, and is printed without groups where it
+does (`[1234567n].toLocaleString()`), as on main before.
 
 Acceptance: `tests/issue-9242-number-locale-text.test.ts` agrees with Node, 20,000 pseudo-random numbers among them.
-Code quality: one new body from the shared idioms, no second formatter, one special case less in `wrappersReadFrom`.
+Code quality: one new body from the shared idioms, no second formatter.

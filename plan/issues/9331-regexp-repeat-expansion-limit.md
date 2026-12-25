@@ -1,7 +1,8 @@
 ---
 id: 9331
 title: "RegExp: a repeat above 1000 compiles, the limit counts what a pattern expands to"
-status: done
+status: wont-fix
+duplicate_of: 9409
 completed: 2026-12-25
 created: 2026-12-25
 updated: 2026-12-25

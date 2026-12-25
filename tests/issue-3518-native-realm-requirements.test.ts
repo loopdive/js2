@@ -198,9 +198,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean%",
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
-      // (#8928) the two global functions a call through a value runs
-      "%parseInt%",
-      "%parseFloat%",
       // (#9162) the global number predicates
       "%parseInt%",
       "%parseFloat%",

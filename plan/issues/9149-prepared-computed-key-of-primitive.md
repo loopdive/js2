@@ -31,9 +31,9 @@ spells `Number`, `String` or one of their members.
 
 ## Implementation Plan
 
-- `src/ir/objects/inherited-member-reads.ts`: `wrappersReadFrom` answers for an access without a spelled name too: it may
-  read any member. It asks `ownersOf` with the access, where it passed a name whose parent was cast back to the access.
-- `src/ir/dynamic/source-member-owners.ts`: `primitiveOwnersOf` answers none where the checker types the key as a number,
+- `src/ir/objects/inherited-member-reads.ts`: `wrappersRead` answers for an access without a spelled name too: it may read
+  any member. It asks `wrappersOf` with the whole access, whose key counts.
+- `src/ir/dynamic/source-member-owners.ts`: `wrappersOf` answers none where the checker types the key as a number,
   so a loop over an array holds nothing more.
 - `src/ir/objects/source-plain-objects.ts`: `programObjects` asks for every member read, not only for spelled ones.
 
@@ -44,13 +44,10 @@ No new survey and no new lowering: the reads of #9136 run. These keep the abort 
 (`{ [k]: v }`), a Symbol or a BigInt as the receiver, `this[k]` and `o.prototype[k]` off a primitive, and a key that the
 checker types as a number and that is none (`(a, k = 0) => a[k]` called with a text).
 
-**Changed answer:** the realm prints `toLocaleString` of a number without grouping its digits. #9147 keeps the abort for it
-where nothing else holds Number.prototype; an unspelled read in the program holds it, so `(1234567).toLocaleString()`
-then answers `1234567`, where Node answers `1,234,567`. #9242 adds the grouping.
-
 **Cost** (before optimization): 6 to 8 KB for a program that reads by such a key and held no wrapper prototype, 13 to 17 KB
 for one without any held prototype, and 0.2 to 0.4 s of compile time. A program whose keys the checker types as numbers
 is byte-identical; an index parameter of a JavaScript function has no type and counts as unspelled, and so does a
 well-known symbol. Reading a missing key 2 million times: 850 to 876 ms before, 801 to 1023 ms after (three rounds).
 
-Acceptance: `tests/issue-9149-computed-key-of-primitive.test.ts` agrees with Node; lodash has 5 of 5 sample calls right (4 before).
+Acceptance: `tests/issue-9149-computed-key-of-primitive.test.ts` agrees with Node; the author's run of the
+lodash sample had 5 of 5 calls right (4 before).
