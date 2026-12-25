@@ -4,10 +4,10 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
-import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { KEYED_COLLECTIONS, MAP_GROUP_BY, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
-import { collectionMethod } from "./dynamic-collections.js";
+import { collectionMethod, mapGroupBy } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
@@ -192,7 +192,11 @@ import {
 } from "../../runtime/contracts/realm-error-family.js";
 import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
-import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  MAP_GROUP_BY_ID,
+  REGEXP_ESCAPE_ID,
+  REGEXP_ESCAPE_METHOD,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { regexpEscape } from "./regexp-escape.js";
 
 /**
@@ -599,15 +603,18 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "collection")
-      ? KEYED_COLLECTIONS.flatMap((collection) =>
-          nativeCollectionMembers(collection).map(([name, method]) =>
-            identityRung(
-              realmMethodId(`${collection.name}.prototype`, method),
-              (b, call, r) => collectionMethod(b, collection, method, call, r),
-              { name },
+      ? [
+          ...KEYED_COLLECTIONS.flatMap((collection) =>
+            nativeCollectionMembers(collection).map(([name, method]) =>
+              identityRung(
+                realmMethodId(`${collection.name}.prototype`, method),
+                (b, call, r) => collectionMethod(b, collection, method, call, r),
+                { name },
+              ),
             ),
           ),
-        )
+          identityRung(MAP_GROUP_BY_ID, mapGroupBy, { name: MAP_GROUP_BY, thisless: true }),
+        ]
       : []),
     ...(holdsFamily(program, "weakHolder")
       ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>

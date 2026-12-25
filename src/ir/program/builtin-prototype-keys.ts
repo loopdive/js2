@@ -33,7 +33,6 @@ import {
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
   nativeCollectionMembers,
-  type KeyedCollection,
   type KeyedCollectionName,
 } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
@@ -882,9 +881,12 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   statics: HELD_OBJECT_STATICS,
 } as const);
 const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
-/** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
-const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
-  KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
+/** (#7933) The names of the keyed collections' native methods and (#9201) statics. */
+export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.flatMap((collection) =>
+    [...nativeCollectionMembers(collection), ...collection.statics].map(([name]) => name),
+  ),
+);
 const ITERATOR_HELPER_NAMES = ITERATOR_HELPERS.map(([name]) => name);
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
@@ -922,14 +924,10 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
     ? []
     : [
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
-        ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
+        ...(COLLECTION_MEMBER_NAMES.has(name) ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
         ...(name === ERROR_STACK || name === ERROR_CAPTURE_STACK_TRACE ? (["error"] as const) : []),
       ];
-/** The names of the keyed collections' methods and statics. */
-export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
-  KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
-);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),

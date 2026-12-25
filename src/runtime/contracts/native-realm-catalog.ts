@@ -13,6 +13,7 @@ import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../s
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
+  MAP_GROUP_BY,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import {
@@ -543,7 +544,12 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
-  ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
+  ...Object.fromEntries(
+    KEYED_COLLECTIONS.flatMap(({ name, native, statics }) => [
+      [name, statics.map(([member]) => member)],
+      [`${name}.prototype`, native],
+    ]),
+  ),
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
@@ -610,6 +616,8 @@ export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METH
 export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+/** (#9201) The catalog id of `Map.groupBy`. */
+export const MAP_GROUP_BY_ID = realmMethodId("Map", MAP_GROUP_BY);
 const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
@@ -1117,7 +1125,9 @@ const originalValueIntrinsics: readonly string[] = [
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
-  ...KEYED_COLLECTIONS.flatMap((collection) => collectionRows(collection).map(({ id }) => id)),
+  ...KEYED_COLLECTIONS.flatMap((collection) =>
+    collectionRows(collection).flatMap(({ id }) => (id === MAP_GROUP_BY_ID ? [] : [id])),
+  ),
   SYMBOL_ID,
   SYMBOL_PROTOTYPE_ID,
   ...SYMBOL_PROTOTYPE_METHODS.map((name) => realmMethodId("Symbol.prototype", name)),
@@ -1586,15 +1596,19 @@ function regexpRows(): NativeRealmIntrinsic[] {
 }
 
 /**
- * (#7933) §24.1-24.4, in `regexpRows`' shape: a keyed collection's constructor, its prototype (string keys alone: the
- * `constructor`, members and, unless weak, `size` getter) and a row per getter and member, `unavailable` if unmodelled.
+ * (#7933) §24.1-24.4, in `regexpRows`' shape: a keyed collection's constructor with its statics, its prototype (string
+ * keys alone: the `constructor`, members and, unless weak, `size` getter) and a row per static, getter and member,
+ * `unavailable` if unmodelled.
  */
-function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollection): NativeRealmIntrinsic[] {
+function collectionRows(collection: KeyedCollection): NativeRealmIntrinsic[] {
+  const { name, weak, members: list, aliases = [] } = collection;
   const [id, parent] = [intrinsicId(name), `${name}.prototype`];
   const methods = list.map(([member, length]): Method => [member, length, [`RequireInternalSlot:${name}Data`]]);
+  const statics = collection.statics.map(([member, length]): Method => [member, length, ["GroupBy"]]);
+  const ctor = familyConstructor(name, 0, ["OrdinaryCreateFromConstructor", "GetIterator", "Call"], statics);
   const size = weak ? [] : [collectionSizeGetterId(name)];
   return [
-    familyConstructor(name, 0, ["OrdinaryCreateFromConstructor", "GetIterator", "Call"]),
+    { ...ctor, identityOnly: [...ctor.identityOnly, ...statics.map(([member]) => member)] },
     familyPrototype(name, {}, [
       reference("constructor", id),
       ...methodProperties(parent, methods),
@@ -1602,6 +1616,7 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
       ...size.map((getter) => accessor("size", getter)),
       toStringTag(name),
     ]),
+    ...members(name, statics),
     ...members(parent, methods),
     ...size.map((getter) => accessorFunction("get", getter, "size", `${parent}.size`, [], "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
@@ -2263,6 +2278,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
   // (#8994) Appended alike.
   SYMBOL_TO_PRIMITIVE_ID,
+  // (#9201) Appended alike.
+  MAP_GROUP_BY_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
