@@ -14,6 +14,9 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
+/** (#9409) The largest `n` and `m` of `{n,m}`, which both pattern compilers expand into copies. */
+export const RE_MAX_REPEAT = 10_000;
+
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;
 export const RE_FLAG_I = 2;

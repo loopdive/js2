@@ -326,12 +326,13 @@ function defineLoops(E: RxEnv): void {
       ...set(SPLITS, c(-1)),
       // The operand of a SPLIT that holds its exit.
       ...set(EXIT, sel(I32, get(GREEDY), c(2), c(1))),
+      // One guard for all iterations.
+      ...if_(get(NULLABLE), [
+        ...set(GUARD, add(sg(E, F_SBASE), sg(E, F_NSCR))),
+        ...ss(E, F_NSCR, add(sg(E, F_NSCR), c(1))),
+      ]),
       ...whileLoop("iterations", get(COUNT), [
-        ...if_(get(NULLABLE), [
-          ...set(GUARD, add(sg(E, F_SBASE), sg(E, F_NSCR))),
-          ...ss(E, F_NSCR, add(sg(E, F_NSCR), c(1))),
-          ...emitV(E, ReOp.SAVE, get(GUARD)),
-        ]),
+        ...if_(get(NULLABLE), emitV(E, ReOp.SAVE, get(GUARD))),
         ...set(SPLIT, emit(E, ReOp.SPLIT, get(SPLITS), get(SPLITS))),
         ...patchAt(E, get(SPLIT), sub(c(3), get(EXIT)), sg(E, F_PC)),
         ...set(SPLITS, get(SPLIT)),

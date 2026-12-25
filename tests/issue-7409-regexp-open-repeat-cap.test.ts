@@ -8,7 +8,7 @@ import { compile } from "../src/index.js";
 import { compilePattern, RepeatTooLargeError } from "../src/regexp-compiler/compile.js";
 
 describe("#7409 — the expansion cap covers an open-ended quantifier", () => {
-  it.each(["x{2147483648,}x", "x{2147483648}x", "x{2147483647,2147483648}x", "x{1001,}"])(
+  it.each(["x{2147483648,}x", "x{2147483648}x", "x{2147483647,2147483648}x", "x{10001,}"])(
     "refuses %s by name instead of expanding it",
     (pattern) => {
       expect(() => compilePattern(pattern, 0)).toThrow("exceeds expansion cap");

@@ -26,7 +26,7 @@ import {
   type TypeOracle,
 } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
-import { identifierWritesOf, type IdentifierWrite } from "../../shared/binding-writes.js";
+import { identifierWritesOf, skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 
 type HeterogeneousBindingOracle = Pick<
   TypeOracle,
@@ -98,10 +98,21 @@ export function storeRetypes(
   const oracle = queryOracle(source);
   const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
   if (initialTag === undefined || otherTags.length > 0) return false;
+  // (#9408) The checker gives a sum of a Boolean no type, but no sum is a Boolean.
+  if (initialTag === "boolean" && write.kind === "value" && isSum(write.expr)) return true;
   const stored = identifierWriteFact(oracle, write);
   const storedTags =
     stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
   return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
+}
+
+/** `a + b` or `a += b`. */
+function isSum(expression: ts.Expression): boolean {
+  const node = skipOuterExpressions(expression);
+  return (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
+  );
 }
 
 /** True when `expression` is a literal `void <expr>`, ignoring parentheses. */
