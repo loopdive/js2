@@ -806,7 +806,7 @@ function readWorkerThrown(
   instance,
   observation = currentNativeEvalBoundaryObservation?.reader("negative-match"),
 ) {
-  return readThrownValue(err, { instance, peers: currentLinkedPeers, abortBodies: currentAbortBodies, observation });
+  return readThrownValue(err, { instance, peers: currentLinkedPeers, ...currentAborts, observation });
 }
 
 /**
@@ -816,8 +816,8 @@ function readWorkerThrown(
  */
 let currentLinkedPeers = [];
 
-/** (#7354 U) The abort-body functions of the Prepared row being executed, for trap rendering. Empty elsewhere. */
-let currentAbortBodies = [];
+/** What the aborts of the Prepared row being executed stand for (#7354 U, #7486), for trap rendering. Empty elsewhere. */
+let currentAborts = {};
 
 function extractWasmFuncName(err) {
   // (#2962) guarded stringify — same #2870 hazard: `String(err)` on an exotic
@@ -1018,6 +1018,7 @@ process.on("message", async (msg) => {
         "requiredPreparedEmission",
         "requiredPreparedFrontendFailure",
         "requiredPreparedAbortBodies",
+        "requiredPreparedAbortSites",
         "setPreparedValidation",
       ]) {
         if (typeof compilerBundle[capability] !== "function")
@@ -1474,7 +1475,10 @@ process.on("message", async (msg) => {
             : { dynamicCode: TEST262_DYNAMIC_CODE_POLICY },
         );
     currentLinkedPeers = [];
-    currentAbortBodies = compilerBundle.requiredPreparedAbortBodies(result) ?? [];
+    currentAborts = {
+      abortBodies: compilerBundle.requiredPreparedAbortBodies(result),
+      abortSites: compilerBundle.requiredPreparedAbortSites(result),
+    };
     try {
       // (#4162) The ONE shared instantiate seam. Standalone goes module-first
       // (import list inspectable → #2928 E6 provider attachment); the host lane
