@@ -52,7 +52,12 @@ import { lowerNativeConsoleLine } from "./host/console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./objects/native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { scopeScanClosureHint } from "./analysis/scope-scan-guards.js";
-import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./realm/script-property-reference.js";
+import {
+  globalPropertyStorage,
+  lowerAmbientIntrinsicValue,
+  putScriptProperty,
+  scriptProperty,
+} from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import {
   emitScannerLookahead,
@@ -655,7 +660,7 @@ import { readEnv } from "../env.js";
 import {
   classifyIdentifierRead,
   isGlobalUndefinedRead,
-  isTypeofOperand,
+  namesGlobalProperty,
   readsGlobalCarrier,
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
@@ -4762,12 +4767,6 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
     cx.logicalVectorConsumed?.add(expr);
   }
   return value;
-}
-
-/** (#7106) `<Name>` read as a value: `dyn.member_get(dyn.global_object, "<Name>")`. */
-function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueId {
-  const { target, key } = isTypeofOperand(expr) ? scriptProperty(expr.text, cx) : scriptPropertyReference(expr, cx);
-  return cx.builder.emitDynMemberGet(target, key);
 }
 
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
@@ -12710,7 +12709,7 @@ function identifierWriteTarget(
   if (reference) return { kind: "immutable", reference };
   const binding = cx.scope.get(id.text);
   if (binding) return { kind: "scope", binding };
-  if (cx.resolver?.readsScriptVarProperty?.(id)) return { kind: "script-property" };
+  if (namesGlobalProperty(id, cx.resolver)) return { kind: "script-property" };
   const readable = cx.resolver?.resolveModuleBinding?.(id);
   if (!readable) return undefined;
   requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
@@ -12767,17 +12766,11 @@ function storeIdentifierWrite(
   const fromSource = (lowered: IrValueId, box: (source: ts.Expression) => IrValueId) =>
     rhs === undefined ? lowered : box(rhs);
   if (target.kind === "script-property") {
-    const { target, key, sloppy } = scriptProperty(id.text, cx);
+    const reference = scriptProperty(id.text, cx);
     const result = lower(irDynamic());
-    // (#7372 slice 3) Strict PutValue of an unresolvable name throws (§6.2.5.6 step 3.a); tested after the right side,
-    // as V8 does, where the spec resolves the reference first.
-    if (!sloppy) throwIfUnresolvable(id, { target, key }, cx);
-    cx.builder.emitDynMemberSet(
-      target,
-      key,
-      fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx)),
-      sloppy,
-    );
+    const stored = fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx));
+    // (#7372 slice 3) Tested after the right side, as V8 does, where the spec resolves the reference first.
+    putScriptProperty(id, reference, stored, cx);
     return result;
   }
   if (target.kind === "immutable") {
@@ -12956,10 +12949,8 @@ function lowerCompoundAssignment(
     refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
-  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
-    return lowerCarrierCompound(id, compoundOp, rhs, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx)
-      .updated;
-  }
+  const property = globalPropertyStorage(id, cx);
+  if (property) return lowerCarrierCompound(id, compoundOp, rhs, property, cx).updated;
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
   if (binding.kind === "mappedParameter")
@@ -13108,8 +13099,8 @@ function lowerIncrementDecrement(
   const op = expr.operator;
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
-  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx);
+  const property = globalPropertyStorage(id, cx);
+  if (property) return lowerCarrierCompound(id, op, null, property, cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);

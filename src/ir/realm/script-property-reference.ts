@@ -1,20 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * A bare name that is a property of the current realm's global object (`script-var-properties.ts`): (#7949) an
- * observed Script `var`, or (#7372 slice 3) a name only an assignment writes, whose property exists once a sloppy
- * write creates it.
+ * observed Script `var`, (#7372 slice 3) a name only an assignment writes, whose property exists once a sloppy write
+ * creates it, or (#9307) an unbound name, a built-in's too, where code may create, replace or delete the property.
  */
+import { isTypeofOperand, namesGlobalProperty } from "../bindings/identifier-read.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import type { CarrierReference } from "../lowering/reference-forms.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { ts } from "../../ts-api.js";
 
 export interface ScriptPropertyHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: Pick<IrFromAstResolver, "scriptPropertyMayBeAbsent">;
+  readonly resolver?: Pick<
+    IrFromAstResolver,
+    "readsScriptVarProperty" | "scriptPropertyMayBeAbsent" | "unboundGlobalName"
+  >;
   readonly functionCodeStrict?: boolean;
 }
 
@@ -26,22 +31,56 @@ export function scriptProperty(name: string, cx: ScriptPropertyHost) {
 }
 
 /**
- * The reference `id` names, for GetValue: a property only a write creates is checked first (§9.1.1.2.1 HasBinding of
- * the global object), and while it is absent the reference is unresolvable (§6.2.5.5 step 3: a ReferenceError).
+ * The reference `id` names, for GetValue: a property that may be absent is checked first (§9.1.1.2.1 HasBinding of
+ * the global object), and while it is the reference is unresolvable (§6.2.5.5 step 3: a ReferenceError).
  */
-export function scriptPropertyReference(id: ts.Identifier, cx: ScriptPropertyHost) {
+function scriptPropertyReference(id: ts.Identifier, cx: ScriptPropertyHost) {
   const reference = scriptProperty(id.text, cx);
   throwIfUnresolvable(id, reference, cx);
   return reference;
 }
 
-/** The ReferenceError of `id` where no binding answers it: the global object lacks the property only a write creates. */
-export function throwIfUnresolvable(
+/** (#7106) The value of the property `id` names: `dyn.member_get(dyn.global_object, "<id>")`. */
+export function lowerAmbientIntrinsicValue(id: ts.Identifier, cx: ScriptPropertyHost): IrValueId {
+  const { target, key } = isTypeofOperand(id) ? scriptProperty(id.text, cx) : scriptPropertyReference(id, cx);
+  return cx.builder.emitDynMemberGet(target, key);
+}
+
+/**
+ * PutValue of `value` in the property `id` names. In strict code an absent one is unresolvable (§6.2.5.6 step 3.a, and
+ * §9.1.1.2.5 step 3 where it vanished since the read); sloppy code creates it.
+ */
+export function putScriptProperty(
+  id: ts.Identifier,
+  reference: ReturnType<typeof scriptProperty>,
+  value: IrValueId,
+  cx: ScriptPropertyHost,
+): void {
+  if (!reference.sloppy) throwIfUnresolvable(id, reference, cx);
+  cx.builder.emitDynMemberSet(reference.target, reference.key, value, reference.sloppy);
+}
+
+/** The storage a compound assignment or an update of `id` works on, where that is a property of the global object. */
+export function globalPropertyStorage(
+  id: ts.Identifier,
+  cx: ScriptPropertyHost & { readonly scope: ReadonlyMap<string, unknown> },
+): CarrierReference | undefined {
+  if (cx.scope.has(id.text) || !namesGlobalProperty(id, cx.resolver)) return undefined;
+  const reference = scriptPropertyReference(id, cx);
+  return {
+    read: () => cx.builder.emitDynMemberGet(reference.target, reference.key),
+    write: (value) => putScriptProperty(id, reference, value, cx),
+  };
+}
+
+/** The ReferenceError of `id` where no binding answers it: the global object lacks the property. */
+function throwIfUnresolvable(
   id: ts.Identifier,
   reference: { readonly target: IrValueId; readonly key: IrValueId },
   cx: ScriptPropertyHost,
 ): void {
-  if (!cx.resolver?.scriptPropertyMayBeAbsent?.(id)) return;
+  const { resolver } = cx;
+  if (!resolver?.scriptPropertyMayBeAbsent?.(id) && resolver?.unboundGlobalName?.(id) !== "global-object") return;
   const present = emitPreparedHasProperty(cx.builder, reference.target, reference.key);
   const unresolvable = cx.builder.collectBodyInstrs(() => lowerUnresolvableRead(id.text, cx.builder));
   cx.builder.emitIfStmt({ cond: present, then: [], else: unresolvable });
