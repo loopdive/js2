@@ -21,7 +21,12 @@ import { foldGroundExportCalls } from "../src/compiler/ground-call-fold.js";
 import { arrayBenchmarks } from "../benchmarks/suites/arrays.js";
 import { stringBenchmarks } from "../benchmarks/suites/strings.js";
 import { mixedBenchmarks } from "../benchmarks/suites/mixed.js";
-import { flagImplausibleLanes, generateMarkdown, MIN_PLAUSIBLE_NS_PER_OP } from "../benchmarks/report.js";
+import {
+  flagImplausibleLanes,
+  generateMarkdown,
+  MIN_PLAUSIBLE_NS_PER_OP,
+  plausibleFloorNs,
+} from "../benchmarks/report.js";
 import { runBenchmark, type BenchmarkResult } from "../benchmarks/harness.js";
 
 function lane(over: Partial<BenchmarkResult>): BenchmarkResult {
@@ -79,6 +84,14 @@ describe("#3898 plausibility guard", () => {
     expect(flagged).toHaveLength(0);
     expect(results[0]!.implausible).toBeUndefined();
     expect(results[0]!.nsPerOp).toBeCloseTo(29, 6);
+  });
+
+  it("a declared floor replaces the general one, also when it is lower (#9171)", () => {
+    const multiply = { name: "mixed/matrix-multiply", opsPerCall: 125_000, minNsPerOp: 0.15 };
+    // 0.304 ns/op: the linear lane of 2026-12-24 in CI. 0.05 ns/op: what is left when the inner loop is gone.
+    const honest = lane({ ...multiply, medianMs: 0.038 });
+    const collapsed = lane({ ...multiply, medianMs: 0.00625 });
+    expect(flagImplausibleLanes([honest, collapsed])).toEqual([collapsed]);
   });
 
   it("skips lanes that do not declare an operation count", () => {
@@ -223,7 +236,7 @@ describe("#3898 benchmark definitions", () => {
       }
 
       const nsPerOp = (best * 1e6) / def.opsPerCall!;
-      const floor = Math.max(MIN_PLAUSIBLE_NS_PER_OP, def.minNsPerOp ?? 0);
+      const floor = plausibleFloorNs(def);
       expect(nsPerOp, `${def.name}: ${nsPerOp.toFixed(3)} ns/op — loop looks hoisted`).toBeGreaterThanOrEqual(floor);
     }
   }, 60_000);

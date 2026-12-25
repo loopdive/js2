@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { isUncoercible, type BuiltinCall, type InPlaceCall, type Call } from "./builtin-method-algorithms.js";
+import { type BuiltinCall, type InPlaceCall, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest, localeStringRungs, receiverTagAnswer } from "./dynamic-builtin-methods.js";
 import {
@@ -17,12 +17,12 @@ import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsFamily, objectKinds, toObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 
-import { joinElement, separatorText } from "./joined-text.js";
+import { joinElement, separatorText, unlessJoining } from "./joined-text.js";
 import { emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
@@ -132,7 +132,7 @@ function joinElements(
     ...separatorText(b, instr, separator, text),
     numberConst(0, zero),
     ...emptyText(b, output),
-    ...indexLoop(b, `${METHOD} index`, zero, length, visit),
+    ...unlessJoining(b, object, indexLoop(b, `${METHOD} index`, zero, length, visit)),
     readSlot(output, result, CARRIER),
   ];
 }
@@ -151,15 +151,11 @@ export function arrayToString(
   result: IrValueId,
 ): IrInstr[] {
   const object = b.fresh();
-  // ToObject answers the object itself or a primitive's wrapper; `undefined` and `null` threw.
-  const objects = [
-    ...new Set(kinds.filter((kind) => !isUncoercible(kind)).map((kind) => (IS_OBJECT[kind] ? kind : "object"))),
-  ];
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
     ...(b.program.sharedToPrimitive
       ? [sharedCall(instr, ARRAY_TO_STRING_HELPER, [object], result, CARRIER)]
-      : joinOrTag(b, instr, object, objects, result)),
+      : joinOrTag(b, instr, object, toObjectKinds(kinds), result)),
   ];
 }
 

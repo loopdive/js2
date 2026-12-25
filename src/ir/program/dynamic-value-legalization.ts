@@ -100,6 +100,7 @@ import {
   dynamicPropertyKey,
   dynamicReferenceKey,
   objectStaticOfHelper,
+  sharedCreateIndex,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
@@ -117,6 +118,7 @@ import {
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
+  CREATE_INDEX_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -132,6 +134,7 @@ import {
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -183,6 +186,7 @@ import {
   derivedResult,
   superBuiltinFunction,
   superConstruct,
+  superConstructList,
 } from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
 import { constructListFunction, constructSpread } from "./dynamic-reflect.js";
@@ -201,6 +205,7 @@ import {
   COPY_DATA_PROPERTIES_HELPER,
   EVALUATED_KEY_HELPER,
   SUPER_CONSTRUCT_HELPER,
+  SUPER_CONSTRUCT_LIST_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
   builtinOfHelper,
@@ -261,7 +266,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -379,6 +384,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
+  [SUPER_CONSTRUCT_LIST_HELPER, superConstructList],
   [SUPER_BUILTIN_HELPER, superBuiltinFunction],
   [DERIVED_RESULT_HELPER, derivedResult],
   [IS_OBJECT_HELPER, dynamicIsObject],
@@ -391,6 +397,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
@@ -402,6 +409,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
   ...ITERATION_ALGORITHMS,
+  ...AGENT_ENTRY_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -461,6 +469,18 @@ const carrierEntry =
         );
     }
   };
+
+/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
+const needsDynamicLegalization = (fn: IrFunction): boolean =>
+  mentionsDynamicDialect(fn) ||
+  fn.blocks.some(({ instrs }) =>
+    instrs.some(
+      (instr) =>
+        instr.kind === "call" &&
+        instr.target.binding.kind === "runtime" &&
+        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
+    ),
+  );
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's

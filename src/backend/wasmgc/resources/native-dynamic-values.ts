@@ -96,22 +96,25 @@ export function selectNativeDynamicValues(
   intrinsics: readonly IrInstrIntrinsic[],
   stringsCarried: boolean,
   realm: NativeRealmValueDemand,
+  wholeRuntime = false,
 ): NativeDynamicValueSelection | undefined {
-  const has = (id: string) => intrinsics.some((instruction) => instruction.id === id);
+  const has = (id: string) => wholeRuntime || intrinsics.some((instruction) => instruction.id === id);
   const toBoolean = realm.toBoolean || has("js.value.to_boolean");
   const selection = {
     strictEq: has("js.value.strict_eq"),
-    strictEqStrings: stringsCarried && has("js.value.strict_eq"),
+    strictEqStrings: (wholeRuntime || stringsCarried) && has("js.value.strict_eq"),
     stringCompare: has("js.value.string_compare"),
     i31Difference: has("js.value.try_i31_difference"),
     toBoolean,
     undefinedValue: realm.undefinedValue || has("js.value.undefined"),
-    isUndefined: intrinsics.some(
-      (instruction) =>
-        instruction.id === "js.extern.is_undefined" &&
-        instruction.provider?.kind === "callable" &&
-        instruction.provider.target.binding.kind === "runtime",
-    ),
+    isUndefined:
+      wholeRuntime ||
+      intrinsics.some(
+        (instruction) =>
+          instruction.id === "js.extern.is_undefined" &&
+          instruction.provider?.kind === "callable" &&
+          instruction.provider.target.binding.kind === "runtime",
+      ),
     isString: has("js.value.is_string"),
     asString: has("js.value.as_string"),
     isFunction: has("js.value.is_function"),

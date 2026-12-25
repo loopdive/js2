@@ -44,6 +44,7 @@ function fail(detail: string): never {
 }
 
 export interface NativeVectorResourceInput {
+  readonly wholeRuntime: boolean;
   readonly functions: readonly IrFunction[];
   readonly abiEntries: readonly PreparedIrAbiEntry[];
   readonly policy: RuntimeManifestPolicy;
@@ -130,7 +131,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
     : [];
   helpers.forEach((helper) => layouts.add(VECTOR_CALLABLE_ELEMENT[helper.callable]));
   return freezePreparedIrValue({
-    layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => layouts.has(element)),
+    layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => input.wholeRuntime || layouts.has(element)),
     demands,
     helpers,
     exceptionRequired: helpers.length > 0,

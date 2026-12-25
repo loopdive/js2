@@ -7,7 +7,7 @@ import { irCallableBindingKey, irSupportFuncRef } from "../core/callable-binding
 import { irSupportTypeRef } from "../core/type-references.js";
 import { irTypeBindingKey } from "../core/type-binding-keys.js";
 import { createIrBindingId } from "../../shared/contracts/identity-values.js";
-import { abiEntryIndex } from "./abi-entry-index.js";
+import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
 import { preparedIrCallableSignature, preparedIrDataKey } from "./abi-signatures.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { planPreparedHostImport } from "./host-import-plan.js";

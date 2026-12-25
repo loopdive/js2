@@ -4,7 +4,7 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource } from "./ir/realm-library/program-parts.js";
+import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -50,12 +50,17 @@ import {
   type PreparedPresentationFinalizationReceipt,
   type IrProgramPresentationResult,
   type IrProgramPresentationGap,
+  type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
-import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
-import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
+import { compileIrLibrary } from "./compiler/ir-program-driver.js";
+import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import {
+  preparedPipelineArtifacts,
+  preparedPresentationRequest,
+  type PreparedPipelineInput,
+} from "./compiler/prepared-pipeline-request.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
@@ -108,11 +113,11 @@ import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-c
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
 import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
+import { applySourcePreludes } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
-import { injectProcessStdinPrelude } from "./process-stdin-prelude.js";
-import { injectIteratorStaticsPrelude } from "./iterator-statics-prelude.js";
-import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
+import { jsHostModeRemovedError, resolveCompileTargetProfile } from "./target-profile.js";
+import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
+import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
@@ -1171,18 +1176,17 @@ function runPipeline(input: PipelineInput): CompileResult {
   });
 }
 
-/**
- * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
- * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
- */
-export function runPreparedIrPipelinePresentation(
-  input: PipelineInput &
-    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
-      /** (#8894) The modules an `import()` of a single-source program may load. */
-      readonly importableModules?: readonly ts.SourceFile[];
-    },
-  unlowerableBodies?: AbortBodies,
-): PreparedIrPipelinePresentationResult {
+/** The checks of the sources, and what the prepared driver is asked for if they pass. */
+function preparedPipelineRequest(
+  input: PreparedPipelineInput,
+  unlowerableBodies: AbortBodies | undefined,
+):
+  | Extract<PreparedIrPipelinePresentationResult, { kind: "output-failed" }>
+  | {
+      readonly kind: "request";
+      readonly request: IrProgramPresentationRequest;
+      readonly targetProfile: ReturnType<typeof resolveCompileTargetProfile>;
+    } {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
   const { options, entryAst, multiAst, errors } = snapshot;
   const diagnostics = multiAst ?? {
@@ -1213,36 +1217,38 @@ export function runPreparedIrPipelinePresentation(
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
-  const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
-  const prepared = prepareIrProgramPresentation({
-    preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
-      // import and the sources of its literal dynamic-code sites.
-      sourceFiles: multiAst?.sourceFiles ?? [
-        entryAst.sourceFile,
-        ...snapshot.userSourceFiles.filter(isLibrarySource),
-        ...(snapshot.importableModules ?? []),
-        ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
-      ],
-      entrySource: entryAst.sourceFile,
-      checker: entryAst.checker,
-      policy: preparedPresentationPolicy(backendOptions.backend, target),
-      deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
-      unlowerableBodies,
-      literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
-    },
-    backendOptions,
-    output: {
-      errors,
-      options,
-      entryAst,
-      diagnosticAnchor: snapshot.diagnosticAnchor,
-      sourcesContent: snapshot.sourcesContent,
-      codegenOptions: Object.freeze({ link: snapshot.codegenOptions.link }),
-    },
-  });
+  const request = preparedPresentationRequest(snapshot, targetProfile, unlowerableBodies);
+  return { kind: "request", request, targetProfile };
+}
+
+/** (#8635) Compile the sources as a library, which `runPreparedIrPipelinePresentation` takes. */
+export function compilePreparedLibrary(input: PreparedPipelineInput) {
+  const prepared = preparedPipelineRequest(input, undefined);
+  if (prepared.kind !== "request") return prepared;
+  const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
+  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+}
+
+/**
+ * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
+ * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions. (#8635) `library`: what the
+ * program is on top of.
+ */
+export function runPreparedIrPipelinePresentation(
+  input: PreparedPipelineInput,
+  unlowerableBodies?: AbortBodies,
+  library?: CompiledLibrary,
+): PreparedIrPipelinePresentationResult {
+  if (library)
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+      markOnCompiledLibrary(source, library.globals);
+  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  if (requested.kind !== "request") return requested;
+  const { request, targetProfile } = requested;
+  const { options } = request.output;
+  if (library && options.emitWat !== false)
+    throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a program on a library has no text form");
+  const prepared = prepareIrProgramPresentation({ ...request, library: library?.prefix });
   if (prepared.kind !== "prepared-presentation") return prepared;
   const finalization: PreparedMixedFinalization | undefined = prepared.requiresDetachedFinalization
     ? { token: beginPreparedPresentationFinalization(prepared) }
@@ -1257,6 +1263,7 @@ export function runPreparedIrPipelinePresentation(
       emitWatOutput: options.emitWat !== false,
       emitSourceMap: options.sourceMap === true,
       relocatableObject: false,
+      library,
     },
     finalization,
     wit,
@@ -1276,37 +1283,6 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
-  };
-}
-
-/** Preserve produced artifact fields without inventing legacy route telemetry. */
-function preparedPipelineArtifacts(
-  result: CompileResult,
-): Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>["artifacts"] {
-  return {
-    binary: result.binary,
-    wat: result.wat,
-    dts: result.dts,
-    importsHelper: result.importsHelper,
-    success: result.success,
-    errors: result.errors,
-    stringPool: result.stringPool,
-    sourceMap: result.sourceMap,
-    imports: result.imports,
-    runtimeRecGroupFingerprint: result.runtimeRecGroupFingerprint,
-    targetProfile: result.targetProfile,
-    hostImportInventory: result.hostImportInventory,
-    hostImportSummary: result.hostImportSummary,
-    capabilityRequirements: result.capabilityRequirements,
-    capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
-    wit: result.wit,
-    hasMain: result.hasMain,
-    hasTopLevelStatements: result.hasTopLevelStatements,
-    exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
-    adapterManifest: result.adapterManifest,
-    explanation: result.explanation,
   };
 }
 
@@ -1334,12 +1310,14 @@ function finalizePipelineModule(
     emitSourceMap: boolean;
     /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
     relocatableObject: boolean;
+    /** (#8635) The library the module is on top of. Its own module is finished, so the last rewriting is left out. */
+    library?: CompiledLibrary;
   },
   finalization?: PreparedMixedFinalization,
   wit?: PreparedWitFinalization,
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
-  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject } = output;
+  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject, library } = output;
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
@@ -1419,8 +1397,11 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
-    if (relocatableObject) {
+    if (input.preparedStartup)
+      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
+    if (library) {
+      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
@@ -1686,6 +1667,8 @@ interface SingleSourceRoute {
   readonly relocatableObject?: boolean;
   /** Append the value bridge when an export's signature needs it (#8932). */
   readonly valueBridge?: boolean;
+  /** Bring the console library: a first analysis found that the program may print an object (#7172). */
+  readonly printsObjects?: boolean;
 }
 
 /** `compileSourceSync`'s body. */
@@ -1731,41 +1714,15 @@ function compileSingleSource(
   });
   const definedSource = forHeadResult.source;
 
-  // Step 0a.4: #2632 Phase 3 — inject the faithful `process.stdin` Node `Readable`
-  // source-prelude (string/Buffer chunks over the fd0 reactor substrate) and
-  // rewrite `process.stdin` references to the `__js2wasm_stdin()` singleton.
-  // Import-scoped + WASI-only: fires ONLY when the program references
-  // `process.stdin` under `--target wasi`, and is byte-identical (identity map,
-  // unchanged source) otherwise. The prelude is ordinary TS riding on the Phase-2
-  // intrinsics, so it flows through CJS-rewrite / preprocessImports / codegen with
-  // no special-casing (mirrors the #1501 timer-shim prepend).
-  const stdinResult =
-    targetProfile.target === "wasi"
-      ? injectProcessStdinPrelude(definedSource)
-      : { source: definedSource, positionMap: PositionMap.identity(), injected: false };
-  const stdinInjectedSource = stdinResult.source;
-
-  // Step 0a.45: #3146 — inject the standalone `Iterator.zip / zipKeyed /
-  // concat / from` source prelude and rewrite `Iterator.<helper>` references
-  // to the prelude functions (which ride on the native iterator runtime via
-  // the `__j2w_iter_*` intrinsics, see codegen/expressions/calls.ts).
-  // Host-free targets only — JS-host mode keeps the runtime.ts polyfills
-  // (#1464). Byte-identical (identity map, unchanged source) when the program
-  // never references an Iterator static helper.
-  const iterStaticsResult =
-    targetProfile.environment === "none" || targetProfile.environment === "wasi"
-      ? injectIteratorStaticsPrelude(stdinInjectedSource)
-      : { source: stdinInjectedSource, positionMap: PositionMap.identity(), injected: false };
-  // Step 0a.46: #6839 — Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatResult = applyIntlListFormatPrelude(targetProfile, iterStaticsResult.source, options);
-  const iterStaticsSource = listFormatResult.source;
+  // Step 0a.4: library text ahead of the program, for what the target has no import for.
+  const preludes = applySourcePreludes(targetProfile, definedSource, options, route.printsObjects === true);
 
   // Step 0a.5: Rewrite CommonJS `const X = require('Y')` patterns to ESM `import`
   // declarations (#1279). This must run before preprocessImports so the resulting
   // import statements get the same declare-stub treatment as user-written imports,
   // and before `detectNodeFsImports` so `const fs = require('node:fs')` is picked
   // up as a node:fs import for WASI mode.
-  const cjsResult = rewriteCjsRequireWithMap(iterStaticsSource);
+  const cjsResult = rewriteCjsRequireWithMap(preludes.source);
   const cjsRewritten = cjsResult.source;
 
   // Step 0b: Pre-process imports (replace import * as X with declare namespace)
@@ -1787,13 +1744,11 @@ function compileSingleSource(
   const { rawWasi: wasiRawImports, memAccessors: wasiMemAccessors } = detectRawWasiImports(cjsRewritten);
   const preprocessed = preprocessImports(cjsRewritten2, { wasi: targetProfile.target === "wasi" });
   let processedSource = preprocessed.source;
-  // Compose imports → eval/super → CJS → ListFormat → Iterator → stdin → for-head → define back to the original source.
+  // Compose imports → eval/super → CJS → preludes → for-head → define back to the original source.
   const positionMap = preprocessed.positionMap
     .compose(evalResult.positionMap)
     .compose(cjsResult.positionMap)
-    .compose(listFormatResult.positionMap)
-    .compose(iterStaticsResult.positionMap)
-    .compose(stdinResult.positionMap)
+    .compose(preludes.positionMap)
     .compose(forHeadResult.positionMap)
     .compose(defineResult.positionMap);
 
@@ -1817,7 +1772,7 @@ function compileSingleSource(
   // unit under the TS grammar so the prelude's TS syntax (type annotations,
   // `private`, signature declarations) isn't hard-rejected with TS8009/8010/8017.
   // ScriptKind-only override; `.js`-derived lenient checking stays intact.
-  const forceTsGrammar = stdinResult.injected || iterStaticsResult.injected || preprocessed.requiresTsGrammar;
+  const forceTsGrammar = preludes.requiresTsGrammar || preprocessed.requiresTsGrammar;
 
   processedSource = foldGroundCalls(processedSource, effectiveFileName, options.optimize, isJsMode && !forceTsGrammar);
 
@@ -1884,6 +1839,12 @@ function compileSingleSource(
 
   if (singleSourceHasHardTypeErrors(ast)) {
     ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
+  }
+
+  if (!route.printsObjects && needsConsolePrelude(targetProfile, [ast.sourceFile], ast.checker)) {
+    const printing = compileSingleSource(source, options, languageService, { ...route, printsObjects: true });
+    // Without the console library, the program's own errors are all there is to report.
+    if (printing.success) return printing;
   }
 
   // In JS mode, check for untyped parameters and add helpful warnings
@@ -2011,6 +1972,7 @@ export async function compileMultiSource(
   options: CompileOptions = {},
   projectService?: IncrementalProjectLanguageService,
   projectResolutions?: ProjectModuleResolutions,
+  printsObjects = false,
 ): Promise<CompileResult> {
   const errors: CompileError[] = [];
 
@@ -2028,8 +1990,9 @@ export async function compileMultiSource(
   const multiTargetProfile = resolveCompileTargetProfile(options);
   // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
   const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
+  const printingFiles = printsObjects ? applyConsolePreludeToFiles(listFormatFiles) : listFormatFiles;
   const processedFiles = profilePhase("ground-call-fold", () =>
-    foldGroundCallsInMulti(listFormatFiles, entryFile, options.optimize),
+    foldGroundCallsInMulti(printingFiles, entryFile, options.optimize),
   );
   profileCount("input-files", Object.keys(processedFiles).length);
 
@@ -2051,11 +2014,17 @@ export async function compileMultiSource(
   profileCount("source-files", multiAst.sourceFiles.length);
   profileCount("program-files", multiAst.program.getSourceFiles().length);
 
+  if (!printsObjects && needsConsolePrelude(multiTargetProfile, multiAst.sourceFiles, multiAst.checker)) {
+    const printing = await compileMultiSource(files, entryFile, options, projectService, projectResolutions, true);
+    if (printing.success) return printing;
+  }
+
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
 
   const bridge = valueBridgePrelude(options, multiAst);
   const bridged = bridge && { ...files, [entryFile]: files[entryFile] + bridge };
-  if (bridged) return compileMultiSource(bridged, entryFile, options, projectService, projectResolutions);
+  if (bridged)
+    return compileMultiSource(bridged, entryFile, options, projectService, projectResolutions, printsObjects);
   multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the

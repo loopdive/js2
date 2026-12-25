@@ -98,6 +98,12 @@ A large program, Acorn with a text to parse (sizes only; the module throws at ru
    another level got the packages of the first.
 5. CLI option, public option, `docs/cli.md`.
 
+## Follow-up: the `ir` option
+
+`compile(source, { ir: true })` came to main while this was in the queue. It passes on a list of options
+(`FORWARDED`, `src/ir-option/compile.ts`), so `prefer` reached Binaryen but not the IR passes. It is in the list now;
+`tests/issue-8980-ir-option.test.ts` compiles a matrix product without Binaryen and sees the smaller module.
+
 ## Acceptance criteria
 
 - [x] One setting; no preference gives the same bytes as before.
