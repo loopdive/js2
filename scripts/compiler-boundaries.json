@@ -21725,11 +21725,6 @@
       "layer": "runtime-contracts"
     },
     {
-      "path": "src/runtime/contracts/program-accessors.ts",
-      "state": "clean",
-      "layer": "runtime-contracts"
-    },
-    {
       "path": "src/runtime/contracts/realm-own-misses.ts",
       "state": "clean",
       "layer": "runtime-contracts"
