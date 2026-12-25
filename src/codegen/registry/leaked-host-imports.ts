@@ -10,14 +10,14 @@
 import {
   hasCertifiedStandaloneClockCapabilityProvider,
   isValidatedPlatformCapabilityImport,
-} from "../capability-registry.js";
-import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
-import { readEnv } from "../env.js";
-import { type NodeBuiltinImport, nodeBuiltinClassStub } from "../import-resolver.js";
-import type { WasmModule } from "../ir/types.js";
-import { reportErrorNoNode } from "./context/errors.js";
-import type { CodegenContext } from "./context/types.js";
-import { buildLeakedHostImportError, scanForLeakedHostImports } from "./host-import-allowlist.js";
+} from "../../capability-registry.js";
+import { isDomCapabilityImportName, isDomInteractionImportName } from "../../dom-capability-contract.js";
+import { readEnv } from "../../env.js";
+import { type NodeBuiltinImport, nodeBuiltinClassStub } from "../../import-resolver.js";
+import type { WasmModule } from "../../ir/types.js";
+import { reportErrorNoNode } from "../context/errors.js";
+import type { CodegenContext } from "../context/types.js";
+import { buildLeakedHostImportError, scanForLeakedHostImports } from "../host-import-allowlist.js";
 
 /** (#9006) The Node module an `env` import stands for, if the program imported it from one. */
 export function nodeModuleOfHostImport(name: string, builtins: readonly NodeBuiltinImport[]): string | undefined {

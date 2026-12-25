@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { nodeModuleOfHostImport } from "../src/codegen/leaked-host-imports.js";
+import { nodeModuleOfHostImport } from "../src/codegen/registry/leaked-host-imports.js";
 import { compile } from "../src/index.js";
 
 const PROGRAMS = {

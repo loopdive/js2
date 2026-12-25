@@ -337,7 +337,7 @@ import {
   type MultiPreparedProgramOverlayResult,
 } from "./multi-prepared-program.js";
 import * as irTimerShim from "./ir-timer-shim-planning.js";
-import { reportLeakedHostImports } from "./leaked-host-imports.js";
+import { reportLeakedHostImports } from "./registry/leaked-host-imports.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";

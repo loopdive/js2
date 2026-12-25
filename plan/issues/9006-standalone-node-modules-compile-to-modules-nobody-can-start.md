@@ -68,7 +68,7 @@ Node's own modules are the work of #8802. This issue is only about saying clearl
 
 ## Result (2026-12-25)
 
-- `src/codegen/leaked-host-imports.ts` is the one check on the finished module. It names the Node module behind an import
+- `src/codegen/registry/leaked-host-imports.ts` is the one check on the finished module. It names the Node module behind an import
   and reports `Node's module 'crypto' is not available without a JavaScript host`, with the code `missing-node-module`.
   Other imports without a provider keep the code `host-import-leak`. It also sees `EventEmitter` on `wasi`, whose imports
   were dropped without a word.
