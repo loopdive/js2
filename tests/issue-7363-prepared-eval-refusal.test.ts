@@ -67,25 +67,30 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   // The rebinding rows call from a function: a top-level site would add a source, and then a script `var` has no
   // home until #7363 A3, so the compile would stop at the `var` first.
   it.each([
-    ["a declaration in a function", 'function f() { eval("var y = 1"); }\nf();', "f"],
-    ["an alias of the global", 'function f() { eval("1"); }\nvar e = eval;', "f"],
-    ["an eval property", 'function f() { eval("1"); }\nvar o = {};\no.eval = 1;', "f"],
-    ["the name as a string", 'function f() { eval("1"); }\nvar key = "eval";', "f"],
-    // (#8042) A literal text through the indirect spelling is a site with a called source.
-    ["the indirect (0, eval) spelling of a computed source", 'var s = "1";\n(0, eval)(s);', "<module-init>"],
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
     ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
-    // A binding in a scope that does not enclose the call.
-    ["another function's parameter", 'function f() { eval("1"); }\nfunction g(eval) { return eval; }', "f"],
-    ["another function's inner function", 'function f() { eval("1"); }\nfunction g() { function eval() {} }', "f"],
-    ["a sibling block's let", 'function f() { eval("1"); }\n{ let eval = 1; }', "f"],
-    ["a catch binding outside its clause", 'function f() { eval("1"); }\ntry { throw 1; } catch (eval) {}', "f"],
-    ["a function expression's name outside it", 'function f() { eval("1"); }\n(function eval() {});', "f"],
   ])("refuses %s", async (_label, source, owner) => {
     expect(await gaps(source)).toEqual([refusal(owner)]);
+  });
+
+  // (#8958) Nothing writes `eval`, so the caller holds the text.
+  it.each([
+    // A binding in a scope that does not enclose the call.
+    ["another function's parameter", 'function f() { eval("1"); }\nfunction g(eval) { return eval; }'],
+    ["another function's inner function", 'function f() { eval("1"); }\nfunction g() { function eval() {} }'],
+    ["a sibling block's let", 'function f() { eval("1"); }\n{ let eval = 1; }'],
+    ["a catch binding outside its clause", 'function f() { eval("1"); }\ntry { throw 1; } catch (eval) {}'],
+    ["a function expression's name outside it", 'function f() { eval("1"); }\n(function eval() {});'],
+    ["a declaration in a function", 'function f() { eval("var y = 1"); }\nf();'],
+    ["an eval property", 'function f() { eval("1"); }\nvar o = {};\no.eval = 1;'],
+    ["the name as a string", 'function f() { eval("1"); }\nvar key = "eval";'],
+    ["a computed source", 'var s = "1";\neval(s);'],
+    ["the indirect (0, eval) spelling of a computed source", 'var s = "1";\n(0, eval)(s);'],
+  ])("lowers %s", async (_label, source) => {
+    expect(await gaps(source)).toEqual([]);
   });
 
   // Each `eval` here resolves to a source binding, so it is an ordinary callee and the compile stops at its own first

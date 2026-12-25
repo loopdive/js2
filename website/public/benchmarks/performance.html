@@ -131,6 +131,15 @@
       <benchmark-table section="overview"></benchmark-table>
     </section>
 
+    <section id="acorn">
+      <h2>Acorn</h2>
+      <p>
+        The unchanged JavaScript parser from npm reads its own 230 kB of source, in Node.js and in Wasmtime. Cold starts
+        with opening the parser's file in a new process.
+      </p>
+      <benchmark-table section="acorn" columns="cold warm"></benchmark-table>
+    </section>
+
     <section id="octane">
       <h2>Octane</h2>
       <p>

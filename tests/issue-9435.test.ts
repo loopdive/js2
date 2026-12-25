@@ -56,7 +56,7 @@ describe("rows of the website", () => {
     ]);
   });
 
-  it.each(["npm", "small", "wasmtime"] as const)("reads the published %s file", (series) => {
+  it.each(["acorn", "npm", "small", "wasmtime"] as const)("reads the published %s file", (series) => {
     const { file, rows: toRows } = SERIES[series];
     const published = toRows(JSON.parse(read(`benchmarks/results/${file}`)));
     expect(published.some(({ warm }: { warm: number | null }) => warm !== null && warm > 0)).toBe(true);

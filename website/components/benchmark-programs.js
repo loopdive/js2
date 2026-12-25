@@ -174,6 +174,7 @@ const RESULTS = "./results/";
 
 /** Every section: the files CI publishes, and how they become groups of programs. */
 const SECTIONS = {
+  acorn: { files: [SERIES.acorn.file], groups: ([data]) => [{ programs: programsOf(SERIES.acorn.rows(data)) }] },
   octane: { files: ["octane.json"], groups: octane },
   npm: { files: ["npm-compat-perf.json", "npm-compat-history.json"], groups: npm },
   "small-programs": { files: ["latest.json", "history.json"], groups: micro },
