@@ -16,6 +16,7 @@ import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contract
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
+import { completedConstruction } from "./construction-failure.js";
 import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
 import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
@@ -133,9 +134,11 @@ const constructOverList =
   (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
   (target, list, newTarget) => {
     const known = realmConstructorOf(target, b.definitions);
-    return known === undefined && sharesConverting(b.program)
-      ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
-      : constructWith(b, instr, known)(target, list, newTarget);
+    const construct: Arm =
+      known === undefined && sharesConverting(b.program)
+        ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
+        : constructWith(b, instr, known)(target, list, newTarget);
+    return completedConstruction(b, instr, construct);
   };
 
 /** {@link constructList} of a source function, or of the built-ins {@link constructBuiltin} knows; newTarget may be a proxy. */
@@ -170,7 +173,7 @@ function constructOverArrayLike(
       instr,
       target,
       (kind) => kind === "proxy",
-      proxyConstruct(b, instr, target, withList, newTarget),
+      completedConstruction(b, instr, proxyConstruct(b, instr, target, withList, newTarget)),
       () => whereConstructor(b.functionOperations, instr, target, whereNewTarget, typeError),
       r,
       CARRIER,

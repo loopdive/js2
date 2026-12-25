@@ -141,6 +141,7 @@ import {
   NATIVE_INTRINSIC_SELECTORS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
+  THROW_TYPE_ERROR_ID,
   OBJECT_PROTOTYPE_ID,
   REGEXP_EXEC_ID,
   REGEXP_PROTOTYPE_ID,
@@ -1122,7 +1123,10 @@ const ROWS = {
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : kernel.entries.some((entry) => entry.id === id);
+            : // (#9218) %ThrowTypeError%, the other bootstrap entry, is one where the program asks for it.
+              id === THROW_TYPE_ERROR_ID
+              ? intrinsicSelectors.has(realmIntrinsicSelector(id))
+              : kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return object && readBuiltinRealmGlobal(d, object.global);

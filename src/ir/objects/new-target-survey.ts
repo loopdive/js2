@@ -26,15 +26,14 @@ export const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
 
 /**
  * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
- * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
+ * {@link newTargetCallee}: `Map`, `primordials.Map`.
  */
 function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
   const callee = newTargetCallee(node);
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
   const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
-  if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
-  return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
+  return builtin !== undefined && isHeritageConstructor(builtin) ? builtin : undefined;
 }
 
 /** (#9040) Whether `node` runs a parameter of a function around it: `(Base) => class extends Base {}`. */

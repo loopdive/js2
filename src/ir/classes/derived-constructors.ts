@@ -156,13 +156,8 @@ export function derivedConstruction(
   const object = builder.emitDynCurrentThis(true);
   const record = emitRecord(builder);
   const result = call([heritage, object, newTarget, record]);
-  const checked = builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result], DYNAMIC)!;
-  return builder.emitIfElseValue(
-    builder.emitTagTest(checked, JS_TAG_IDS.Undefined),
-    () => derivedThisRead(builder, record),
-    () => checked,
-    DYNAMIC,
-  );
+  const bound = recordSlot(builder, record, THIS_SLOT);
+  return builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result, bound, record], DYNAMIC)!;
 }
 
 /** The trampoline's [[Construct]] of a derived class without a `constructor`: `super(...args)` over every argument. */

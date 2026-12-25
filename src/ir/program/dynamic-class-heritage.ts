@@ -9,6 +9,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { callWithList, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
+import { completedConstruction, failedConstruction } from "./construction-failure.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-construction.js";
@@ -155,25 +156,36 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
   return [
     realmCall("js.object.get-prototype-of", [receiver], own),
-    ...whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!),
+    ...whereFunction(f, instr, parent, completedConstruction(b, instr, constructed), notConstructor)(instr.result!),
   ];
 }
 
 /**
- * `__ir_derived_result(result)`: the check of a derived constructor's completion value (§10.2.2 steps 10–11): an
- * object or `undefined` is answered, and the front end answers `this` for `undefined`; any other value is a TypeError.
+ * `__ir_derived_result(result, bound, record)`: the end of a derived construction (§10.2.2 steps 10–14): `result`, the
+ * constructor's completion value, where it is an object, and for `undefined` the `this` its frame's `record` holds, a
+ * ReferenceError where that is `undefined`, not bound; any other value is a TypeError.
  */
 export function derivedResult(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
-  const [result] = instr.args as readonly [IrValueId];
+  const [result, bound, record] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+  const boundThis: Arm = (r) =>
+    f.splitKinds(
+      instr,
+      bound,
+      (kind) => kind === "undefined",
+      failedConstruction(b, instr, "unbound-this", record),
+      () => (s) => [carried(bound, s)],
+      r,
+      CARRIER,
+    );
   return f.kindChain(
     instr,
     result,
     instr.result!,
-    (kind, r) =>
-      IS_OBJECT[kind] || kind === "undefined"
-        ? [carried(result, r)]
-        : throwing(f, "Derived constructors may only return object or undefined", undefinedInto(f, instr))(r),
+    (kind, r) => {
+      if (IS_OBJECT[kind]) return [carried(result, r)];
+      return kind === "undefined" ? boundThis(r) : failedConstruction(b, instr, "invalid-result", record)(r);
+    },
     f.kinds.kindsOf(result),
     CARRIER,
   );

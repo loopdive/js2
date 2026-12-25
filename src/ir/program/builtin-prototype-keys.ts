@@ -86,6 +86,7 @@ import {
   REGEXP_TEST_METHOD,
   REGEXP_COMPILE_METHOD,
   FUNCTION_PROTOTYPE_ID,
+  THROW_TYPE_ERROR_ID,
   ASYNC_FUNCTION_ID,
   ASYNC_FUNCTION_PROTOTYPE_ID,
   ASYNC_GENERATOR_FUNCTION_ID,
@@ -435,9 +436,10 @@ export const VALUE_CONSTRUCTORS: readonly RealmConstructor[] = [...REALM_CONSTRU
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
-/** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
+/** (#7557) The catalog ids of `Function.prototype` and %ThrowTypeError%; the P1 methods' names. */
 export {
   FUNCTION_PROTOTYPE_ID,
+  THROW_TYPE_ERROR_ID,
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   type NativeObjectPrototypeMethod,
   type ObjectAccessorMethod,

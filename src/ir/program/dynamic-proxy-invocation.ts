@@ -11,6 +11,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { completedConstruction } from "./construction-failure.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { crossesRealms, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall } from "./shared-function-family.js";
@@ -169,7 +170,7 @@ export const constructShared =
   (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, args: readonly IrValueId[], otherwise: Arm): Arm =>
   (r) => {
     const call: Arm = (s) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [callee, ...args], s, CARRIER)];
-    return whereBaseConstructs(b, instr, callee, call, otherwise)(r);
+    return whereBaseConstructs(b, instr, callee, completedConstruction(b, instr, call), otherwise)(r);
   };
 
 /**

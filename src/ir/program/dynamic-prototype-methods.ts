@@ -66,6 +66,7 @@ import {
   SYMBOL_STATICS,
   ERROR_IS_ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
+  THROW_TYPE_ERROR_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   BUFFER_RESIZE_METHODS,
@@ -299,6 +300,10 @@ export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId,
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
 }
+
+/** (#9218) %ThrowTypeError% ( ) (§10.2.4.1). */
+const throwsTypeError: Algorithm = (b, { instr }, result) =>
+  typeErrorAnswer(b, instr, "'callee' may not be accessed on the arguments objects of strict functions", result);
 
 /** (#8157) A native getter's call: the kernel runs its algorithm over the call's `this`. */
 const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
@@ -665,6 +670,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8157) The native getters, held as values through a property descriptor's `get`.
     ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    // (#9218) %ThrowTypeError%, the getter and the setter of an unmapped arguments object's `callee`.
+    ...(objects.readsDescriptors && objects.argumentsObjects
+      ? [identityRung(THROW_TYPE_ERROR_ID, throwsTypeError, {})]
+      : []),
     ...(holdsFamily(program, "proxy")
       ? [
           identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),

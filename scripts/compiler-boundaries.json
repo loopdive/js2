@@ -22297,6 +22297,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/construction-failure.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-bound-construction.ts",
       "state": "clean",
       "layer": "ir-program"

@@ -49,6 +49,7 @@ import {
   crossesRealms,
   holdsFamily,
   isOrdinaryObject,
+  namesUnheldSymbol,
   reachesIteratorConstructor,
 } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
@@ -137,8 +138,8 @@ function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: I
 
 /**
  * (#8593) `Reflect.construct`'s [[Construct]] of a built-in target: a TypedArray constructor, which any value may be,
- * or one the program names; only `known` where the call spells its target. RegExp is not served: it reads newTarget's
- * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
+ * or one the program names; only `known` where the call spells its target. RegExp's construction refuses a program that
+ * names a `Symbol` it does not hold, so it is not served there.
  */
 export const constructBuiltin =
   (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
@@ -163,7 +164,8 @@ export const constructBuiltin =
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
-      .filter((ctor) => !isTypedArrayFamily(ctor.family) && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
+      .filter((ctor) => !isTypedArrayFamily(ctor.family) && (known ?? ctor).id === ctor.id)
+      .filter(({ family }) => family !== "regexp" || !namesUnheldSymbol(b.program.objects))
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
@@ -318,12 +320,12 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
     case "array":
       return first(wherePassed(1, over(1), (r) => argumentArray(b, list, undefined, r)));
     case "error":
-    case "regexp":
       return first(over(3));
     case "buffer":
     case "sharedBuffer":
     case "typedArray":
     case "bigintArray":
+    case "regexp":
     case "collection":
     case "promise":
       return over(3, first);

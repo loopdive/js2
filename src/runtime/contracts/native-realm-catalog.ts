@@ -274,6 +274,7 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
+export const THROW_TYPE_ERROR_ID = throwTypeError;
 /** (#8589) §20.2.3.6: Function.prototype[@@hasInstance], which answers OrdinaryHasInstance(this, V). */
 export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
 /** (#8547) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
@@ -2259,6 +2260,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
   // (#8781) Appended alike.
   ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
+  // (#9218) Appended alike.
+  THROW_TYPE_ERROR_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
