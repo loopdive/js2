@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import type { BuildPreference } from "./shared/contracts/build-preference.js";
+import { openCacheDirectory } from "./cli-cache-directory.js";
+import { openFunctionStore } from "./cli-function-store.js";
+import type { PerformanceReport } from "./ir/text/performance-report.js";
+import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -42,7 +45,10 @@ if (args.includes("--ts7")) {
 const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
   await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
+const { cliPerformanceReport } = await import("./cli-performance-report.js");
+const { formatPerformanceReport, performanceSummary } = await import("./ir/text/format-performance-report.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
+const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
 /** (#8110) A flag of the JS host mode, which left main with #8057, is a usage error naming its branch. */
 function exitJsHostModeRemoved(flag: string): never {
@@ -84,10 +90,14 @@ Options:
                     only.
   --no-ir           Use the legacy compiler. The default is the IR path (#9177),
                     which stops with an error at what it does not support yet
-                    (--link, --wit, --utf8-storage, the web page, Node's
-                    modules).
+                    (--link, --wit, --utf8-storage, most of Node's modules).
   --ir              Compile a program on the IR path without what it does not
                     support: that code throws when it is reached (#8980).
+  --js-string-builtins
+                    With WasmGC: copy strings between JavaScript and the module
+                    with the engine's own wasm:js-string functions (#9314).
+                    Faster for long strings, but the module then runs only in
+                    an engine that has them. Off by default.
   --native          Write a program for this machine in place of the .wasm file:
                     the IR path, linear memory, LLVM. Building needs clang 15 or
                     newer (CC names another one); running needs nothing. Linux
@@ -111,9 +121,16 @@ Options:
                     __exn_render_*, __stdout_*, ...) are the calling convention
                     a JS host uses to read WasmGC values — and they are GC
                     roots, so wasm-opt cannot strip what they pin.
-  --explain         Print the compiler-owned provider/capability report and do
-                    not write artifacts. Equivalent to the explain subcommand.
+  --explain         Print the compiler-owned provider/capability report and the
+                    performance report (which types are not proven, and what the
+                    program does at run time instead) and do not write
+                    artifacts. Equivalent to the explain subcommand.
   --explain-json    Print that report as stable schema-versioned JSON.
+  --cpu-profile <f> Order the performance report by the time that a real run
+                    took: a profile of the module by node --cpu-prof, compiled
+                    with --no-optimize.
+  --no-performance-report
+                    Leave out the performance report and its file.
   --wat             Emit only WAT (no binary)
   --no-wat          Skip WAT output
   --no-dts          Skip .d.ts output
@@ -129,9 +146,11 @@ Options:
                     is ON by default; this restores the pre-#1950 behaviour.
                     (No-op when binaryen/wasm-opt is unavailable — that path
                     already degrades to a one-line note, never a failure.)
-  --prefer <p>      What to prefer where speed costs size: 'fast' copies more
+  --prefer <p>      What to prefer where they conflict: 'fast' copies more
                     small functions into their callers, 'compact' runs wasm-opt
-                    -Oz in place of the -O level. Default: a balance.
+                    -Oz in place of the -O level, 'quick-build' leaves the
+                    optimizers out, for a program that runs once.
+                    Default: a balance.
   --link <ns>       Leave the external namespace <ns> as link-time
                     imports (repeatable) instead of inline-lowering it. Satisfied
                     at instantiation by a preloaded provider module (e.g.
@@ -155,6 +174,14 @@ Options:
   --cache-dir <dir> Where --package-linking caches compiled npm provider
                     modules. Default: the nearest node_modules/.cache/js2wasm,
                     else the OS user cache directory (never the source tree).
+                    With --ir it also keeps the optimized functions of this
+                    build, and later builds link them instead of making them
+                    again. The output is the same with and without it.
+                    The exception is --ir with -O0: a program that prints
+                    objects is linked to a compiled console library, which
+                    the first such build makes in about a minute. Later
+                    builds take half the time. The file has about 3 MB and
+                    there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -195,7 +222,9 @@ Output files:
   <name>.d.ts       TypeScript declarations
   <name>.imports.js createImports() / instantiateBytes() / wrapInstance()
                     helper — carries the export metadata wrapExports needs, so
-                    a consumer gets marshalled JS values, not opaque handles`);
+                    a consumer gets marshalled JS values, not opaque handles
+  <name>.performance.json
+                    the performance report; --explain prints it as text`);
   process.exit(0);
 }
 
@@ -204,6 +233,8 @@ let outDir: string | undefined;
 const emitWasm = true;
 let emitWat = true;
 let emitDts = true;
+let emitPerformanceReport = true;
+let cpuProfile: string | undefined;
 let watOnly = false;
 // #2520 — when false, collapse the (harmless, dead-code-eliminated) per-import
 // "host import not on the dual-mode allowlist" warnings into a one-line summary.
@@ -228,6 +259,7 @@ let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
 let ir: boolean | undefined;
+let jsStringBuiltins = false;
 // (#9357) Build an executable instead of a module.
 let native = false;
 let nativeOptions: { readonly cpu?: string; readonly webgpu?: string } = {};
@@ -285,8 +317,8 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
     const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
-    if (value !== "fast" && value !== "compact") {
-      console.error(`Unknown preference: ${value} (expected fast or compact)`);
+    if (!isBuildPreference(value)) {
+      console.error(`Unknown preference: ${value} (expected ${BUILD_PREFERENCES.join(" or ")})`);
       process.exit(1);
     }
     prefer = value;
@@ -337,6 +369,8 @@ for (let i = 0; i < args.length; i++) {
     native = true;
   } else if (arg === "--ir" || arg === "--no-ir") {
     ir = arg === "--ir";
+  } else if (arg === "--js-string-builtins") {
+    jsStringBuiltins = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -399,6 +433,14 @@ for (let i = 0; i < args.length; i++) {
     hostBridge = value;
   } else if (arg === "--host-accelerator" || arg.startsWith("--host-accelerator=")) {
     exitJsHostModeRemoved("--host-accelerator");
+  } else if (arg === "--no-performance-report") {
+    emitPerformanceReport = false;
+  } else if (arg === "--cpu-profile" || arg.startsWith("--cpu-profile=")) {
+    cpuProfile = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
+    if (!cpuProfile) {
+      console.error("Error: --cpu-profile expects a file that node --cpu-prof wrote");
+      process.exit(1);
+    }
   } else if (arg === "--explain") {
     explainMode = "text";
   } else if (arg === "--explain-json") {
@@ -512,15 +554,23 @@ if (native && programPath === absInput) {
   process.exit(1);
 }
 
+if (jsStringBuiltins && ir === false) {
+  console.error("--js-string-builtins works on the IR path only, without --no-ir");
+  process.exit(1);
+}
+
 const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const, webgpu: nativeOptions.webgpu !== undefined } : {}),
+  ...(native
+    ? { target: "linear" as const, environment: "wasi" as const, webgpu: nativeOptions.webgpu !== undefined }
+    : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
   ...(ir === undefined ? {} : { ir }),
+  ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -528,11 +578,21 @@ const compileOptions = {
   ...(packageLinking !== undefined ? { packageLinking } : {}),
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
+  ...(emitPerformanceReport ? {} : { performanceReport: false }),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
+
+if (ir && packageCacheDir) {
+  useFunctionStore(openFunctionStore(packageCacheDir));
+  // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
+  if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
+    const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
+    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+  }
+}
 
 // #2771 — a single-file `compile()` reads exactly ONE file and strips every
 // import, so an entry that imports a relative `./helper` module leaves those
@@ -635,6 +695,14 @@ if (!cliValidation.valid) {
   process.exit(1);
 }
 
+let performance: PerformanceReport | undefined;
+try {
+  performance = cliPerformanceReport(result, cpuProfile);
+} catch (error) {
+  console.error(`Error: ${(error as Error).message}`);
+  process.exit(1);
+}
+
 if (explainMode !== undefined) {
   if (!result.explanation) {
     console.error(`${absInput}: error: compiler did not produce an explanation record`);
@@ -642,8 +710,8 @@ if (explainMode !== undefined) {
   }
   process.stdout.write(
     explainMode === "json"
-      ? `${JSON.stringify(result.explanation, null, 2)}\n`
-      : formatCompileExplanation(result.explanation),
+      ? `${JSON.stringify({ ...result.explanation, performance }, null, 2)}\n`
+      : formatCompileExplanation(result.explanation) + (performance ? `\n${formatPerformanceReport(performance)}` : ""),
   );
   process.exit(0);
 }
@@ -688,8 +756,13 @@ if (emitWasm) {
 
 if (emitWat) {
   const watPath = resolve(dir, `${name}.wat`);
-  writeFileSync(watPath, result.wat);
-  console.log(`${watPath}  (${result.wat.length} chars)`);
+  if (result.wat) {
+    writeFileSync(watPath, result.wat);
+    console.log(`${watPath}  (${result.wat.length} chars)`);
+  } else {
+    rmSync(watPath, { force: true }); // An earlier build's would not be this module's.
+    console.log(`${watPath}  not written: a module on a compiled library has no text form`);
+  }
 }
 
 if (emitDts) {
@@ -702,6 +775,12 @@ if (emitDts) {
   const helperPath = resolve(dir, `${name}.imports.js`);
   writeFileSync(helperPath, result.importsHelper);
   console.log(`${helperPath}  (${result.importsHelper.length} chars)`);
+}
+
+if (performance) {
+  const reportPath = resolve(dir, `${name}.performance.json`);
+  writeFileSync(reportPath, `${JSON.stringify(performance)}\n`);
+  console.log(`${reportPath}  (${performanceSummary(performance)})`);
 }
 
 if (emitWit && result.wit) {

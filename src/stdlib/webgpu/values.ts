@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) What the functions of WebGPU take and refuse. */
+/** (#9529) What the functions of WebGPU take and refuse. */
 
 export interface Labeled {
   readonly label?: string;

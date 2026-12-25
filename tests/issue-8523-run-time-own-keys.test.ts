@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8523 — an own-property query or definition whose key is known only at run time, on an object the realm may hold
-// incompletely: Object.prototype, Function.prototype, a String object. The realm answers for the key at run time, so
+// incompletely: Object.prototype, Function.prototype. The realm answers for the key at run time, so
 // only a property it left out ends at the run-time abort. A call of `Object.getOwnPropertyDescriptor` through a value is
 // such a query even with a constant key: the realm's built-in caller sees the argument, not the site.
 // The same holds for a prototype the source reads off a value: `Object.getPrototypeOf({})` is Object.prototype.
@@ -11,7 +11,6 @@ import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from ".
 const SLOW = 300_000;
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
-const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 /** `get` and `define` called through a value, and `key`, which no constant names. */
 const PRELUDE = `var get = [Object.getOwnPropertyDescriptor, Object.keys][0], define = [Object.defineProperty, Object.keys][0];
 function key(a, b) { return a + b; }
@@ -139,11 +138,6 @@ out += String(Object.hasOwn(Function.prototype, "stack")) + get(Function.prototy
       "the list of every key of a prototype read off a value",
       "var out = String(Object.getOwnPropertyNames(Object.getPrototypeOf({ a: 1 })).length);",
       ROOT_OWN,
-    ],
-    [
-      "an index of a String object",
-      'var out = ""; try { define(new String("abc"), "1", { value: "q" }); } catch (e) { out = e.name; }',
-      STRING_OBJECT_OWN,
     ],
   ])(
     "ends at the run-time abort for %s",

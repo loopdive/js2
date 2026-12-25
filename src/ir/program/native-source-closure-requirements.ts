@@ -3,6 +3,7 @@
 import { closureInvocationKind } from "../core/closure-invocation-callables.js";
 import type { IrClosureSignature, IrFunction, IrType } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { preparedIrTypeKey, signatureKey } from "./abi-signatures.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocSiteId, IrValueId } from "../core/nodes.js";
@@ -102,7 +103,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
       !type.layout &&
       type.elementType.kind === "val" &&
       !type.elementType.typeRef &&
-      ["f64", "externref"].includes(type.elementType.val.kind)
+      isVectorCallableElement(type.elementType.val.kind)
     )
       return;
     gaps.push({ unitId, detail: `${role} ${type.kind} needs its actual native carrier owner` });

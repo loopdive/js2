@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) The one call to the graphics library, and how operands and answers pass through the shared memory. */
+/** (#9529) The one call to the graphics library, and how operands and answers pass through the shared memory. */
 import { Utf8Decoder, utf8Bytes } from "../encoding/utf8.js";
 import { BYTES, BYTES_SIZE, __js2b_load_word, __js2b_store_word, loadWord, storeBytes } from "../system/memory.js";
 
@@ -45,13 +45,15 @@ export function putSize(value: number): void {
   putWord(Math.floor(value / 2 ** 32));
 }
 export function putBytes(bytes: Uint8Array): void {
-  // In words, which start at a multiple of 4 in their buffer: four times as fast.
+  // In words, which start at a multiple of 4 in their buffer, and through an array made here: its reads are the fast ones.
   const { buffer, byteOffset, length } = bytes.byteOffset % WORD === 0 ? bytes : bytes.slice();
   const whole = length - (length % WORD);
+  const words = new Uint32Array(Math.min(BYTES_SIZE, whole) / WORD);
   for (let from = 0; from < whole; from += BYTES_SIZE) {
-    const words = new Uint32Array(buffer, byteOffset + from, Math.min(BYTES_SIZE, whole - from) / WORD);
-    const address = room(words.length * WORD);
-    for (let index = 0; index < words.length; index++) __js2b_store_word(address + index * WORD, words[index]!);
+    const part = Math.min(BYTES_SIZE, whole - from) / WORD;
+    words.set(new Uint32Array(buffer, byteOffset + from, part));
+    const address = room(part * WORD);
+    for (let index = 0; index < part; index++) __js2b_store_word(address + index * WORD, words[index]!);
   }
   storeBytes(room(length - whole), bytes, whole, length - whole);
 }

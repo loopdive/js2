@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) `navigator.gpu`: the way to a graphics processor, and the device that makes everything else. */
+/** (#9529) `navigator.gpu`: the way to a graphics processor, and the device that makes everything else. */
 import { type BufferDescriptor, GPUBuffer } from "./buffer.js";
 import { GPUCommandEncoder, GPUQueue } from "./commands.js";
 import { ErrorSink, GPUError, collectErrors, sinks } from "./errors.js";

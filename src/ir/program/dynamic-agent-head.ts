@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8846) The one record of the program's agent (`js.object.agent-waiters`), and how a record's elements are set. */
+/** (#8846) The one record of the program's agent (`js.object.agent-waiters`). */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, vectorOf } from "./dynamic-realm-calls.js";
@@ -15,11 +15,6 @@ export const HEAD = Object.freeze({ next: 0, now: 1, scheduler: 2, rejection: 3 
 /** Whether the head holds the rejected promises. */
 export const holdsRejections = ({ isCommand, yieldsToHost }: ObjectStaticBuilders["program"]["objects"]): boolean =>
   isCommand === true || yieldsToHost === true;
-
-export const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
-  const position = b.fresh();
-  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
-};
 
 /** The agent's head into `head`; it has the last elements only in a program that needs them. */
 export function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {

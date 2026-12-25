@@ -1,7 +1,9 @@
 ---
 id: 6995
 title: "standalone async: the legacy synchronous pass-through lane silently miscompiles every shape the drive engine declines — a rejected `await` inside nested try/catch/finally is swallowed (function fulfils), `await <thenable>` returns the thenable, `await <struct object>` traps `illegal cast`; the #3587 loud refusal returns early for standalone/wasi"
-status: in-review
+status: done
+completed: 2026-10-18
+pr: 6700
 sprint: current
 created: 2026-10-15
 updated: 2026-10-18

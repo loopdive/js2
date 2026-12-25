@@ -6,6 +6,7 @@ import { type PreparedBenchmarkProgram, stripTypes, typedEntryProgram } from "..
 import type { ForcedMisses } from "../../src/shared/contracts/forced-misses.js";
 import { expected, runProgram, type ProgramTarget } from "./prepared-program-answers.js";
 import { OBJECT_PROGRAM_HELPERS, randomObjectFunction } from "./random-object-program.js";
+import { randomPrototypeProgram } from "./random-prototype-program.js";
 import { randomTypedProgram } from "./random-typed-program.js";
 
 export interface GuessingProgram {
@@ -21,11 +22,20 @@ const entry = (source: string, names: readonly string[]): PreparedBenchmarkProgr
     names.map((name) => ({ name, arity: 0 })),
   );
 
+const seedNames = (seed: number, count: number): string[] => Array.from({ length: count }, (_, i) => `seed${seed + i}`);
+
 /** Functions whose property reads and writes meet objects of several forms. */
 export function objectProgram(seed: number, count: number): GuessingProgram {
-  const names = Array.from({ length: count }, (_, i) => `seed${seed + i}`);
+  const names = seedNames(seed, count);
   const source = OBJECT_PROGRAM_HELPERS + names.map((name, i) => randomObjectFunction(name, seed + i)).join("");
   return { names, source, forms: { objects: entry(source, names) } };
+}
+
+/** Functions that call the methods of a large prototype on receivers of several forms. */
+export function prototypeProgram(seed: number, count: number): GuessingProgram {
+  const names = seedNames(seed, count);
+  const source = randomPrototypeProgram(seed, names);
+  return { names, source, forms: { prototypes: entry(source, names) } };
 }
 
 /** The same functions with their types and with the types erased. */

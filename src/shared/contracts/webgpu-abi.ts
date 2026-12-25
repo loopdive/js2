@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9380) What `navigator.gpu` of a native program (`src/stdlib/webgpu`) asks the graphics library behind the runtime
+ * (#9529) What `navigator.gpu` of a native program (`src/stdlib/webgpu`) asks the graphics library behind the runtime
  * (`src/native/webgpu-c.ts`). The host has one call, `webgpu(operation, address, length)`. The bytes at the address are
  * the operands, little-endian, the last part of them where `more` handed over others first. It answers a number: the new
  * object's, or how many bytes `receive` can fetch. Objects are numbers from 1 on; 0 is none.

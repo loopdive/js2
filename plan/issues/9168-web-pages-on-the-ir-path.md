@@ -50,6 +50,14 @@ path, and for the playground, whose examples are such programs.
   `host-clock.ts` becomes the table `host-services.ts`.
 - **Reuse:** recognizing the page's call and the job run is one function (`src/ir/realm/bridge-calls.ts`).
 
+## With the IR path as the default (#9177)
+
+- `document` is no longer among the needs that `program-needs.ts` refuses. `globalThis.document` still is.
+- A program that reads `document` only behind a question such as `typeof document !== "undefined"` is compiled without a
+  page and needs no import; `platform: "web"` gives it one. Otherwise many packages would stop to run on their own.
+- Both checks read names through `name-reads.ts`.
+- `src/runtime.ts` keeps its size: the wiring of the page is `pageBinding` in `page-host.ts`.
+
 ## Limits
 
 - `domRoot` keeps apart programs that mean well. It does not hold a hostile one, which can add a `<script>`.

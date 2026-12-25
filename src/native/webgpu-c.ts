@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9380) What `navigator.gpu` asks (`webgpu-abi.ts`), over wgpu-native's implementation of the standard `webgpu.h`.
+// (#9529) What `navigator.gpu` asks (`webgpu-abi.ts`), over wgpu-native's implementation of the standard `webgpu.h`.
 
 import { WEBGPU_FEATURES, WEBGPU_LIMITS, WEBGPU_OPERATIONS } from "../shared/contracts/webgpu-abi.js";
 

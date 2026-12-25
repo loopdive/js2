@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) The errors of a device: to the innermost scope that asked for their kind, or to `uncapturederror`. */
+/** (#9529) The errors of a device: to the innermost scope that asked for their kind, or to `uncapturederror`. */
 import { perform, takeText, takeWord } from "./request.js";
 
 export class GPUError {

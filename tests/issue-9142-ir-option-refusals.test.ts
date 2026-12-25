@@ -20,7 +20,9 @@ const REFUSED = {
   hostBridge: "always",
   wit: true,
   link: ["node:fs"],
+  environment: "wasi",
   exceptionKindExport: true,
+  hostServices: true,
   testRuntime: true,
   allocator: "arena-reset",
   linearHeapAllocator: "malloc-v1",
@@ -40,7 +42,6 @@ const REFUSED = {
   entryScriptGoal: true,
   inferModuleStrictArguments: false,
   utf8Storage: true,
-  sourceMap: true,
   experimentalIR: false,
   trackIrOutcomes: true,
   externNativeTypes: true,
@@ -51,7 +52,6 @@ const REFUSED = {
   canonicalRuntimeTypes: true,
   sharedExceptionTag: true,
   exportsConsumedByWasm: true,
-  hostServices: true,
 };
 
 /** A value other than the default for every option that the table says has no effect. */
@@ -62,7 +62,6 @@ const NO_EFFECT: CompileOptions = {
   allowedGlobals: ["document"],
   allowedExternMembers: { Element: ["textContent"] },
   entryDeclarations: "export function f(a: number): number;",
-  sourceMapUrl: "a.map",
   moduleName: "other.ts",
   disableIrFirst: true,
   fast: true,

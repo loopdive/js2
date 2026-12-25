@@ -23,7 +23,7 @@ export const HOST_CALL_PARAMETERS = {
 } as const;
 export type SystemHostCall = keyof typeof HOST_CALL_PARAMETERS;
 
-/** (#9380) The module a host's call is imported from: WASI has none to a graphics processor, only native programs do. */
+/** (#9529) The module a host's call is imported from: WASI has none to a graphics processor, only native programs do. */
 export const hostModule = (call: string): string => (call === "webgpu" ? "js2" : "wasi_snapshot_preview1");
 
 /** How many numbers each function takes. Each answers one: `load` a byte of the shared memory, `load_word` four, `store` and `store_word` nothing of use. */

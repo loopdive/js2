@@ -3,7 +3,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength, i32Const, localGet, localSet, localTee, whileLoopInstrs } from "./emit-idioms.js";
 import { equal } from "./sequence-scans.js";
-import { castFlatReads, flatStringParams } from "./string-flat-params.js";
+import { flatStringParams } from "./string-flat-params.js";
 import { NATIVE_STR_FIELD_LEN, flatStringField, flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 /** Reverse UTF-16 search over two native strings from an integer position (§22.1.3.11 StringLastIndexOf). */
@@ -97,6 +97,6 @@ export function buildStringLastIndexOfDefinition(
   ];
   return {
     locals: params.locals,
-    body: [...params.preamble, ...castFlatReads(body, flat)],
+    body: [...params.preamble, ...body],
   };
 }

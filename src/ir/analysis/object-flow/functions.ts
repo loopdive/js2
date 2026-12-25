@@ -2,8 +2,8 @@
 //
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
+import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { suspends } from "../loop-counter.js";
-import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
@@ -26,7 +26,9 @@ import {
 } from "./known.js";
 import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
+import type { Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
+import { isStoredAsPrototype } from "./start-up.js";
 
 /** What reaches one function, over all its calls. */
 export interface Activation {
@@ -41,6 +43,9 @@ export interface Activation {
   readonly sent: Cell;
 }
 
+/** An object that is made to be a prototype. Its place tells it apart from the other objects of its constructor. */
+export const HEIR = "heir";
+
 const CALL_OR_APPLY: ReadonlySet<ts.Node | string> = new Set(["Function.prototype.call", "Function.prototype.apply"]);
 
 /** Runs to its end when it is called, with a `this` of its own. */
@@ -52,8 +57,19 @@ function startsOf({ types, open: unknown }: Known): Start[] | undefined {
   return unknown || starts.includes(undefined) ? undefined : (starts as Start[]);
 }
 
+const doesNothing = ({ body, parents }: Start): boolean =>
+  !parents && body !== undefined && api.isBlock(body) && body.statements.length === 0;
+
+/** What the objects of a constructor have in common. */
+interface Made {
+  readonly name: string;
+  readonly maker: AbstractObject;
+  readonly start: Start;
+}
+
 export class Functions {
   readonly #activations = new Map<object, Activation>();
+  readonly #constructed = new Set<AbstractObject>();
 
   constructor(private readonly flow: ProgramFlow) {}
 
@@ -81,8 +97,10 @@ export class Functions {
     return made;
   }
 
-  /** Walks the body at the first moment that it runs. */
+  /** Walks the body at the first moment that it runs, unless a statement at the top of the file has run it. */
   whenReached(fn: ts.Node, walk: () => void): void {
+    const { current } = this.flow.contexts;
+    if (current?.fn === fn && current.statement) return;
     if (this.isReached(fn)) this.flow.clock.at(this.activation(fn).since, walk);
   }
 
@@ -112,7 +130,7 @@ export class Functions {
   }
 
   #run(fn: FunctionNode, self: Known, args: Arguments): Known {
-    const isBoxed = !isStrictContext(fn) && [...self.types].some(isPrimitive);
+    const isBoxed = !this.flow.isStrict(fn) && [...self.types].some(isPrimitive);
     this.enter(fn, isBoxed ? this.#boxed(self, fn) : self, args);
     return this.resultOf(fn);
   }
@@ -150,14 +168,13 @@ export class Functions {
     const { contexts } = this.flow;
     const around = contexts.at(fn);
     const call = (self: Known, args: Arguments, at: ts.Node): Known =>
-      contexts.within(around ?? (this.#isCalledBy(object, at) ? contexts.ofCall(fn, at) : undefined), () =>
+      contexts.within((this.#hasOwnContext(object, at) ? contexts.ofCall(fn, at, around) : undefined) ?? around, () =>
         this.#run(fn, self, args),
       );
     const { parameters, body } = fn;
     const start: Start = { parameters, body };
-    const create = (): AbstractObject =>
-      contexts.within(around, () => this.#instance(fn, name, this.functionObject(fn, name), start));
-    const object = this.flow.objectAt(fn, "function", {
+    const create = (at: ts.Node): AbstractObject => this.#create(at, around, fn, { name, maker: object, start });
+    const object: AbstractObject = this.flow.objectAt(fn, "function", {
       ...this.#functionShape,
       prototype: this.flow.builtIns.prototype(kind),
       code: isConstructor ? { call, construct: call, create, start } : { call },
@@ -197,7 +214,7 @@ export class Functions {
       code: {
         call: () => NONE,
         construct: (self, args, at) => contexts.within(around, () => construct(self, args, at)),
-        create: () => contexts.within(around, () => this.#instance(node, name, object, start)),
+        create: (at) => this.#create(at, around, node, { name, maker: object, start }),
         start,
         isClass: true,
       },
@@ -245,11 +262,31 @@ export class Functions {
     prototype.startWithValue("constructor", only(object));
   }
 
-  #instance(node: ts.Node, name: string, maker: AbstractObject, start: Start): AbstractObject {
+  /** Whether the file makes objects with the function. */
+  isConstructed(maker: AbstractObject): boolean {
+    return this.#constructed.has(maker);
+  }
+
+  /** The object that `new` at `at` makes; `around` is the context that the constructor `node` belongs to. */
+  #create(at: ts.Node, around: Context | undefined, node: ts.Node, made: Made): AbstractObject {
+    const { contexts } = this.flow;
+    const { current } = contexts;
+    this.#constructed.add(made.maker);
+    // A helper's own `function F() {}`, as in `F.prototype = p; new F()`, has no other purpose.
+    const isHeir =
+      api.isNewExpression(at) && (isStoredAsPrototype(at) || (around !== undefined && doesNothing(made.start)));
+    const objectOf = (shape: Shape): AbstractObject =>
+      isHeir
+        ? contexts.within(current, () => this.flow.objectAt(at, HEIR, shape))
+        : this.flow.objectAt(node, "instance", shape);
+    return contexts.within(around, () => this.#instance(node, made, objectOf));
+  }
+
+  #instance(node: ts.Node, { name, maker, start }: Made, objectOf: (shape: Shape) => AbstractObject): AbstractObject {
     const given = this.flow.read(only(maker), "prototype", node);
     const isObject = [...given.types].every((type) => typeof type !== "string");
     const prototype = isObject ? given : join(objectPart(given), this.flow.builtIns.prototype("Object"));
-    const instance = this.flow.objectAt(node, "instance", { name, prototype });
+    const instance = objectOf({ name, prototype });
     const callable: NewObject = {
       functions: (callee) =>
         this.#declarationsIn(
@@ -272,6 +309,12 @@ export class Functions {
     return !unknown && [...types].every(isEither);
   }
 
+  /** Start-up code tells calls of the function apart, and a `new` that makes a prototype from others. */
+  #hasOwnContext(fn: AbstractObject, at: ts.Node): boolean {
+    if (api.isNewExpression(at)) return isStoredAsPrototype(at) && this.flow.valueAt(at.expression).types.has(fn);
+    return !fn.origin.context && this.#isCalledBy(fn, at);
+  }
+
   /** `at` calls the function itself, and does not only pass it to one that does. */
   #isCalledBy(fn: AbstractObject, at: ts.Node): boolean {
     if (!api.isCallExpression(at)) return false;
@@ -282,6 +325,34 @@ export class Functions {
       this.#isCallOrApply(expression) &&
       this.flow.valueAt(expression.expression).types.has(fn)
     );
+  }
+
+  /** The call of the context runs its function, and once. */
+  readonly isRunOnce = ({ fn, call }: Context): boolean => this.isOnlyCallee(call, fn);
+
+  /** `at` is a call of `fn` that calls nothing else, or a `fn.call(…)`. */
+  isOnlyCallee(at: ts.Node, fn: ts.Node | string): boolean {
+    if (api.isNewExpression(at)) return this.#isJust(at.expression, fn);
+    if (!api.isCallExpression(at) || at.questionDotToken) return false;
+    const { expression } = at;
+    if (this.#isJust(expression, fn)) return true;
+    return (
+      api.isPropertyAccessExpression(expression) &&
+      this.#isJust(expression, "Function.prototype.call") &&
+      this.#isJust(expression.expression, fn)
+    );
+  }
+
+  /** Where the call goes through, the callee is this function, and getting it runs no other code. */
+  #isJust(callee: ts.Expression, fn: ts.Node | string): boolean {
+    const node = skipOuterExpressions(callee);
+    const { types, open: unknown } = this.flow.valueAt(node);
+    const [found, ...others] = [...types].filter((type) => !isNullish(type));
+    if (unknown || others.length > 0 || typeof found !== "object" || found.origin.at !== fn) return false;
+    if (!api.isPropertyAccessExpression(node)) return !api.isElementAccessExpression(node);
+    if (node.questionDotToken) return false;
+    const holders = [...this.flow.valueAt(node.expression).types].filter((type) => !isNullish(type));
+    return holders.every((holder) => typeof holder === "object" && !holder.runsCode(node.name.text));
   }
 
   /** The functions of the file that a call of `callee` runs at once on the `this` it is given, where it runs no other. */

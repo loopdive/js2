@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) `GPUBuffer`. What the program maps is a copy: read when it is asked for, written back by `unmap`. */
+/** (#9529) `GPUBuffer`. What the program maps is a copy: read when it is asked for, written back by `unmap`. */
 import { checked, collectErrors } from "./errors.js";
 import { perform, putBytes, putSize, putText, putWord, takeBytes, begin } from "./request.js";
 import { type Labeled, operationError, size, whole } from "./values.js";

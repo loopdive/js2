@@ -8,7 +8,7 @@ const wellFormed = (point: number): number => (point >= 0xd800 && point < 0xe000
 
 const sizeOf = (point: number): number => (point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4);
 
-export function utf8Bytes(text: string): Uint8Array {
+export function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
   let size = 0;
   for (let index = 0; index < text.length; index++) {
     const point = text.codePointAt(index)!;

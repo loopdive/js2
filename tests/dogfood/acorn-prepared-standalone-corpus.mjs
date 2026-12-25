@@ -10,6 +10,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { loadInputs } from "./acorn-corpus.mjs";
+import { acornPreparedOptions, parseSelfExport } from "./acorn-prepared-options.mjs";
 import { loadRuntimeInput, runtimeInputDriver, runtimeInputExports } from "./acorn-runtime-input.mjs";
 import { setupAcorn } from "./setup-acorn.mjs";
 
@@ -49,12 +50,7 @@ export function parseModule(): number {
   releaseAstHandles();
   return store(parse(runtimeInputBuffer.source, ${JSON.stringify(self.opts)}));
 }
-export function parseSelf(): number {
-  var text = runtimeInputBuffer.source;
-  var ast = parse(text, ${JSON.stringify(self.opts)});
-  if (ast.type !== "Program" || ast.end !== text.length) return -1;
-  return +ast.body.length;
-}
+${parseSelfExport(self.opts)}
 const astBridge: any = { slots: [] };
 export function releaseAstHandles(): number {
   astBridge.slots = [];
@@ -260,16 +256,11 @@ async function compileCorpus(acornSource, driver, output, backend) {
     await import("../../src/test262/test262-prepared-entry.ts");
   console.error("[prepared corpus] compiling pinned Acorn and corpus entry points");
   const started = performance.now();
-  const result = await compileMulti({ "acorn.mjs": acornSource, "driver.ts": driver }, "driver.ts", {
-    backend,
-    target: backend === "linear" ? "linear" : "standalone",
-    deferTopLevelInit: true,
-    optimize: false,
-    sourceMap: false,
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
+  const result = await compileMulti(
+    { "acorn.mjs": acornSource, "driver.ts": driver },
+    "driver.ts",
+    acornPreparedOptions(backend),
+  );
   const compileMs = performance.now() - started;
   assert.ok(result.success, JSON.stringify(result.errors));
   const emission = requiredPreparedEmission(result);

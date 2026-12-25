@@ -24,6 +24,7 @@ import {
 } from "../resources/native-string-literals.js";
 import {
   declareNativeNumberFormatResources,
+  NUMBER_FORMAT_KEY,
   type NativeNumberFormatResourceInput,
 } from "../resources/native-number-format.js";
 
@@ -40,8 +41,6 @@ export interface NativeNumberFormatPhysicalPlan extends NativeResourceRecipe {
   readonly supportUnitId: IrUnitId;
 }
 
-const FORMATTER_KEY = "native-number-format:v1";
-
 /**
  * The formatter recipe's input for a batch joined to the string owner `stringKey`: the one derivation
  * the physical plan declares from and the Prepared provider census authenticates against (#7354 Str2).
@@ -50,7 +49,7 @@ export function nativeNumberFormatResourceInput(
   stringKey: string,
   integerBeforeScratch: boolean,
 ): NativeNumberFormatResourceInput {
-  return Object.freeze({ key: FORMATTER_KEY, stringKey, integerBeforeScratch });
+  return Object.freeze({ key: NUMBER_FORMAT_KEY, stringKey, integerBeforeScratch });
 }
 
 /** An independent layout dependency, never a fabricated source literal demand. */
@@ -60,7 +59,7 @@ export function planNativeNumberFormatStringLayout(
 ): NativeNumberFormatStringLayoutPlan {
   assertNativeNumberFormatRequirementsCurrent(requirements, requirements);
   if (typeof utf8Storage !== "boolean") fail("invalid UTF8 storage option");
-  const key = FORMATTER_KEY + ":strings";
+  const key = NUMBER_FORMAT_KEY + ":strings";
   const literalRequirements: NativeStringLiteralRequirements = Object.freeze({
     key,
     utf8Storage,

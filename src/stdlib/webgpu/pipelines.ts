@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) Shaders, and what binds buffers to them. */
+/** (#9529) Shaders, and what binds buffers to them. */
 import { GPUBuffer } from "./buffer.js";
 import { checked } from "./errors.js";
 import { putNumber, putSize, putText, putWord, begin } from "./request.js";

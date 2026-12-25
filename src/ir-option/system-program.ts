@@ -2,7 +2,7 @@
 /** (#9287) Finds what a WASI command uses of `process` and `node:fs`, and joins their library to it. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { ts } from "../ts-api.js";
-import { isAmbient, type JavaScriptProgram } from "./javascript-program.js";
+import { isAmbient, type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import type { ProgramNeed } from "./program-needs.js";
 import { PROCESS, SYSTEM_MODULES, type SystemModule, systemFile, systemTexts } from "./system-library.js";
 
@@ -17,7 +17,8 @@ export interface SystemUse {
   readonly missing: readonly ProgramNeed[];
 }
 
-function systemModule(specifier: string): SystemModule | undefined {
+/** The module of a command that `specifier` names. */
+export function systemModule(specifier: string): SystemModule | undefined {
   const name = specifier.replace(/^node:/, "");
   return Object.hasOwn(SYSTEM_MODULES, name) ? (name as SystemModule) : undefined;
 }
@@ -140,9 +141,9 @@ export function missesSystem({ code, file, messageText, start = 0, length = 0 }:
 }
 
 /** What the program uses of the system's modules, or nothing when it uses none. */
-export function systemUse({ sourceFiles, checker }: MultiTypedAST): SystemUse | undefined {
-  const finder = new UseFinder(checker);
-  for (const source of sourceFiles) if (!source.isDeclarationFile) finder.file(source);
+export function systemUse(ast: MultiTypedAST): SystemUse | undefined {
+  const finder = new UseFinder(ast.checker);
+  ownSources(ast).forEach((source) => finder.file(source));
   return finder.readers.size > 0 || finder.imports.size > 0
     ? { ...finder, used: finder.used, missing: finder.missing }
     : undefined;

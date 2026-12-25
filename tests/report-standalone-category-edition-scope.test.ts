@@ -1,20 +1,9 @@
-// The report page's STANDALONE view must honour the edition slider in its
-// category table.
+// The report page must honour the edition slider in its category table.
 //
-// Observed symptom: selecting ES2026 in the standalone tab still listed
-// `built-ins/Temporal` — 4,603 proposal tests — as a category row. Temporal is
-// not in any published edition.
-//
-// Root cause: a different code path from the host-side Error Patterns leak
-// (see report-error-patterns-edition-scope.test.ts). The standalone view was
-// constructed with `categoryEditions: null`, so `computeAllowedCategories`
-// bailed out and returned null, which `applyFilters` reads as "no edition
-// filter at all" — every standalone category row stayed visible at every
-// slider position. The host view was unaffected because it was passed the map.
-//
-// The map is legitimately shared: an edition is a property of the test file's
-// frontmatter, not of the compile target, and the filter reads only the map's
-// edition KEYS, never its host pass/fail counts.
+// Selecting an edition once left every category visible, because the view was
+// built without the category×edition map and `computeAllowedCategories` read
+// that as "no edition filter at all". An edition is a property of the test
+// file's frontmatter; the filter reads only the map's edition KEYS.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -46,7 +35,7 @@ function extractFunction(source: string, name: string): string {
 
 /**
  * Build the page's REAL `computeAllowedCategories` as a callable, supplying the
- * two things it closes over (`computeAllowedEditions` and `view`). Running the
+ * two things it closes over (`computeAllowedEditions` and `categoryEditions`). Running the
  * literal source keeps this test honest if the rule is ever edited.
  */
 function buildAllowedCategories(
@@ -54,7 +43,6 @@ function buildAllowedCategories(
 ): (allowedEditions: Set<string> | null, categoryEditions: unknown) => Set<string> | null {
   const body = `
     return function (allowedEditions, categoryEditions) {
-      const view = { categoryEditions };
       const computeAllowedEditions = () => allowedEditions;
       ${extractFunction(source, "computeAllowedCategories")}
       return computeAllowedCategories();
@@ -63,35 +51,10 @@ function buildAllowedCategories(
   return new Function(body)() as ReturnType<typeof buildAllowedCategories>;
 }
 
-/**
- * Evaluate the standalone view's LITERAL `categoryEditions:` expression, so a
- * data-level assertion exercises the real wiring instead of assuming a map was
- * passed. With the bug present this returns null and the filter goes inert.
- */
-function buildStandaloneCategoryEditions(source: string): (categoryEditions: unknown) => unknown {
-  const at = source.indexOf('mode: "standalone"');
-  expect(at, "standalone view not found").toBeGreaterThanOrEqual(0);
-  const expr = /categoryEditions:\s*([^,\n]+),/.exec(source.slice(at, source.indexOf("}", at)));
-  expect(expr, "standalone view has no categoryEditions field").not.toBeNull();
-  return new Function(`return function (categoryEditions) { return (${expr?.[1]}); };`)() as (
-    categoryEditions: unknown,
-  ) => unknown;
-}
-
-describe("report page standalone view — category edition scoping", () => {
-  it("passes the shared category×edition map to the standalone view", () => {
-    const standalone = html.slice(html.indexOf('mode: "standalone"'));
-    const wiring = standalone.slice(0, standalone.indexOf("}"));
-    // `categoryEditions: null` is the bug: it disables the filter entirely
-    // rather than narrowing it.
-    expect(wiring).not.toMatch(/categoryEditions:\s*null/);
-    expect(wiring).toMatch(/categoryEditions:\s*categoryEditions\s*\|\|\s*null/);
-  });
-
-  it("reads only edition keys from the map, never host counts", () => {
-    // This is what makes sharing the host-derived map sound. If the filter ever
-    // starts summing counts, the standalone view would be reporting host
-    // numbers and this sharing would no longer be safe.
+describe("report page — category edition scoping", () => {
+  it("reads only edition keys from the map, never its counts", () => {
+    // The map is classified once for all backends, so its counts are no
+    // backend's figures.
     const src = extractFunction(html, "computeAllowedCategories");
     expect(src).toContain("Object.keys(byEdition).some");
   });
@@ -129,11 +92,8 @@ describe("report page standalone view — category edition scoping", () => {
         if (/^ES(\d{4}|5|3 \/ Core|[12])$/.test(ed)) published.add(ed);
       }
     }
-    // Route the map through the standalone view's own wiring — with the bug
-    // present this yields null and every row below stays visible.
-    const asWired = buildStandaloneCategoryEditions(html)(map);
-    const allowed = compute(published, asWired);
-    expect(allowed, "standalone view produced no category filter").toBeInstanceOf(Set);
+    const allowed = compute(published, map);
+    expect(allowed, "no category filter").toBeInstanceOf(Set);
 
     const visible = categories.map((c) => c.name).filter((name) => allowed?.has(name));
     // The headline symptom was `built-ins/Temporal` riding along as a proposal.

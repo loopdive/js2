@@ -302,7 +302,7 @@ export function outlineInlinedGuardMisses<M extends PhysicalModuleStorage<Neutra
     const arity = sig.params.length;
     const localType = (i: number) => sig.params[i] ?? fn.locals[i - arity]?.type;
     for (const [at, region] of fn.body.entries()) {
-      if (region.op !== "block" || region.blockType.kind !== "empty" || region.sourcePos !== undefined) continue;
+      if (region.op !== "block" || region.blockType.kind !== "empty") continue;
       const [guard, ...miss] = region.body;
       if (guard?.op !== "block" || guard.blockType.kind !== "empty") continue;
       const firstGuard = guard.body[3];

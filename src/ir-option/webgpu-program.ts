@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) Finds what a program uses of WebGPU, and joins the library of `src/stdlib/webgpu` to it. */
+/** (#9529) Finds what a program uses of WebGPU, and joins the library of `src/stdlib/webgpu` to it. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -7,7 +7,7 @@ import { WEBGPU_FEATURES, WEBGPU_LIMITS, WEBGPU_OPERATIONS } from "../shared/con
 import { MEMORY, TEXT } from "../stdlib/generated/system-library.js";
 import { WEBGPU } from "../stdlib/generated/webgpu-library.js";
 import { ts } from "../ts-api.js";
-import type { JavaScriptProgram } from "./javascript-program.js";
+import { type JavaScriptProgram, ownSources } from "./javascript-program.js";
 import type { ProgramNeed } from "./program-needs.js";
 import { isBareName, isGlobalName, membersRead } from "./system-program.js";
 
@@ -37,11 +37,11 @@ export interface WebgpuUse {
 export const isWebgpuName = (name: ts.Identifier): boolean => GLOBALS.has(name.text) && isBareName(name);
 
 /** What the program uses of WebGPU, or nothing when it uses none. */
-export function webgpuUse({ sourceFiles, checker }: MultiTypedAST): WebgpuUse | undefined {
+export function webgpuUse(ast: MultiTypedAST): WebgpuUse | undefined {
   const readers = new Map<string, Set<string>>();
   const missing: ProgramNeed[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && isWebgpuName(node) && isGlobalName(node, checker)) {
+    if (ts.isIdentifier(node) && isWebgpuName(node) && isGlobalName(node, ast.checker)) {
       const { fileName } = node.getSourceFile();
       readers.set(fileName, (readers.get(fileName) ?? new Set()).add(node.text));
       const others = node.text === NAVIGATOR ? (membersRead(node) ?? []).filter((name) => name !== "gpu") : [];
@@ -49,7 +49,7 @@ export function webgpuUse({ sourceFiles, checker }: MultiTypedAST): WebgpuUse | 
     }
     ts.forEachChild(node, visit);
   };
-  for (const source of sourceFiles) if (!source.isDeclarationFile) visit(source);
+  ownSources(ast).forEach(visit);
   return readers.size > 0 ? { readers, missing } : undefined;
 }
 

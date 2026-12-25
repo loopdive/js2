@@ -86,19 +86,24 @@ export function numberSlots(fn: IrFunction, isNumeric: (value: IrValueId) => boo
     writesTo(slot).some(({ value }) => isNumeric(value) || (reads.has(value) && getsNumber(reads.get(value)!))),
   );
   for (const slot of slots) if (!getsNumber(slot)) slots.delete(slot);
-  const candidates = new Set([...reads.keys()].filter((value) => slots.has(reads.get(value)!)));
-  const { tested, boxes, copies } = testedAsNumbers(fn, candidates, copiesInto(slots));
-  const readsOf = grouped(candidates, (value) => reads.get(value)!);
   const sum = (weights: number[]): number => weights.reduce((a, b) => a + b, 0);
-  const pays = (slot: number): boolean => {
-    const boxesAtReads = sum(readsOf(slot).map((value) => boxes.get(value) ?? 0));
-    const boxesAtWrites = sum(writesTo(slot).map((write) => (isNumeric(write.value) ? copies.get(write)! : 0)));
-    return readsOf(slot).some((value) => tested.has(value)) && (boxesAtReads === 0 || boxesAtReads < boxesAtWrites);
-  };
   const copiesOf = grouped(writes, ({ value }) => reads.get(value));
-  const staysWhole = leastFixpoint(
-    (slot: number): boolean =>
-      !slots.has(slot) || !pays(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
-  );
-  return new Set([...slots].filter((slot) => !staysWhole(slot)));
+  // A slot that stays whole can take the reason from another one (`isNeedlessShortcut`).
+  for (let before = -1; before !== slots.size; ) {
+    before = slots.size;
+    const candidates = new Set([...reads.keys()].filter((value) => slots.has(reads.get(value)!)));
+    const { tested, boxes, copies } = testedAsNumbers(fn, candidates, copiesInto(slots));
+    const readsOf = grouped(candidates, (value) => reads.get(value)!);
+    const pays = (slot: number): boolean => {
+      const boxesAtReads = sum(readsOf(slot).map((value) => boxes.get(value) ?? 0));
+      const boxesAtWrites = sum(writesTo(slot).map((write) => (isNumeric(write.value) ? copies.get(write)! : 0)));
+      return readsOf(slot).some((value) => tested.has(value)) && (boxesAtReads === 0 || boxesAtReads < boxesAtWrites);
+    };
+    const staysWhole = leastFixpoint(
+      (slot: number): boolean =>
+        !slots.has(slot) || !pays(slot) || copiesOf(slot).some(({ slotIndex }) => staysWhole(slotIndex)),
+    );
+    for (const slot of [...slots].filter(staysWhole)) slots.delete(slot);
+  }
+  return slots;
 }

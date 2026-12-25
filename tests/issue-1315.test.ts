@@ -64,7 +64,7 @@ describe("#1315 import.defer / import.source early error detection", () => {
 
     it("does not crash on import.defer with no arguments", async () => {
       const { errors } = await compileAndCollect(`async function f() { return await import.defer(); }\nexport {};\n`);
-      expect(hasErrorMatching(errors, /SyntaxError: import\.defer\(\.\.\.\) is not supported/)).toBe(true);
+      expect(hasErrorMatching(errors, /import\.defer\(\) requires at least one argument/)).toBe(true);
       expect(errors.some((e) => /Debug Failure/.test(e.message))).toBe(false);
     });
   });
@@ -75,12 +75,12 @@ describe("#1315 import.defer / import.source early error detection", () => {
       // The arrow function is never invoked, so without an early-error pass the codegen never visits
       // the body — but the test262 driver still expects compilation to reject the source as a SyntaxError.
       const { errors } = await compileAndCollect(`(async () => {\n  await import.defer()\n});\nexport {};\n`);
-      expect(hasErrorMatching(errors, /SyntaxError: import\.defer\(\.\.\.\) is not supported/)).toBe(true);
+      expect(hasErrorMatching(errors, /import\.defer\(\) requires at least one argument/)).toBe(true);
     });
 
     it("flags import.source() inside an unreferenced async arrow function", async () => {
       const { errors } = await compileAndCollect(`(async () => await import.source());\nexport {};\n`);
-      expect(hasErrorMatching(errors, /SyntaxError: import\.source\(\.\.\.\) is not supported/)).toBe(true);
+      expect(hasErrorMatching(errors, /import\.source\(\) requires at least one argument/)).toBe(true);
     });
 
     it("flags both forms when nested in unreachable conditional blocks", async () => {

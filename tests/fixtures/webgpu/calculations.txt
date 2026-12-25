@@ -1,0 +1,30 @@
+feature TypeError the adapter does not have the feature 'texture-compression-bc'
+limit name OperationError 'most' is no limit of WebGPU
+limit OperationError Validation Error
+d 300000000 false
+data 64 140 mapped
+overlap OperationError the range overlaps one that the program has already
+unmapped 0 0
+unmapped OperationError the buffer is not mapped
+mapped OperationError the buffer is mapped already
+outside OperationError the range must be inside the mapped one, start at a multiple of 8 and be a multiple of 4 l
+141,31,5,5,6,7,8,101,101,101,101,100,100,100,0,0
+71,141,31,5,5,6,7,8,101,101,101,101,100,100,100,100
+null
+true true false
+scope OperationError there is no error scope to leave
+before
+handler
+uncapturederror true
+handler
+async pipeline GPUPipelineError Validation Error
+wrong map OperationError the buffer cannot be mapped this way
+texture Error WebGPU in native programs is for calculations and has no textures
+render Error WebGPU in native programs is for calculations and has no render passes
+layout Error WebGPU in native programs is for calculations and has no bindings but those of buffers
+negative TypeError the size of a buffer must be a whole number from 0 to 9007199254740991
+bytes OperationError the part to write must be inside the data and a multiple of 4 bytes long
+no bytes TypeError the data must be an ArrayBuffer or a view of one
+true
+2 300001
+lost destroyed

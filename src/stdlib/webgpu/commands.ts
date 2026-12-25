@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9380) What a program records for the graphics processor, and the queue that takes it. */
+/** (#9529) What a program records for the graphics processor, and the queue that takes it. */
 import type { GPUBuffer } from "./buffer.js";
 import { checked, collectErrors } from "./errors.js";
 import type { GPUBindGroup, GPUComputePipeline } from "./pipelines.js";

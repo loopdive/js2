@@ -11,6 +11,7 @@ import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -56,7 +57,13 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage<Neutr
     for (const [i, op] of ops.entries()) {
       const key = ops[i - 2];
       // The third argument of a fused read is a constant.
-      if (key?.op === "global.get" && ops[i - 1]?.op === "i32.const" && isRead(op, fused) && selected(key.index)) {
+      if (
+        key?.op === "global.get" &&
+        ops[i - 1]?.op === "i32.const" &&
+        isRead(op, fused) &&
+        selected(key.index) &&
+        !forcesMiss()
+      ) {
         changed = true;
         out.push({ ...op, funcIdx: helper });
       } else out.push(rewriteChildren(op, rewrite));

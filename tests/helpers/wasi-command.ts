@@ -13,12 +13,17 @@ type Exports = Record<string, Function>;
 interface CommandHost extends Pick<WASIOptions, "args" | "env" | "preopens"> {
   readonly stdin?: string | Uint8Array;
   readonly compile?: CompileOptions;
+  /** What the host has beside WASI. */
+  readonly imports?: WebAssembly.Imports;
   /** Has the exports in place of the start. */
   readonly use?: (exports: Exports) => void;
 }
 
 /** What the command writes on each stream, and its exit status. */
-export async function runWasiCommand(source: string, { stdin = "", use, compile: how, ...options }: CommandHost = {}) {
+export async function runWasiCommand(
+  source: string,
+  { stdin = "", use, compile: how, imports, ...options }: CommandHost = {},
+) {
   // The compiler never waits, and a worker that never does either cannot report to vitest.
   await setImmediate();
   const result = await compile(source, { target: "wasi", ir: true, ...how });
@@ -30,10 +35,10 @@ export async function runWasiCommand(source: string, { stdin = "", use, compile:
     const open = [openSync(input!, "r"), ...outputs.map((file) => openSync(file, "w"))];
     const [descriptor, stdout, stderr] = open;
     const wasi = new WASI({ version: "preview1", returnOnExit: true, stdin: descriptor, stdout, stderr, ...options });
-    const instance = await WebAssembly.instantiate(
-      new WebAssembly.Module(result.binary as BufferSource),
-      wasi.getImportObject() as WebAssembly.Imports,
-    );
+    const instance = await WebAssembly.instantiate(new WebAssembly.Module(result.binary as BufferSource), {
+      ...(wasi.getImportObject() as WebAssembly.Imports),
+      ...imports,
+    });
     if (use) wasi.finalizeBindings(instance);
     const status = use ? use(instance.exports as Exports) : wasi.start(instance);
     open.forEach((file) => closeSync(file));
