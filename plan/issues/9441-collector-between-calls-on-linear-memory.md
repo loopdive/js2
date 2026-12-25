@@ -67,6 +67,10 @@ All in `src/backend/linear/`.
 - `bump-allocator.ts`: the test for room and the growth of the memory become functions that `__alloc` and the collector
   share. `live-heap.ts` and the collector share the references of a record (`record-layout.ts`) and the types by number.
 - A module that hands references to its host gets no collector: an address the host holds must stay what it is.
+- Programs whose exports take any value hand out numbers, not addresses (#8980), so they get one. `host-regions.ts` runs it
+  before the calls that carry values, never between them. Since #9168 the page can also call the program while another
+  call waits for the page, whose variables the collector cannot see: `host-services.ts` counts the waiting calls in
+  `CALLS_WAITING` (`page-abi.ts`), and nothing is collected while there is one.
 
 Acceptance criteria: the server runs in level memory; Acorn is not slower; a program that keeps nothing is neither slower
 nor larger; WasmGC output does not change; no code in functions of the program itself, only in the entries a host calls.
@@ -86,6 +90,18 @@ nor larger; WasmGC output does not change; no code in functions of the program i
 - splay keeps a tree of about 93 MB. One collection takes 275 to 300 ms there, once in about 79 runs of 2.3 ms.
   Without it the program stops when the 4 GB are full.
 
+Programs that exchange strings and objects with JavaScript, after the merge of #9352 (main 954f8c6c3a, 2026-12-25): 100,000 calls
+that each hand over an object with 1 KB of text, of which the program keeps the newest five.
+
+| | main | with the collector |
+|---|---:|---:|
+| Memory at the end | 304 MB | 16 MB |
+| Time per call | 12.0 and 13.9 µs | 10.7 and 10.2 µs |
+| `(v) => v` with a short text, fastest of seven | 1.42 and 1.46 µs | 1.41 and 1.53 µs |
+| Module of `(s) => s.length` after `wasm-opt -O3` | 180,934 bytes | 183,194 bytes |
+
+The bridge keeps its table of values in globals, so each such program counts as one that keeps something and grows by 1.2 %.
+
 ### Checked
 
 - `tests/issue-9441-linear-collector.test.ts`: 4,000 random calls on globals, closures, classes, maps, sets, iterators,
@@ -96,6 +112,10 @@ nor larger; WasmGC output does not change; no code in functions of the program i
 - The same tests, those of #8513, #8531 and #9183, all programs of `scripts/prepared-backend-parity.mts` (781 the same, 24
   refused, 0 different) and Acorn's corpus (23 of 23 trees) also pass with a collector that runs before almost every call.
 - Broken on purpose, once without the elements of sequences and once without one field: the tests fail.
+
+- Values that cross: a test in which the page calls the program while objects are only in the variables of a waiting call.
+  Without the counter it traps. The tests of the bridge, the page, the timers and WASI pass with a collector that runs
+  before almost every call; the two that fail (#8932, #9300) fail on main as well.
 
 ## Limits, and what comes next
 

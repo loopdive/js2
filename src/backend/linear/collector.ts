@@ -91,15 +91,19 @@ export class Collector {
     ];
   }
 
-  /** `[] -> []`, between two calls of the host. */
-  beforeCall(): Instr[] {
+  /** `[] -> []`, where a call of the host begins. It collects nothing while one of the globals `busy` is not zero. */
+  beforeCall(busy: readonly number[]): Instr[] {
     this.#heap ??= {
       base: this.#sink.addGlobal(address("__heap_base", false, this.#static.end)),
       limit: this.#sink.addGlobal(address("__heap_limit", true, firstLimit(this.#static.end))),
     };
     const { base, limit } = this.#heap;
     const collect = this.#collect({ op: "global.get", index: base }, limit);
-    return [this.#allocator.top, { op: "global.get", index: limit }, op("i32.gt_u"), when([call(collect)])];
+    const whenIdle = busy.reduce<Instr[]>(
+      (then, index) => [{ op: "global.get", index }, op("i32.eqz"), when(then)],
+      [call(collect)],
+    );
+    return [this.#allocator.top, { op: "global.get", index: limit }, op("i32.gt_u"), when(whenIdle)];
   }
 
   #collect(base: Instr, limit: number): number {

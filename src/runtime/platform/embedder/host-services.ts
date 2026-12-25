@@ -13,7 +13,7 @@ import {
   EMBEDDER_WAKE,
 } from "../../../shared/contracts/host-time.js";
 import { RUN_JOBS, VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
-import { EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
+import { CALLS_WAITING, EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
 import {
   FILL_UNITS,
   JS_STRING_COPIES,
@@ -33,6 +33,7 @@ import {
   type HostFunction,
   importHostFunctions,
   openModule,
+  position,
   replaceBody,
 } from "../host-functions.js";
 
@@ -93,6 +94,19 @@ const agentTime = (now: number, module: Module): Instr[] => [
   { op: "f64.sub" },
 ];
 
+/** Around a call that lets the page call the program, where the module counts them. The page answers its errors, too. */
+function countingCalls({ globals }: Module): { readonly enter: Instr[]; readonly leave: Instr[] } {
+  const index = position(globals, CALLS_WAITING);
+  if (index === undefined) return { enter: [], leave: [] };
+  const by = (value: number): Instr[] => [
+    { op: "global.get", index },
+    { op: "i32.const", value },
+    { op: "i32.add" },
+    { op: "global.set", index },
+  ];
+  return { enter: by(1), leave: by(-1) };
+}
+
 const SERVICES: readonly Service[] = [
   // A time value is a whole number, whatever the embedder answers.
   {
@@ -152,7 +166,10 @@ const SERVICES: readonly Service[] = [
   {
     contract: PAGE_EXCHANGE,
     hosts: () => [PAGE],
-    code: ([exchange]) => bodyOnly(localGet(0), { op: "call", funcIdx: exchange! }),
+    code: ([exchange], module) => {
+      const { enter, leave } = countingCalls(module);
+      return bodyOnly(...enter, localGet(0), { op: "call", funcIdx: exchange! }, ...leave);
+    },
   },
   {
     contract: FILL_UNITS,

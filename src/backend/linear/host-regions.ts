@@ -6,6 +6,7 @@
 
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Instr } from "../../wasm/model/instructions.js";
+import { CALLS_WAITING } from "../../shared/contracts/page-abi.js";
 import { VALUES_BEGIN, VALUES_END } from "../../shared/contracts/value-bridge-abi.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { Collector } from "./collector.js";
@@ -25,6 +26,8 @@ export interface BetweenCalls {
   /** Nothing that a call allocated. */
   readonly keepsNothing: boolean;
   readonly collector: Collector | undefined;
+  /** The host may call the program while another call waits for it, whose variables the collector cannot see. */
+  readonly nested: boolean;
 }
 
 export class HostRegions {
@@ -35,6 +38,8 @@ export class HostRegions {
   readonly #between: BetweenCalls;
   /** The global with the region around several calls, or 0; undefined in a module that has none. */
   readonly #around: number | undefined;
+  /** The globals that are not zero while something refers to objects that the collector does not know of. */
+  readonly #busy: readonly number[];
   /** The global with the top of the heap when the call began, or 0, in a program that keeps nothing. */
   #callStart: number | undefined;
 
@@ -52,8 +57,10 @@ export class HostRegions {
     this.#regions = regions;
     this.#allocator = allocator;
     this.#between = between;
-    if (exported.includes(VALUES_BEGIN))
-      this.#around = sink.addGlobal({ name: "__region_around_calls", type: I32, mutable: true, init: [i32(0)] });
+    const counter = (name: string): number => sink.addGlobal({ name, type: I32, mutable: true, init: [i32(0)] });
+    if (exported.includes(VALUES_BEGIN)) this.#around = counter("__region_around_calls");
+    const waiting = between.nested && between.collector ? counter(CALLS_WAITING) : undefined;
+    this.#busy = [this.#around, waiting].filter((index) => index !== undefined);
   }
 
   /** The function a host calls as `name`. The program itself calls `callee`. */
@@ -62,6 +69,11 @@ export class HostRegions {
     if (around !== undefined && name === VALUES_BEGIN) return this.#begin(callee, around);
     if (around !== undefined && name === VALUES_END) return this.#end(callee, around);
     return this.#between.keepsNothing ? this.#callKeepingNothing(callee) : this.#call(callee);
+  }
+
+  /** `[] -> []`, before any region begins. */
+  #collect(): Instr[] {
+    return this.#between.collector?.beforeCall(this.#busy) ?? [];
   }
 
   /** `[] -> [results]`: calls `callee` with the parameters of the function around it. */
@@ -102,7 +114,7 @@ export class HostRegions {
     const region = params.length + results.length;
     const locals = [...results.map((type) => this.#types.carrier(type)), I32];
     return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
-      ...(this.#between.collector?.beforeCall() ?? []),
+      ...this.#collect(),
       ...this.#beginCall(region),
       ...this.#forward(callee),
       ...results.map((_, result) => set(params.length + result)).reverse(),
@@ -124,6 +136,7 @@ export class HostRegions {
     const { params, results } = callee.signature;
     const region = params.length;
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [I32], () => [
+      ...this.#collect(),
       ...this.#regions.abandon(),
       i32(BLOCK_SIZE),
       call(this.#allocator.allocate),

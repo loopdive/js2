@@ -42,17 +42,19 @@ interface LinearStart {
   readonly start?: StartModule;
   /** See {@link StaticImage}. */
   readonly reserved?: number;
+  /** Whether the host may call the program while a call of it waits for the host. */
+  readonly nestedCalls?: boolean;
 }
 
 /** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, reserved }: LinearStart = {},
+  { start, reserved, nestedCalls = false }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program, reserved);
+  const lowering = new ModuleLowering(program, nestedCalls, reserved);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -108,7 +110,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, reserved?: number) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved?: number) {
     this.#program = program;
     const closed = hasNumericInterface(program);
     this.types = new DeclaredTypes(program.types, closed);
@@ -121,7 +123,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const roots = this.#globals.filter(({ mutable }) => mutable);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
     const calls = new CallGraph(program);
-    const keepsNothing = closed && !keepsObjects(program, this.types, calls);
+    const keepsNothing = closed && !nested && !keepsObjects(program, this.types, calls);
     if (closed && !keepsNothing)
       this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image);
     this.allocating = new AllocatingCode(program, this.types, calls);
@@ -132,7 +134,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       this.regions,
       this.#allocator,
       program.exports.map(({ name }) => name),
-      { keepsNothing, collector: this.#collector },
+      { keepsNothing, collector: this.#collector, nested },
     );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
     this.scans = new SequenceScans(this, this.layouts);

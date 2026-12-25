@@ -19,6 +19,12 @@ export const CALL_BACK = `${VALUE_BRIDGE_PREFIX}page_call`;
 export const SEND = -1;
 export const unitAt = (index: number): number => -2 - index;
 
+/**
+ * (#9441) A module that moves its objects has this global: how many of its calls wait for the page, which may call the
+ * program meanwhile.
+ */
+export const CALLS_WAITING = "__calls_waiting";
+
 /** The capability `page@1` as an embedder provides it. */
 export const EMBEDDER_PAGE = {
   capabilityId: "page",
