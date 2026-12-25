@@ -30,6 +30,8 @@ const options = {
   allowJs: true,
 } as Test262CompileOptions;
 
+/** (#9226) The rewritten call asks for the callee, which a write of `globalThis.eval` alone does not give a home. */
+const noCallee = (owner: string) => `ir/from-ast: identifier "eval" is not in scope in ${owner}`;
 const INVARIANT = "certified global eval lost an owning predicate";
 const refusal = (owner: string) => `ir/from-ast: eval statement has no eval provider in ${owner}`;
 const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has no exact AST-site plan in ${owner}`;
@@ -51,12 +53,10 @@ const gaps = async (source: string) =>
 
 describe("#7363 slice 1 — an eval statement on the Prepared path refuses by name", () => {
   // A top-level literal that declares nothing is a called source since #7363 A2, and A4 lowers it while the global
-  // `eval` is pristine; a rebound `eval` refuses it with A4's own label.
+  // `eval` is pristine. (#9226) A rebound one is asked for at the call.
   it("lowers a literal at top level as a site with a called source", async () => {
     expect(await gaps('eval("1");')).toEqual([]);
-    expect(await gaps('eval("1");\neval = 0;')).toEqual([
-      "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4) in <module-init>",
-    ]);
+    expect(await gaps('eval("1");\neval = 0;')).toEqual([]);
   });
 
   // (#8981) The program stops at the call, and only for a String (`issue-8981-run-time-eval.test.ts`).
@@ -69,11 +69,15 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   it.each([
     // Not lexical: what the global binding holds when the call runs is slice 2's question.
     ["a write through globalThis", 'function f() { eval("1"); }\nglobalThis.eval = function (x) { return x; };', "f"],
-    ["a computed source beside such a write", "function f(s) { eval(s); }\nglobalThis.eval = f;", "f"],
+    [
+      "a computed source beside such a write",
+      "function f(s) { eval(s); }\nglobalThis.eval = f;",
+      "f__closure_0__closure_1",
+    ],
     // (#7354 C2) "a write through this" (`this.eval = …` beside `f()`) now refuses first at the receiverless direct
     // call of f, which reads `this` through the eval.
   ])("refuses %s", async (_label, source, owner) => {
-    expect(await gaps(source)).toEqual([refusal(owner)]);
+    expect(await gaps(source)).toEqual([noCallee(owner)]);
   });
 
   // (#8958) Nothing writes `eval`, so the caller holds the text.

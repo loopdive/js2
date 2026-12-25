@@ -1,5 +1,5 @@
 // Compiles `server.cjs` with Node's own modules: `npx tsx examples/http-server/build.mts`. Takes about 6 minutes and
-// 9 GB of memory. The result is `out/server.wasm`, without any import.
+// 9 GB of memory. The result is `out/server.wasm`, whose only imports are the clock and the timers of its host.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";

@@ -20,7 +20,6 @@ import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
-import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
@@ -58,6 +57,7 @@ export interface FunctionPassChoices {
   readonly batch: StringConcatManyPolicy["batch"];
   readonly verifyDominanceNaive: boolean;
   readonly verifyIntermediateAllocations: boolean;
+  readonly validatesSteps: boolean;
 }
 
 export function functionPasses(choices: FunctionPassChoices, state: StageState) {
@@ -74,10 +74,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     if (choices.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
-  // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
-  const validatesSteps =
-    preparedValidationEnabled() || choices.verifyIntermediateAllocations || choices.verifyDominanceNaive;
-  const validateStep = (fn: IrFunction): IrFunction => (validatesSteps ? validate(fn) : fn);
+  const validateStep = (fn: IrFunction): IrFunction => (choices.validatesSteps ? validate(fn) : fn);
   /** The number passes, over what `prepare` makes of a function. */
   const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction): IrFunction =>
     nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
@@ -102,8 +99,12 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
+      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
+    }),
+    /** After `unfoldRecursion`, which is no stage for the same reason. */
+    finished: stage("finished", (fn) => {
+      const clean = hygiene(fn);
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean));
     }),
   };
 }

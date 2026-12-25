@@ -4,10 +4,11 @@
  * as one Module that startup runs first, and (#8759) a compiled library is what the program is emitted on.
  */
 import type { MultiTypedAST } from "../checker/index.js";
+import type { LiteralDynamicCodeText } from "../ir/eval/literal-dynamic-code.js";
 import { ts } from "../ts-api.js";
 import {
   type GlobalObjectUse,
-  holdsGlobalObject,
+  holdsGlobalObjectIn,
   namesLibrary,
   type RealmLibrary,
 } from "../ir/realm-library/demand.js";
@@ -60,9 +61,18 @@ export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
-/** The literal dynamic-code texts of a program, to look for the names of libraries. */
-export const parsedDynamicCode = (texts: readonly string[]): readonly ts.SourceFile[] =>
-  texts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
+/** A literal dynamic-code text of a program, parsed to look for the names of libraries. */
+export interface ParsedDynamicCode extends Pick<LiteralDynamicCodeText, "isComposed"> {
+  readonly code: ts.SourceFile;
+}
+
+export const parsedDynamicCode = (
+  texts: readonly Pick<LiteralDynamicCodeText, "text" | "isComposed">[],
+): readonly ParsedDynamicCode[] =>
+  texts.map(({ text, isComposed }) => ({
+    code: ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true),
+    isComposed,
+  }));
 
 /** A supply as text, where it has one. */
 const sourceOf = (supply: RealmLibrarySupply): SourceSupply[] => {
@@ -76,19 +86,21 @@ export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
-  dynamicCode: readonly ts.SourceFile[],
+  dynamicCode: readonly ParsedDynamicCode[],
 ): DemandedLibraries {
-  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...dynamicCode];
+  const codes = dynamicCode.map(({ code }) => code);
+  const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...codes];
   let isHeld: boolean | undefined;
   const globalObject: GlobalObjectUse = {
-    absent: absentGlobals([...sourceFiles, ...dynamicCode]),
-    isHeld: () => (isHeld ??= files.some((file) => holdsGlobalObject(file))),
+    absent: absentGlobals([...sourceFiles, ...codes]),
+    isHeld: () => (isHeld ??= holdsGlobalObjectIn(files)),
   };
-  const named = supplies.filter(({ library }) =>
-    sourceFiles.some((source) =>
-      namesLibrary(checker, source, source === entryFile ? dynamicCode : [], scriptGoal, library, globalObject),
-    ),
-  );
+  const named = supplies.filter(({ library }) => {
+    const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
+    return sourceFiles.some((source) =>
+      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),
+    );
+  });
   const used = new Set<RealmLibrarySupply>(
     named.flatMap<RealmLibrarySupply>((supply) => (supply.kind === "source" ? withUses(supply) : [supply])),
   );

@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7172) The console library, `src/stdlib/console`: how node prints an object, and its format strings. The realm's own
- * console methods print primitive values and abort on the rest, so only a program that holds such an abort site gets the
- * library, with the kinds of objects its code can make.
+ * console methods print primitive values and abort on the rest, so only a program that can reach such an abort site gets
+ * the library, with the kinds of objects its code can make. The library takes most of such a program's compile time.
  */
 import type { MultiTypedAST } from "../checker/index.js";
-import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
 import type { RealmLibrary } from "../ir/realm-library/demand.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
@@ -21,8 +20,32 @@ import {
   CONSOLE_WRAPPERS,
 } from "../stdlib/generated/console-library.js";
 import { ts } from "../ts-api.js";
-import { mayPrintObjects } from "./console-uses.js";
+import { mayPrintObjects, printObjects } from "./console-uses.js";
 import type { SourceSupply } from "./realm-library-supply.js";
+
+/**
+ * The console aborts of a compile without the library. It is only kept if the program runs to its end while compiling,
+ * where such an abort would have stopped it. A program that starts later, exports something or prints objects cannot do
+ * that: its compile ends at the first abort.
+ */
+export class ConsoleAborts {
+  /** Whether the compile has met one. */
+  met = false;
+  readonly #mayBeKept: boolean;
+
+  constructor({ sourceFiles, checker, entryFile }: MultiTypedAST, startsLater: boolean) {
+    const exported = checker.getSymbolAtLocation(entryFile)?.exports?.size;
+    this.#mayBeKept = !startsLater && !exported && !printObjects(ownSources(sourceFiles), checker);
+  }
+
+  /** Answers whether `reason` is that of a console abort, and ends a compile that cannot be kept. */
+  readonly meet = (reason: string): boolean => {
+    if (!reason.startsWith(CONSOLE_ABORT_PREFIX)) return false;
+    this.met = true;
+    if (this.#mayBeKept) return true;
+    throw new Error("the program needs the console library");
+  };
+}
 
 /** A node that spells one of `names` in code or in a text, which may be code of its own. */
 const spells =
@@ -62,17 +85,14 @@ const libraryText = (parts: readonly string[]): string =>
 /** (#9263) The library with every part, for programs that are not known when it is compiled. */
 export const WHOLE_CONSOLE = libraryText(PARTS.map(([text]) => text));
 
-/** The library for an analysed program that was compiled to `sites`; undefined where that prints all it can print. */
-export const consoleLibrary = (sites: readonly AbortSiteRow[], ast: MultiTypedAST): SourceSupply | undefined =>
-  sites.some(({ detail }) => detail.startsWith(CONSOLE_ABORT_PREFIX)) ? consoleLibraryByTypes(ast) : undefined;
+/** Whether the program holds Node's library, which makes a compile too long to try it without the console library. */
+export const holdsNodeLibrary = ({ sourceFiles }: MultiTypedAST): boolean =>
+  sourceFiles.some(({ fileName }) => isNodeLibraryFile(fileName));
 
-/** The same before the program is compiled: Node's library makes that too long to do it a second time. */
-export const consoleLibraryAhead = (ast: MultiTypedAST): SourceSupply | undefined =>
-  ast.sourceFiles.some(({ fileName }) => isNodeLibraryFile(fileName)) ? consoleLibraryByTypes(ast) : undefined;
-
-function consoleLibraryByTypes({ sourceFiles, checker }: MultiTypedAST): SourceSupply | undefined {
-  const sources = ownSources(sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
-  if (!mayPrintObjects(sources, checker)) return undefined;
+/** The library for an analysed program; undefined where its text prints no object. */
+export function consoleLibrary(ast: MultiTypedAST): SourceSupply | undefined {
+  const sources = ownSources(ast.sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
+  if (!mayPrintObjects(sources, ast.checker)) return undefined;
   const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
   return { library: CONSOLE_LIBRARY, kind: "source", text: libraryText(parts) };
 }

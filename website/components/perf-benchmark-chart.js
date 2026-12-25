@@ -12,6 +12,17 @@
  * Usage:
  *   <perf-benchmark-chart src="./benchmarks/results/playground-benchmark-sidebar.json"></perf-benchmark-chart>
  */
+import { SPEED_TINTS } from "./benchmark-tints.js";
+
+const TINT_STYLE = Object.entries(SPEED_TINTS)
+  .map(
+    ([name, { track, fill, marker }]) => `
+        :host([data-tint="${name}"]) .bench-track-bg { background: ${track}; }
+        :host([data-tint="${name}"]) .bench-fill,
+        :host([data-tint="${name}"]) .bench-extra-fill { background: ${fill} !important; }
+        :host([data-tint="${name}"]) .bench-row-baseline { background: ${marker}; }`,
+  )
+  .join("");
 
 class PerfBenchmarkChart extends HTMLElement {
   static get observedAttributes() {
@@ -71,26 +82,7 @@ class PerfBenchmarkChart extends HTMLElement {
           display: block;
         }
         /* Saturated tinting based on the chart's scenario, set via [data-tint] on the host. */
-        :host([data-tint="cold"]) .bench-track-bg {
-          background: linear-gradient(to right, rgba(50, 120, 240, 0.18), rgba(50, 120, 240, 0.05));
-        }
-        :host([data-tint="cold"]) .bench-fill,
-        :host([data-tint="cold"]) .bench-extra-fill {
-          background: linear-gradient(to right, rgba(70, 140, 255, 0.35), rgba(120, 180, 255, 1.0)) !important;
-        }
-        :host([data-tint="cold"]) .bench-row-baseline {
-          background: rgba(120, 180, 255, 0.95);
-        }
-        :host([data-tint="warm"]) .bench-track-bg {
-          background: linear-gradient(to right, rgba(240, 70, 60, 0.18), rgba(240, 70, 60, 0.05));
-        }
-        :host([data-tint="warm"]) .bench-fill,
-        :host([data-tint="warm"]) .bench-extra-fill {
-          background: linear-gradient(to right, rgba(250, 100, 85, 0.35), rgba(255, 150, 130, 1.0)) !important;
-        }
-        :host([data-tint="warm"]) .bench-row-baseline {
-          background: rgba(255, 150, 130, 0.95);
-        }
+        ${TINT_STYLE}
 
         .chart-title {
           font-family: var(--mono, ui-monospace, monospace);

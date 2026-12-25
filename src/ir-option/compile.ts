@@ -33,7 +33,7 @@ import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { compileOnConsole } from "./on-compiled-console.js";
 import { otherResults } from "./result-types.js";
-import { joinSystem, missesSystem, systemUse, type SystemUse } from "./system-program.js";
+import { joinSystem, missesSystem, systemModule, systemUse, type SystemUse } from "./system-program.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -275,7 +275,10 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     );
   const refused = requestLacks(given, options);
   if (refused.length > 0) return failed(refused);
-  const program = await withNodeModules({ ...given, files });
+  const isCommand = isWasiCommand(options);
+  // A command's own `process` and `fs` stand on WASI, where Node's stand on what only Node has.
+  const isProvided = (specifier: string) => isCommand && systemModule(specifier) !== undefined;
+  const program = await withNodeModules({ ...given, files }, { isProvided });
   const ast = analyzeMultiSource(
     program.files,
     program.entry,
@@ -288,7 +291,6 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     },
     program.resolutions,
   );
-  const isCommand = isWasiCommand(options);
   const system = isCommand ? systemUse(ast) : undefined;
   const refusal = sourceErrors(ast, program, options, system);
   if (refusal) return failResult(refusal.map(undefine));
@@ -331,7 +333,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const result = await compileOnConsole(ast, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnConsole(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
@@ -345,6 +347,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
+      ...libraryWarnings.map(undefine),
       ...result.errors.map(locate),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),

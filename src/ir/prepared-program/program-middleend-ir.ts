@@ -15,11 +15,13 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
@@ -58,23 +60,26 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const limits = buildLimits(controls.prefer);
+  const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining } = functionPasses(
-    {
-      standalone,
-      nativeNumbers,
-      nativeBoolean,
-      gvnMode,
-      jamsLoops: limits.jamsLoops,
-      batch: input.policy.stringConcatMany?.batch ?? "off",
-      verifyDominanceNaive,
-      verifyIntermediateAllocations,
-    },
-    { allocations, counters, finished: new Set() },
-  );
+  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
+    functionPasses(
+      {
+        standalone,
+        nativeNumbers,
+        nativeBoolean,
+        gvnMode,
+        jamsLoops,
+        batch: input.policy.stringConcatMany?.batch ?? "off",
+        verifyDominanceNaive,
+        verifyIntermediateAllocations,
+        // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+        validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
+      },
+      { allocations, counters, finished: new Set() },
+    );
   // New lists: the caller froze its own ones, but not yet what they hold.
-  if (!limits.optimizes)
+  if (!optimizes)
     return finishOptimization(
       { ...input, derivedUnits: [...input.derivedUnits] },
       withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
@@ -130,9 +135,11 @@ export function optimizePreparedIrProgramIr(
     : tagged.functions;
   const reentryOf = reentryIn(planned);
   const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
-  const functions = numbered(planned.map(foldIntoArms)).map((fn) =>
-    afterInlining(staticArrays(unrolled(fn), reentryOf(fn), allocations)),
-  );
+  const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
+    const leadsBack = reentryOf(fn);
+    const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
+    return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
+  });
   return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions }, allocations, controls);
 }
 

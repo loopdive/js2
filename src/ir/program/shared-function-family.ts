@@ -10,6 +10,8 @@ export interface SharedFunction {
   readonly parameters: readonly string[];
   readonly parameterTypes?: ReadonlyMap<string, IrType>;
   readonly result?: IrType;
+  /** (#8781) The parameter whose built-in's realm the function runs in (`IrFunction.realmOfParameter`). */
+  readonly realmOfParameter?: number;
 }
 
 /** The call at the site `instr` of the shared function of the helper `symbol` on `args`, into `result`. */

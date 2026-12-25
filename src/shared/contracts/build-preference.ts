@@ -12,6 +12,8 @@ export interface BuildLimits {
   readonly optimizes: boolean;
   /** Whether a nest of number loops runs four outer iterations at once, beside the loop for the rest. */
   readonly jamsLoops: boolean;
+  /** How many levels of its calls of itself a small function takes into its own body (#9381). */
+  readonly recursionLevels: number;
   /** Whether Binaryen optimizes for size (`-Oz`) whatever the level says. */
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
@@ -26,6 +28,7 @@ export interface BuildLimits {
 const BALANCED: BuildLimits = Object.freeze({
   optimizes: true,
   jamsLoops: true,
+  recursionLevels: 3,
   shrinks: false,
   copiedCallee: 20,
   hintsBranches: true,
@@ -37,6 +40,7 @@ const LIMITS: Readonly<Record<BuildPreference, BuildLimits>> = Object.freeze({
   compact: Object.freeze({
     ...BALANCED,
     jamsLoops: false,
+    recursionLevels: 0,
     shrinks: true,
     hintsBranches: false,
     fillsInliningBudget: false,

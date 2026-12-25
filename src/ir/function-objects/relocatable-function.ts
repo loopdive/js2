@@ -2,9 +2,10 @@
 //
 // (#9188) A function in a form that does not depend on the program it is part of: the identities of units, bindings and
 // allocation sites are numbered by their first use, and a table says what each number stands for. Two programs that
-// hold the same function have the same text for it. This is what a relocation is in a linker.
+// hold the same function have the same text for it. This is what a relocation is in a linker. (#9376) The names,
+// ordinals and source places that shift when the program around a function is edited are numbered as well.
 
-import type { AllocSiteId, IrFunction } from "../core/nodes.js";
+import type { AllocSiteId, IrFuncRef, IrFunction } from "../core/nodes.js";
 
 class NotRelocatable extends Error {}
 
@@ -26,7 +27,7 @@ class Numbering<T> {
 
 /** What the numbers of a text stand for. */
 export class FunctionSymbols {
-  readonly identities = new Numbering<string>();
+  readonly identities = new Numbering<string | number>();
   readonly sites = new Numbering<AllocSiteId>();
 
   /** A later text over this table may only name what the table has. */
@@ -35,8 +36,17 @@ export class FunctionSymbols {
   }
 }
 
-/** The fields that hold an identity (`src/ir/identity.ts`). Known by name: a string of the program may look like one. */
-const IDENTITY_FIELDS = new Set(["unitId", "parentId", "bindingId", "classId"]);
+/**
+ * The fields that hold an identity: those of `src/ir/identity.ts`, and the source place that names a method on a
+ * prototype. Known by name: a string of the program may look like one.
+ */
+const IDENTITY_FIELDS = new Set(["unitId", "parentId", "bindingId", "classId", "prototypeMethod"]);
+
+/** The name of a source function and its place among its siblings. No stage asks for them but to report an error. */
+function isLabel(fn: IrFunction, holder: object, key: string): boolean {
+  if (holder === fn) return key === "name" || key === "ordinal";
+  return key === "name" && "kind" in holder && holder.kind === "func" && (holder as IrFuncRef).binding.kind === "unit";
+}
 
 const NUMBER = new DataView(new ArrayBuffer(8));
 
@@ -77,8 +87,9 @@ function spelled(key: string, value: unknown): unknown {
 /** Undefined for a function that holds something no text can say. */
 export function relocatableText(fn: IrFunction, { identities, sites }: FunctionSymbols): string | undefined {
   try {
-    return JSON.stringify(fn, (key, value: unknown) => {
-      if (typeof value === "string" && IDENTITY_FIELDS.has(key)) return `$i${identities.numberOf(value)}`;
+    return JSON.stringify(fn, function (this: object, key, value: unknown) {
+      const isScalar = typeof value === "string" || typeof value === "number";
+      if (isScalar && (IDENTITY_FIELDS.has(key) || isLabel(fn, this, key))) return `$i${identities.numberOf(value)}`;
       if (key === "alloc" && typeof value === "number") return `$a${sites.numberOf(value as AllocSiteId)}`;
       return spelled(key, value);
     });

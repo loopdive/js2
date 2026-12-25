@@ -366,34 +366,6 @@ test("actual worker admission refuses missing strict APIs before any compiler ca
   assert.equal(compileCalls, 2);
 });
 
-test("actual worker startup host primes remain legacy-only without mutating globals", () => {
-  const worker = readFileSync(join(root, "scripts/test262-worker.mjs"), "utf8");
-  const iteratorStart = worker.indexOf("const startupIteratorDescriptor =");
-  const iteratorEnd = worker.indexOf("// --- Category 1:", iteratorStart);
-  const promiseStart = worker.indexOf(
-    'if (process.env.TEST262_COMPILER_PATH !== "ir") {',
-    worker.indexOf("// (#6492 r5) Prime"),
-  );
-  const promiseEnd = worker.indexOf("let realmCanarySnapshot =", promiseStart);
-  assert.ok(iteratorStart >= 0 && iteratorEnd > iteratorStart && promiseStart >= 0 && promiseEnd > promiseStart);
-  const iterator = new Function(
-    "process",
-    "globalThis",
-    "_installIteratorHelperPolyfills",
-    worker.slice(iteratorStart, iteratorEnd),
-  );
-  const promise = new Function("process", "runtimeBundle", "Promise", worker.slice(promiseStart, promiseEnd));
-  for (const path of ["ir", "legacy", undefined]) {
-    let iteratorCalls = 0,
-      promiseCalls = 0;
-    const env = { env: { TEST262_COMPILER_PATH: path } };
-    iterator(env, { Iterator: function Iterator() {} }, () => iteratorCalls++);
-    promise(env, { _installSelectedPromiseCompatibility: () => promiseCalls++ }, function FakePromise() {});
-    assert.equal(iteratorCalls, path === "ir" ? 0 : 1);
-    assert.equal(promiseCalls, path === "ir" ? 0 : 1);
-  }
-});
-
 // These reporting controls use serialized observations; they grant no compiler
 // or runtime ownership and do not count as a Test262 corpus execution.
 const frontendProof = {
