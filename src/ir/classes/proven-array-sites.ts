@@ -176,7 +176,9 @@ class ProvenArray {
     return this.#ofOthers(
       F64,
       (others) => {
-        const other = unboxed(builder, builder.emitDynMemberGet(others, lengthKey(builder)), F64);
+        const given = unboxed(builder, builder.emitDynMemberGet(others, lengthKey(builder)), F64);
+        // The same number. It says that a length is a uint32, so that a counter up to it can be an integer (#9400).
+        const other = builder.emitBinary("js.shr_u", given, number(builder, 0), F64);
         return builder.emitSelect(builder.emitBinary("f64.gt", other, length, I32), other, length, F64);
       },
       () => length,
