@@ -35,3 +35,5 @@ related: [9435]
 
 The homepage and the tables and Wasmtime charts of the benchmark page show cold left and warm right. On a phone the
 name of a program is above its two bars.
+
+Test: `tests/issue-9457.test.ts`.
