@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { PROPERTY_DESCRIPTOR_FIELDS } from "../../shared/contracts/descriptor-word.js";
 import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
@@ -16,7 +17,6 @@ import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/des
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { globalObjectEscapesAt, globalFunctionThisBinder, KEYED_OBJECT_STATICS } from "./global-object-escape.js";
-import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";

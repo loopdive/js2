@@ -8,12 +8,12 @@ import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/man
 import { appendAt, createDataProperty, emptyArray } from "./dynamic-array-like.js";
 import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
 import { describedBy } from "./dynamic-define-property.js";
-import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
+import { descriptorFlag } from "./dynamic-descriptor-objects.js";
 import { INDEX, writeSlot } from "./dynamic-index-loop.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, booleanConst, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey, type DescribeKey } from "./own-key-loop.js";
 
@@ -104,7 +104,7 @@ export function proxyDescriptors(
     realmCall("js.object.create-null", [], result),
     ...forEachEnumerableOwn(b, instr, proxy, "Object.defineProperties", (attributes, key) => {
       const record = b.fresh();
-      const described = describedBy(b, instr, attributes, (fields) => (r) => toPropertyDescriptor(b, fields, r));
+      const described = describedBy(b, instr, attributes, (fields) => (r) => [carried(fields, r)]);
       return [...described(record), ...createDataProperty(b, result, key, record)];
     }),
   ];

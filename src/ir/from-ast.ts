@@ -10595,21 +10595,20 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
  * #2964 enumeration ABI.
  *
  * Keys are snapshotted once, then each candidate is checked for liveness
- * immediately before the user body. The loop itself reuses `for.loop`, so
- * break/continue and early return keep the structured-control semantics
- * already shipped by the earlier #2952 slices.
+ * immediately before the user body. The loop itself reuses `for.loop`.
  */
 function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerForInStatement(stmt, cx));
     return;
   }
-  const plan = cx.resolver?.dynamicForInPlan?.();
+  const plan = cx.resolver?.dynamicForInPlan?.(stmt.expression);
   if (!plan)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
-  const receiver = forInReceiver(stmt.expression, cx);
+  const value = forInReceiver(stmt.expression, cx);
+  const receiver = plan.object ? cx.builder.emitCall(plan.object, [value], irDynamic()) : value;
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
   const keys = cx.builder.emitCall(plan.keys, [receiver], externref);
@@ -10653,9 +10652,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
           ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
         });
       const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
-      // Two write positions, on purpose. Nothing outside the loop reads its own slot, and moving this write would change
-      // the ordinary pipeline's bytes. (#7377) A binding is written after `has`, in the live branch: a key deleted
-      // mid-loop must never reach it (node keeps the previous key).
+      // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
+      // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
+      // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
+      // previous key). Do not unify them.
       if (loopSlot) cx.builder.emitSlotWrite(loopSlot.slot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
@@ -10672,15 +10672,14 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
 }
 
-/** Prepared receivers include raw references, (#9343) and a string is its String object: the realm walks objects alone. */
+/** Prepared receivers include raw references from compound expressions. */
 function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(expression, cx, irDynamic());
   const type = cx.builder.typeOf(value);
-  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
-  if (prepared && isRawExternrefReceiver(type, cx)) return boxDynamicStoreOperand(value, expression, cx);
+  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isRawExternrefReceiver(type, cx))
+    return boxDynamicStoreOperand(value, expression, cx);
   const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
-  if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic")
-    return prepared && type.kind === "string" ? objectEnvironments.bindingObjectOf(cx.builder, boxed) : boxed;
+  if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
   throw new IrUnsupportedError(
     "operand-coercion-unsupported",
     "build",

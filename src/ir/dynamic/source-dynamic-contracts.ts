@@ -99,6 +99,7 @@ import {
   stripParens,
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+import { PREPARED_FOR_IN_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { scriptVarEntries } from "../realm-library/demand.js";
@@ -168,6 +169,8 @@ const FOR_IN_PLAN = Object.freeze({
   get: irIntrinsicFuncRef("js.object.key-list-get"),
   has: irIntrinsicFuncRef("js.object.has"),
 });
+/** (#9343) The object to walk of a receiver typed as a string, for which `programObjects` holds the String object. */
+const STRING_FOR_IN = Object.freeze({ object: irRuntimeFuncRef(PREPARED_FOR_IN_OBJECT) });
 /** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
 const PROXY_FOR_IN_PLAN = Object.freeze({
   ...FOR_IN_PLAN,
@@ -229,6 +232,12 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/** (#7377) The contracts of a for-in over `receiver`. */
+const forInPlanOf = (checker: ts.TypeChecker, proxies: boolean) => (receiver: ts.Expression) => ({
+  ...(proxies ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
+  ...(stringTypedOf(checker)(receiver) ? STRING_FOR_IN : {}),
+});
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -534,7 +543,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
-    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN | typeof PROXY_FOR_IN_PLAN;
+    readonly dynamicForInPlan?: ReturnType<typeof forInPlanOf>;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -985,7 +994,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
+          dynamicForInPlan: forInPlanOf(checker, objects.realmFamilies.has("proxy")),
           topLevelThis,
         }
       : {},

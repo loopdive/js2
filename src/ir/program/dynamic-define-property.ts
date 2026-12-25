@@ -93,20 +93,22 @@ export const definePropertyOrThrow = (
   operand: IrValueId = key,
 ): Arm => {
   const property = { key, known: constantArgumentOf(b.definitions, operand) };
-  const define = (described: IrValueId): Arm => {
-    const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, described]), ...then(r)];
-    const defineElement: Arm = (r) => {
-      const [fields, defined] = [b.fresh(), b.fresh()];
-      const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
-      return [
-        ...toPropertyDescriptor(b, described, fields),
-        ...defineTypedArrayElement(object, key, fields)(defined),
-        b.branch(defined, then, refused, r, CARRIER),
-      ];
-    };
-    return whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
+  const described = ordinaryAttributes(b, instr, attributes);
+  const realmDefine: Arm = (r) => [
+    realmCall("js.object.descriptor-define", [object, key, described.value]),
+    ...then(r),
+  ];
+  const defineElement: Arm = (r) => {
+    const [fields, defined] = [b.fresh(), b.fresh()];
+    const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
+    return [
+      ...toPropertyDescriptor(b, described.value, fields),
+      ...defineTypedArrayElement(object, key, fields)(defined),
+      b.branch(defined, then, refused, r, CARRIER),
+    ];
   };
-  return unlessUnheldKey(b, instr, object, property, ordinaryAttributes(b, instr, attributes, define));
+  const define = whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
+  return unlessUnheldKey(b, instr, object, property, (r) => [...described.instrs, ...define(r)]);
 };
 
 /** Whether `key` is the string "length", into `result`. */
@@ -208,28 +210,21 @@ const definePossible =
 /** ToPropertyDescriptor's TypeError message for a value that is no object. */
 export const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";
 
-/**
- * (#8166) ToPropertyDescriptor's check of `attributes` before `then`, which gets them as {@link ordinaryAttributes}:
- * the TypeError where they are no object.
- */
-export const describedBy = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  attributes: IrValueId,
-  then: (attributes: IrValueId) => Arm,
-): Arm =>
-  ordinaryAttributes(
-    b,
-    instr,
-    attributes,
-    (described) => (result) =>
-      b.splitKinds(
+/** (#8166) `then` with the fields of ToPropertyDescriptor(`attributes`); the TypeError where they are no object. */
+export const describedBy =
+  (b: ObjectStaticBuilders, instr: IrInstr, attributes: IrValueId, then: (fields: IrValueId) => Arm): Arm =>
+  (result) => {
+    const [described, fields] = [ordinaryAttributes(b, instr, attributes), b.fresh()];
+    return [
+      ...described.instrs,
+      ...b.splitKinds(
         instr,
-        described,
+        described.value,
         (kind) => IS_OBJECT[kind],
-        then(described),
+        (r) => [...toPropertyDescriptor(b, described.value, fields), ...then(fields)(r)],
         () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
         result,
         CARRIER,
       ),
-  );
+    ];
+  };

@@ -54,8 +54,9 @@ var out = log.join();`,
     `const failure = (attributes) => {
   try { Object.defineProperty({}, "x", attributes); } catch (error) { return error.name; }
 };
+const reported = new Proxy({}, { getOwnPropertyDescriptor: () => new Proxy({ value: 1, configurable: true }, {}) });
 const thrower = new Proxy({}, { has() { throw new RangeError("has"); } });
-var out = [failure(new Proxy({ get: 1 }, {})), failure(new Proxy({ get() {}, value: 1 }, {})), failure(thrower), failure(1)].join();`,
+var out = [failure(new Proxy({ get: 1 }, {})), failure(new Proxy({ get() {}, value: 1 }, {})), failure(thrower), failure(1), Reflect.getOwnPropertyDescriptor(reported, "x").value].join();`,
   ],
   [
     "break and continue in the finally of a generator's do-while",
@@ -73,6 +74,10 @@ var out;`,
     `const keys = (text) => { const list = []; for (const key in String(text)) list.push(key + text[key]); return list; };
 let last;
 for (last in "abc");
+var text = "pq", held = { text: "r" }, missing;
+for (const key in text) last += key;
+for (const key in held.text.concat("s")) last += key;
+for (const key in missing) last += key;
 String.prototype.added = 1;
 var out = [...keys("xyz"), "|", ...keys(""), last].join();
 delete String.prototype.added;`,

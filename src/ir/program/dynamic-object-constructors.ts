@@ -115,6 +115,20 @@ export function dynamicObjectConstruction(
 export const dynamicWithObject = (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] =>
   toObjectOrThrow(b, instr, instr.args[0]!, instr.result!);
 
+/** (#9343) The object a for-in walks: a string's String object; the realm's key list answers any other value. */
+export function dynamicForInObject(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const receiver = instr.args[0]!;
+  return b.answeringProxies.splitKinds(
+    instr,
+    receiver,
+    (kind) => kind === "string",
+    (r) => toObjectOf(b, receiver, "string", r)!.instrs,
+    () => (r) => [carried(receiver, r)],
+    instr.result!,
+    CARRIER,
+  );
+}
+
 /**
  * ToObject (§7.1.18) of `value` into `object`, with its TypeError for `undefined` and `null`: a with receiver, and
  * `Object.assign`'s target. A Proxy stays itself; the operations that follow perform its traps.

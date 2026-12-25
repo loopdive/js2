@@ -238,10 +238,10 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
     reads: (name: string): boolean => reads.has(name),
     noteRenamed: (name: string) => void reads.add(name),
-    /** (#9343) `Reflect[name](…)` may call any method of the realm's plain object. */
-    noteComputed({ object, member }: { readonly object?: RealmObject; readonly member?: string }, node: ts.Node) {
-      if (member === undefined && ts.isElementAccessExpression(node.parent) && node.parent.expression === node)
-        object?.methods.forEach((name) => reads.add(name));
+    /** (#9343) `Reflect[name]`, which `node` reads off the realm's plain `object`, may be any of its methods. */
+    noteComputed({ methods }: RealmObject, node: ts.Node) {
+      const key = computedReadKey(node.parent);
+      if (key !== undefined && key !== node && !ts.isStringLiteralLike(key)) methods.forEach((name) => reads.add(name));
     },
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
@@ -378,7 +378,7 @@ function headIteratesString(
   return ts.isArrayLiteralExpression(expression) && expression.elements.some((element) => stringTyped?.(element));
 }
 
-/** (#9343) Whether `node` is a for-in over a string, whose String object it walks (`forInReceiver`). */
+/** (#9343) Whether `node` is a for-in over a string, whose String object it walks (`dynamicForInObject`). */
 const walksString = (node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean =>
   ts.isForInStatement(node) && stringTyped?.(node.expression) === true;
 
@@ -813,7 +813,7 @@ export function programObjects(
     listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
-      methods.noteComputed(read, node);
+      methods.noteComputed(read.object, node);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
       // property is observed, or the direct pow member is replaced.
       if (read.object.family === "math")

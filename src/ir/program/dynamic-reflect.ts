@@ -17,7 +17,6 @@ import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
-import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import {
   hasProperty,
   objectStatic,
@@ -224,13 +223,7 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
   const ordinary = (object: IrValueId): Arm =>
-    describedBy(b, instr, attributes, (described) => (r) => {
-      const fields = b.fresh();
-      return [
-        ...toPropertyDescriptor(b, described, fields),
-        ...ordinaryDefine(b, instr, object, property, fields, key)(r),
-      ];
-    });
+    describedBy(b, instr, attributes, (fields) => ordinaryDefine(b, instr, object, property, fields, key));
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) =>
