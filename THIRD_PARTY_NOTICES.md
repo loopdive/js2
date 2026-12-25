@@ -66,7 +66,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by: `src/stdlib/intl/locale-data.ts` — the tag aliases and likely subtags
 that `Intl.getCanonicalLocales` and `Intl.Locale` need. The tables hold part of
-the data in `assets/intl/pinned-input/` in a shorter form.
+the data in `assets/intl/pinned-input/` in a shorter form. Also `third_party/formatjs/data/`, the data of `Intl` for languages, currencies
+and sorting.
 
 ```
 UNICODE LICENSE V3
@@ -110,4 +111,22 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 SPDX-License-Identifier: Unicode-3.0
+```
+
+## FormatJS
+
+Used by: `third_party/formatjs/`, a changed copy of the packages `@formatjs/ecma402-abstract`, `@formatjs/bigdecimal` and
+`@formatjs/intl-*`. A program that names `Intl` gets the parts that it uses. Their data for languages, currencies and sorting comes
+from Unicode CLDR (above), and the time zones from the tz database, which is in the public domain.
+
+```
+MIT License
+
+Copyright (c) 2023 FormatJS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```

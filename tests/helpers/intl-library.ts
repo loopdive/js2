@@ -1,26 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8843 — src/stdlib/intl as one JavaScript text, joined as ./temporal-library.ts joins Temporal, with the modules that both
-// libraries use in front.
-import { SHARED_MODULES, linkedModule } from "./temporal-library.js";
+// #8843 — the Intl library as one JavaScript text, as a program gets it (#8873), and its own modules.
+import { readdirSync } from "node:fs";
+import { INTL_MEMBERS, intlLibraryText } from "../../src/compiler/intl-library.js";
+import { SHARED_MODULES } from "./temporal-library.js";
 
-export const INTL_MODULES = [
+const DIRECTORY = new URL("../../src/stdlib/intl/", import.meta.url);
+
+/** The modules of `src/stdlib`. Not those of FormatJS, for which the rule of #8579 does not hold. */
+export const INTL_MODULES: readonly string[] = [
   ...SHARED_MODULES,
-  "intl/intrinsics",
-  "intl/locale-data",
-  "intl/table",
-  "intl/subtags",
-  "intl/likely-subtags",
-  "intl/language-id",
-  "intl/locale-id",
-  "intl/slots",
-  "intl/locale-list",
-  "intl/locale",
-  "intl/supported-values",
-  "intl/index",
-] as const;
+  ...readdirSync(DIRECTORY).map((file) => `intl/${file.replace(/\.ts$/, "")}`),
+];
 
 /** The library. It replaces the global object's property `Intl` when it runs, as a library in a program does (#8373). */
-export function linkedIntlLibrary(): string {
-  return `${INTL_MODULES.map(linkedModule).join("")}defineMember(globalThis, "Intl", intl);\n`;
-}
+export const linkedIntlLibrary = (members: readonly string[] = INTL_MEMBERS): string =>
+  intlLibraryText(new Set(members));

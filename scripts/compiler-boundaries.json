@@ -24274,11 +24274,6 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/intl-services.ts",
-      "state": "clean",
-      "layer": "foundation"
-    },
-    {
       "path": "src/shared/contracts/realm-method.ts",
       "state": "clean",
       "layer": "foundation"
@@ -25064,6 +25059,38 @@
       "destination": "compiler",
       "owner": "8917",
       "nextBoundary": "The timer library of a program (#8917); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/compiler/intl-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8873",
+      "nextBoundary": "The library of the object Intl for a program (#8873); moves with realm-library-supply.ts."
+    },
+    {
+      "path": "src/stdlib/generated/intl-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8873",
+      "nextBoundary": "Generated text of src/stdlib/intl and third_party/formatjs (#8873), written by scripts/build-intl-library.mjs; a source join of compiler/intl-library.ts."
+    },
+    {
+      "path": "src/stdlib/intl/locale-match.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8873",
+      "nextBoundary": "Intl library source (#8873), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
+    },
+    {
+      "path": "src/stdlib/intl/supported-lists.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8873",
+      "nextBoundary": "Intl library source (#8873), compiled into programs and imported by no compiler module. It imports only src/stdlib/shared outside its directory and moves with it."
     },
     {
       "path": "src/stdlib/generated/timers-library.ts",

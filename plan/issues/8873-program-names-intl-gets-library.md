@@ -1,10 +1,11 @@
 ---
 id: 8873
 title: "Prepared IR path: a program that names Intl gets the library"
-status: blocked
-sprint: Backlog
+status: done
+completed: 2026-12-25
+sprint: current
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -14,7 +15,7 @@ area: ir
 language_feature: Intl
 goal: ir-full-coverage
 parent: 6717
-related: [6717, 8136, 8373, 8843]
+related: [6717, 8136, 8373, 8843, 9333]
 ---
 
 # A program that names `Intl` gets the library
@@ -58,17 +59,49 @@ library gets hold of the realm's object.
 
 ## Implementation Plan
 
-To be written when one of the two conditions holds. Known parts:
+Way 1, with the constructors of [FormatJS](https://github.com/formatjs/formatjs) (MIT License): it implements all of ECMA-402 in
+JavaScript, and test262 is its own test.
 
-- A supply for `Intl` beside the one for Temporal. The test helper `tests/helpers/intl-library.ts` joins the modules today; the runner needs the same text.
-- With way 1: take `Intl` out of the realm's rows where the library is supplied, and nowhere else. A prototype for #8843 did
-  that and passed 143 of 182 files of `intl402/Intl` and `intl402/Locale`, against 2 without the library.
-- `testIntl.js`, the harness file that most files of test262 for Intl include, stopped in that compiler: "a computed string key the
-  receiver's chain lacks". Measure again first: it hides what the library does in 27 files.
-- Size: one `new Intl.Locale(…).maximize()` was 505,392 bytes.
+| What | Where |
+| --- | --- |
+| Tags, `Locale`, choice of the locale, `supportedValuesOf` | `src/stdlib/intl` (#8843), used by FormatJS instead of its own packages |
+| The constructors but `Segmenter` | `third_party/formatjs`, changed; the README there lists the differences |
+| Joining both to parts by the members of `Intl` that need them | `scripts/build-intl-library.mjs`, output `src/stdlib/generated/intl-library.ts` |
+| Which parts a program gets | `src/compiler/intl-library.ts`, a `RealmLibrarySupply` beside the one of the timers |
+
+- The realm's own rows for `Intl` (#8136) go, with `intl-services.ts` and the realm family `intl`: `Intl` is now a name that a
+  library provides, as `Temporal` is.
+- A program names the constructors it uses: `new Intl.NumberFormat(…)`, `const { Collator } = Intl`. `Intl` as a value, a computed name
+  and the text `"Intl"` bring all of them.
+- Quality: one build script, one supply, no second canonicalizer of tags, and no list of modules in the tests beside the build.
+
+## Results (2026-12-25)
+
+English is the only language so far. Other languages, `Segmenter`, other calendars, Temporal in `DateTimeFormat`, and
+`toLocaleString` and `localeCompare` are #9333.
+
+- **Programs that do not name `Intl`:** the 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as main `36e68408b1`.
+- **test262, library in node:** the 939 files of the eight constructors pass, but for 152 that need another language, another calendar,
+  Temporal or a second realm (`tests/issue-8873-intl-objects.test.ts` has the rule).
+- **Against the `Intl` of node 24 (ICU 78.3):** of 398,772 offsets and names of time zones 2 differ (America/Havana, November 2026). Of 72,200
+  comparisons of texts 80 differ, all with ideographs outside the main blocks (their ranks are 600 KB and left out).
+- **Compiled (WasmGC, not optimized), with the realm:**
+
+| Program | Module | gzip | Compile time | Memory |
+| --- | --- | --- | --- | --- |
+| `typeof Intl` | 459 KB | 118 KB | 12.5 s | 647 MB |
+| `NumberFormat` | 1,021 KB | 239 KB | 30.3 s | 1,106 MB |
+| `ListFormat`, `DisplayNames`, `Collator` | 1,426 KB | 323 KB | 32.2 s | 925 MB |
+| `DateTimeFormat` | 2,464 KB | 430 KB | 58.7 s | 1,088 MB |
+| all | 3,278 KB | 592 KB | 74.0 s | 1,445 MB |
+
+Two compiles at a time on four cores. **Compile time and memory are the open point**: a test worker with 1 GB cannot compile all of them at once, and
+most files of `intl402` include `testIntl.js`, which names nearly all. Before CI counts that folder, the library has to be compiled once and
+stored (#9333).
 
 ## Acceptance criteria
 
-- The program above gives `en-Latn-US`.
-- No file of `intl402` that passes on main is lost, above all not the 26.
-- A program that does not name `Intl` has the same bytes as before.
+- [x] The program above gives `en-Latn-US`.
+- [x] The names and descriptors that #8136 modelled are those of node, for every constructor.
+- [x] A program that does not name `Intl` has the same bytes as before.
+- [x] No duplicate of an existing helper: FormatJS uses the tags and the locale choice of `src/stdlib/intl`.

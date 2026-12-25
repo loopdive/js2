@@ -97,3 +97,8 @@ website/public/graph-data.json
 # scripts/r2-linked-parser-ab-collection-v2/relock.mjs under an approved relock.
 # Prettier re-inlines its short arrays, which makes every relock churn the file.
 scripts/r2-linked-parser-ab-collection-v2/manifest.json
+
+# (#8873) FormatJS as its packages ship it, with our changes: another format would hide them in a comparison.
+third_party/formatjs/**/*.js
+third_party/formatjs/**/*.ts
+third_party/formatjs/data/

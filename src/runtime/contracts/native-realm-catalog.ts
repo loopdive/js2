@@ -43,18 +43,6 @@ import {
   URI_FUNCTION_NAMES,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
-import {
-  INTL_NAMESPACE,
-  INTL_SERVICES,
-  INTL_SERVICE_LENGTH,
-  INTL_SERVICE_REQUIRES,
-  INTL_SERVICE_STATICS,
-  INTL_ID,
-  INTL_KEYS,
-  intlBoundGetterId,
-  intlServicePath,
-  type IntlServiceName,
-} from "../../shared/contracts/intl-services.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS, REVOKER_ID } from "../../shared/contracts/proxy.js";
 import {
   SPECIES_CONSTRUCTORS,
@@ -1237,22 +1225,11 @@ function familyPrototype(
 }
 /**
  * The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`.
- * Its initial name is its path's last part (`Collator` for `Intl.Collator`).
  */
 function familyConstructor(name: string, length: number, requires: readonly string[], statics: readonly Method[] = []) {
   const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
-  const initialName = name.slice(name.lastIndexOf(".") + 1);
   return {
-    ...callable(
-      id,
-      initialName,
-      length,
-      name,
-      requires,
-      [prototype, ...methodProperties(name, statics)],
-      true,
-      "native",
-    ),
+    ...callable(id, name, length, name, requires, [prototype, ...methodProperties(name, statics)], true, "native"),
     aliases: [id, name],
     identityOnly: ["length", "name", "prototype"],
   };
@@ -1380,7 +1357,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | DisposableStackName | WeakHolderName | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | DisposableStackName | WeakHolderName,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1402,47 +1379,6 @@ function familyRows(
       accessorFunction("get", getterId, getter, `${prototype}.${getter}`, needs, "native"),
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
-}
-/**
- * ECMA-402 §8: %Intl%, holding each service constructor (`intl-services.ts`) in `familyRows`' shape; its bound
- * function's accessor is the service's getter. Every Intl row comes with the namespace. Where the current ECMA-402
- * gives the namespace or a prototype more keys than the realm models, a read of one of them aborts (`regexpRows`).
- */
-function intlRows(): NativeRealmIntrinsic[] {
-  const modelled = INTL_SERVICES.map(({ name }) => name);
-  const namespace = plainObjectRows({
-    name: INTL_NAMESPACE,
-    methods: [],
-    constants: INTL_SERVICES.map(({ name }) => reference(name, intrinsicId(intlServicePath(name)))),
-    identityOnly: modelled,
-    initialStringKeys: INTL_KEYS,
-    tagged: true,
-  });
-  const services = INTL_SERVICES.flatMap((service) => {
-    const getter = [service.bound, intlBoundGetterId(service), ["RequireInternalSlot", "BoundFunctionCreate"]] as const;
-    const [ctor, prototype, ...rows] = familyRows(
-      intlServicePath(service.name),
-      INTL_SERVICE_LENGTH,
-      INTL_SERVICE_REQUIRES,
-      INTL_SERVICE_STATICS,
-      service.methods,
-      [getter],
-    );
-    const keys = prototype!.properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
-    return [
-      { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...INTL_SERVICE_STATICS.map(([key]) => key)] },
-      service.unmodelled.length === 0
-        ? prototype!
-        : { ...prototype!, identityOnly: keys, initialStringKeys: [...keys, ...service.unmodelled] },
-      ...rows,
-    ];
-  });
-  // No service function has an algorithm yet: each is a function object whose call is the realm's named abort.
-  return [...namespace, ...services].map((row) => ({
-    ...row,
-    heldWith: INTL_ID,
-    ...(row.callable && { callable: { ...row.callable, implementation: "unavailable" as const } }),
-  }));
 }
 /** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
@@ -2094,8 +2030,6 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...globalFunctionRows(URI_FUNCTION_NAMES, false),
     ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) After every earlier row, so no earlier row moves.
-    ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
@@ -2214,8 +2148,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...asyncGeneratorRows().map(({ id }) => id),
   ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id),
   ...asyncFunctionRows().map(({ id }) => id),
-  // (#8136) Appended, so no earlier selector moves.
-  ...intlRows().map(({ id }) => id),
   ...plainObjectIds(ATOMICS),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,

@@ -1,0 +1,38 @@
+# FormatJS
+
+A changed copy of the parts of [FormatJS](https://github.com/formatjs/formatjs) that implement ECMA-402 (MIT License, `LICENSE.md`).
+`scripts/build-intl-library.mjs` joins it with `src/stdlib/intl` to the library that gives a program the object `Intl` (#8873).
+
+| Package | Version |
+| --- | --- |
+| `@formatjs/bigdecimal` | 0.2.0 |
+| `@formatjs/ecma402-abstract` | 3.2.0 |
+| `@formatjs/intl-collator` | 0.3.5 |
+| `@formatjs/intl-datetimeformat` | 9.0.1 |
+| `@formatjs/intl-displaynames` | 8.0.7 |
+| `@formatjs/intl-durationformat` | 0.13.3 |
+| `@formatjs/intl-listformat` | 9.1.4 |
+| `@formatjs/intl-numberformat` | 11.0.0 |
+| `@formatjs/intl-pluralrules` | 8.0.0 |
+| `@formatjs/intl-relativetimeformat` | 13.0.7 |
+
+## What is different
+
+- Tags of languages, `Intl.Locale` and the choice of a locale come from `src/stdlib/intl`, not from `intl-locale`, `intl-localematcher` and
+  `intl-getcanonicallocales`.
+- The data is JSON text that a constructor parses when it first needs it: the compiler sees one string instead of thousands of
+  objects. The tables of code points, time zones and sort weights are packed (`ecma402-abstract/packed.js`).
+- `intl-collator` is written again on the packed table, with its own decomposition of characters. The order of the ideographs outside the
+  main blocks is by code point, because their ranks alone are 600 KB.
+- The offsets of a time zone after the last change in the table follow its rule. FormatJS gives a few zones a wrong offset there.
+- A number that is given as text does not keep its trailing zeros. They are a proposal, not part of ECMA-402.
+- No use of `parseInt`, `normalize` and regular expressions built at run time.
+
+## New data or another language
+
+```sh
+node third_party/formatjs/import-data.mjs <node_modules/@formatjs> <@formatjs_generated> [locale...]
+node scripts/build-intl-library.mjs
+```
+
+The first argument is a directory with the published packages, the second the data packages that the sources of FormatJS generate.

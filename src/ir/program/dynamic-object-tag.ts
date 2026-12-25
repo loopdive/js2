@@ -39,7 +39,6 @@ import {
 import { DISPOSABLE_STACKS, DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
-import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { hasBrand, realmCall, whereInherits, wrapperKindChain } from "./dynamic-realm-calls.js";
 import {
@@ -247,8 +246,7 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
         tag: OBJECT_TAG[kind],
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8570) §26.1.3.3
-  // and §26.2.3.4, (#8136) ECMA-402 §10.3.2 and its siblings: a collection, buffer, Promise, weak holder or Intl
-  // service prototype's own @@toStringTag.
+  // and §26.2.3.4: a collection, buffer, Promise or weak holder prototype's own @@toStringTag.
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
@@ -258,7 +256,6 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
       (family) => DISPOSABLE_STACKS[family].name,
     ),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
-    ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];
   for (const name of prototypeTagged) tagged.push({ id: `%${name}.prototype%`, tag: name });
   for (const [family, id, tag] of ITERATOR_TAGS) if (holdsFamily(program, family)) tagged.push({ id, tag });

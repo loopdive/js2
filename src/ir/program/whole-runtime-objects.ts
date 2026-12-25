@@ -42,7 +42,6 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
   console: true,
   json: true,
   reflect: true,
-  intl: true,
   generator: true,
   arrayIterator: true,
   collectionIterator: true,
