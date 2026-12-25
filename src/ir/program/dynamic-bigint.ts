@@ -208,7 +208,7 @@ export function bigintMethodAnswer(
       return [numberConst(formatRadix, held), format(bigint, held, r)];
     };
   };
-  const text = radixToString(b, instr, radix ?? 10, "BigInt.prototype.toString", formatted(10), formatted);
+  const text = radixToString(b, instr, radix ?? 10, formatted(10), formatted);
   return (r) => [
     ...thisFamilyValue(b, instr, "bigint", name, receiver, kinds, bigint),
     ...(name === "valueOf" ? [carried(bigint, r)] : text(r)),
