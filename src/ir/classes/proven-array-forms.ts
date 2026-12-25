@@ -143,7 +143,9 @@ class GrowingArray extends ProvenArray {
       (others) => {
         // One call, and not the code that a dynamic read has at its place: a function around it can then be inlined.
         const get = irIntrinsicFuncRef("js.object.get");
-        const other = unboxed(builder, builder.emitCall(get, [others, lengthKey(builder), others], irDynamic())!, F64);
+        const given = unboxed(builder, builder.emitCall(get, [others, lengthKey(builder), others], irDynamic())!, F64);
+        // `>>> 0` keeps the number. It tells the range analysis that this is a uint32, as every length is (#9400).
+        const other = builder.emitBinary("js.shr_u", given, number(builder, 0), F64);
         return builder.emitSelect(builder.emitBinary("f64.gt", other, length, I32), other, length, F64);
       },
       () => length,

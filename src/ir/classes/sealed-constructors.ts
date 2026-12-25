@@ -139,8 +139,7 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 function prototypesWith(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
   if (instance.names()!.includes(key)) return undefined;
   const [, ...above] = instance.chain();
-  const isOneChain = [instance, ...above].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
-  return isOneChain && above.every((each) => !each.isHandedOut && !each.listed && !each.isRemoved(key))
+  return instance.hasOneChain && above.every((each) => !each.isHandedOut && !each.listed && !each.isRemoved(key))
     ? above
     : undefined;
 }

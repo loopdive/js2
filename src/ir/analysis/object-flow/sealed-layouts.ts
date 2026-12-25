@@ -84,12 +84,15 @@ function refusalOf(object: AbstractObject): string | undefined {
 const inheritedFrom = (object: AbstractObject, name: string): AbstractObject[] =>
   [...object.chain()].filter((above) => above !== object && above.offers(name));
 
-/** An object can tell a field that it has from the start from one that only its prototype has. */
+/**
+ * An object can tell a field that it has from the start from one that only its prototype has. The latter starts with what
+ * it inherits, so that has to stay as it was when the object was made.
+ */
 const canChange = (above: AbstractObject, name: string, object: AbstractObject): boolean =>
   above.isFixed(name) ||
   above.listed !== undefined ||
   above.isHandedOut ||
-  (!object.isAlways(name) && above.lastStore(name) >= object.born);
+  (!object.isAlways(name) && (above.lastStore(name) >= object.born || above.isRemoved(name) || !object.hasOneChain));
 
 export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "kindOf">): SealedLayouts {
   const { flow } = known;
