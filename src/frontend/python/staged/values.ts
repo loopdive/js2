@@ -73,6 +73,23 @@ export class DictObject {
   constructor(readonly kind: "dict" | "set" = "dict") {}
 }
 
+/** What `iter`, `zip` or a generator gives: each value once. Its state is in cells, so that the heap can undo it. */
+export class IteratorObject {
+  readonly kind = "iterator";
+  constructor(
+    readonly name: string,
+    readonly next: (at: Node) => Value | undefined,
+  ) {}
+}
+
+/** What `keys()`, `values()` and `items()` of a dict give, which follows the dict. */
+export interface View {
+  readonly kind: "view";
+  readonly name: string;
+  readonly of: DictObject;
+  readonly read: () => readonly Value[];
+}
+
 export class ClassObject {
   readonly kind = "class";
   readonly cells: Cells = new Cells();
@@ -155,8 +172,8 @@ export class ModuleObject {
   constructor(
     readonly name: string,
     readonly cells: Cells,
-    /** Neither the program nor this compiler has it: the first use of one of its names is refused. */
-    readonly isAbsent = false,
+    /** Of a module that nobody has, the first use of a name is refused. */
+    readonly origin: "program" | "library" | "absent",
   ) {}
 }
 
@@ -168,6 +185,8 @@ export type Value =
   | Range
   | ListObject
   | DictObject
+  | IteratorObject
+  | View
   | ClassObject
   | Instance
   | FunctionObject
@@ -196,6 +215,7 @@ export const isScalar = (value: Value): value is Scalar =>
 export function typeName(value: Value): string {
   if (value.kind === "dynamic") return value.type;
   if (value.kind === "instance") return value.type.name;
+  if (value.kind === "iterator" || value.kind === "view") return value.name;
   return value.kind === "none" ? "NoneType" : value.kind;
 }
 

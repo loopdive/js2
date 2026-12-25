@@ -160,7 +160,7 @@ function formattedNow(
 }
 
 /** With the digits of the exact value, of which `toFixed` gives as many as it is asked for. */
-const fixed = (value: number, digits: number): string =>
+export const fixed = (value: number, digits: number): string =>
   (Object.is(value, -0) ? "-" : "") + roundedHalfEven(value, digits);
 
 /** `toFixed` rounds a tie away from zero, Python to the even digit. */

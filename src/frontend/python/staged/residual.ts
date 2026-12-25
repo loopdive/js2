@@ -9,6 +9,8 @@ type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
 export class Residual {
   /** Where the evaluated program is. */
   position: PythonPosition = { line: 1, column: 1 };
+  /** How often the program has printed, also where that code is dropped again. */
+  effects = 0;
   /** The kernels that may be called. */
   readonly kernels = new Set<string>();
   private block: Statement[] = [];

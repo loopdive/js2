@@ -8,6 +8,7 @@ import { branched } from "./branches.js";
 import { Ended, raise, type Raised } from "./errors.js";
 import { bindArguments } from "./functions.js";
 import { Heap } from "./heap.js";
+import { iteratorOf, keysOf, valuesOf } from "./iteration.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
@@ -17,7 +18,6 @@ import {
   type ClassObject,
   type FunctionObject,
   Instance,
-  int,
   type ModuleObject,
   NONE,
   type Scalar,
@@ -113,27 +113,13 @@ export class Evaluator {
       case "str":
         return [...value.value].map(str);
       case "dict":
-        return [...value.cells.keys()].map((key) => value.keys.get(key)!);
       case "set":
-        return [...value.keys.values()];
-      case "range": {
-        const { start, stop, step } = value;
-        if (start.kind !== "int" || stop.kind !== "int" || step.kind !== "int") break;
-        const length = Math.max(0, Math.ceil((stop.value - start.value) / step.value));
-        return Array.from({ length }, (_, index) => int(start.value + index * step.value));
-      }
-      case "instance": {
-        const own = this.special(value, "__iter__", [], at);
-        if (own) return this.iterate(own, at);
-        break;
-      }
-      case "dynamic":
-        if (value.type.startsWith("list")) break;
-        return raise("TypeError", `'${value.type}' object is not iterable`, at);
+        return keysOf(value);
+      case "view":
+        return value.read();
+      default:
+        return [...valuesOf(iteratorOf(this, value, at), at)];
     }
-    return value.kind === "range" || value.kind === "dynamic"
-      ? refuse("values whose number is known only at run time are not supported here", at)
-      : raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
   }
 
   /** Raise unless `condition` holds. */

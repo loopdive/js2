@@ -6,6 +6,7 @@ import { Joiner } from "./branches.js";
 import type { Evaluator } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
 import { lengthOf } from "./operators.js";
+import { iteratorOf } from "./iteration.js";
 import type { Scope } from "./scope.js";
 import { type Completion, runStatements } from "./statements.js";
 import { assign } from "./targets.js";
@@ -40,15 +41,18 @@ type Rest = (from: number) => void;
 
 export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Completion {
   const given = evaluate(run, scope, at.iterable);
-  const iterable = run.special(given, "__iter__", [], at) ?? given;
+  const iterable = given.kind === "instance" ? iteratorOf(run, given, at.iterable) : given;
   const pass = (value: Value): Completion => {
     assign(run, scope, at.target, value);
     return runStatements(run, scope, at.body);
   };
   if (iterable.kind === "dynamic") return overList(run, iterable, at, pass);
   if (iterable.kind !== "range") {
-    const items = run.iterate(iterable, at.iterable);
-    return repeated(run, (index) => (index < items.length ? () => pass(items[index]!) : undefined));
+    const values = iteratorOf(run, iterable, at.iterable);
+    return repeated(run, () => {
+      const value = values.next(at);
+      return value && (() => pass(value));
+    });
   }
   const length = lengthOf(run, iterable, at.iterable);
   const rest: Rest = (from) => overRange(run, startingAt(run, iterable, from, at), at, pass);
@@ -105,8 +109,8 @@ function repeated(run: Evaluator, next: NextPass, rest?: Rest): Completion {
     if (!pass) return undefined;
     const mark = heap.mark();
     const tried = trial(run, pass);
-    const isLast = tried.error === undefined && !next(index + 1);
-    if (rest && !copies && !isLast && (tried.code.length || tried.error instanceof PythonCompileError)) {
+    const canStay = rest && !copies && (tried.error !== undefined || next(index + 1));
+    if (canStay && (tried.code.length || tried.error instanceof PythonCompileError)) {
       heap.undoTo(mark);
       const left = trial(run, () => rest(index) as undefined);
       if (!(left.error instanceof PythonCompileError)) {

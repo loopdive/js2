@@ -6,6 +6,8 @@ interface Write {
   readonly cells: Cells;
   readonly name: string;
   readonly before: Value | undefined;
+  /** All values before a deletion: their order is that of a dict. */
+  readonly all?: readonly (readonly [string, Value])[];
 }
 
 export interface Change extends Write {
@@ -27,7 +29,7 @@ export class Heap {
   }
 
   delete(cells: Cells, name: string): void {
-    this.writes.push({ cells, name, before: cells.get(name) });
+    this.writes.push({ cells, name, before: cells.get(name), all: [...cells] });
     cells.delete(name);
   }
 
@@ -48,9 +50,12 @@ export class Heap {
   }
 
   undoTo({ writes, nextObject }: Mark): void {
-    for (const { cells, name, before } of this.writes.splice(writes).reverse()) {
+    for (const { cells, name, before, all } of this.writes.splice(writes).reverse()) {
       if (cells.born >= nextObject) continue;
-      if (before) cells.set(name, before);
+      if (all) {
+        cells.clear();
+        for (const [each, value] of all) cells.set(each, value);
+      } else if (before) cells.set(name, before);
       else cells.delete(name);
     }
   }

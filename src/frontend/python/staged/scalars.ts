@@ -40,7 +40,11 @@ function calculatedNow(operator: ArithmeticOperator, one: NumberConstant, two: N
     case "*":
       return number(left * right);
     case "**":
-      return isFloat || right < 0 ? float(left ** right) : exact(left ** right, at);
+      if (left === 0 && right < 0) return raise("ZeroDivisionError", "zero to a negative power", at);
+      if (left < 0 && !Number.isInteger(right)) return refuse("a complex number is not supported", at);
+      if (isFloat || right < 0) return float(left ** right);
+      // JavaScript's power of floats is not always exact.
+      return exact(Math.abs(left) > 1 && right > 53 ? Infinity : Number(BigInt(left) ** BigInt(right)), at);
     case "@":
       return refuse("'@' of numbers is not supported", at);
   }

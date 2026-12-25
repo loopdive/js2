@@ -7,9 +7,11 @@ import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { keyName } from "./functions.js";
+import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
+import { generated, iteratorOf, valuesOf as valuesIn } from "./iteration.js";
 import { collected } from "./loops.js";
-import { comparison, negation, operated, truth } from "./operators.js";
+import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { negated } from "./scalars.js";
 import { Scope } from "./scope.js";
 import { assign } from "./targets.js";
@@ -22,6 +24,7 @@ import {
   FunctionObject,
   int,
   isNumber,
+  IteratorObject,
   ListObject,
   NONE,
   type Scalar,
@@ -45,6 +48,7 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     return (
       scope.find(at.name) ??
       run.builtins.get(at.name) ??
+      (isPythonBuiltin(at.name) ? refuse(`'${at.name}' is not supported here`, at) : undefined) ??
       raise("NameError", `name '${at.name}' is not defined or may have no value here`, at)
     );
   },
@@ -213,22 +217,50 @@ function comprehended(run: Evaluator, outer: Scope, at: ExpressionOf<"comprehens
       assign(run, scope, first!.target, item);
       return evaluate(run, scope, at.element);
     });
-  const items: Value[] = [];
-  const dict = new DictObject(at.result === "set" ? "set" : "dict");
-  const visit = (clauses: readonly ComprehensionClause[], values?: readonly Value[]): void => {
-    const [clause, ...inner] = clauses;
-    if (clause) {
-      for (const value of values ?? run.iterate(evaluate(run, scope, clause.iterable), clause.iterable)) {
-        assign(run, scope, clause.target, value);
-        if (clause.conditions.every((condition) => known(truthOf(run, scope, condition), condition))) visit(inner);
-      }
-    } else if (makesList) items.push(evaluate(run, scope, at.element));
-    else if (at.key) enter(dict, evaluate(run, scope, at.key), evaluate(run, scope, at.element), at);
-    else enter(dict, evaluate(run, scope, at.element), NONE, at);
-  };
-  visit(at.clauses, run.iterate(iterable, first!.iterable));
-  return makesList ? new ListObject(items) : dict;
+  const outermost = iteratorOf(run, iterable, first!.iterable);
+  if (at.result !== "generator") return collectedNow(run, scope, at, outermost);
+  if (at.clauses.length === 1) return lazily(run, scope, at, outermost);
+  const values = tuple([...valuesIn(outermost, first!.iterable)]);
+  return generated(
+    run,
+    at,
+    () => (collectedNow(run, scope, at, iteratorOf(run, values, first!.iterable)) as ListObject).items,
+  );
 }
 
-const known = (condition: Scalar, at: Expression): boolean =>
-  condition.kind === "bool" ? condition.value : refuse("a condition known only at run time is not supported here", at);
+/** A generator with one `for`, which makes each value when it is asked for. */
+function lazily(run: Evaluator, scope: Scope, at: ExpressionOf<"comprehension">, outermost: IteratorObject): Value {
+  const { target, conditions } = at.clauses[0]!;
+  return new IteratorObject("generator", (node) => {
+    for (const value of valuesIn(outermost, node)) {
+      assign(run, scope, target, value);
+      if (conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition)))
+        return evaluate(run, scope, at.element);
+    }
+    return undefined;
+  });
+}
+
+function collectedNow(
+  run: Evaluator,
+  scope: Scope,
+  at: ExpressionOf<"comprehension">,
+  outermost: IteratorObject,
+): ListObject | DictObject {
+  const items: Value[] = [];
+  const dict = new DictObject(at.result === "set" ? "set" : "dict");
+  const visit = ([clause, ...inner]: readonly ComprehensionClause[], given?: IteratorObject): void => {
+    if (clause) {
+      const { target, iterable, conditions } = clause;
+      const values = given ?? iteratorOf(run, evaluate(run, scope, iterable), iterable);
+      for (const value of valuesIn(values, iterable)) {
+        assign(run, scope, target, value);
+        if (conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition))) visit(inner);
+      }
+    } else if (at.key) enter(dict, evaluate(run, scope, at.key), evaluate(run, scope, at.element), at);
+    else if (at.result === "set") enter(dict, evaluate(run, scope, at.element), NONE, at);
+    else items.push(evaluate(run, scope, at.element));
+  };
+  visit(at.clauses, outermost);
+  return at.key || at.result === "set" ? dict : new ListObject(items);
+}

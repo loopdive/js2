@@ -29,7 +29,7 @@ export function residualProgram(main: SourceFile, find: FindModule): readonly St
 
   const load = (name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject => {
     const cells: Cells = new Cells([["__name__", str(name)]]);
-    const module = new ModuleObject(name, cells);
+    const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
     // Before it runs, because another module that it imports can ask for it.
     modules.set(name, module);
     const scope = new FileScope(cells, file.name, isLibrary);
@@ -43,8 +43,8 @@ export function residualProgram(main: SourceFile, find: FindModule): readonly St
     const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
     const library = TORCH.get(name);
     const own = library === undefined ? find(name) : { name, text: library };
-    if (!own && parent && !parent.isAbsent) refuse(`cannot import '${name}'`, at);
-    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), true);
+    if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
+    const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
     modules.set(name, module);
     parent?.cells.set(name.slice(name.lastIndexOf(".") + 1), module);
     if (name === "torch") run.memory = loopMemory(run, module);
@@ -55,7 +55,7 @@ export function residualProgram(main: SourceFile, find: FindModule): readonly St
     builtins(() => run),
     importModule,
   );
-  modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run))));
+  modules.set("math", new ModuleObject("math", new Cells(mathModule(() => run)), "library"));
   modules.set(
     "_kernels",
     kernelModule(() => run),

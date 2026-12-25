@@ -106,7 +106,7 @@ print(first, middle, last, middle[::-1], middle[1:], (first, last) + (7,))
 a, b = b, a
 print(a, b, c, [*middle, *(8, 9)], {**{"x": 1}, "y": 2})
 print(7 // 2, -7 // 2, 7 % -3, 2**-1, 7 / 2, 1e-05, 1e22, 0.1 + 0.2, float("inf"), round(2.5), abs(-3))
-print(math.sqrt(2), math.cos(math.pi), int("12") + int(3.9), bool([]), str(None), not 0, 1 < 2 < 3)
+print(math.sqrt(2), math.floor(-math.pi), int("12") + int(3.9), bool([]), str(None), not 0, 1 < 2 < 3)
 print("%d items, %.2f%%, %s" % (3, 12.345, "ok"), f"{3.14159:.2f} {42:5d}| {'x'!r}", "a,b".split(","), "-" * 3)
 print(all(size > 1 for size in square.sizes), any(size > 4 for size in box.sizes), list(zip("ab", [1, 2])))
 print("model.weight".endswith("weight"), "model.weight".startswith("bias"), "a-b".replace("-", "+"), " x ".strip())

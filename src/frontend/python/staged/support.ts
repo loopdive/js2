@@ -35,7 +35,7 @@ export function kernelModule(run: () => Evaluator): ModuleObject {
       return { kind: "builtin", name, call: ({ values }, at) => called(run(), name, values, at) };
     }
   })();
-  return new ModuleObject("_kernels", cells);
+  return new ModuleObject("_kernels", cells, "library");
 }
 
 /** The name of a kernel in the program that is left. */
@@ -96,5 +96,5 @@ export function stagedModule(run: () => Evaluator): ModuleObject {
   };
   const cells: Cells = new Cells(Object.entries(calls).map(([name, call]) => [name, { kind: "builtin", name, call }]));
   cells.set("float", { kind: "builtin", name: "float", call: () => NONE });
-  return new ModuleObject("_staged", cells);
+  return new ModuleObject("_staged", cells, "library");
 }

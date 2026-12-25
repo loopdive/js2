@@ -67,7 +67,7 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
   from: (run, scope, at) => {
     const module = run.importModule(at.module, at);
     for (const { name, local, position } of at.names) {
-      const found = module.isAbsent ? undefined : module.cells.get(name);
+      const found = module.origin === "absent" ? undefined : module.cells.get(name);
       bind(run, scope, local, found ?? run.importModule(`${at.module}.${name}`, { position }));
     }
   },

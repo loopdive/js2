@@ -68,9 +68,35 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   const [own, reflected] = COMPARISON[operator]!;
   const special = run.special(left, own, [right], at) ?? run.special(right, reflected, [left], at);
   if (special) return special;
-  if (operator !== "==" && operator !== "!=")
+  if (operator !== "==" && operator !== "!=") {
+    if ((left.kind === "tuple" || left.kind === "list") && right.kind === left.kind)
+      return itemsCompared(run, operator, left.items, right.items, at);
     return refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at);
+  }
   return negatedIf(run, isNegated, equal(run, left, right, at));
+}
+
+/** The first items that differ decide, or else the lengths. */
+function itemsCompared(
+  run: Evaluator,
+  operator: ComparisonOperator,
+  left: readonly Value[],
+  right: readonly Value[],
+  at: Node,
+): Value {
+  const differs = (item: Value, index: number): boolean => {
+    const other = right[index];
+    return !other || !isKnownTrue(run, comparison(run, "==", item, other, at), at);
+  };
+  const index = left.findIndex(differs);
+  if (index >= 0 && index < right.length) return comparison(run, operator, left[index]!, right[index]!, at);
+  return comparison(run, operator, int(left.length), int(right.length), at);
+}
+
+/** The truth of `value` where the evaluation itself depends on it. */
+export function isKnownTrue(run: Evaluator, value: Value, at: Node): boolean {
+  const known = truth(run, value, at);
+  return known.kind === "bool" ? known.value : refuse("this needs values that are known at compile time", at);
 }
 
 const negatedIf = (run: Evaluator, isNegated: boolean, value: Scalar): Scalar =>
@@ -108,16 +134,9 @@ export function negation(run: Evaluator, value: Scalar): Scalar {
 function contains(run: Evaluator, container: Value, value: Value, at: Node): Scalar {
   if (container.kind === "dict" || container.kind === "set") return bool(container.cells.has(keyName(value, at)));
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
-  if (container.kind !== "tuple" && container.kind !== "list")
+  if (container.kind !== "tuple" && container.kind !== "list" && container.kind !== "view")
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
-  return bool(
-    container.items.some((item) => {
-      const found = truth(run, comparison(run, "==", item, value, at), at);
-      return found.kind === "bool"
-        ? found.value
-        : refuse("'in' with values known only at run time is not supported", at);
-    }),
-  );
+  return bool(run.iterate(container, at).some((item) => isKnownTrue(run, comparison(run, "==", item, value, at), at)));
 }
 
 /** The truth of `value`, of the type `bool`. */
@@ -147,6 +166,8 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
     case "dict":
     case "set":
       return int(value.cells.size);
+    case "view":
+      return int(value.of.cells.size);
     case "range":
       return rangeLength(run, value, at);
     case "dynamic":

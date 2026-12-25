@@ -19,7 +19,7 @@ function bound(run: Evaluator, found: Value, self: Value, type: ClassObject, at:
 export function findAttribute(run: Evaluator, object: Value, name: string, at: Node): Value | undefined {
   switch (object.kind) {
     case "module":
-      if (object.isAbsent) refuse(`the module '${object.name}' is not supported`, at);
+      if (object.origin === "absent") refuse(`the module '${object.name}' is not supported`, at);
       return object.cells.get(name);
     case "class": {
       if (name === "__name__") return str(object.name);
@@ -50,6 +50,9 @@ export function findAttribute(run: Evaluator, object: Value, name: string, at: N
 
 export const attributeOf = (run: Evaluator, object: Value, name: string, at: Node): Value =>
   findAttribute(run, object, name, at) ??
+  (object.kind === "module" && object.origin === "library"
+    ? refuse(`'${object.name}.${name}' is not supported`, at)
+    : undefined) ??
   raise(
     "AttributeError",
     object.kind === "module"
