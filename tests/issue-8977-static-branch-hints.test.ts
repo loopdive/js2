@@ -13,75 +13,33 @@ import {
   type WasmBranchProfile,
   withoutBranchHints,
 } from "../src/emit/branch-hints.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
+import type { Instr } from "../src/ir/types.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
+import {
+  branchModule,
+  call,
+  empty,
+  get,
+  goOn,
+  hintsOf,
+  i32,
+  literal,
+  loop,
+  trap,
+  when,
+  work,
+} from "./helpers/branch-hint-modules.js";
 import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
 
-const i32 = { kind: "i32" } as const;
-const empty = { kind: "empty" } as const;
-const literal = (value: number): Instr => ({ op: "i32.const", value });
-const get: Instr = { op: "local.get", index: 0 };
 const keep: Instr = { op: "local.tee", index: 0 };
-const work: Instr[] = [{ op: "nop" }];
-const call: Instr[] = [{ op: "call", funcIdx: 0 }];
-const trap: Instr[] = [{ op: "unreachable" }];
 const raise: Instr[] = [{ op: "throw", tagIdx: 0 }];
 const callValue: Instr = { op: "call_ref", typeIdx: 0 };
-const loop = (body: Instr[]): Instr => ({ op: "loop", blockType: empty, body });
-const goOn: Instr = { op: "br", depth: 1 };
-const goRound: Instr = { op: "br", depth: 0 };
-const when = (then: Instr[], otherwise?: Instr[]): Instr => ({
-  op: "if",
-  blockType: empty,
-  then,
-  ...(otherwise ? { else: otherwise } : {}),
-});
-
-/** Function 0 of the module (`leaf`, imported or not) is what an arm calls. `run` holds the branch under test. */
-function fixture(body: Instr[], imported = false) {
-  const mod = createEmptyModule();
-  mod.types.push({ kind: "func", params: [], results: [] }, { kind: "func", params: [i32], results: [i32] });
-  mod.tags.push({ name: "error", typeIdx: 0 });
-  mod.memories.push({ min: 1 });
-  // Only an imported function takes a place in the numbering of functions.
-  if (imported)
-    mod.imports.push(
-      { module: "host", name: "flag", desc: { kind: "global", type: i32, mutable: false } },
-      { module: "host", name: "leaf", desc: { kind: "func", typeIdx: 0 } },
-    );
-  else mod.functions.push({ name: "leaf", typeIdx: 0, locals: [], exported: false, body: [] });
-  mod.functions.push({ name: "run", typeIdx: 1, locals: [], exported: true, body: [...body, literal(7)] });
-  mod.exports.push({ name: "run", desc: { kind: "func", index: 1 } });
-  return emitBinary(mod);
-}
-
-const SECTION = "metadata.code.branch_hint";
-/**
- * The section's rows as `[function, direction, direction, ...]`, each at the offset of an `if` or a `br_if`. Every number
- * of a small module fits in one byte.
- */
-function hintsOf(binary: Uint8Array) {
-  const module = new WebAssembly.Module(binary as BufferSource);
-  const [payload] = WebAssembly.Module.customSections(module, SECTION);
-  if (!payload) return [];
-  const bodies = [...emittedFunctionBodies(binary)];
-  const imported = WebAssembly.Module.imports(module).filter(({ kind }) => kind === "function").length;
-  const bytes = [...new Uint8Array(payload)];
-  const next = () => bytes.shift()!;
-  return Array.from({ length: next() }, () => {
-    const index = next();
-    const directions = Array.from({ length: next() }, () => {
-      expect([0x04, 0x0d]).toContain(bodies[index - imported]![next()]);
-      expect(next()).toBe(1); // size of the hint
-      return next();
-    });
-    return [index, ...directions];
-  });
-}
+const jump = (depth: number): Instr => ({ op: "br", depth });
+const block = (body: Instr[]): Instr => ({ op: "block", blockType: empty, body });
+const fixture = (body: Instr[], imported = false) => emitBinary(branchModule(body, imported));
 const directions = (body: Instr[]) => hintsOf(applyStaticBranchHints(fixture(body)).binary);
 
-describe("#8977, #9402 static branch hints", () => {
+describe("#8977, #9402, #9460 static branch hints", () => {
   it.each([
     ["the then arm traps", [get, when(trap, work)], 0],
     ["the else arm traps", [get, when(work, trap)], 1],
@@ -90,32 +48,34 @@ describe("#8977, #9402 static branch hints", () => {
     ["only the then arm calls", [get, when(call, work)], 0],
     ["only the else arm calls", [get, when(work, call)], 1],
     ["only the then arm calls a function value", [get, when([{ op: "ref.null", typeIdx: 0 }, callValue], work)], 0],
-    [
-      "the arm with the call leaves a block that is no loop",
-      [{ op: "block", blockType: empty, body: [get, when([...call, goOn])] }],
-      0,
-    ],
-    [
-      "a then arm without an else calls in a nested block",
-      [get, when([{ op: "block", blockType: empty, body: call }])],
-      0,
-    ],
+    ["the arm with the call leaves a block that is no loop", [block([get, when([...call, goOn])])], 0],
+    ["a then arm without an else calls in a nested block", [get, when([block(call)])], 0],
     ["one arm traps after a call, the other calls", [get, when([...call, ...trap], call)], 0],
     ["the arm with the call is the one that goes on", [get, when(call, trap)], 1],
-    ["the arm with the call leaves the loop", [loop([get, when(call, [goOn])])], 0],
+    ["the arm with the call goes on in the loop", [loop([block([get, when([...call, goOn])]), ...work])], 0],
+    [
+      "the arm with the call returns out of a loop",
+      [loop([get, when([...call, literal(7), { op: "return" }]), jump(0)])],
+      0,
+    ],
   ] satisfies [string, Instr[], number][])("guesses the other arm when %s", (_, body, direction) => {
     expect(directions(body)).toEqual([[1, direction]]);
   });
 
   it.each([
-    ["then arm that calls", [loop([get, when([...call, goOn])])], 1],
-    ["else arm that calls", [loop([get, when(work, [...call, goOn])])], 0],
-    ["then arm beside one that calls", [loop([get, when([...work, goOn], call)])], 1],
-    ["then arm behind the test for a missing value", [loop([get, { op: "i32.eqz" }, when([...work, goOn])])], 1],
-  ] satisfies [string, Instr[], number][])("takes a %s and closes the loop for its body", (_, body, hint) => {
-    expect(directions(body)).toEqual([[1, hint]]);
+    ["the then arm goes round and the loop ends behind the if", [loop([get, when([...call, goOn])])]],
+    ["the else arm goes round", [loop([get, when(work, [...call, goOn])])]],
+    ["an arm goes round behind the test for a missing value", [loop([get, { op: "i32.eqz" }, when([goOn], call)])]],
+    ["an arm jumps out", [block([loop([get, when([...call, jump(2)]), jump(0)])])]],
+    ["an arm jumps to the end of the loop", [loop([block([get, when([...call, jump(1)]), jump(1)])])]],
+    ["a br_if jumps out", [block([loop([get, { op: "br_if", depth: 1 }, jump(0)])])]],
+    ["a br_if jumps to the end of the loop", [loop([block([get, { op: "br_if", depth: 0 }, jump(1)])])]],
+    ["a br_if goes round", [loop([...work, get, { op: "br_if", depth: 0 }])]],
+  ] satisfies [string, Instr[]][])("makes no guess whether a loop goes on where %s", (_, body) => {
+    expect(directions(body)).toEqual([]);
   });
 
+  const limit: Instr = { op: "global.get", index: 0 };
   const word: Instr[] = [get, { op: "i64.extend_i32_u" }, { op: "i64.const", value: 3n }];
   it.each([
     ["a value is of a kind", [get, literal(3), { op: "i32.eq" }], 1],
@@ -130,14 +90,20 @@ describe("#8977, #9402 static branch hints", () => {
     ["two facts are true", [get, get, { op: "i32.and" }], 1],
     ["a value is of a kind, and keeps the answer", [get, literal(3), { op: "i32.eq" }, keep], 1],
     ["an object is loaded and kept", [get, { op: "i32.load", align: 2, offset: 0 }, keep], 1],
+    ["an index is less than the length", [get, get, { op: "i32.lt_u" }], 1],
+    ["a length is greater than the index", [get, get, { op: "i32.gt_u" }], 1],
+    ["an index is at least the length", [get, get, { op: "i32.ge_u" }], 0],
+    ["a length is at most the index", [get, get, { op: "i32.le_u" }], 0],
+    ["a limit is less than the address", [limit, get, { op: "i32.lt_u" }], 0],
+    ["an address is greater than the limit", [get, limit, { op: "i32.gt_u" }], 0],
   ] satisfies [string, Instr[], number][])("knows the usual answer of the test whether %s", (_, test, direction) => {
     expect(directions([...test, when(work, work)])).toEqual([[1, direction]]);
-    // It outranks a call in one arm, not a trap or the body of a loop.
+    // It outranks a call in one arm, not a trap or the end of a loop.
     expect(directions([...test, when(call, work)])).toEqual([[1, direction]]);
     expect(directions([...test, when(work, call)])).toEqual([[1, direction]]);
     expect(directions([...test, when(trap, work)])).toEqual([[1, 0]]);
     expect(directions([...test, when(work, trap)])).toEqual([[1, 1]]);
-    expect(directions([loop([...test, when([...call, goOn])])])).toEqual([[1, 1]]);
+    expect(directions([loop([...test, when([...call, goOn])])])).toEqual([]);
   });
 
   const nops = (count: number): Instr[] => Array.from({ length: count }, () => ({ op: "nop" }));
@@ -151,9 +117,8 @@ describe("#8977, #9402 static branch hints", () => {
     expect(directions(large)).toEqual([]);
   });
 
-  it("makes a large arm rare that traps or leaves the loop, and a large one likely", () => {
+  it("makes a large arm rare that traps, and a large one likely", () => {
     expect(directions([get, when([...nops(41), ...trap])])).toEqual([[1, 0]]);
-    expect(directions([loop([get, when([goRound], nops(41))])])).toEqual([[1, 1]]);
     expect(directions([...missing, when(work, nops(41))])).toEqual([[1, 0]]);
   });
 
@@ -164,8 +129,9 @@ describe("#8977, #9402 static branch hints", () => {
   });
 
   it("expects any other br_if to stay", () => {
-    const left: Instr = { op: "block", blockType: empty, body: [get, { op: "br_if", depth: 0 }, ...call] };
+    const left = block([get, { op: "br_if", depth: 0 }, ...call]);
     expect(directions([left])).toEqual([[1, 0]]);
+    expect(directions([loop([left, jump(0)])])).toEqual([[1, 0]]);
   });
 
   it("does not take an arm for the body of a loop that goes on behind it", () => {
@@ -175,7 +141,6 @@ describe("#8977, #9402 static branch hints", () => {
   it.each([
     ["neither arm stops or calls", [get, when(work, work)]],
     ["it compares two values", [get, get, { op: "i32.eq" }, when(work, work)]],
-    ["an index or an address is below a limit", [get, get, { op: "i32.lt_u" }, when(work, work)]],
     ["it tests a loaded value that nobody keeps", [get, { op: "i32.load", align: 2, offset: 0 }, when(work, work)]],
     ["the comparison answers either way", [get, literal(3), { op: "i32.lt_s" }, when(work, work)]],
     ["both arms call", [get, when(call, call)]],
@@ -183,9 +148,8 @@ describe("#8977, #9402 static branch hints", () => {
     // `unreachable` behind the end of a block that never goes on is no trap.
     [
       "an arm goes round a loop until it returns",
-      [get, when([loop([get, when([literal(7), { op: "return" }]), goRound]), ...trap], work)],
+      [get, when([loop([get, when([literal(7), { op: "return" }]), jump(0)]), ...trap], work)],
     ],
-    ["a br_if goes round a loop", [loop([...work, get, { op: "br_if", depth: 0 }])]],
   ] satisfies [string, Instr[]][])("makes no guess when %s", (_, body) => {
     const binary = fixture(body);
     expect(applyStaticBranchHints(binary).binary).toBe(binary);
@@ -198,7 +162,7 @@ describe("#8977, #9402 static branch hints", () => {
 
   it.each([
     ["an if whose arms both stop", when(trap, raise)],
-    ["a block that stops", { op: "block", blockType: empty, body: trap }],
+    ["a block that stops", block(trap)],
   ] satisfies [string, Instr][])("sees the end of the function in %s with nothing behind it", (_, inner) => {
     const flag = inner.op === "if" ? [get] : [];
     expect(directions([get, when([...flag, inner, ...trap], work)])).toEqual([[1, 0]]);
