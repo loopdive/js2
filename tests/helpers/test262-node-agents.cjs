@@ -57,15 +57,19 @@ globalThis.$262 = {
 
 const harness = join(__dirname, "../../test262/harness");
 const body = readFileSync(process.argv[2], "utf8");
+const isAsync = /flags:\s*\[[^\]]*\basync\b/.test(body);
 const includes = (/includes:\s*\[([^\]]*)\]/.exec(body)?.[1] ?? "").split(",").map((name) => name.trim());
-const prefix = ["assert.js", "sta.js", ...includes.filter(Boolean)].map((name) =>
-  readFileSync(join(harness, name), "utf8"),
-);
-let verdict = "pass";
+const own = isAsync ? ["assert.js", "sta.js", "doneprintHandle.js"] : ["assert.js", "sta.js"];
+const prefix = [...own, ...includes.filter(Boolean)].map((name) => readFileSync(join(harness, name), "utf8"));
+// An async test ends when `$DONE` prints; the workers keep Node alive until then.
+const end = (verdict) => {
+  for (const worker of workers) worker.terminate();
+  console.log(verdict);
+};
+globalThis.print = (line) => end(line === "Test262:AsyncTestComplete" ? "pass" : `fail ${line}`);
 try {
   runInThisContext(prefix.join("\n") + "\n" + body);
+  if (!isAsync) end("pass");
 } catch (error) {
-  verdict = `fail ${error}`;
+  end(`fail ${error}`);
 }
-for (const worker of workers) worker.terminate();
-console.log(verdict);
