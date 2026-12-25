@@ -105,11 +105,17 @@ export class LiveCode {
   readonly #useGlobal: (index: number) => void;
   readonly #functions = new Set<number>();
   readonly #pending: number[] = [];
+  #throws = false;
 
   /** `useGlobal` hears of the globals that this code names, each as often as it does. */
   constructor(module: PhysicalModuleStorage, useGlobal: (index: number) => void = () => {}) {
     this.#module = module;
     this.#useGlobal = useGlobal;
+  }
+
+  /** Whether code that was looked at has a `throw`. */
+  get throws(): boolean {
+    return this.#throws;
   }
 
   reach(handle: FuncHandle): void {
@@ -121,6 +127,7 @@ export class LiveCode {
 
   look(code: readonly Instr[]): void {
     walkInstructionDag(code, (instr) => {
+      if (instr.op === "throw") this.#throws = true;
       if (instr.op === "call" || instr.op === "return_call" || instr.op === "ref.func") this.reach(instr.funcIdx);
       if (instr.op === "global.get" || instr.op === "global.set") this.#useGlobal(instr.index);
     });
