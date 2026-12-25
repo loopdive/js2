@@ -64,7 +64,7 @@ const spells = (key: Key, name: string): boolean =>
 export type Accessor = "get" | "set";
 
 /** How a property is read or written: `run` calls the accessors found on the way. */
-type Run = (accessor: Known) => Known;
+export type Run = (accessor: Known) => Known;
 
 /** The arguments of a call: those with a known position, and the rest behind a spread. */
 export interface Arguments {
@@ -196,6 +196,10 @@ export class AbstractObject {
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === INDEX ? this.elements : this.#others).add(value);
+    this.runSetters(key, run);
+  }
+
+  runSetters(key: Key, run: Run): void {
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
   }
 
@@ -390,6 +394,15 @@ export class AbstractObject {
   get hasSetPrototype(): boolean {
     return (
       this.prototypes.open !== undefined || [...this.chain()].some(({ origin: { at } }) => at === "Object.prototype")
+    );
+  }
+
+  /** What a read of `name` can find that the file stored, and not the language. */
+  added(name: string): Known {
+    const { builtIns } = this.progress.outside;
+    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
+    return join(
+      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
     );
   }
 

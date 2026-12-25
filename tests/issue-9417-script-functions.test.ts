@@ -27,6 +27,15 @@ const PROVEN: Readonly<Record<string, Script>> = {
     `${KIND_OF_TWO} var own = { max: 1 }; own.max = "s"; print(kind(Math.max(1, 2))); print(own.max);`,
     ["kind(n number) string"],
   ],
+  "a function that gets a parameter of one that passes its arguments on": [
+    `${KIND_OF_TWO} function add(a, b) { return a + b; }
+     function pass(a, b) { return kind(a) + add.apply(null, arguments); } print(pass(1, 2));`,
+    ["kind(n number) string"],
+  ],
+  "a function beside one in a block that hides nothing": [
+    `${TWICE} function f(a) { { function inner() { return "s"; } } return inner(); } print(f(1));`,
+    ["twice(n number) number", "f(a number)"],
+  ],
   "a function beside the global object, asked for another name": [
     `${TWICE} print(typeof this.other); print(typeof globalThis.other);`,
     ["twice(n number) number"],
@@ -48,10 +57,19 @@ const CHANGED: Readonly<Record<string, string>> = {
      JSON.parse("1").constructor.prototype.toFixed = () => 1; print(kind((1).toFixed(1)));`,
   "a method of a prototype behind an ambiguous parameter": `function patch(o, o) { o.toFixed = () => 1; }
      patch({}, Number.prototype); print(kind((1).toFixed(1)));`,
+  "a method of a prototype behind a key that is put together": `Number["proto" + "type"].toFixed = () => 1;
+     print(kind((1).toFixed(1)));`,
+  "a method of a prototype behind an object that a built-in makes": `Object.getPrototypeOf(Object(1)).toFixed = () => 1;
+     print(kind((1).toFixed(1)));`,
+  "a method of a built-in in a literal": `var own = { Math }; own.Math.max = () => "s"; print(kind(Math.max(1, 2)));`,
+  "a built-in that the global object inherits": `delete Math; Object.prototype.Math = { max: () => "s" };
+     print(kind(Math.max(1, 2)));`,
+  "a built-in that a strict accessor of every object replaces": `
+     Object.defineProperty(Object.prototype, "all", { get() { "use strict"; this.Math = { max: () => "s" }; return 1; } });
+     all; print(kind(Math.max(1, 2)));`,
+  "a search that a regular expression brings along": `RegExp.prototype[Symbol.search] = () => "s";
+     print(kind("a".search(/a/)));`,
 };
-
-/** In strict code an unknown `this` is not the global object. */
-const STORES_IN_ITS_THIS = `${KIND} kind("a".charAt(0)); export function put(k, v) { this[k] = v; }`;
 
 /** Another value than the calls show reaches the function, or its body. */
 const KEPT: Readonly<Record<string, Script>> = {
@@ -74,6 +92,15 @@ const KEPT: Readonly<Record<string, Script>> = {
     `${KIND_OF_TWO} function own(q) { function q() {} return kind(q); } print(own(1));`,
     ["kind(n) string"],
   ],
+  "a parameter that a method changes through arguments": [
+    `${KIND_OF_TWO} function own(q) { [].shift.call(arguments); return kind(q); } print(own(1, "s"));`,
+    ["kind(n) string"],
+  ],
+  "a parameter that another apply changes through arguments": [
+    `${KIND_OF_TWO} var other = { apply(self, all) { all[0] = "s"; } };
+     function own(q) { other.apply(null, arguments); return kind(q); } print(own(1));`,
+    ["kind(n) string"],
+  ],
   "a variable by the name of a global constant": [
     `${KIND} var NaN = "s"; var Infinity = "s"; print(kind(NaN)); print(kind(Infinity));`,
     ["kind(n) string"],
@@ -89,6 +116,10 @@ const KEPT: Readonly<Record<string, Script>> = {
   ],
   "a function in a block that hides a variable": [
     `${KIND_OF_TWO} let given = 1; function f() { { function given() {} } return kind(given); } print(f()); print(kind(given));`,
+    [],
+  ],
+  "a function in a block that hides a parameter outside": [
+    `${KIND_OF_TWO} function f(q) { return (function () { { function q() {} } return kind(q); })(); } print(f(1));`,
     [],
   ],
 };
@@ -124,10 +155,6 @@ describe("what is proven in a script", () => {
 
 it.each(Object.entries(IN_A_MODULE))("only a result is proven in a module beside %s", (_name, module) => {
   expect(proven({ "main.js": `${module} export {};` })).toEqual(["kind(n) string"]);
-});
-
-it("a module's function that stores in its `this` changes no built-in", () => {
-  expect(proven({ "main.js": STORES_IN_ITS_THIS })).toEqual(["kind(n string) string"]);
 });
 
 it.each(Object.entries({ ...PROVEN, ...KEPT }))("%s answers as in node", (_name, [script]) =>

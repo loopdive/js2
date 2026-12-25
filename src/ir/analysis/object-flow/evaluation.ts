@@ -267,22 +267,19 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    const self = this.place.own?.self ?? (this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED);
-    // Strict code gets the global object only from code that names it, or that passes on its own `this`.
-    const mayBeGlobal = self.open ? !this.flow.isStrict(node) : objectsOf(self).some(isGlobalObject);
-    if (mayBeGlobal) this.#reachGlobals(node);
+    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
+    const self = this.place.own?.self ?? atTop;
+    if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
     return self;
   }
 
-  /** `node` may be the global object, which has the built-ins, and the `var`s and functions of a script. */
+  /** `node` may be the global object, which has the `var`s and the functions of a script as properties. */
   #reachGlobals(node: ts.Node): void {
     const { parent } = outermostParenthesized(node as ts.Expression);
     const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
     const key = isAccess ? literalFieldName(parent) : undefined;
-    const isSpelled = key !== undefined && !isGlobalObjectName(key);
-    if (!isSpelled && isOperandUse(parent)) return;
-    this.names.reachAsProperty(isSpelled ? key : undefined, node);
-    if (!isSpelled || this.flow.builtIns.global(key)) this.flow.outside.handOutBuiltIns();
+    if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
+    else if (!isOperandUse(parent)) this.names.reachAsProperty(undefined, node);
   }
 
   #identifier(node: ts.Identifier): Known {
@@ -453,7 +450,7 @@ export class Evaluation {
         const keys = this.nameKeys(property.name);
         const value = api.isPropertyAssignment(property)
           ? this.expression(property.initializer)
-          : this.names.read(this.checker.getShorthandAssignmentValueSymbol(property), property.name);
+          : this.#identifier(property.name);
         this.definitions.define(made, keys, value, true);
       }
     }
@@ -466,7 +463,10 @@ export class Evaluation {
     else if (api.isElementAccessExpression(node)) {
       const object = this.expression(node.expression);
       for (const key of this.keysOf(node.argumentExpression)) this.flow.remove(object, key);
-    } else this.expression(node);
+    } else {
+      this.expression(node);
+      if (api.isIdentifier(node)) this.names.changeGlobal(node.text);
+    }
     return BOOLEAN;
   }
 }

@@ -666,14 +666,17 @@ export function annexBBlockFunctions(varScope: ts.Node): readonly AnnexBBlockFun
 
 /**
  * (#9417) Whether a function inside `node` gets a `var` from a function in one of its blocks, by a name that `isBound`
- * outside: `function f() { { function g() {} } return g; }` beside another `g`. The checker reads every file as strict
- * code, where the name stays in the block, and takes the `g` that `f` returns for the outer one.
+ * for that function: `function f() { { function g() {} } return g; }` beside another `g`. The checker reads every file as
+ * strict code, where the name stays in the block, and takes the `g` that `f` returns for the outer one.
  */
-export function hidesNameByBlockFunction(node: ts.Node, isBound: (name: string) => boolean): boolean {
+export function hidesNameByBlockFunction(
+  node: ts.Node,
+  isBound: (name: string, varScope: ts.Node) => boolean,
+): boolean {
   return (
     (ts.isFunctionLike(node) &&
       annexBBlockFunctions(node).some(
-        ({ declaration, writesVar, varExists }) => writesVar && !varExists && isBound(declaration.name.text),
+        ({ declaration, writesVar, varExists }) => writesVar && !varExists && isBound(declaration.name.text, node),
       )) ||
     ts.forEachChild(node, (child) => hidesNameByBlockFunction(child, isBound)) === true
   );

@@ -120,7 +120,7 @@ function isClosedInScript(fn: NamedFunction, sources: readonly ts.SourceFile[]):
 const misreadsBlockFunction = (checker: ts.TypeChecker, script: ts.SourceFile): boolean =>
   hidesNameByBlockFunction(
     script,
-    (name) => checker.resolveName(name, script, ts.SymbolFlags.Value, false) !== undefined,
+    (name, varScope) => checker.resolveName(name, varScope, ts.SymbolFlags.Value, false) !== undefined,
   );
 
 function readsArguments(node: ts.Node): boolean {

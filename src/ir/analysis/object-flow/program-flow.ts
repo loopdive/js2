@@ -42,6 +42,7 @@ import {
   INDEX,
   isIndexName,
   type Key,
+  type Run,
   type Shape,
   SYMBOL,
   UNSPELLED,
@@ -159,8 +160,8 @@ export class ProgramFlow implements Machine {
     return this.#lookUp(of, key, at, UNDEFINED, self);
   }
 
-  stored(of: Known, key: Key, at: ts.Node): Known {
-    return this.#lookUp(of, key, at, NONE);
+  stored(of: Known, key: Key, at: ts.Node, self?: Known): Known {
+    return this.#lookUp(of, key, at, NONE, self);
   }
 
   elements(of: Known, at: ts.Node): Known {
@@ -185,7 +186,11 @@ export class ProgramFlow implements Machine {
     const found = new Cell();
     found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
     if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
-    if (of.open && (key === "__proto__" || key === "constructor")) this.outside.handOutBuiltIns();
+    const runOn =
+      (receiver: Known): Run =>
+      (getter) =>
+        this.call(getter, self ?? receiver, { listed: [] }, at);
+    for (const each of this.#aboveOpen(of)) each.read(key, runOn(openPart(of)), found, NONE);
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
@@ -195,7 +200,7 @@ export class ProgramFlow implements Machine {
       }
       if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
       if (key === ANY && this.audit?.canLeadAway(key)) found.add(this.#above(type, at));
-      const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
+      const run = runOn(only(type));
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
       else if (type === "string" && key === "length") found.add(INT32);
@@ -208,6 +213,11 @@ export class ProgramFlow implements Machine {
       }
     }
     return found;
+  }
+
+  /** (#9417) An open value inherits from `Object.prototype`, which the file may have changed. An audit reports that itself. */
+  #aboveOpen({ open: isOpen }: Known): AbstractObject[] {
+    return isOpen && !this.audit ? objectsOf(this.builtIns.prototype("Object")) : [];
   }
 
   #above(type: Type, at: ts.Node): Known {
@@ -228,6 +238,11 @@ export class ProgramFlow implements Machine {
     if (into.open) this.outside.handOut(value);
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
+    const runOn =
+      (self: Known): Run =>
+      (setter) =>
+        this.call(setter, self, { listed: [value] }, this.source);
+    for (const each of this.#aboveOpen(into)) each.runSetters(key, runOn(openPart(into)));
     for (const object of this.outside.changed(into, key)) {
       if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
       const self = into.types.has(object) ? only(object) : openPart(into);
@@ -236,8 +251,7 @@ export class ProgramFlow implements Machine {
         key === "__proto__" ||
         (key === ANY && this.audit?.canLeadAway(key) && !object.isBuiltIn && object.hasSetPrototype);
       if (isPrototype) object.prototypes.add(keep(value, (type) => typeof type !== "string" || type === "null"));
-      if (key !== "__proto__")
-        object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
+      if (key !== "__proto__") object.store(key, value, runOn(self));
       if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn && this.outside.mayRead(key)) this.outside.handOut(value, this.outside.anything);
     }
