@@ -98,3 +98,12 @@ The five programs of the table keep their bytes.
 - `Math.sqrt` and `Math.pow` take boxed numbers in raytrace, because the program is not known to leave `Math` alone.
   `this.options.shadows` reads a plain object by name.
 - The slow path of an array's `length` is emitted at each read, which keeps small methods from being inlined.
+
+### Correction: the ASCII word scan read raw slots
+
+Acorn as one JavaScript file did not compile any more ("f64 does not convert to
+anyref"). A local that is a number or undefined has a slot with a `content`
+since #9115, and `ascii-prefix-lowering.ts`, `ascii-radix-lowering.ts` and
+`backwardMaskBinding` read the slot without it. All of them now use `readSlot`
+and `readLocal` beside `storeInSlot`. Found and fixed by the Acorn lane; test:
+`tests/issue-9151-word-scan-slots.test.ts`.

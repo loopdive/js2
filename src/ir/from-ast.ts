@@ -201,13 +201,7 @@ import {
   type SealedSignature,
 } from "./classes/sealed-calls.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
-import {
-  bindParameter,
-  declareEmptyLocal,
-  declareSealedLocal,
-  readSealedLocal,
-  typed,
-} from "./classes/sealed-locals.js";
+import { bindParameter, declareEmptyLocal, declareSealedLocal, typed } from "./classes/sealed-locals.js";
 import type { SlotStorage } from "./classes/sealed-shapes.js";
 import {
   boxed,
@@ -311,6 +305,7 @@ import {
   initializeEntryLexical,
   isCell,
   readCell,
+  readSlot,
   storeInCell,
   storeInSlot,
   writeCell,
@@ -2432,7 +2427,7 @@ export type ScopeBinding =
   | {
       kind: "slot";
       slotIndex: number;
-      /** (#9045) The slot has the type the facts give: `readSealedLocal`, `writeSealedLocal`. */
+      /** (#9045) The slot has the type the facts give: `readSlot`, `storeInSlot`. */
       content?: SlotStorage;
       /**
        * The slot's IR type as the binding sees it. For most slots this
@@ -2459,7 +2454,7 @@ export type ScopeBinding =
       /**
        * (#3741) The underlying Wasm slot is `i32` while `type` stays `f64` —
        * the local was proven to hold only exact signed int32 values
-       * (`planI32Slots`). Reads go through `readPromotedI32Slot`, which
+       * (`planI32Slots`). Reads go through `readSlot`, which
        * appends `f64.convert_i32_s` so the SSA value handed to EVERY consumer
        * is f64-typed exactly as before the promotion; writes go through
        * `writePromotedI32Slot`, which lowers the RHS directly as an exact
@@ -2963,20 +2958,6 @@ function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
   return i32SumTerms(e).every(
     ({ value }) => isWrapI32Term(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
   );
-}
-
-/** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
-function readPromotedI32Slot(slotIndex: number, cx: LowerCtx): IrValueId {
-  return cx.builder.emitUnary("f64.convert_i32_s", cx.builder.emitSlotRead(slotIndex), IR_F64);
-}
-
-/** The value a slot binding holds, of its logical type: a promoted slot widens on every read (invariant R). */
-function readSlotBinding(binding: Extract<ScopeBinding, { kind: "slot" }>, cx: LowerCtx): IrValueId {
-  if (binding.content) return readSealedLocal(cx.builder, binding.slotIndex, binding.content);
-  if (binding.i32Storage) return readPromotedI32Slot(binding.slotIndex, cx);
-  return binding.asType
-    ? cx.builder.emitSlotReadAs(binding.slotIndex, binding.asType)
-    : cx.builder.emitSlotRead(binding.slotIndex);
 }
 
 /**
@@ -4077,7 +4058,7 @@ function bindLocalName(
       if (promoteI32Slot) {
         // (#3741) The Wasm slot is i32; the BINDING's logical type stays f64
         // so every identifier read produces the same f64-typed SSA value it
-        // did before the promotion (invariant R — `readPromotedI32Slot`).
+        // did before the promotion (invariant R — `readSlot`).
         cx.scope.set(name, { kind: "slot", slotIndex, type: IR_F64, i32Storage: true });
         return;
       }
@@ -4284,16 +4265,7 @@ function backwardMaskBinding(name: ts.Identifier, cx: LowerCtx): BackwardMaskBin
   if (p.kind === "moduleGlobal" && ts.isExternalModule(name.getSourceFile()))
     return { type: p.type, read: () => cx.builder.emitGlobalGet(p.globalRef, p.type) };
   if (p.kind === "local") return { type: p.type, read: () => p.value };
-  if (p.kind === "slot")
-    return {
-      type: p.asType ?? p.type,
-      read: () =>
-        p.i32Storage
-          ? readPromotedI32Slot(p.slotIndex, cx)
-          : p.asType
-            ? cx.builder.emitSlotReadAs(p.slotIndex, p.asType)
-            : cx.builder.emitSlotRead(p.slotIndex),
-    };
+  if (p.kind === "slot") return { type: p.asType ?? p.type, read: () => readSlot(p, cx.builder) };
 }
 
 function lowerHostDateSnapshotExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId | undefined {
@@ -4671,7 +4643,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     // loop variables compose with slice-1 string ops even though the
     // underlying slot ValType is `(ref $AnyString)` rather than
     // `IrType.string`.
-    if (p.kind === "slot") return readSlotBinding(p, cx);
+    if (p.kind === "slot") return readSlot(p, cx.builder);
     // (#3142 Slice 2) Module-scope binding inside the `<module-init>` unit:
     // reads come from the legacy-allocated global (symbolic ref).
     // (#7354 F1) A home that holds its own closure reads as that closure's function value, of a known kind.
@@ -11196,7 +11168,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   };
   let iteration!: IterationBindings;
   const bodyInstrs = loopCx.builder.collectBodyInstrs(() => {
-    iteration = bindIteration(stmt, bodyCx, (slot) => readSlotBinding(slot, bodyCx));
+    iteration = bindIteration(stmt, bodyCx, (slot) => readSlot(slot, bodyCx.builder));
     if (bodyOverride) bodyOverride(bodyCx);
     else lowerStmt(stmt.statement, bodyCx);
   });
@@ -12647,7 +12619,7 @@ function writableStorage(id: ts.Identifier, binding: ScopeBinding, action: strin
     return {
       storage: binding,
       logicalType: binding.asType ?? binding.type,
-      read: () => readSlotBinding(binding, cx),
+      read: () => readSlot(binding, builder),
       write,
     };
   }

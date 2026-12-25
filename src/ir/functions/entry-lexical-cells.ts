@@ -7,10 +7,10 @@
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ScopeBinding } from "../from-ast.js";
-import { writeSealedLocal } from "../classes/sealed-locals.js";
+import { readSealedLocal, writeSealedLocal } from "../classes/sealed-locals.js";
 import { fromContent, intoContent } from "../classes/sealed-values.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
 import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
@@ -25,11 +25,9 @@ export interface EntryCell {
   readonly initialized?: IrValueId;
 }
 
-type CellBinding = Extract<ScopeBinding, { kind: "local" }> & {
-  readonly type: Extract<IrType, { kind: "boxed" }>;
-};
-
-type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
+type LocalBinding = Extract<ScopeBinding, { kind: "local" }>;
+export type CellBinding = LocalBinding & { readonly type: Extract<IrType, { kind: "boxed" }> };
+export type SlotBinding = Extract<ScopeBinding, { kind: "slot" }>;
 
 export const isCell = (binding: ScopeBinding): binding is CellBinding =>
   binding.kind === "local" && binding.type.kind === "boxed";
@@ -82,6 +80,20 @@ export function readCell(binding: CellBinding, name: string, builder: IrFunction
 export function storeInCell({ value: cell, content }: CellBinding, value: IrValueId, builder: IrFunctionBuilder): void {
   builder.emitRefCellSet(cell, content ? intoContent(builder, value, content) : value);
 }
+
+/** The value a slot holds, of the binding's logical type: a number that is kept as an i32 (#3741) widens. */
+export function readSlot(
+  { slotIndex, content, asType, i32Storage }: SlotBinding,
+  builder: IrFunctionBuilder,
+): IrValueId {
+  if (content) return readSealedLocal(builder, slotIndex, content);
+  const held = asType ? builder.emitSlotReadAs(slotIndex, asType) : builder.emitSlotRead(slotIndex);
+  return i32Storage ? builder.emitUnary("f64.convert_i32_s", held, irVal({ kind: "f64" })) : held;
+}
+
+/** The value of a local, or the cell itself of one that lives there. */
+export const readLocal = (binding: LocalBinding | SlotBinding, builder: IrFunctionBuilder): IrValueId =>
+  binding.kind === "local" ? binding.value : readSlot(binding, builder);
 
 /** Write the slot of a local whose value fits it. */
 export function storeInSlot({ slotIndex, content }: SlotBinding, value: IrValueId, builder: IrFunctionBuilder): void {
