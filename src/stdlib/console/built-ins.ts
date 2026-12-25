@@ -2,7 +2,12 @@
 /** (#7172) The built-ins that every inspection asks, and the test of an internal slot. */
 
 export const { getOwnPropertyDescriptor, getOwnPropertySymbols, getPrototypeOf, keys: enumerableKeys } = Object;
-export const { hasOwnProperty: hasOwn, propertyIsEnumerable: isEnumerable } = Object.prototype;
+const { hasOwnProperty: hasOwnIn, propertyIsEnumerable: isEnumerableIn } = Object.prototype;
+
+export const hasOwn = (object: object, key: PropertyKey): boolean => hasOwnIn.call(object, key);
+export const isEnumerable = (object: object, key: PropertyKey): boolean => isEnumerableIn.call(object, key);
+/** Whether `object` inherits from `Object.prototype` directly. */
+export const isPlain = (object: object): boolean => getPrototypeOf(object) === Object.prototype;
 
 /** The names of the built-in constructors whose objects a program prints. */
 export const BUILT_IN_CLASSES = [

@@ -3991,6 +3991,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/abi-entry-index.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/array-from-async-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -4192,11 +4197,6 @@
       "path": "src/ir/runtime/contracts/prepared.ts",
       "state": "clean",
       "layer": "ir-runtime"
-    },
-    {
-      "path": "src/ir/program/abi-entry-index.ts",
-      "state": "clean",
-      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/abi-lookup.ts",
@@ -15183,6 +15183,22 @@
       "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
     },
     {
+      "path": "src/ir/eval/eval-call-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/dynamic/unsupported-value.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
       "path": "src/ir/eval/isolated-activation-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -24462,6 +24478,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/test262-agent-entries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/ir/program/dynamic-agent-waiters.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -24515,6 +24536,86 @@
       "destination": "compiler",
       "owner": "7172",
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/class-prefix.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/writes-itself.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/ordinary/built-ins.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/ordinary/class-name.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/ordinary/function-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/ordinary/kinds.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/console/ordinary/writes-itself.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/compiler/console-prelude.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The console library as a source prelude of the ordinary pipeline (#7172); goes with that pipeline."
+    },
+    {
+      "path": "src/source-prelude.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "Inserts a source prelude and maps positions through it (#7172); goes with the ordinary pipeline."
+    },
+    {
+      "path": "src/compiler/source-preludes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7172",
+      "nextBoundary": "The source preludes of a single-file compile (#7172); goes with the ordinary pipeline."
     },
     {
       "path": "src/stdlib/console/class-name.ts",
