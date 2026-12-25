@@ -226,7 +226,8 @@ describe("#9177 the IR path is the default", () => {
     ],
     ["the console", `export function f(): void { console.log("x"); }`],
     ["newer built-ins", "export function f(): number { return new Set([1]).union(new Set([2])).size; }"],
-  ])("keeps a program on the IR path that needs nothing: %s", async (_name, source) => {
+    ["the page's document (#9168)", "export function f(): void { document.title = 'x'; }"],
+  ])("keeps a program on the IR path that needs nothing it lacks: %s", async (_name, source) => {
     const result = await compile(source);
     expect(result.errors.filter(({ message }) => message.includes("IR path"))).toEqual([]);
     expect(result.success).toBe(true);
