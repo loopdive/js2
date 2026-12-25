@@ -85,6 +85,11 @@ read behind a prototype chain of 30 objects takes as long as before; and
 `set` of 3 bytes takes 87 instead of 46 ns, where 1,000 bytes take 7 instead of
 16 ns each.
 
+The gateway of the example then gave the server its connections as streams
+(`server.emit("connection", stream)`, which Node documents) instead of a second
+connection of the program to itself. Measured the same day over the network:
+0.68 ms for a request, 263 ms for the first answer, 301 MB.
+
 ## Left open
 
 - What the start of the server does with 372 million steps.

@@ -8,7 +8,7 @@ timers) to one WebAssembly module, whose only imports are the clock and the time
 | File | What it is |
 | --- | --- |
 | `server.cjs` | the server; `node server.cjs` runs the same file |
-| `gateway.cjs` | hands connections from outside to the server |
+| `gateway.cjs` | hands connections from outside to the server, as streams (`server.emit("connection", stream)`) |
 | `clock.js` | time and timers, driven by the host |
 | `entry.js` | the functions that the host calls |
 | `host.mts` | the host: moves bytes between TCP and the module, and knows no HTTP |
@@ -33,15 +33,15 @@ $ curl -N http://127.0.0.1:8080/events
 
 `npx tsx examples/http-server/bench.mts` starts both, compares their answers and
 measures them. On 2026-12-25, on a cloud
-machine with 4 cores, main `20aa2758eb` with #9478:
+machine with 4 cores, with #9478:
 
 | | First answer | Per request | Memory | Module (gzip) |
 | --- | --- | --- | --- | --- |
 | Node 24.24.0 | 29 ms | 0.06 ms | 69 MB | – |
-| compiled | 290 ms | 1.0 ms | 310 MB | 21.2 MB (3.5 MB) |
+| compiled | 263 ms | 0.68 ms | 301 MB | 21.2 MB (3.5 MB) |
 
-So the compiled server works, but takes about 17 times as long as Node for a
-request and 10 times for the first answer. It is a proof that Node's own code
+So the compiled server works, but takes about 11 times as long as Node for a
+request and 9 times for the first answer. It is a proof that Node's own code
 runs, not a faster server. Most of a request goes to looking up properties and
 functions that V8 remembers between requests (#9478).
 
