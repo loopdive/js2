@@ -31,11 +31,15 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { irTypeEquals, type IrType } from "../core/types.js";
+import { asVal, irTypeEquals, type IrType } from "../core/types.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 
+/**
+ * An i64 that sees a merge keeps its slot. It is the index beside an f64 variable, and as a value each step of it lives
+ * to the end of the pass: with that, the solver of navier-stokes takes 1.16 times as long in V8 (#9445).
+ */
 export function slotsToValues(fn: IrFunction): IrFunction {
-  return withoutSlots(fn, () => true);
+  return withoutSlots(fn, ({ merges, type }) => merges.size === 0 || asVal(type!)?.kind !== "i64");
 }
 
 /** Leaves the slots whose reads see a merge, such as the counter of a loop. */

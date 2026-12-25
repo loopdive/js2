@@ -73,8 +73,9 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
   objects have over four times as many accesses. All Octane programs have none. The 5 % of memory that #9205 saved for Acorn on linear memory
   need structs, so they are gone too.
 - **9225, navier-stokes 1.24 times as slow**: the slots of `splitTestedValues` also hid the loads that repeat.
-  `plainSlotsToValues` runs right after the ranges are read, in place of the later run before `searchInRuns`. 1.16 times remain, from
-  the layout of the code.
+  `plainSlotsToValues` runs right after the ranges are read, in place of the later run before `searchInRuns`. The other 1.16 times
+  came from the merge itself: it let `slotsToValues` take an i64 for the sake of `plainSlotsToValues`, so each step of an index lived to
+  the end of a pass. An i64 that sees a merge keeps its slot now: 4.77 ms, 4.79 on the trains in front, 5.57 before.
 - **9208 (#9173) with 9091**: the entry of a direct body answers a number where the closure's calls are known. A call of a
   known closure as a statement (`p.set(5);`) went through the dispatcher; it is direct now, and no dispatcher has an arm for a
   known closure.
@@ -100,3 +101,6 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
   `markLibrarySource` forgets the parts.
 - `issue-8084`: both classes of the program are structs now. A read by a computed key keeps them general objects.
 - `issue-7874`, `issue-8218`, `issue-8317`, `issue-3525`: they expected refusals or a signature that the trains in front changed.
+- `prepared-in-operator`: `"__proto__" in object` is answered now, as Node does. The row expected the refusal.
+- **#9488, #9469 and #9486** are merged in at their heads. Temporary records (#9239) go through the same two
+  helpers as the records of more than 999 fields, and a region forgets its weak caches before its free records.
