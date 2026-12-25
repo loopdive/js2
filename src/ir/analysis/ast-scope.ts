@@ -51,6 +51,7 @@ import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-stric
 import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selection.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
 /** Collect every identifier a binding pattern binds, at any depth, into `names`. */
@@ -847,9 +848,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
  * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
  * unparenthesized target of `=`, of an assignment pattern or of a loop head, the forms the lowering stores; `"other"`
- * for any other write: a compound or update target, a parenthesized target, a declaration in a loop head. `undefined`
- * when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of a
- * declarative binding answers `false` for (strict code rejects the form early).
+ * for any other write: a compound or update target, a parenthesized one outside a pattern, a declaration in a loop head.
+ * `undefined` when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of
+ * a declarative binding answers `false` for (strict code rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
   const { parent } = node;
@@ -859,7 +860,9 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
   const readsFirst = ts.isBinaryExpression(parent)
     ? parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
     : ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
-  return readsFirst || ts.isParenthesizedExpression(parent) ? "other" : "rebind";
+  // A parenthesized element of a pattern is its target all the same (#9215).
+  const isLoneTarget = ts.isParenthesizedExpression(parent) && !isAssignmentPatternPart(node);
+  return readsFirst || isLoneTarget ? "other" : "rebind";
 }
 
 /**
