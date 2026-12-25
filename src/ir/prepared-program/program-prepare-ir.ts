@@ -23,7 +23,7 @@ import {
   preparedIrDataMismatch,
   preparedIrReadonlyMap,
 } from "../program/data.js";
-import { createRegExp, recordVerifiedRegExpLiteralTable, sharedRegExp } from "../program/regexp-literal-support.js";
+import { recordVerifiedRegExpLiteralTable, regExpLiteralConstructor } from "../program/regexp-literal-support.js";
 import { recordIssuedTypedIrProgram } from "../program/settled-verdict.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import { validatePreparedStage } from "../program/prepared-validator.js";
@@ -207,7 +207,7 @@ export function realizeRegExpLiteralCalls(functions: readonly IrFunction[], allo
             },
             {
               kind: "call",
-              target: instruction.shared ? sharedRegExp : createRegExp,
+              target: regExpLiteralConstructor(instruction),
               result: instruction.result,
               resultType: instruction.resultType,
               args: [selector],

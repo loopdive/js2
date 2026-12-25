@@ -1,19 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import type { IrFuncRef, IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrFuncRef, IrFunction, IrInstr, IrInstrRegExpLiteral, IrValueId } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
-/** What a RegExp literal calls with its row of the table. */
-export const createRegExp = irIntrinsicFuncRef("js.object.create-regexp");
-/** (#9231) What one that `shared` marks calls. */
-export const sharedRegExp = irIntrinsicFuncRef("js.object.shared-regexp");
-const CONSTRUCTORS = new Map<string, IrFuncRef>([
-  ["js.object.create-regexp", createRegExp],
-  ["js.object.shared-regexp", sharedRegExp],
-]);
+const [CREATE, SHARED] = ["js.object.create-regexp", "js.object.shared-regexp"] as const;
+/** What a RegExp literal calls with its row of the table, by its symbol. */
+const CONSTRUCTORS = new Map<string, IrFuncRef>([CREATE, SHARED].map((symbol) => [symbol, irIntrinsicFuncRef(symbol)]));
+export const regExpLiteralConstructor = ({ shared }: Pick<IrInstrRegExpLiteral, "shared">): IrFuncRef =>
+  CONSTRUCTORS.get(shared ? SHARED : CREATE)!;
 
 type IrCall = Extract<IrInstr, { kind: "call" }>;
 

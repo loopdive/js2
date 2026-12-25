@@ -15,7 +15,7 @@ export const isRegExpMethod = (name: string): name is RegExpMethod => METHODS.so
 
 /** What a call `receiver.method(argument)` does in the ordinary way. */
 export interface OrdinaryCall {
-  /** Evaluates the receiver, once. */
+  /** Evaluates the receiver: once, or where {@link shared} stands for it, on each way that needs it. */
   readonly receiver: () => IrValueId;
   /** (#9231) For a literal: an object with the same answers, which nobody else sees, so the receiver may do without. */
   readonly shared: () => IrValueId | undefined;
@@ -36,12 +36,11 @@ export function lowerRegExpMethodCall(b: IrFunctionBuilder, method: RegExpMethod
   const { callee, call } = ordinary;
   const shared = ordinary.shared();
   const asked = shared ?? ordinary.receiver();
-  const receiver = () => (shared === undefined ? asked : ordinary.receiver());
   const regexp = b.emitCoerceToExternref(asked);
   if (ordinary.argumentRunsNoCode) {
     const subject = b.emitCoerceToExternref(ordinary.argument());
     return answered(b, method, regexp, subject, probe(b, method, regexp, subject), () => {
-      const made = receiver();
+      const made = shared === undefined ? asked : ordinary.receiver();
       return call(callee(made), made, ordinary.argument());
     });
   }

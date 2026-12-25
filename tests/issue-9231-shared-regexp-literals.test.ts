@@ -38,6 +38,12 @@ for (var i = 0; i < 3; i++) { put(/a/.test("x")); put(/a/.test(word(i))); }
 put(seen.length);`,
   ],
   [
+    "methods of a receiver that a condition picks",
+    `var a = [1, 2], b = null, c = "text", o = { x: 1 };
+for (var i = 0; i < 2; i++) { put((i ? a : c).slice(1)); put((b || a).join("-")); put((b || c).charCodeAt(i)); put((i ? a : o).hasOwnProperty("x")); }
+put((b || /a/).test(word(0))); put((a && /a/).exec("ba").index); put((i ? /a/ : /b/).test("b"));`,
+  ],
+  [
     "a method replaced while the argument runs",
     `function swap() { RegExp.prototype.exec = function (s) { see(this); return null; }; return "a"; }
 for (var i = 0; i < 3; i++) { put(/a/.test(swap())); put(/a/.exec("a")); put(/a/.test("a")); }
@@ -54,6 +60,7 @@ describe("#9231 RegExp literals that only js2 sees", () => {
 
   it.each([
     ["/a/", true],
+    ["(/a/)", true],
     ["/a/g", false],
     ["/a/y", false],
   ])(

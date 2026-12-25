@@ -7152,10 +7152,12 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
-    sharedRegExp: (source) =>
-      isRealmRegExpLiteral(source, cx.resolver) && !/[gy]/.test(regExpPairOf(source, cx)!.flags)
-        ? lowerRegExpLiteral(source, cx, irDynamic(), true)
-        : undefined,
+    sharedRegExp: (source) => {
+      const literal = peelParensExpr(source);
+      return isRealmRegExpLiteral(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx)!.flags)
+        ? lowerRegExpLiteral(literal, cx, irDynamic(), true)
+        : undefined;
+    },
     runsNoCode: (source) => {
       if (ts.isStringLiteralLike(source)) return true;
       if (!ts.isIdentifier(source) || cx.objectEnvironment) return false;
@@ -9034,7 +9036,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
 
   // (#9231) The call makes the object of a RegExp literal only where something may see it.
   if (
-    isRealmRegExpLiteral(expr.expression.expression, cx.resolver) &&
+    isRealmRegExpLiteral(peelParensExpr(expr.expression.expression), cx.resolver) &&
     usesCarrierMethodCall(expr.expression, cx, irDynamic())
   )
     return functionObjects.lowerFunctionObjectMemberCall(expr, expr.expression, functionObjectLoweringHost(cx));
