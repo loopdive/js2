@@ -58,12 +58,8 @@ export const makesRealms = (sourceFiles: readonly ts.SourceFile[]): boolean =>
 export const createRealmEntryTypeof = (id: ts.Identifier): "function" | "undefined" | undefined =>
   id.text !== CREATE_REALM_ENTRY ? undefined : realmCopyCount(id.getSourceFile()) > 0 ? "function" : "undefined";
 
-/** Whether `expr` calls the entry: without arguments, in a Script that makes realms. */
-export const callsCreateRealmEntry = (expr: ts.CallExpression): boolean =>
-  expr.arguments.length === 0 && realmCopyCount(expr.getSourceFile()) > 0;
-
 /** The entry's call: one helper call of the copy count, which the legalization writes as the realm's entry. */
-export function lowerCreateRealmCall(expr: ts.CallExpression, { builder }: { builder: IrFunctionBuilder }): IrValueId {
+export function lowerCreateRealmCall(expr: ts.CallExpression, builder: IrFunctionBuilder): IrValueId {
   const count = builder.emitConst({ kind: "i32", value: realmCopyCount(expr.getSourceFile()) }, irVal({ kind: "i32" }));
   return builder.emitCall(irRuntimeFuncRef(CREATE_REALM_ENTRY), [count], irDynamic(JS_TAG_IDS.Object))!;
 }

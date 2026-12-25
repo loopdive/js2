@@ -222,6 +222,7 @@ import {
   canonicalUndefinedExternInstrs,
   undefinedExternInstrs,
   undefinedSingletonActive,
+  ensureAnyToExternHelper,
 } from "./any-helpers.js";
 import { reserveClassToPrimitive } from "./class-to-primitive.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S2/S3) positional-read chokepoint + stable-regime minting
@@ -235,6 +236,7 @@ import { buildStrictSetHelper } from "./object-runtime-strict-set.js"; // (#3983
 import { exposedClosedStructFieldName, isOpenDescriptorShape } from "./property-descriptor-shape.js";
 import type { PresenceSlot } from "./fnctor-presence-bits.js"; // (#3780) packed own-presence flags
 import { presenceSlotOf, presenceTestInstrs } from "./fnctor-presence-bits.js";
+import { optionalFieldPresentInstrs } from "./object-model/struct-optional-widen.js";
 import {
   buildArrayLikeToLengthFromExternref,
   buildObjectEnumerationHelpers,
@@ -337,7 +339,7 @@ import type {
   ToPrimitiveSymbolBindings,
 } from "../runtime/wasmgc/values/to-primitive-method-bodies.js";
 import { requireHelper } from "./helpers/required-helper.js";
-import { collectTupleArrayCarrierTypeIdxs } from "./array/tuple-array-carrier.js"; // (#7020)
+import { collectTupleArrayCarrierTypeIdxs, fillTupleIndexKeyArms } from "./array/tuple-array-carrier.js"; // (#7020)
 import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const restOnlyApplyServices = {
@@ -7230,7 +7232,7 @@ export function boxVecElementToExternref(ctx: CodegenContext, elemType: ValType)
     // it by tag (`__any_to_extern`) so a vec reader hands on the value the
     // element read (`any-value-element-read.ts`) does. `extern.convert_any` of
     // the box leaked it — `ToNumber` and the `===` identity arm do not know it.
-    const anyToExtern = ti >= 0 && ti === ctx.anyValueTypeIdx ? ctx.funcMap.get("__any_to_extern") : undefined;
+    const anyToExtern = ti >= 0 && ti === ctx.anyValueTypeIdx ? ensureAnyToExternHelper(ctx) : undefined;
     if (anyToExtern !== undefined) return [{ op: "call", funcIdx: anyToExtern }];
     // (#3244) GENERALISED from the string-only arm this replaces. A homogeneous
     // reference-element array — `[{ x: 777 }]` (element = object STRUCT ref) or a
@@ -8407,7 +8409,8 @@ export function fillClosedStructHasOwnArms(ctx: CodegenContext): void {
  * properties. Keep the screen: sharing without it is what #4071 correctly
  * reverted.
  */
-type EnumOwnField = { name: string; presenceSlot?: PresenceSlot; cold?: ColdFieldLocation };
+/** `present`: consumes the struct ref, leaves whether the instance owns the property. */
+type EnumOwnField = { name: string; present?: Instr[]; cold?: ColdFieldLocation };
 type EnumShapeEntry = {
   typeIdx: number;
   fields: EnumOwnField[];
@@ -8424,6 +8427,13 @@ type EnumShapeEntry = {
   classTags?: number[];
   structName?: string;
 };
+
+/** How many supertypes a struct type has. */
+function structDepth(ctx: CodegenContext, typeIdx: number): number {
+  const type = ctx.mod.types[typeIdx];
+  const parent = type?.kind === "struct" ? type.superTypeIdx : undefined;
+  return parent === undefined || parent < 0 ? 0 : 1 + structDepth(ctx, parent);
+}
 
 /**
  * (#3920) The ONE authority for "which names does a closed struct enumerate".
@@ -8455,13 +8465,13 @@ function collectClosedStructEnumerationEntries(ctx: CodegenContext, emptyTypeIdx
     if (typeIdx === undefined) continue;
 
     const byName = new Map<string, EnumOwnField>();
-    for (const field of fields) {
+    for (const [fieldIdx, field] of fields.entries()) {
       if (field?.name === undefined || isInternalStructFieldName(ctx, structName, field.name)) continue;
       const presenceSlot = presenceSlotOf(fields, field.name);
-      byName.set(field.name, {
-        name: field.name,
-        ...(presenceSlot ? { presenceSlot } : {}),
-      });
+      const present = presenceSlot
+        ? presenceTestInstrs(typeIdx, presenceSlot)
+        : optionalFieldPresentInstrs(ctx, typeIdx, fieldIdx, field);
+      byName.set(field.name, { name: field.name, present });
     }
     // (#3927) Split-out names still enumerate — `for…in` / `Object.keys` over an
     // AST node must not shrink because a slot moved to the tail. Acorn's
@@ -8476,7 +8486,10 @@ function collectClosedStructEnumerationEntries(ctx: CodegenContext, emptyTypeIdx
     // the family — layout-independent by construction (issue §6 constraint).
     for (const layoutField of fnctorLayoutOwnFieldsFor(ctx, structName)) {
       if (!byName.has(layoutField.name)) {
-        byName.set(layoutField.name, { name: layoutField.name, presenceSlot: layoutField.presenceSlot });
+        byName.set(layoutField.name, {
+          name: layoutField.name,
+          present: presenceTestInstrs(typeIdx, layoutField.presenceSlot),
+        });
       }
     }
     // (#7149) A shape with no enumerable own field (`class C { #x = 1 }`) has
@@ -8500,7 +8513,8 @@ function collectClosedStructEnumerationEntries(ctx: CodegenContext, emptyTypeIdx
     });
   }
   assignEnumerationArmTags(ctx, entries);
-  return entries;
+  // An interface that extends another is its subtype: its arm has to come first.
+  return entries.sort((a, b) => structDepth(ctx, b.typeIdx) - structDepth(ctx, a.typeIdx));
 }
 
 /**
@@ -8551,14 +8565,14 @@ function buildClosedStructEnumerationArms(
           ...coldFieldPresenceInstrs(field.cold, [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }]),
           { op: "if", blockType: { kind: "empty" }, then: pushLive },
         );
-      } else if (field.presenceSlot === undefined) {
+      } else if (field.present === undefined) {
         pushFields.push(...pushLive);
       } else {
         pushFields.push(
           { op: "local.get", index: 0 },
           { op: "any.convert_extern" },
           { op: "ref.cast", typeIdx: entry.typeIdx },
-          ...presenceTestInstrs(entry.typeIdx, field.presenceSlot),
+          ...structuredClone(field.present),
           { op: "if", blockType: { kind: "empty" }, then: pushLive },
         );
       }
@@ -9903,9 +9917,9 @@ function buildVecEnumerationTail(ctx: CodegenContext, forIn: boolean, vecLocal: 
 }
 
 export function fillDynamicForinVecArms(ctx: CodegenContext): void {
-  // host imports own the dynamic path
   const anyStrTypeIdx = ctx.anyStrTypeIdx;
   if (anyStrTypeIdx < 0) return;
+  fillTupleIndexKeyArms(ctx);
   const vecBaseIdx = getOrRegisterVecBaseType(ctx);
   const numToStringIdx = ctx.funcMap.get("number_toString");
   const strToNumIdx = ctx.funcMap.get("__str_to_number");

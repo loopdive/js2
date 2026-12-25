@@ -2,6 +2,19 @@
 /** Inclusive code-point ranges, sorted and coalesced. */
 export type CpRanges = Array<[number, number]>;
 
+/** The ranges of `0..max` outside `ranges`. */
+export function complementRanges(ranges: readonly (readonly [lo: number, hi: number])[], max: number): CpRanges {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: CpRanges = [];
+  let next = 0;
+  for (const [lo, hi] of sorted) {
+    if (lo > next) out.push([next, lo - 1]);
+    next = Math.max(next, hi + 1);
+  }
+  if (next <= max) out.push([next, max]);
+  return out;
+}
+
 /** One string containing every non-surrogate code point (U+0000…U+10FFFF),
  *  concatenated in order. Adjacent entries can never combine into surrogate
  *  pairs (no lone surrogates present), so a `g`-mode scan visits each code
@@ -107,4 +120,35 @@ export function generalCategorySpans(categories: readonly string[]): readonly nu
   const packed = spans.map(([lo, cat]) => (lo << 5) | cat);
   generalCategoryTables.set(categories, packed);
   return packed;
+}
+
+/** A property a RegExp names in `\p{…}`: the spellings of it and its members as `lo, hi, lo, hi, …`. */
+export interface UnicodeProperty {
+  readonly names: readonly string[];
+  readonly bounds: readonly number[];
+}
+/** The properties `texts` spell in a `\p{…}` or `\P{…}`, but for the names `known` answers. Aliases share a row. */
+export function spelledUnicodeProperties(
+  texts: Iterable<string>,
+  known: (name: string) => boolean,
+): readonly UnicodeProperty[] {
+  const names = new Set<string>();
+  for (const text of texts) for (const [, name] of text.matchAll(/\\[pP]\{([\w=]+)\}/g)) names.add(name!);
+  const rows = new Map<string, { names: string[]; bounds: readonly number[] }>();
+  for (const name of names) {
+    if (known(name) || !namesProperty(name)) continue;
+    const bounds = hostUnicodeClassRanges(`\\p{${name}}`, "u", (reason) => new RangeError(reason)).flat();
+    const row = rows.get(bounds.join());
+    if (row) row.names.push(name);
+    else rows.set(bounds.join(), { names: [name], bounds });
+  }
+  return [...rows.values()];
+}
+function namesProperty(name: string): boolean {
+  try {
+    new RegExp(`\\p{${name}}`, "u");
+    return true;
+  } catch {
+    return false; // No property of code points: a pattern that spells it is refused.
+  }
 }

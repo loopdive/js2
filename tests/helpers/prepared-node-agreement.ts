@@ -175,7 +175,9 @@ export async function slotTypes(
   names: readonly string[],
   options: Test262CompileOptions,
 ): Promise<string[]> {
-  const result = await compileAfterRpc(source, { ...options, emitWat: true } as Test262CompileOptions);
+  // Else the top-level code runs while compiling, and the module may have no functions left (#9059).
+  const kept = { ...options, emitWat: true, deferTopLevelInit: true } as Test262CompileOptions;
+  const result = await compileAfterRpc(source, kept);
   return (result.wat ?? "").split("(func $").flatMap((fn) =>
     [...fn.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)]
       .map(([, slot, type]) => [`${/^\w+/.exec(fn)}.${slot}`, type] as const)

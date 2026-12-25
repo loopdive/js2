@@ -2,7 +2,7 @@
 import { ts } from "../../ts-api.js";
 import { emitCopyDataProperties } from "./copy-data-properties.js";
 import { ordinaryElementKey, setLiteralPrototype } from "./element-key.js";
-import { usesLiteralHome } from "./literal-super.js";
+import { usesSuperProperty } from "./super-syntax.js";
 import type { OrdinaryObjectClosureDeclaration } from "./ordinary-object-closure-signatures.js";
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -89,7 +89,7 @@ export function emitOrdinaryLiteral(expr: ts.ObjectLiteralExpression, cx: Litera
     }
     if (prepared && setLiteralPrototype(property, object, cx)) continue;
     const { value: key, functionName: runtimeName } = ordinaryElementKey(property, cx, prepared);
-    const home = prepared && usesLiteralHome(property) ? object : undefined;
+    const home = prepared && usesSuperProperty(property) ? object : undefined;
     if (ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property)) {
       const closure = cx.lowerClosure(property, runtimeName, home);
       defineLiteralAccessor(cx.builder, object, key, closure, ts.isGetAccessorDeclaration(property));

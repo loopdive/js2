@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { withSplitVariables } from "./checker/js-retyped-variables.js";
+import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parsed-data-types.js";
+import { publishPlainNumberExports } from "./value-bridge-exports.js";
+import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
 import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
@@ -39,6 +42,7 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
+  preparedBackendOptions,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -48,13 +52,9 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import {
-  freezePreparedIrValue,
-  PreparedIrProgramInvariantError,
-  type PreparedIrBackendOptions,
-} from "./ir/prepared-program/program.js";
+import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
+import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
@@ -108,17 +108,17 @@ import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-c
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
 import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
+import { applySourcePreludes } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
 import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
-import { injectProcessStdinPrelude } from "./process-stdin-prelude.js";
-import { injectIteratorStaticsPrelude } from "./iterator-statics-prelude.js";
-import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
+import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
+import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
 import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
 import type { CompileError, CompileOptions, CompileResult } from "./index.js";
-import { optimizeBinaryAsync } from "./optimize.js";
+import { optimizeBinaryAsync, requestedOptimization } from "./optimize.js";
 import { generateWit, renderPreparedWit } from "./wit-generator.js";
 import {
   foldGroundCallsInMultiFilesForCompile as foldGroundCallsInMulti,
@@ -545,7 +545,7 @@ function isInOperatorOperandDiagnostic(diag: ts.Diagnostic): boolean {
 /** Warning when codegen handles the construct anyway — by diagnostic code, or by a
  * node-shape predicate for a TypeScript typing stricter than the language it models.
  * Shared by all three collection loops so single-source and multi-file cannot drift. */
-function diagnosticSeverity(diag: ts.Diagnostic, checker: ts.TypeChecker): "warning" | "error" {
+export function diagnosticSeverity(diag: ts.Diagnostic, checker: ts.TypeChecker): "warning" | "error" {
   return DOWNGRADE_DIAG_CODES.has(diag.code) ||
     isGuardedNullablePrimitiveDiagnostic(diag, checker) ||
     isArraySearchElementDiagnostic(diag)
@@ -777,20 +777,29 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
  * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
  * the synchronous core ({@link runPipeline}) never runs it. The two async entry
  * points and {@link compileSource} all funnel through here so the optimize
- * behavior is defined once. A no-op when `options.optimize` is unset or the
+ * behavior is defined once. A no-op when neither `options.optimize` nor `options.prefer` asks for it or the
  * compile already failed. `anchor` supplies the source file used to attribute a
- * wasm-opt warning diagnostic (single-source vs multi entry).
+ * wasm-opt warning diagnostic; a single-source compile has none and reports it at the start.
  */
-async function applyOptimize(
+export async function applyOptimize(
   result: CompileResult,
   options: CompileOptions,
-  anchor: ts.SourceFile,
+  anchor?: ts.SourceFile,
 ): Promise<CompileResult> {
-  if (!options.optimize || !result.success) return result;
-  const level = typeof options.optimize === "number" ? options.optimize : 3;
+  if (!result.success) return result;
+  const warn = (message: string): void => {
+    if (anchor) pushSourceAnchoredDiagnostic(result.errors, anchor, message, "warning");
+    else result.errors.push({ message, line: 0, column: 0, severity: "warning" });
+  };
+  const requested = requestedOptimization(options);
+  if (!requested) {
+    if (options.wasmBranchProfile) warn("Wasm branch profile was not applied because optimize was not requested.");
+    return result;
+  }
   const optResult = await optimizeBinaryAsync(result.binary, {
-    level,
+    ...requested,
     preserveNames: options.preserveDebugNames,
+    wasmBranchProfile: options.wasmBranchProfile,
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -798,20 +807,15 @@ async function applyOptimize(
       // Binaryen is an optional accelerator. Never publish its output when it
       // changes the GC type identity required by a separately linked module;
       // retain the codegen bytes and make the fallback visible to callers.
-      pushSourceAnchoredDiagnostic(
-        result.errors,
-        anchor,
+      warn(
         `wasm-opt output was rejected because it changed the canonical runtime rec-group — ${drift}; ` +
           `using the unoptimized module`,
-        "warning",
       );
     } else {
       result.binary = optResult.binary;
     }
   }
-  if (optResult.warning) {
-    pushSourceAnchoredDiagnostic(result.errors, anchor, optResult.warning, "warning");
-  }
+  if (optResult.warning) warn(optResult.warning);
   return result;
 }
 
@@ -1210,19 +1214,7 @@ export function runPreparedIrPipelinePresentation(
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions: PreparedIrBackendOptions = {
-    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
-      ? { exceptionKindExport: true }
-      : {}),
-    backend: targetProfile.backend,
-    target,
-    sharedExceptionTag: options.sharedExceptionTag === true,
-    utf8Storage: options.utf8Storage === true,
-    sourceMap: options.sourceMap === true,
-    moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(target),
-    ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
-  };
+  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   const prepared = prepareIrProgramPresentation({
     preparation: {
       // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
@@ -1351,6 +1343,7 @@ function finalizePipelineModule(
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
+  publishPlainNumberExports(mod.exports);
 
   // Step 2b: Apply C ABI transformations if requested (linear target only).
   let cHeader: string | undefined;
@@ -1426,7 +1419,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options.propertyReadProfiling);
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1659,35 +1652,11 @@ export async function compileSource(
   // entry point (compileSourceSync) is preserved for callers that cannot be
   // async — notably the JS `eval` host shim in runtime-eval.ts, which never
   // optimizes.
-  const result = compileSourceSync(source, withDefaultIrCompileRoute(options, "compile"), languageService);
+  const result = compileSingleSource(source, withDefaultIrCompileRoute(options, "compile"), languageService, {
+    valueBridge: true,
+  });
 
-  if (options.optimize && result.success) {
-    const level = typeof options.optimize === "number" ? options.optimize : 3;
-    const optResult = await optimizeBinaryAsync(result.binary, {
-      level,
-      preserveNames: options.preserveDebugNames,
-    });
-    if (optResult.optimized) {
-      const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
-      if (drift) {
-        result.errors.push({
-          message:
-            `wasm-opt output was rejected because it changed the canonical runtime rec-group — ${drift}; ` +
-            `using the unoptimized module`,
-          line: 0,
-          column: 0,
-          severity: "warning",
-        });
-      } else {
-        result.binary = optResult.binary;
-      }
-    }
-    if (optResult.warning) {
-      result.errors.push({ message: optResult.warning, line: 0, column: 0, severity: "warning" });
-    }
-  }
-
-  return result;
+  return applyOptimize(result, options);
 }
 
 /** Make Annex B HTML-like comments lexable before an explicit Script-goal compile. */
@@ -1709,15 +1678,24 @@ export function compileSourceSync(
   /** Optional persistent language service for incremental compilation */
   languageService?: IncrementalLanguageService,
 ): CompileResult {
-  return compileSingleSource(source, options, languageService, false);
+  return compileSingleSource(source, options, languageService, {});
 }
 
-/** `compileSourceSync`'s body; `relocatableObject` is the internal `compileToObject` route (#8082). */
+interface SingleSourceRoute {
+  /** The internal `compileToObject` route (#8082). */
+  readonly relocatableObject?: boolean;
+  /** Append the value bridge when an export's signature needs it (#8932). */
+  readonly valueBridge?: boolean;
+  /** Bring the console library: a first analysis found that the program may print an object (#7172). */
+  readonly printsObjects?: boolean;
+}
+
+/** `compileSourceSync`'s body. */
 function compileSingleSource(
   source: string,
   options: CompileOptions,
   languageService: IncrementalLanguageService | undefined,
-  relocatableObject: boolean,
+  route: SingleSourceRoute,
 ): CompileResult {
   // Reset compile-expression recursion depth counter for this compilation unit.
   // Without this, the depth accumulates across compilations in the same process
@@ -1755,41 +1733,15 @@ function compileSingleSource(
   });
   const definedSource = forHeadResult.source;
 
-  // Step 0a.4: #2632 Phase 3 — inject the faithful `process.stdin` Node `Readable`
-  // source-prelude (string/Buffer chunks over the fd0 reactor substrate) and
-  // rewrite `process.stdin` references to the `__js2wasm_stdin()` singleton.
-  // Import-scoped + WASI-only: fires ONLY when the program references
-  // `process.stdin` under `--target wasi`, and is byte-identical (identity map,
-  // unchanged source) otherwise. The prelude is ordinary TS riding on the Phase-2
-  // intrinsics, so it flows through CJS-rewrite / preprocessImports / codegen with
-  // no special-casing (mirrors the #1501 timer-shim prepend).
-  const stdinResult =
-    targetProfile.target === "wasi"
-      ? injectProcessStdinPrelude(definedSource)
-      : { source: definedSource, positionMap: PositionMap.identity(), injected: false };
-  const stdinInjectedSource = stdinResult.source;
-
-  // Step 0a.45: #3146 — inject the standalone `Iterator.zip / zipKeyed /
-  // concat / from` source prelude and rewrite `Iterator.<helper>` references
-  // to the prelude functions (which ride on the native iterator runtime via
-  // the `__j2w_iter_*` intrinsics, see codegen/expressions/calls.ts).
-  // Host-free targets only — JS-host mode keeps the runtime.ts polyfills
-  // (#1464). Byte-identical (identity map, unchanged source) when the program
-  // never references an Iterator static helper.
-  const iterStaticsResult =
-    targetProfile.environment === "none" || targetProfile.environment === "wasi"
-      ? injectIteratorStaticsPrelude(stdinInjectedSource)
-      : { source: stdinInjectedSource, positionMap: PositionMap.identity(), injected: false };
-  // Step 0a.46: #6839 — Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatResult = applyIntlListFormatPrelude(targetProfile, iterStaticsResult.source, options);
-  const iterStaticsSource = listFormatResult.source;
+  // Step 0a.4: library text ahead of the program, for what the target has no import for.
+  const preludes = applySourcePreludes(targetProfile, definedSource, options, route.printsObjects === true);
 
   // Step 0a.5: Rewrite CommonJS `const X = require('Y')` patterns to ESM `import`
   // declarations (#1279). This must run before preprocessImports so the resulting
   // import statements get the same declare-stub treatment as user-written imports,
   // and before `detectNodeFsImports` so `const fs = require('node:fs')` is picked
   // up as a node:fs import for WASI mode.
-  const cjsResult = rewriteCjsRequireWithMap(iterStaticsSource);
+  const cjsResult = rewriteCjsRequireWithMap(preludes.source);
   const cjsRewritten = cjsResult.source;
 
   // Step 0b: Pre-process imports (replace import * as X with declare namespace)
@@ -1811,13 +1763,11 @@ function compileSingleSource(
   const { rawWasi: wasiRawImports, memAccessors: wasiMemAccessors } = detectRawWasiImports(cjsRewritten);
   const preprocessed = preprocessImports(cjsRewritten2, { wasi: targetProfile.target === "wasi" });
   let processedSource = preprocessed.source;
-  // Compose imports → eval/super → CJS → ListFormat → Iterator → stdin → for-head → define back to the original source.
+  // Compose imports → eval/super → CJS → preludes → for-head → define back to the original source.
   const positionMap = preprocessed.positionMap
     .compose(evalResult.positionMap)
     .compose(cjsResult.positionMap)
-    .compose(listFormatResult.positionMap)
-    .compose(iterStaticsResult.positionMap)
-    .compose(stdinResult.positionMap)
+    .compose(preludes.positionMap)
     .compose(forHeadResult.positionMap)
     .compose(defineResult.positionMap);
 
@@ -1841,7 +1791,7 @@ function compileSingleSource(
   // unit under the TS grammar so the prelude's TS syntax (type annotations,
   // `private`, signature declarations) isn't hard-rejected with TS8009/8010/8017.
   // ScriptKind-only override; `.js`-derived lenient checking stays intact.
-  const forceTsGrammar = stdinResult.injected || iterStaticsResult.injected || preprocessed.requiresTsGrammar;
+  const forceTsGrammar = preludes.requiresTsGrammar || preprocessed.requiresTsGrammar;
 
   processedSource = foldGroundCalls(processedSource, effectiveFileName, options.optimize, isJsMode && !forceTsGrammar);
 
@@ -1910,6 +1860,12 @@ function compileSingleSource(
     ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
   }
 
+  if (!route.printsObjects && needsConsolePrelude(targetProfile, [ast.sourceFile], ast.checker)) {
+    const printing = compileSingleSource(source, options, languageService, { ...route, printsObjects: true });
+    // Without the console library, the program's own errors are all there is to report.
+    if (printing.success) return printing;
+  }
+
   // In JS mode, check for untyped parameters and add helpful warnings
   if (isJsMode) {
     const typeWarnings = checkJsTypeCoverage(ast);
@@ -1969,6 +1925,19 @@ function compileSingleSource(
       ? collectDtsEntrypointSeeds(ast.program.getSourceFile(DTS_ENTRY_DECLS_NAME), ast.sourceFile)
       : undefined;
 
+  const bridge = route.valueBridge
+    ? valueBridgePrelude(options, {
+        entryFile: ast.sourceFile,
+        checker: ast.checker,
+        sourceFiles: [ast.sourceFile],
+        claims: dtsSeeds,
+      })
+    : undefined;
+  if (bridge) return compileSingleSource(source + bridge, options, languageService, { ...route, valueBridge: false });
+
+  // #8916 — after the errors of the declared types are reported.
+  ast = withParsedDataAsAny(ast);
+
   // #1927 — everything from ES early-error detection through emit is shared.
   // This single-source path runs the full rewrite prologue and threads its data
   // into codegen; the synchronous eval contract stops before wasm-opt.
@@ -1996,7 +1965,7 @@ function compileSingleSource(
     // relies on it). The multi paths keep the allowJs-dependency skip.
     runEarlyErrorsOnAllowJs: true,
     options,
-    relocatableObject,
+    relocatableObject: route.relocatableObject,
   });
   return finalizeSingleSourceIrTelemetry(result, ast.sourceFile, source, positionMap);
 }
@@ -2006,7 +1975,9 @@ function compileSingleSource(
  * same pipeline, encoded with relocations (#8082).
  */
 export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
-  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, true);
+  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, {
+    relocatableObject: true,
+  });
   return { object: success ? binary : new Uint8Array(0), success, errors };
 }
 
@@ -2020,6 +1991,7 @@ export async function compileMultiSource(
   options: CompileOptions = {},
   projectService?: IncrementalProjectLanguageService,
   projectResolutions?: ProjectModuleResolutions,
+  printsObjects = false,
 ): Promise<CompileResult> {
   const errors: CompileError[] = [];
 
@@ -2037,8 +2009,9 @@ export async function compileMultiSource(
   const multiTargetProfile = resolveCompileTargetProfile(options);
   // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
   const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
+  const printingFiles = printsObjects ? applyConsolePreludeToFiles(listFormatFiles) : listFormatFiles;
   const processedFiles = profilePhase("ground-call-fold", () =>
-    foldGroundCallsInMulti(listFormatFiles, entryFile, options.optimize),
+    foldGroundCallsInMulti(printingFiles, entryFile, options.optimize),
   );
   profileCount("input-files", Object.keys(processedFiles).length);
 
@@ -2060,7 +2033,18 @@ export async function compileMultiSource(
   profileCount("source-files", multiAst.sourceFiles.length);
   profileCount("program-files", multiAst.program.getSourceFiles().length);
 
+  if (!printsObjects && needsConsolePrelude(multiTargetProfile, multiAst.sourceFiles, multiAst.checker)) {
+    const printing = await compileMultiSource(files, entryFile, options, projectService, projectResolutions, true);
+    if (printing.success) return printing;
+  }
+
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
+
+  const bridge = valueBridgePrelude(options, multiAst);
+  const bridged = bridge && { ...files, [entryFile]: files[entryFile] + bridge };
+  if (bridged)
+    return compileMultiSource(bridged, entryFile, options, projectService, projectResolutions, printsObjects);
+  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
 
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). The multi path runs hardened mode now
@@ -2071,13 +2055,7 @@ export async function compileMultiSource(
   // remap), so the diagnostic loop stays in this adapter.
   const emitSourceMap = options.sourceMap === true;
   // The AST surface codegen/dts/wit consume — the synthesized entry TypedAST.
-  const entryAst: TypedAST = {
-    sourceFile: multiAst.entryFile,
-    checker: multiAst.checker,
-    program: multiAst.program,
-    diagnostics: multiAst.diagnostics,
-    syntacticDiagnostics: multiAst.syntacticDiagnostics,
-  };
+  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
   const sourcesContent = new Map<string, string>();
   for (const [name, content] of Object.entries(files)) {
     sourcesContent.set(name, content);
@@ -2200,7 +2178,12 @@ function collectMultiDiagnostics(
  * Uses ts.createProgram with real filesystem access -- TypeScript resolves
  * all imports automatically via standard module resolution.
  */
-export async function compileFilesSource(entryPath: string, options: CompileOptions = {}): Promise<CompileResult> {
+export async function compileFilesSource(
+  entryPath: string,
+  options: CompileOptions = {},
+  /** The value bridge, once a first analysis found that the entry needs it (#8932). */
+  entrySuffix = "",
+): Promise<CompileResult> {
   const errors: CompileError[] = [];
 
   // #1927 — NOTE: unlike compileMultiSource, this path does NOT apply
@@ -2210,12 +2193,13 @@ export async function compileFilesSource(entryPath: string, options: CompileOpti
   // separate, larger change deferred to a follow-up rather than risk a behavior
   // leak in this structural refactor. The shared core (runPipeline) still gives
   // this path early-errors / hardened-mode / IR-option parity with the others.
-  const multiAst = analyzeFiles(entryPath, {
+  let multiAst = analyzeFiles(entryPath, {
     allowJs: options.allowJs,
     skipSemanticDiagnostics: options.skipSemanticDiagnostics,
     // #4452 — tsconfig discovery / opt-out. Omitted when unset so the
     // default (search upward from the entry) stays the analyzer's own.
     ...(options.tsconfig !== undefined ? { tsconfig: options.tsconfig } : {}),
+    entrySuffix,
   });
 
   // #6794 — the SAME gate as compileMulti: tolerated syntax codes, and the
@@ -2223,17 +2207,15 @@ export async function compileFilesSource(entryPath: string, options: CompileOpti
   // project on sloppy octals or decorators that compileProject accepts.
   if (collectMultiDiagnostics(multiAst, options, errors)) return failResult(errors);
 
+  const bridge = valueBridgePrelude(options, multiAst);
+  if (bridge) return compileFilesSource(entryPath, options, bridge);
+  multiAst = withParsedDataAsAnyInFiles(multiAst); // #8916
+
   // #1927 — early-errors / safe / hardened validation + codegen + emit are the
   // shared pipeline core (runPipeline). This path gains hardened-mode parity
   // too. The source-map sourcesContent comes from the on-disk source files.
   const emitSourceMap = options.sourceMap === true;
-  const entryAst: TypedAST = {
-    sourceFile: multiAst.entryFile,
-    checker: multiAst.checker,
-    program: multiAst.program,
-    diagnostics: multiAst.diagnostics,
-    syntacticDiagnostics: multiAst.syntacticDiagnostics,
-  };
+  const entryAst: TypedAST = { ...multiAst, sourceFile: multiAst.entryFile };
   const sourcesContent = new Map<string, string>();
   for (const sf of multiAst.sourceFiles) {
     sourcesContent.set(sf.fileName, sf.getFullText());

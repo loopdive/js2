@@ -5,21 +5,23 @@
  * agent: nothing runs between an element's Get and its Set, so the specification's steps are atomic as they stand.
  *
  * Every function on an element validates its TypedArray and its index first ({@link onIntegerTypedArray},
- * {@link atAtomicIndex}), then converts its operands. The ones that write, and `load`, then test the bounds once more,
- * as a conversion may have detached the buffer; `wait` and (#8846) `waitAsync` take only a shared buffer, which none
- * detaches. Their waiters are `dynamic-agent-waiters.ts`'.
+ * {@link atAtomicIndex}), then converts its operands to its content type (`dynamic-atomic-content.ts`). The ones that
+ * write, and `load`, then test the bounds once more, as a conversion may have detached the buffer; `wait` and (#8846)
+ * `waitAsync` take only a shared buffer, which none detaches. Their waiters are `dynamic-agent-waiters.ts`'.
  */
-import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ATOMICS_METHODS, type AtomicsMethod } from "../../shared/contracts/atomics-methods.js";
 import type { Algorithm } from "./builtin-method-algorithms.js";
-import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
+import { REALM_BRAND, type BigIntArrayConstructor, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
+import { byContent, carriedText, type AtomicContent, type AtomicOperation } from "./dynamic-atomic-content.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import {
   addWaiter,
   asyncResult,
+  letAgentsRun,
   mayHoldWaiters,
   notifyWaiters,
   passTime,
@@ -28,8 +30,8 @@ import {
 import { integerOrInfinity, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeError, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { whereBigIntElement } from "./dynamic-typed-array-content.js";
-import { boxedBoolean, i32Const, type Arm } from "./dynamic-value-chains.js";
+import { heldElementConstructors, isElementType } from "./dynamic-typed-array-content.js";
+import { anyOf, boxedBoolean, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A validated element: its TypedArray and its index there (a Number). */
@@ -43,56 +45,37 @@ interface TypedAtomicElement extends AtomicElement {
   readonly type: IrValueId;
 }
 
-const BYTE_ELEMENTS: readonly TypedArrayConstructor[] = ["Int8Array", "Uint8Array"];
-const HALF_ELEMENTS: readonly TypedArrayConstructor[] = ["Int16Array", "Uint16Array"];
-const WAITABLE_ELEMENTS: readonly TypedArrayConstructor[] = ["Int32Array"];
-const INTEGER_ELEMENTS = [...BYTE_ELEMENTS, ...HALF_ELEMENTS, ...WAITABLE_ELEMENTS, "Uint32Array"] as const;
+type ElementConstructor = TypedArrayConstructor | BigIntArrayConstructor;
+const WAITABLE_ELEMENTS: readonly ElementConstructor[] = ["Int32Array", "BigInt64Array"];
+const INTEGER_ELEMENTS: readonly ElementConstructor[] = [
+  ...(["Int8Array", "Uint8Array", "Int16Array", "Uint16Array", "Uint32Array"] as const),
+  ...WAITABLE_ELEMENTS,
+  "BigUint64Array",
+];
 
 const ATOMIC_INDEX_MESSAGE = "Invalid atomic access index";
 
-/** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
-const anyOf = (b: ObjectStaticBuilders, tests: readonly Arm[]): Arm =>
-  tests.reduce((any, next) => (r) => {
-    const [before, last] = [b.fresh(), b.fresh()];
-    return [...any(before), ...next(last), booleanOf("i32.or", before, last, r)];
-  });
-
-/** Whether the element type `type` is one of `names`. */
-const isElementType = (b: ObjectStaticBuilders, type: IrValueId, names: readonly TypedArrayConstructor[]): Arm =>
-  anyOf(
-    b,
-    names.map((name) => (r) => {
-      const code = b.fresh();
-      return [i32Const(TYPED_ARRAY_CONSTRUCTORS.indexOf(name), code), booleanOf("i32.eq", type, code, r)];
-    }),
-  );
-
 /**
  * ValidateIntegerTypedArray (§25.4.3.1) of `typedArray` for the function `name`, then `whole` of its element type:
- * one of `elements`, else the TypeError. (#8653) A BigInt element, whose arithmetic these steps lack, aborts by name.
+ * one of `elements`, else the TypeError.
  */
 function onIntegerTypedArray(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   name: AtomicsMethod,
   typedArray: IrValueId,
-  elements: readonly TypedArrayConstructor[],
+  elements: readonly ElementConstructor[],
   whole: (type: IrValueId) => Arm,
 ): Arm {
-  const message = `Atomics.${name} called on a value that is no ${elements.join(", ")}`;
+  const held = heldElementConstructors(b.program).filter((element) => elements.includes(element));
+  const message = `Atomics.${name} called on a value that is no ${held.join(", ")}`;
   const typed: Arm = (r) => {
     const [type, valid] = [b.fresh(), b.fresh()];
-    const unlisted = whereBigIntElement(
-      b,
-      type,
-      (s) => b.abort(instr, `Atomics.${name} of a BigInt element`, s),
-      (s) => typeErrorAnswer(b, instr, message, s),
-    );
     return [
       ...requireInBounds(b, typedArray),
       realmCall("js.object.typed-array-element", [typedArray], type),
-      ...isElementType(b, type, elements)(valid),
-      b.branch(valid, whole(type), unlisted, r, CARRIER),
+      ...isElementType(b, type, held)(valid),
+      b.branch(valid, whole(type), (s) => typeErrorAnswer(b, instr, message, s), r, CARRIER),
     ];
   };
   return (r) =>
@@ -135,6 +118,15 @@ function revalidate(b: ObjectStaticBuilders, { typedArray, index }: AtomicElemen
   ];
 }
 
+/**
+ * The arguments of the function `name` on an element, after (#4365) the host's other agents ran ({@link letAgentsRun}):
+ * an atomic operation is where they may.
+ */
+function elementArguments(b: ObjectStaticBuilders, instr: IrInstr, name: AtomicsMethod, args: readonly IrValueId[]) {
+  const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+  return { instrs: [...letAgentsRun(b, instr), ...padded.instrs], values: padded.values };
+}
+
 /** The function `name`: `steps` over the element its first two arguments name and the arguments after them. */
 const onElement =
   (
@@ -145,10 +137,10 @@ const onElement =
       operands: readonly IrValueId[],
       result: IrValueId,
     ) => IrInstr[],
-    elements: readonly TypedArrayConstructor[] = INTEGER_ELEMENTS,
+    elements: readonly ElementConstructor[] = INTEGER_ELEMENTS,
   ): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, ...operands] = padded.values as [IrValueId, IrValueId, ...IrValueId[]];
     return [
       ...padded.instrs,
@@ -164,82 +156,62 @@ const onElement =
     ];
   };
 
-/** ToInt32 of the Number `number`. */
-const toInt32 = (b: ObjectStaticBuilders, number: IrValueId, result: IrValueId): IrInstr[] => {
-  const zero = b.fresh();
-  return [numberConst(0, zero), numeric("js.bitor", number, zero, result)];
-};
-const numeric = (op: IrBinop, lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "binary",
-  op,
-  lhs,
-  rhs,
-  result,
-  resultType: F64,
-});
+/** {@link onElement} with the steps of the element's content type. */
+const onContent = (
+  name: AtomicsMethod,
+  steps: (
+    b: ObjectStaticBuilders,
+    content: AtomicContent,
+    element: TypedAtomicElement,
+    operands: readonly IrValueId[],
+    result: IrValueId,
+  ) => IrInstr[],
+): Algorithm =>
+  onElement(name, (b, element, operands, result) =>
+    byContent(b, element.type, (content) => (r) => steps(b, content, element, operands, r))(result),
+  );
 
-/** The element's value as the carrier value `value` and as the Number `number`. */
+/** The element's value, of the content type `content`. */
 const readElement = (
   b: ObjectStaticBuilders,
-  { instr, typedArray, index }: AtomicElement,
+  { kind }: AtomicContent,
+  { typedArray, index }: AtomicElement,
   value: IrValueId,
-  number: IrValueId,
 ): IrInstr[] => {
-  b.kinds.learn(value, ["number"]);
-  return [...getIndex(b, typedArray, index, value), ...b.toNumber(instr, value, number)];
+  b.kinds.learn(value, [kind]);
+  return getIndex(b, typedArray, index, value);
 };
-/** Writes the Number `number`, whose conversion to the element type is modulo its width. */
-const writeElement = ({ typedArray, index }: AtomicElement, number: IrValueId): IrInstr =>
-  realmCall("js.object.typed-array-set", [typedArray, index, number]);
 
 /**
- * AtomicReadModifyWrite (§25.4.3.17): the old value is the answer, and `combine` of it and the operand is written,
- * or the operand alone. Its ToInt32 stands for ToIntegerOrInfinity, as only the bits of the element's width count.
+ * AtomicReadModifyWrite (§25.4.3.17): the old value is the answer, and its combination with the operand is written, or
+ * the operand alone where there is no `operation`.
  */
-const readModifyWrite = (name: AtomicsMethod, combine?: IrBinop): Algorithm =>
-  onElement(name, (b, element, [value], result) => {
-    const [number, operand, old, oldNumber] = Array.from({ length: 4 }, b.fresh);
-    const written = combine === undefined ? operand! : b.fresh();
+const readModifyWrite = (name: AtomicsMethod, operation?: AtomicOperation): Algorithm =>
+  onContent(name, (b, content, element, [value], result) => {
+    const { instr, typedArray, index } = element;
+    const [operand, old] = [b.fresh(), b.fresh()];
+    const written = operation === undefined ? operand : b.fresh();
     return [
-      ...b.toNumber(element.instr, value!, number!),
-      ...toInt32(b, number!, operand!),
+      ...content.operand(instr, value!, operand),
       ...revalidate(b, element),
-      ...readElement(b, element, old!, oldNumber!),
-      ...(combine === undefined ? [] : [numeric(combine, oldNumber!, operand!, written)]),
-      writeElement(element, written),
-      carried(old!, result),
+      ...readElement(b, content, element, old),
+      ...(operation === undefined ? [] : content.combine(instr, operation, old, operand, written)),
+      content.write(typedArray, index, written),
+      carried(old, result),
     ];
   });
 
-/** The bits of an element of the type `type`, as a mask of ToInt32's. */
-function elementMask(b: ObjectStaticBuilders, type: IrValueId, result: IrValueId): IrInstr[] {
-  const [byte, half, byteMask, halfMask, wordMask, wider] = Array.from({ length: 6 }, b.fresh);
-  return [
-    ...isElementType(b, type, BYTE_ELEMENTS)(byte!),
-    ...isElementType(b, type, HALF_ELEMENTS)(half!),
-    numberConst(0xff, byteMask!),
-    numberConst(0xffff, halfMask!),
-    numberConst(-1, wordMask!),
-    { kind: "select", condition: half!, whenTrue: halfMask!, whenFalse: wordMask!, result: wider!, resultType: F64 },
-    { kind: "select", condition: byte!, whenTrue: byteMask!, whenFalse: wider!, result, resultType: F64 },
-  ];
-}
-
 /** §25.4.6: the replacement is written where the element's bits are those of `expected` converted to its type. */
-const compareExchange = onElement("compareExchange", (b, element, [expected, replacement], result) => {
-  const [expectedNumber, replacementNumber, old, oldNumber] = Array.from({ length: 4 }, b.fresh);
-  const [difference, mask, differing, zero, same] = Array.from({ length: 5 }, b.fresh);
+const compareExchange = onContent("compareExchange", (b, content, element, [expected, replacement], result) => {
+  const { instr, typedArray, type, index } = element;
+  const [expectedOperand, replacementOperand, old, same] = Array.from({ length: 4 }, b.fresh);
   return [
-    ...b.toNumber(element.instr, expected!, expectedNumber!),
-    ...b.toNumber(element.instr, replacement!, replacementNumber!),
+    ...content.operand(instr, expected!, expectedOperand!),
+    ...content.operand(instr, replacement!, replacementOperand!),
     ...revalidate(b, element),
-    ...readElement(b, element, old!, oldNumber!),
-    numeric("js.bitxor", oldNumber!, expectedNumber!, difference!),
-    ...elementMask(b, element.type, mask!),
-    numeric("js.bitand", difference!, mask!, differing!),
-    numberConst(0, zero!),
-    booleanOf("f64.eq", differing!, zero!, same!),
-    statementIf(same!, [writeElement(element, replacementNumber!)]),
+    ...readElement(b, content, element, old!),
+    ...content.sameBits(instr, type, old!, expectedOperand!, same!),
+    statementIf(same!, [content.write(typedArray, index, replacementOperand!)]),
     carried(old!, result),
   ];
 });
@@ -268,24 +240,17 @@ const load = onElement("load", (b, element, _, result) => [
   ...getIndex(b, element.typedArray, element.index, result),
 ]);
 
-/** §25.4.11: the answer is ToIntegerOrInfinity of the value, not the element it became. */
-const store = onElement("store", (b, element, [value], result) => {
-  const integer = b.fresh();
+/** §25.4.11: the answer is the converted value, not the element it became. */
+const store = onContent("store", (b, content, element, [value], result) => {
+  const { instr, typedArray, index } = element;
+  const operand = b.fresh();
   return [
-    ...integerOrInfinity(b, element.instr, value!, integer),
+    ...content.operand(instr, value!, operand),
     ...revalidate(b, element),
-    writeElement(element, integer),
-    b.intrinsic(element.instr, "js.number.box", [integer], result),
+    content.write(typedArray, index, operand),
+    ...content.valueOf(instr, operand, result),
   ];
 });
-
-/** The string `text` as a carrier value. */
-const answered =
-  (b: ObjectStaticBuilders, text: string): Arm =>
-  (r) => {
-    const string = b.fresh();
-    return [b.text(text, string), carried(string, r)];
-  };
 
 /** What tells `wait` from `waitAsync` in DoWait: how each answers at once, and how it waits for a positive time. */
 interface WaitMode {
@@ -299,7 +264,7 @@ interface WaitMode {
  * the run-time abort.
  */
 const blocking: WaitMode = {
-  answer: (b, _, text) => answered(b, text),
+  answer: (b, _, text) => carriedText(b, text),
   suspend: (b, instr, _, timeout) => (r) => {
     const [infinity, finite] = [b.fresh(), b.fresh()];
     return [
@@ -307,7 +272,7 @@ const blocking: WaitMode = {
       booleanOf("f64.lt", timeout, infinity, finite),
       b.branch(
         finite,
-        (s) => [...(mayHoldWaiters(b.program) ? passTime(b, instr, timeout) : []), ...answered(b, "timed-out")(s)],
+        (s) => [...(mayHoldWaiters(b.program) ? passTime(b, instr, timeout) : []), ...carriedText(b, "timed-out")(s)],
         (s) => b.abort(instr, "Atomics.wait without a timeout, which no other agent ends", s),
         r,
         CARRIER,
@@ -320,7 +285,7 @@ const blocking: WaitMode = {
 const promised: WaitMode = {
   answer: (b, instr, text) => (r) => {
     const value = b.fresh();
-    return [...answered(b, text)(value), ...asyncResult(b, instr, false, value, r)];
+    return [...carriedText(b, text)(value), ...asyncResult(b, instr, false, value, r)];
   },
   suspend: (b, instr, element, timeout) => (r) => {
     const promise = b.fresh();
@@ -348,13 +313,13 @@ function toTimeout(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
 const doWait =
   (name: "wait" | "waitAsync", { answer, suspend }: WaitMode): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, value, limit] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
     const onIndex =
-      (index: IrValueId): Arm =>
+      (type: IrValueId, index: IrValueId) =>
+      (content: AtomicContent): Arm =>
       (r) => {
-        const [number, expected, timeout, old, oldNumber] = Array.from({ length: 5 }, b.fresh);
-        const [equal, zero, waits] = Array.from({ length: 3 }, b.fresh);
+        const [expected, timeout, old, equal, zero, waits] = Array.from({ length: 6 }, b.fresh);
         const awaited: Arm = (s) => [
           numberConst(0, zero!),
           booleanOf("f64.lt", zero!, timeout!, waits!),
@@ -367,31 +332,29 @@ const doWait =
           ),
         ];
         return [
-          ...b.toNumber(instr, value, number!),
-          ...toInt32(b, number!, expected!),
+          ...content.operand(instr, value, expected!),
           ...toTimeout(b, instr, limit, timeout!),
-          ...readElement(b, { instr, typedArray, index }, old!, oldNumber!),
-          booleanOf("f64.eq", oldNumber!, expected!, equal!),
+          ...readElement(b, content, { instr, typedArray, index }, old!),
+          ...content.sameBits(instr, type, old!, expected!, equal!),
           b.branch(equal!, awaited, answer(b, instr, "not-equal"), r, CARRIER),
         ];
       };
-    const onShared: Arm = (r) => {
-      const buffer = b.fresh();
-      return [
-        realmCall("js.object.typed-array-buffer", [typedArray], buffer),
-        ...branded(
-          b,
-          buffer,
-          REALM_BRAND.sharedArrayBuffer,
-          atAtomicIndex(b, instr, typedArray, requested, onIndex),
-          (s) => typeErrorAnswer(b, instr, `Atomics.${name} called on a TypedArray over no SharedArrayBuffer`, s),
-        )(r),
-      ];
-    };
-    return [
-      ...padded.instrs,
-      ...onIntegerTypedArray(b, instr, name, typedArray, WAITABLE_ELEMENTS, () => onShared)(result),
-    ];
+    const onShared =
+      (type: IrValueId): Arm =>
+      (r) => {
+        const buffer = b.fresh();
+        return [
+          realmCall("js.object.typed-array-buffer", [typedArray], buffer),
+          ...branded(
+            b,
+            buffer,
+            REALM_BRAND.sharedArrayBuffer,
+            atAtomicIndex(b, instr, typedArray, requested, (index) => byContent(b, type, onIndex(type, index))),
+            (s) => typeErrorAnswer(b, instr, `Atomics.${name} called on a TypedArray over no SharedArrayBuffer`, s),
+          )(r),
+        ];
+      };
+    return [...padded.instrs, ...onIntegerTypedArray(b, instr, name, typedArray, WAITABLE_ELEMENTS, onShared)(result)];
   };
 
 /** §25.4.15: an absent count is no limit; one below 1 wakes nobody. */
@@ -422,18 +385,18 @@ const pause: Algorithm = (b, { instr }, result) => [b.intrinsic(instr, "js.value
 
 /** The functions of the Atomics object, by name. */
 export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
-  add: readModifyWrite("add", "f64.add"),
-  and: readModifyWrite("and", "js.bitand"),
+  add: readModifyWrite("add", "add"),
+  and: readModifyWrite("and", "and"),
   compareExchange,
   exchange: readModifyWrite("exchange"),
   isLockFree,
   load,
   notify,
-  or: readModifyWrite("or", "js.bitor"),
+  or: readModifyWrite("or", "or"),
   pause,
   store,
-  sub: readModifyWrite("sub", "f64.sub"),
+  sub: readModifyWrite("sub", "subtract"),
   wait: doWait("wait", blocking),
   waitAsync: doWait("waitAsync", promised),
-  xor: readModifyWrite("xor", "js.bitxor"),
+  xor: readModifyWrite("xor", "xor"),
 };

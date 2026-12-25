@@ -31,9 +31,10 @@ import { performance } from "node:perf_hooks";
 import { Session } from "node:inspector";
 
 import { compilePreparedBenchmark, PREPARED_COMPILER_PATH } from "../src/benchmarks/prepared-compile.ts";
-import { packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
+import { acornDriverProgram, packageDriverProgram, resolvedDriverProgram } from "./lib/npm-compat-driver-program.mjs";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 
+import { loadRuntimeInput } from "../tests/dogfood/acorn-runtime-input.mjs";
 import { runHarness as runAcorn } from "../tests/dogfood/acorn-harness.mjs";
 import { runHarness as runAcornOfficialSuite } from "../tests/dogfood/acorn-official-suite.mjs";
 import { runHarness as runMarked } from "../tests/dogfood/marked-harness.mjs";
@@ -351,7 +352,6 @@ function currentRevision() {
 // Prepared whole-program path (`compilePreparedBenchmark`), standalone, host-free.
 // A refusal is the lane's failed record (#3904), never a fallback compile.
 // ---------------------------------------------------------------------------
-const STANDALONE_STATIC_OPERATION_EXPORT = "__npmCompatStaticOperation";
 const CLSX_PERF_OP_NAME = "op_two_strings";
 const NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL = 4;
 const GENERIC_PERF_RUNTIME_SEED = 4381;
@@ -390,14 +390,6 @@ function failedLane(inputMode, status, diagnostic, extra = {}) {
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error);
-}
-
-function chunkedStringArray(value, chunkSize = 1024) {
-  const chunks = [];
-  for (let offset = 0; offset < value.length; offset += chunkSize) {
-    chunks.push(JSON.stringify(value.slice(offset, offset + chunkSize)));
-  }
-  return `[${chunks.join(",\n")}]`;
 }
 
 function inspectorPost(session, method) {
@@ -451,62 +443,7 @@ function refusalRecord(build) {
   };
 }
 
-/**
- * Acorn's compile-time-static lane: run the static operation once in Wasm, then measure the residual module
- * `iterations * value`, so the lane shows what compile-time evaluation leaves of the workload.
- */
-async function foldStaticOperation(lane, fail, elapsed) {
-  const stage = await compilePreparedBenchmark(lane.program, { target: "standalone" });
-  if (!stage.ok) {
-    const { status, diagnostic } = refusalRecord(stage);
-    return { failure: fail(status, diagnostic, { phase: "static-evaluation", compileDurationMs: elapsed() }) };
-  }
-  let instance;
-  let value;
-  let stageDurationMs;
-  try {
-    ({ instance } = await WebAssembly.instantiate(stage.binary, {}));
-    instance.exports.__module_init?.();
-    const started = performance.now();
-    value = instance.exports[lane.staticOperationExport]();
-    stageDurationMs = performance.now() - started;
-  } catch (error) {
-    return {
-      failure: fail("runtime-error", laneRuntimeError(error, instance, stage.abortSites), {
-        phase: "static-evaluation",
-        compileDurationMs: elapsed(),
-        binaryBytes: stage.binary.length,
-      }),
-    };
-  }
-  if (!Number.isFinite(value)) {
-    return {
-      failure: fail("runtime-error", `static operation must return a finite number, received ${String(value)}`, {
-        phase: "static-evaluation",
-        compileDurationMs: elapsed(),
-        binaryBytes: stage.binary.length,
-      }),
-    };
-  }
-  const residual = Object.is(value, -0) ? "-0" : String(value);
-  return {
-    program: {
-      files: {
-        "residual.ts": `export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations: number): number {\n  return iterations * ${residual};\n}\n`,
-      },
-      entry: "residual.ts",
-    },
-    staticEvaluation: {
-      operationEvaluatedInWasm: true,
-      operationResultType: "number",
-      stageDurationMs,
-      stageBinaryBytes: stage.binary.length,
-      stageModuleImportCount: 0,
-    },
-  };
-}
-
-/** Prepared compile (after the static fold, if any), then wasm-opt under the lane's size/time budget (#6742). */
+/** Prepared compile followed by wasm-opt under the lane's size/time budget (#6742). */
 async function buildPreparedLaneBinary(lane, fail) {
   if (reuseStandaloneBinaryPath) {
     return {
@@ -519,19 +456,11 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  let { program } = lane;
-  let staticEvaluation;
-  if (lane.staticOperationExport) {
-    const folded = await foldStaticOperation(lane, fail, elapsed);
-    if (folded.failure) return folded;
-    ({ program, staticEvaluation } = folded);
-  }
-  const build = await compilePreparedBenchmark(program, { target: "standalone" });
+  const build = await compilePreparedBenchmark(lane.program, { target: "standalone" });
   if (!build.ok) {
     const { status, diagnostic } = refusalRecord(build);
     return {
       failure: fail(status, diagnostic, {
-        ...(staticEvaluation ? { phase: "static-residual" } : {}),
         compileDurationMs: elapsed(),
       }),
     };
@@ -551,14 +480,14 @@ async function buildPreparedLaneBinary(lane, fail) {
     preparedCompileDurationMs: build.compileMs,
     optimizationMetadata: optimized.metadata,
     abortSites: build.abortSites,
-    ...(staticEvaluation ? { staticEvaluation } : {}),
   };
 }
 
 /**
  * Compile, instantiate host-free, check the checksum against native Node, and time one lane.
  *
- * @param {{ inputMode: string, sampleOp: string, program: object, staticOperationExport?: string,
+ * @param {{ inputMode: string, sampleOp: string, program: object,
+ *   prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
  *   oracleFailure?: string }} lane
  */
@@ -633,6 +562,17 @@ async function measurePreparedLane(lane) {
     return checksum;
   };
 
+  if (lane.prepareRuntimeInput) {
+    try {
+      Object.assign(timings, lane.prepareRuntimeInput(instance.exports));
+    } catch (error) {
+      return fail("runtime-error", laneRuntimeError(error, instance, abortSites), {
+        phase: "runtime-input",
+        ...timings,
+      });
+    }
+  }
+
   let expectedChecksum;
   let actualChecksum;
   let firstBatchDurationMs;
@@ -666,7 +606,6 @@ async function measurePreparedLane(lane) {
       compilerPath: PREPARED_COMPILER_PATH,
       ...checked,
       ...(runtimeArgument === undefined ? {} : { runtimeArgumentSuppliedAfterCompile: true }),
-      ...(built.staticEvaluation ? { staticEvaluation: built.staticEvaluation } : {}),
     };
   } catch (error) {
     return fail("runtime-error", laneRuntimeError(error, instance, abortSites), { phase: "measure", ...checked });
@@ -692,64 +631,37 @@ async function selectedPerfRecord(sampleOp, measureLane) {
 async function perfAcorn() {
   const { entryModulePath } = setupAcorn();
   const source = readFileSync(entryModulePath, "utf-8");
-  const oracleMod = await import(pathToFileURL(entryModulePath).href);
-  const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
-  const kilobytes = Math.round(source.length / 1024);
-  const sampleOp = `parse(own ${kilobytes}KB dist bundle).body.length`;
-  const input = `import { parse } from "./acorn.mjs";
-
-function __npmCompatInput() {
-  var chunks = ${chunkedStringArray(source)};
-  var input = "";
-  for (var index = 0; index < chunks.length; index++) input += chunks[index];
-  return input;
-}
-`;
-  const lanes = {
-    "standalone-static": () =>
-      measurePreparedLane({
-        inputMode: "compile-time-static",
-        sampleOp,
-        program: packageDriverProgram(
-          "acorn.mjs",
-          source,
-          `${input}
-export function ${STANDALONE_STATIC_OPERATION_EXPORT}() {
-  return parse(__npmCompatInput(), { ecmaVersion: 2022, sourceType: "module" }).body.length;
-}`,
-          [{ name: STANDALONE_STATIC_OPERATION_EXPORT, arity: 0 }],
-        ),
-        staticOperationExport: STANDALONE_STATIC_OPERATION_EXPORT,
-        nodeOperation: () => oracleMod.parse(source, parseOptions).body.length,
-      }),
-    // The numeric seed enters only when the compiled export is invoked: the parsed string depends on a post-compile
-    // value while the whole loop and the result observation stay inside Wasm.
-    "standalone-dynamic": () =>
-      measurePreparedLane({
-        inputMode: "runtime-dynamic",
-        sampleOp: `parse(runtime-suffixed own ${kilobytes}KB dist bundle).body.length`,
-        program: packageDriverProgram(
-          "acorn.mjs",
-          source,
-          `${input}
-export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations, runtimeSeed) {
-  var source = __npmCompatInput();
-  var options = { ecmaVersion: 2022, sourceType: "module" };
-  var checksum = 0;
-  for (var index = 0; index < iterations; index++) {
-    var runtimeInput = source + "\\n/* npm-compat-runtime:" + runtimeSeed + ":" + index + " */";
-    checksum += Number(parse(runtimeInput, options).body.length);
-  }
-  return checksum;
-}`,
-          [{ name: NPM_COMPAT_PERF_BENCHMARK_EXPORT, arity: 2 }],
-        ),
-        runtimeArgument: 3780,
-        nodeOperation: (runtimeSeed, index) =>
-          oracleMod.parse(`${source}\n/* npm-compat-runtime:${runtimeSeed}:${index} */`, parseOptions).body.length,
-      }),
-  };
-  return selectedPerfRecord(sampleOp, (lane) => lanes[lane]());
+  const sampleOp = "parse(unchanged dist/acorn.mjs loaded after instantiation).body.length";
+  return selectedPerfRecord(sampleOp, async (lane) => {
+    if (lane === "standalone-static") {
+      return {
+        ...skippedPerfLane("standalone", "compile-time-static"),
+        reason: "Acorn self-parse requires external runtime input. Static evaluation is disabled.",
+      };
+    }
+    const { parse } = await import(pathToFileURL(entryModulePath).href);
+    const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
+    return measurePreparedLane({
+      inputMode: "runtime-dynamic",
+      sampleOp,
+      program: acornDriverProgram(source),
+      prepareRuntimeInput(exports) {
+        // Reject stale drivers and verify that the same instance really switches input.
+        const probe = "export const probe = 1;";
+        loadRuntimeInput(exports, probe);
+        if (exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT](1) !== parse(probe, parseOptions).body.length) {
+          throw new Error("Acorn runtime input probe did not match Node");
+        }
+        loadRuntimeInput(exports, source);
+        return {
+          runtimeArgumentSuppliedAfterCompile: true,
+          runtimeInput: "external-utf16-before-timing",
+          runtimeInputCodeUnits: source.length,
+        };
+      },
+      nodeOperation: () => parse(source, parseOptions).body.length,
+    });
+  });
 }
 
 async function perfClsx() {
@@ -1012,17 +924,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
 // ---------------------------------------------------------------------------
 function knownBugsFor(name) {
   const map = {
-    acorn: [
-      {
-        issue: 3780,
-        summary:
-          "runtime-dynamic Acorn remains slower than native Node; only the separately reported compile-time-static lane folds to IR",
-      },
-      {
-        issue: 3782,
-        summary: "linked Acorn initialization is lowered, but the cross-module parser driver is not yet runnable",
-      },
-    ],
+    acorn: [{ issue: 3780, summary: "runtime-dynamic Acorn remains slower than native Node" }],
     marked: [{ issue: 3715, summary: "TS 'evolving array type' inference unimplemented — blocks compile entirely" }],
     clsx: [{ issue: 3749, summary: "for...in over an array of heterogeneously-shaped object literals derefs null" }],
     cookie: [

@@ -26,7 +26,7 @@ import {
 import { argumentArray } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dateOfArguments } from "./dynamic-date.js";
-import { getPrototype, type BuiltinConstruct } from "./dynamic-function-operations.js";
+import { getPrototype, type ListConstruct } from "./dynamic-function-operations.js";
 import { abstractIterator } from "./dynamic-iterator-constructor.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -66,12 +66,13 @@ interface Operands {
   readonly object: (intrinsic: Arm) => Arm;
 }
 
-const OBJECT = realmConstructorId("Object") as HeritageConstructor;
+const OBJECT = realmConstructorId("Object") as ConcreteConstructor;
 
-/** The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`. */
-const namedConstructors = (b: ObjectStaticBuilders): HeritageConstructor[] => [
-  ...(b.program.objects.newTargetConstructors ?? []),
-];
+/** A constructor whose own construction makes the object. %Iterator%'s makes none for itself (`iteratorConstruct`). */
+type ConcreteConstructor = Exclude<HeritageConstructor, { readonly family: "iterator" }>;
+/** `ProgramObjects.newTargetConstructors`: what the program "names" as a class heritage or a `Reflect.construct` target. */
+const namedConstructors = (b: ObjectStaticBuilders): ConcreteConstructor[] =>
+  [...(b.program.objects.newTargetConstructors ?? [])].filter((ctor) => ctor.family !== "iterator");
 
 /** The parents' identity tests of a `super(…)`. */
 export function builtinSuperTests(
@@ -126,7 +127,7 @@ function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: I
  * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
  */
 export const constructBuiltin =
-  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): BuiltinConstruct =>
+  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
   (callee, list, newTarget) => {
     const prototype = (): PrototypeRead => prototypeOf(b, instr, newTarget);
     const object = (intrinsic: Arm): Arm => {
@@ -144,7 +145,7 @@ export const constructBuiltin =
       .filter((ctor) => !isTypedArrayFamily(ctor.family) && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
-      known === undefined && reachesIteratorConstructor(b.program)
+      (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
         ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget))]
         : [];
     return builtinMethodChain(
@@ -203,7 +204,7 @@ const withArguments =
   };
 
 /** `ctor`'s object with the [[Prototype]] of newTarget, read at the step its specification reads it. */
-function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: HeritageConstructor): Arm {
+function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: ConcreteConstructor): Arm {
   const { instr, callee, list, prototype } = operands;
   const construction = (result: IrValueId): RealmConstruction => ({
     kind: "dyn.construct",
@@ -260,6 +261,7 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Heritage
     case "bigint":
       return over(0);
     case "disposableStack":
+    case "asyncDisposableStack":
       return first(over(0));
   }
 }
