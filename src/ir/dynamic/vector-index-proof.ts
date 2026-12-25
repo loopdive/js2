@@ -10,13 +10,14 @@ import {
 } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { Change } from "../analysis/index-bounds/changes.js";
-import { GREATEST_LENGTH, type Quantity, ZERO } from "../analysis/index-bounds/claims.js";
+import { GREATEST_LENGTH, type Length, type Quantity, ZERO } from "../analysis/index-bounds/claims.js";
 import { type IndexProof, indexProof } from "../analysis/index-bounds/proof.js";
 import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { leastPushes } from "../arrays/array-length-proof.js";
 import { stepOf } from "../analysis/update-step.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
+import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 
 export interface VectorIndexProgram {
@@ -26,6 +27,8 @@ export interface VectorIndexProgram {
   readonly isNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
+  /** The functions all of whose calls the source spells. */
+  readonly calls: () => CallsInSight;
 }
 
 export interface VectorIndexProof {
@@ -36,14 +39,14 @@ export interface VectorIndexProof {
 }
 
 export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof {
-  const { oracle, allocationOf, isNumber, otherWrites, isPristineGlobal } = program;
-  const quantities = { variable: new Map<ts.Node, Quantity>(), length: new Map<ts.Node, Quantity>() };
+  const { oracle, allocationOf, isNumber, otherWrites, isPristineGlobal, calls } = program;
+  const variables = new Map<ts.Declaration, Quantity>();
+  const lengths = new Map<ts.Declaration, Length>();
   const changes = new Map<Quantity, readonly Change[] | undefined>();
 
-  const quantity = (kind: "variable" | "length", declaration: ts.Declaration): Quantity => {
-    const known = quantities[kind];
-    if (!known.has(declaration)) known.set(declaration, { kind, declaration });
-    return known.get(declaration)!;
+  const variable = (declaration: ts.Declaration): Quantity => {
+    if (!variables.has(declaration)) variables.set(declaration, { kind: "variable", declaration });
+    return variables.get(declaration)!;
   };
   const quantityOf = (node: ts.Expression): Quantity | undefined => {
     if (ts.isPropertyAccessExpression(node) && node.name.text === "length") {
@@ -52,7 +55,7 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
     if (!ts.isIdentifier(node)) return undefined;
     const declaration = oracle.variableDeclarationOf(node) ?? oracle.valueDeclarationOf(node);
     const isVariable = declaration && (ts.isVariableDeclaration(declaration) || ts.isParameter(declaration));
-    return isVariable && isNumber(node) ? quantity("variable", declaration) : undefined;
+    return isVariable && isNumber(node) ? variable(declaration) : undefined;
   };
 
   const changesOfVariable = (declaration: ts.Declaration): readonly Change[] | undefined => {
@@ -78,9 +81,7 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
     return found;
   };
 
-  const leastGrowth = (loop: ts.IterationStatement, length: Quantity): number => {
-    if (length.kind !== "length" || !ts.isVariableDeclaration(length.declaration)) return 0;
-    const allocation = length.declaration;
+  const leastGrowth = (loop: ts.IterationStatement, { declaration: allocation }: Length): number => {
     const isReceiver = (vector: ts.Expression): boolean => allocationOf(vector) === allocation;
     return leastPushes({ oracle }, { allocation, isReceiver }, [loop]);
   };
@@ -95,19 +96,22 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
         ? expression.name.text
         : undefined;
     },
+    argumentsOf: (declaration) => (ts.isParameter(declaration) ? passedArguments(declaration, calls()) : undefined),
+    usesOf: ({ declaration }) => enclosingFunction(declaration)!,
     changesOf: (changed) => {
-      if (changed.kind === "zero") return [];
-      if (!changes.has(changed)) {
-        const { kind, declaration } = changed;
-        const isLength = kind === "length" && ts.isVariableDeclaration(declaration);
-        changes.set(changed, isLength ? changesOfLength(declaration) : changesOfVariable(declaration));
-      }
+      if (!("declaration" in changed)) return [];
+      if (!changes.has(changed))
+        changes.set(
+          changed,
+          changed.kind === "length" ? changesOfLength(changed.declaration) : changesOfVariable(changed.declaration),
+        );
       return changes.get(changed);
     },
   });
-  const lengthOf = (array: ts.Expression): Quantity | undefined => {
-    const allocation = allocationOf(array);
-    return allocation && quantity("length", allocation);
+  const lengthOf = (array: ts.Expression): Length | undefined => {
+    const declaration = allocationOf(array);
+    if (declaration && !lengths.has(declaration)) lengths.set(declaration, { kind: "length", declaration });
+    return declaration && lengths.get(declaration);
   };
   return {
     isWithin: (access, slack) => {

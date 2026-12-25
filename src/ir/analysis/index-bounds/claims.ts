@@ -5,12 +5,35 @@ import type { ts } from "../../../ts-api.js";
 /** Zero, the value of a variable or the length of an array. Each is one object, so that `===` compares them. */
 export type Quantity =
   | { readonly kind: "zero" }
-  /** A variable or parameter of the function, and the length of the array a declaration allocates. */
-  | { readonly kind: "variable" | "length"; readonly declaration: ts.Declaration };
+  /** A variable or parameter of the function. */
+  | { readonly kind: "variable"; readonly declaration: ts.Declaration }
+  | Length
+  | Product;
+
+/** The length of the array that the declaration allocates. */
+export interface Length {
+  readonly kind: "length";
+  readonly declaration: ts.VariableDeclaration;
+}
+
+/** (#9337) Two or more factors multiplied. */
+export interface Product {
+  readonly kind: "product";
+  readonly factors: readonly Linear[];
+}
 
 export const ZERO: Quantity = { kind: "zero" };
 
-/** `least <= greatest + slack`, unless one of the two is NaN. */
+/** The value is `quantity + offset`. */
+export interface Linear {
+  readonly quantity: Quantity;
+  readonly offset: number;
+}
+
+/**
+ * `least <= greatest + slack`, unless one of the two is NaN. (#9337) A slack of `k - 0.5` stands for
+ * `least < greatest + k`, which says more than `k` and less than `k - 1` unless both are integers.
+ */
 export interface OrderClaim {
   readonly kind: "order";
   readonly least: Quantity;
@@ -42,12 +65,31 @@ export const isAboutTheSame = (claim: Claim, other: Claim): boolean =>
 export const followsFrom = (claim: Claim, other: Claim): boolean =>
   claim.kind === "integer" || claim.slack >= (other as OrderClaim).slack;
 
+/** Factors that are integers make a product that is one. */
+export const isWhole = (quantity: Quantity, holds: Holds): boolean =>
+  quantity.kind === "product"
+    ? quantity.factors.every((factor) => isWhole(factor.quantity, holds))
+    : quantity.kind !== "variable" || holds({ kind: "integer", variable: quantity });
+
+/** The slack of a claim about `v` that makes the claim with `slack` hold for `v + by`, which may have been rounded. */
+export const slackBefore = (slack: number, by: number): number => (by === 0 ? slack : Math.floor(slack) - by);
+
+/**
+ * `claim` holds for the sum of its `shifted` side and `by`. Rounding moves a sum past a fraction, but not past an
+ * integer, and sums of integers are exact.
+ */
+export function holdsForSum(claim: OrderClaim, shifted: "least" | "greatest", by: number, holds: Holds): boolean {
+  const slack = slackBefore(claim.slack, shifted === "least" ? by : -by);
+  if (!holds({ ...claim, slack })) return false;
+  return by === 0 || isWhole(claim.least, holds) || isWhole(claim.greatest, holds);
+}
+
 /** No number vector gets as long: its elements take 8 bytes each, and a memory has at most 2^32. */
 export const GREATEST_LENGTH = 2 ** 29;
 
 /** The claim holds everywhere. */
 export function isEvident(claim: Claim): boolean {
-  if (claim.kind === "integer") return claim.variable.kind !== "variable";
+  if (claim.kind === "integer") return claim.variable === ZERO || claim.variable.kind === "length";
   const { least, greatest, slack } = claim;
   if (least === greatest) return slack >= 0;
   if (greatest.kind === "length") return least === ZERO && slack >= 0;
