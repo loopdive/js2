@@ -8,6 +8,7 @@
  *   3. Assemble the literal upstream harness and untouched test body
  *   4. Compile with allowJs, instantiate, and run top-level initialization
  */
+import "../scripts/lib/direct-path.mjs";
 import { readFileSync } from "fs";
 import { join, relative } from "path";
 import { createHash } from "crypto";
@@ -20,6 +21,7 @@ import { findCategoryTestFiles, TEST_CATEGORIES } from "./test262-categories.js"
 import { buildTemporalProvider, compileWithTemporalGlobal, type TemporalProvider } from "../src/temporal-provider.js";
 import { buildImports, markCoherentBuiltinRealm } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
+import { proposalReason } from "../scripts/lib/test262-proposals.mjs";
 import { negativeCompileErrorMatches } from "../scripts/negative-verdict.mjs";
 import { runtimeNegativeThrowAccepted } from "../scripts/test262-runtime-verdict.mjs";
 // (#3613) ONE renderer for a thrown Wasm payload, shared with the CI worker.
@@ -256,30 +258,6 @@ export interface Test262ScopeInfo {
   strict: "only" | "no" | "both";
 }
 
-// Feature flags that upstream test262 still lists under the *proposals*
-// section of `features.txt` (i.e. stage ≤ 3, not in a published edition).
-// A test carrying one of these is classified `scope: "proposal",
-// official: false` and is excluded from the default (official) scope.
-//
-// KEEP THIS IN SYNC WITH UPSTREAM `test262/features.txt`: the file has a
-// `## Standard language features` header (~L80); everything ABOVE it is a
-// proposal, everything BELOW it shipped in a published ECMA-262 edition.
-// Audited against the vendored corpus on 2026-08-29:
-//   • `source-phase-imports` (features.txt L40) — still a proposal. KEEP.
-//   • `import-defer`         (features.txt L46) — still a proposal. KEEP.
-//   • `Temporal`             (features.txt L249) — now BELOW the standard
-//     header. REMOVED (#5173): Temporal reached Stage 4 in March 2026 and
-//     shipped in **ECMA-262 17th edition (ES2026)**, approved by the Ecma
-//     General Assembly on 2026-06-30. It is a published-edition feature, so
-//     it belongs in the official scope like any other `built-ins/` path.
-const PROPOSAL_FEATURES = new Map([
-  ["import-defer", "proposal feature: import defer"],
-  ["source-phase-imports", "proposal feature: source phase imports"],
-  // (#837) `upsert` removed — Map/WeakMap.getOrInsert / .getOrInsertComputed
-  // are now host-imported as extern methods (see src/codegen/index.ts).
-  // (#5173) `Temporal` removed — ES2026 (17th ed.), see the note above.
-]);
-
 function getTest262RelativePath(filePath?: string, canonicalRelPath?: string): string | undefined {
   // Exact-manifest discovery realpaths source files before returning them, so
   // a symlinked corpus root need not retain a lexical `test262/` segment.
@@ -337,14 +315,8 @@ export function classifyTestScope(
   // staging rule above still fires first and keeps those out of the official
   // scope.
 
-  if (meta.features) {
-    for (const feat of meta.features) {
-      const reason = PROPOSAL_FEATURES.get(feat);
-      if (reason) {
-        return { scope: "proposal", official: false, reason, strict };
-      }
-    }
-  }
+  const proposal = proposalReason(meta.features);
+  if (proposal) return { scope: "proposal", official: false, reason: proposal, strict };
 
   return { scope: "standard", official: true, strict };
 }
@@ -451,27 +423,6 @@ export function shouldSkip(
         reason: "proposal feature: import defer (no test harness)",
       };
     }
-  }
-
-  // #1696: the 18-test `eval-script-code-host-resolves-module-code` family.
-  //
-  // Re-measured 2026-08-23 with the skip disabled — the ORIGINAL rationale is
-  // stale (they are no longer compile errors: the TypeScript var/function
-  // redeclaration rejection is gone and all 18 compile), but the family still
-  // cannot pass and skipping it still pays for itself:
-  //   - 16/18 fail in ~1.7s with `Cannot find module
-  //     '<repo>/src/runtime/module-code_FIXTURE.js'` — `__dynamic_import`
-  //     resolves the fixture relative to the runtime module, not to the test
-  //     file, so the fixture can never be found.
-  //   - 2/18 (nested-async-gen-{await,return-await}) escape as an UNHANDLED
-  //     rejection that kills the host process outright. In CI that costs a
-  //     CompilerPool worker; in-process it aborts the run.
-  // No pass is lost by skipping. Remove once fixture-relative resolution lands.
-  if (filePath && /eval-script-code-host-resolves-module-code/.test(filePath)) {
-    return {
-      skip: true,
-      reason: "dynamic-import fixture path unresolvable from runtime module (#1696)",
-    };
   }
 
   // #1073: annexB/language/eval-code blanket skip removed. The __extern_eval

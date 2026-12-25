@@ -5,8 +5,8 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   lengthOfArrayLike,
+  setGivenOrThrow,
   setLength,
-  setOrThrow,
   stringMutation,
   wherePositive,
 } from "./dynamic-array-like.js";
@@ -25,6 +25,7 @@ type PlaceOf = (b: ObjectStaticBuilders, object: IrValueId, length: IrValueId, c
 /** Sets each argument `given` visits on `object`, in order, at `start` plus its position in the call. */
 export const setArguments = (
   b: ObjectStaticBuilders,
+  instr: IrInstr,
   method: string,
   object: IrValueId,
   start: IrValueId,
@@ -32,7 +33,7 @@ export const setArguments = (
 ): IrInstr[] =>
   given.each((value, position) => {
     const index = b.fresh();
-    return [sum(start, position, index), ...setOrThrow(b, method, object, index, value)];
+    return [sum(start, position, index), ...setGivenOrThrow(b, instr, method, object, index, value)];
   });
 
 /**
@@ -64,7 +65,7 @@ export const insertArguments =
               const place = placeOf(b, object, length, count);
               return [
                 ...place.instrs,
-                ...setArguments(b, method, object, place.start, given),
+                ...setArguments(b, instr, method, object, place.start, given),
                 ...setLength(b, instr, method, object, read.key, end),
                 b.intrinsic(instr, "js.number.box", [end], s),
               ];
