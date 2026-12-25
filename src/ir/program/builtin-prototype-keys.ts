@@ -303,6 +303,13 @@ interface HeldGlobalFunction {
   readonly id: string;
   readonly family: "globalFunction";
 }
+/** The global object as its own property, which any program that has the object holds. */
+interface GlobalObjectRow {
+  readonly name: "globalThis";
+  readonly id: string;
+  readonly family?: undefined;
+}
+const GLOBAL_OBJECT_ROW: GlobalObjectRow = { name: "globalThis", id: GLOBAL_OBJECT_ID };
 const HELD_GLOBAL_FUNCTIONS: ReadonlyMap<string, HeldGlobalFunction> = new Map(
   HELD_STRING_FUNCTION_NAMES.map((name) => [name, { name, id: intrinsicId(name), family: "globalFunction" }]),
 );
@@ -788,13 +795,15 @@ export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
  * realm holds only where the source names one (`console`).
  */
-export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject | HeldGlobalFunction> = new Map(
-  [
-    ...REALM_CONSTRUCTORS.values(),
-    ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
-    ...HELD_GLOBAL_FUNCTIONS.values(),
-  ].map((row) => [row.name, row]),
-);
+export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject | HeldGlobalFunction | GlobalObjectRow> =
+  new Map(
+    [
+      ...REALM_CONSTRUCTORS.values(),
+      ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
+      ...HELD_GLOBAL_FUNCTIONS.values(),
+      GLOBAL_OBJECT_ROW,
+    ].map((row) => [row.name, row]),
+  );
 
 /**
  * (#8551) The global object's properties holding the built-ins a realm serves, by name (§19.1, §19.3, §19.4), but those
@@ -804,7 +813,7 @@ export const GLOBAL_NAME_PROPERTIES: readonly NativeRealmProperty[] = [
   ...REALM_CONSTRUCTORS.values(),
   ...REALM_OBJECT_ROWS,
   ...HELD_GLOBAL_FUNCTIONS.values(),
-  { name: "globalThis", id: GLOBAL_OBJECT_ID },
+  GLOBAL_OBJECT_ROW,
 ]
   .filter(({ name }) => !realmStringKeys(GLOBAL_OBJECT_ID).has(name))
   .map(({ name, id }) => ({
