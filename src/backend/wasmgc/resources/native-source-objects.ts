@@ -127,7 +127,11 @@ import {
   buildUriEncodeDefinition,
   URI_MALFORMED,
 } from "../../../runtime/wasmgc/values/uri-bodies.js";
-import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import {
+  builtinTypeError,
+  builtinUndefined,
+  readBuiltinRealmGlobal,
+} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
@@ -374,7 +378,7 @@ function objectStaticOperands(
     push: d.push,
     vectorTypeIdx: d.vectorTypeIdx,
     vectorArrayTypeIdx: d.vectorArrayTypeIdx,
-    undefinedValue: [{ op: "global.get", index: d.undefinedGlobal }, { op: "value.from_object" }],
+    undefinedValue: builtinUndefined(d),
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
   };
@@ -858,7 +862,6 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
       const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = stringLayout(tx, kernel);
-      const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
       return buildStringPrimitiveIndexDefinition(
         {
           anyStrTypeIdx,
@@ -867,7 +870,7 @@ const ROWS = {
           flattenIdx: flatten.flatten.handle,
           indexIdx: kernel.functions.arrayIndex.handle,
         },
-        [{ op: "global.get", index: undefinedGlobal }, { op: "value.from_object" }],
+        builtinUndefined(nativeBuiltinFunctionOperands(tx, kernel)),
       );
     },
   },

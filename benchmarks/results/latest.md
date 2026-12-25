@@ -9,156 +9,156 @@ Wasm lanes: Prepared whole-program path (`compilerPath: prepared-ir`, #8054)
 
 | Benchmark | JS | GC-native | Linear | Winner |
 |-----------|-----|-----------|--------|--------|
-| string/concat-short | 0.028ms | 0.035ms | 0.138ms | js |
-| string/concat-long | 0.003ms | 0.003ms | 0.013ms | js |
-| string/indexOf | 0.015ms | 0.014ms | 0.039ms | gc-native |
-| string/includes | 0.015ms | 0.014ms | 0.028ms | gc-native |
-| string/split | 0.326ms | 1.32ms | 1.90ms | js |
-| string/replace | 0.075ms | 0.078ms | 0.083ms | js |
-| string/case-convert | 0.045ms | 0.073ms | 0.314ms | js |
-| string/substring | 0.081ms | 0.137ms | 0.210ms | js |
-| string/trim | 0.135ms | 0.226ms | 0.659ms | js |
-| string/startsWith-endsWith | 0.321ms | 0.269ms | 0.203ms | linear-memory |
-| array/push-pop | 1.34ms | 0.496ms | 0.158ms | linear-memory |
-| array/sort-i32 | 0.655ms | 0.608ms | 0.566ms | linear-memory |
-| array/map-filter | 0.112ms | 0.059ms | 0.130ms | gc-native |
-| array/reduce | 1.34ms | 0.497ms | 0.157ms | linear-memory |
-| array/indexOf | 3.46ms | 4.15ms | 4.39ms | js |
-| array/slice | 0.033ms | 0.014ms | 0.011ms | linear-memory |
-| array/reverse | 6.86ms | 2.91ms | 4.64ms | gc-native |
-| array/forEach | 0.043ms | 0.017ms | 0.016ms | linear-memory |
-| array/find | 0.213ms | 0.302ms | 0.248ms | js |
-| dom/create-elements | 0.037ms | PAUSED (#8053) | — | js |
-| dom/set-attributes | 0.086ms | PAUSED (#8053) | — | js |
-| dom/read-attributes | 0.050ms | PAUSED (#8053) | — | js |
-| dom/modify-text | 0.023ms | PAUSED (#8053) | — | js |
-| mixed/csv-parse | 0.365ms | 1.05ms | 1.52ms | js |
-| mixed/text-search | 0.312ms | 0.623ms | 0.531ms | js |
-| mixed/fibonacci | 0.097ms | 0.240ms | 1.08ms | js |
-| mixed/matrix-multiply | 0.149ms | 0.062ms | 0.059ms | linear-memory |
-| mixed/sieve | 1.46ms | 0.652ms | 1.11ms | gc-native |
+| string/concat-short | 0.032ms | 0.039ms | 0.112ms | js |
+| string/concat-long | 0.003ms | 0.003ms | 0.014ms | js |
+| string/indexOf | 0.012ms | 0.013ms | 0.040ms | js |
+| string/includes | 0.012ms | 0.013ms | 0.030ms | js |
+| string/split | 0.278ms | 1.20ms | 1.58ms | js |
+| string/replace | 0.066ms | 0.081ms | 0.075ms | js |
+| string/case-convert | 0.041ms | 0.077ms | 0.075ms | js |
+| string/substring | 0.081ms | 0.147ms | 0.181ms | js |
+| string/trim | 0.115ms | 0.223ms | 0.250ms | js |
+| string/startsWith-endsWith | 0.387ms | 0.221ms | 0.174ms | linear-memory |
+| array/push-pop | 1.11ms | 0.369ms | 0.371ms | gc-native |
+| array/sort-i32 | 0.485ms | 0.642ms | 0.561ms | js |
+| array/map-filter | 0.100ms | 0.070ms | 0.065ms | linear-memory |
+| array/reduce | 1.67ms | 0.374ms | 0.251ms | linear-memory |
+| array/indexOf | 4.21ms | 4.85ms | 4.61ms | js |
+| array/slice | 0.020ms | 0.033ms | 0.007ms | linear-memory |
+| array/reverse | 5.32ms | 2.94ms | 3.88ms | gc-native |
+| array/forEach | 0.045ms | 0.017ms | 0.026ms | gc-native |
+| array/find | 0.226ms | 0.361ms | 0.303ms | js |
+| dom/create-elements | 0.044ms | PAUSED (#8053) | — | js |
+| dom/set-attributes | 0.095ms | PAUSED (#8053) | — | js |
+| dom/read-attributes | 0.049ms | PAUSED (#8053) | — | js |
+| dom/modify-text | 0.035ms | PAUSED (#8053) | — | js |
+| mixed/csv-parse | 0.320ms | 1.01ms | 1.39ms | js |
+| mixed/text-search | 0.336ms | 0.590ms | 0.460ms | js |
+| mixed/fibonacci | 0.107ms | 0.155ms | 0.154ms | js |
+| mixed/matrix-multiply | 0.147ms | 0.070ms | 0.064ms | linear-memory |
+| mixed/sieve | 1.28ms | 0.599ms | 0.460ms | linear-memory |
 
 ## Cost per operation (ns)
 
 | Benchmark | ops/call | JS | GC-native | Linear |
 |-----------|----------|-----|-----------|--------|
-| string/concat-short | 10000 | 2.78 | 3.51 | 13.79 |
-| string/concat-long | 1000 | 3.02 | 3.23 | 12.66 |
-| string/indexOf | 1000 | 14.79 | 13.51 | 38.88 |
-| string/includes | 1000 | 14.56 | 13.65 | 28.09 |
-| string/split | 10000 | 32.64 | 131.57 | 190.37 |
-| string/replace | 1000 | 75.10 | 78.47 | 83.45 |
-| string/case-convert | 2000 | 22.52 | 36.43 | 156.82 |
-| string/substring | 10000 | 8.07 | 13.68 | 21.00 |
-| string/trim | 10000 | 13.48 | 22.56 | 65.90 |
-| string/startsWith-endsWith | 20000 | 16.03 | 13.45 | 10.14 |
-| array/map-filter | 30000 | 3.74 | 1.97 | 4.34 |
-| array/indexOf | 1000 | 3463.11 | 4150.40 | 4385.56 |
-| dom/create-elements | 2000 | 18.36 | — | — |
-| dom/set-attributes | 6000 | 14.40 | — | — |
-| dom/read-attributes | 3000 | 16.62 | — | — |
-| dom/modify-text | 2000 | 11.41 | — | — |
-| mixed/csv-parse | 11000 | 33.18 | 95.39 | 138.39 |
-| mixed/text-search | 40000 | 7.80 | 15.58 | 13.27 |
-| mixed/fibonacci | 10000 | 9.72 | 24.02 | 108.38 |
-| mixed/matrix-multiply | 125000 | 1.19 | 0.50 | 0.47 |
-| mixed/sieve | 200000 | 7.30 | 3.26 | 5.55 |
+| string/concat-short | 10000 | 3.21 | 3.85 | 11.19 |
+| string/concat-long | 1000 | 2.75 | 3.05 | 13.69 |
+| string/indexOf | 1000 | 12.17 | 12.71 | 39.61 |
+| string/includes | 1000 | 12.24 | 12.73 | 29.56 |
+| string/split | 10000 | 27.80 | 120.27 | 157.71 |
+| string/replace | 1000 | 66.32 | 80.57 | 75.04 |
+| string/case-convert | 2000 | 20.66 | 38.37 | 37.75 |
+| string/substring | 10000 | 8.07 | 14.74 | 18.10 |
+| string/trim | 10000 | 11.51 | 22.29 | 25.00 |
+| string/startsWith-endsWith | 20000 | 19.37 | 11.04 | 8.69 |
+| array/map-filter | 30000 | 3.35 | 2.35 | 2.17 |
+| array/indexOf | 1000 | 4208.10 | 4847.28 | 4606.51 |
+| dom/create-elements | 2000 | 22.18 | — | — |
+| dom/set-attributes | 6000 | 15.89 | — | — |
+| dom/read-attributes | 3000 | 16.39 | — | — |
+| dom/modify-text | 2000 | 17.51 | — | — |
+| mixed/csv-parse | 11000 | 29.12 | 92.02 | 126.34 |
+| mixed/text-search | 40000 | 8.39 | 14.75 | 11.50 |
+| mixed/fibonacci | 10000 | 10.69 | 15.46 | 15.37 |
+| mixed/matrix-multiply | 125000 | 1.17 | 0.56 | 0.51 |
+| mixed/sieve | 200000 | 6.40 | 2.99 | 2.30 |
 
 ## Speedup vs JS baseline
 
 | Benchmark | GC-native | Linear |
 |-----------|-----------|--------|
-| string/concat-short | 1.26x slower | 4.96x slower |
-| string/concat-long | 1.07x slower | 4.19x slower |
-| string/indexOf | 1.09x faster | 2.63x slower |
-| string/includes | 1.07x faster | 1.93x slower |
-| string/split | 4.03x slower | 5.83x slower |
-| string/replace | 1.04x slower | 1.11x slower |
-| string/case-convert | 1.62x slower | 6.96x slower |
-| string/substring | 1.70x slower | 2.60x slower |
-| string/trim | 1.67x slower | 4.89x slower |
-| string/startsWith-endsWith | 1.19x faster | 1.58x faster |
-| array/push-pop | 2.70x faster | 8.51x faster |
-| array/sort-i32 | 1.08x faster | 1.16x faster |
-| array/map-filter | 1.90x faster | 1.16x slower |
-| array/reduce | 2.71x faster | 8.56x faster |
-| array/indexOf | 1.20x slower | 1.27x slower |
-| array/slice | 2.33x faster | 2.99x faster |
-| array/reverse | 2.35x faster | 1.48x faster |
-| array/forEach | 2.59x faster | 2.76x faster |
-| array/find | 1.42x slower | 1.17x slower |
+| string/concat-short | 1.20x slower | 3.49x slower |
+| string/concat-long | 1.11x slower | 4.98x slower |
+| string/indexOf | 1.04x slower | 3.25x slower |
+| string/includes | 1.04x slower | 2.42x slower |
+| string/split | 4.33x slower | 5.67x slower |
+| string/replace | 1.21x slower | 1.13x slower |
+| string/case-convert | 1.86x slower | 1.83x slower |
+| string/substring | 1.83x slower | 2.24x slower |
+| string/trim | 1.94x slower | 2.17x slower |
+| string/startsWith-endsWith | 1.75x faster | 2.23x faster |
+| array/push-pop | 3.00x faster | 2.99x faster |
+| array/sort-i32 | 1.32x slower | 1.16x slower |
+| array/map-filter | 1.43x faster | 1.55x faster |
+| array/reduce | 4.46x faster | 6.65x faster |
+| array/indexOf | 1.15x slower | 1.09x slower |
+| array/slice | 1.69x slower | 2.70x faster |
+| array/reverse | 1.81x faster | 1.37x faster |
+| array/forEach | 2.60x faster | 1.73x faster |
+| array/find | 1.60x slower | 1.34x slower |
 | dom/create-elements | — | — |
 | dom/set-attributes | — | — |
 | dom/read-attributes | — | — |
 | dom/modify-text | — | — |
-| mixed/csv-parse | 2.87x slower | 4.17x slower |
-| mixed/text-search | 2.00x slower | 1.70x slower |
-| mixed/fibonacci | 2.47x slower | 11.15x slower |
-| mixed/matrix-multiply | 2.39x faster | 2.53x faster |
-| mixed/sieve | 2.24x faster | 1.32x faster |
+| mixed/csv-parse | 3.16x slower | 4.34x slower |
+| mixed/text-search | 1.76x slower | 1.37x slower |
+| mixed/fibonacci | 1.45x slower | 1.44x slower |
+| mixed/matrix-multiply | 2.09x faster | 2.28x faster |
+| mixed/sieve | 2.14x faster | 2.78x faster |
 
 ## Binary sizes
 
 | Benchmark | GC-native | Linear |
 |-----------|-----------|--------|
-| string/concat-short | 28.2KB | 40.6KB |
-| string/concat-long | 747B | 10.7KB |
-| string/indexOf | 453B | 11.4KB |
-| string/includes | 461B | 11.4KB |
-| string/split | 46.7KB | 67.5KB |
-| string/replace | 47.2KB | 68.3KB |
-| string/case-convert | 51.6KB | 76.4KB |
+| string/concat-short | 28.2KB | 41.1KB |
+| string/concat-long | 747B | 10.8KB |
+| string/indexOf | 453B | 11.5KB |
+| string/includes | 461B | 11.5KB |
+| string/split | 46.7KB | 68.7KB |
+| string/replace | 47.2KB | 69.5KB |
+| string/case-convert | 51.6KB | 77.5KB |
 | string/substring | 836B | 10.2KB |
-| string/trim | 40.1KB | 59.8KB |
-| string/startsWith-endsWith | 41.4KB | 61.4KB |
-| array/push-pop | 185B | 20.7KB |
-| array/sort-i32 | 654B | 21.2KB |
-| array/map-filter | 637B | 21.2KB |
+| string/trim | 40.1KB | 60.9KB |
+| string/startsWith-endsWith | 41.4KB | 62.4KB |
+| array/push-pop | 185B | 20.8KB |
+| array/sort-i32 | 654B | 21.3KB |
+| array/map-filter | 637B | 21.3KB |
 | array/reduce | 172B | 20.7KB |
-| array/indexOf | 253B | 22.1KB |
-| array/slice | 231B | 22.5KB |
-| array/reverse | 229B | 20.8KB |
+| array/indexOf | 253B | 22.2KB |
+| array/slice | 231B | 22.6KB |
+| array/reverse | 229B | 20.9KB |
 | array/forEach | 172B | 20.7KB |
-| array/find | 34.6KB | 49.2KB |
+| array/find | 34.6KB | 49.9KB |
 | dom/create-elements | — | — |
 | dom/set-attributes | — | — |
 | dom/read-attributes | — | — |
 | dom/modify-text | — | — |
-| mixed/csv-parse | 58.9KB | 82.6KB |
-| mixed/text-search | 48.4KB | 70.3KB |
-| mixed/fibonacci | 411B | 1.1KB |
-| mixed/matrix-multiply | 963B | 22.1KB |
-| mixed/sieve | 451B | 21.7KB |
+| mixed/csv-parse | 58.9KB | 84.5KB |
+| mixed/text-search | 48.4KB | 71.5KB |
+| mixed/fibonacci | 411B | 1.2KB |
+| mixed/matrix-multiply | 963B | 22.2KB |
+| mixed/sieve | 451B | 21.8KB |
 
 ## Compile times
 
 | Benchmark | GC-native compile | GC-native wasm-opt | Linear compile | Linear wasm-opt |
 |-----------|-------------------|--------------------|----------------|-----------------|
-| string/concat-short | 665.0ms | 1925.0ms | 352.0ms | 1935.2ms |
-| string/concat-long | 182.7ms | 530.6ms | 196.8ms | 644.1ms |
-| string/indexOf | 171.8ms | 520.4ms | 177.1ms | 666.1ms |
-| string/includes | 161.9ms | 495.0ms | 158.8ms | 674.7ms |
-| string/split | 439.3ms | 2152.3ms | 424.8ms | 2305.8ms |
-| string/replace | 350.6ms | 2097.3ms | 367.0ms | 2307.9ms |
-| string/case-convert | 307.4ms | 2193.7ms | 350.4ms | 2409.1ms |
-| string/substring | 192.0ms | 512.7ms | 168.7ms | 625.6ms |
-| string/trim | 314.4ms | 2134.6ms | 337.7ms | 2330.5ms |
-| string/startsWith-endsWith | 360.0ms | 2062.0ms | 362.6ms | 2286.7ms |
-| array/push-pop | 248.8ms | 398.4ms | 299.4ms | 552.8ms |
-| array/sort-i32 | 276.4ms | 499.8ms | 270.3ms | 598.3ms |
-| array/map-filter | 265.4ms | 514.6ms | 281.1ms | 612.1ms |
-| array/reduce | 293.7ms | 408.4ms | 281.5ms | 549.0ms |
-| array/indexOf | 254.6ms | 419.1ms | 279.8ms | 563.1ms |
-| array/slice | 249.8ms | 441.2ms | 323.3ms | 583.1ms |
-| array/reverse | 253.9ms | 430.0ms | 253.7ms | 573.8ms |
-| array/forEach | 248.2ms | 393.6ms | 302.2ms | 550.4ms |
-| array/find | 276.5ms | 1847.5ms | 285.9ms | 2015.1ms |
+| string/concat-short | 549.2ms | 1751.6ms | 290.8ms | 1788.6ms |
+| string/concat-long | 182.3ms | 478.1ms | 167.0ms | 577.5ms |
+| string/indexOf | 160.7ms | 471.5ms | 167.4ms | 605.1ms |
+| string/includes | 154.5ms | 466.6ms | 148.3ms | 617.2ms |
+| string/split | 392.8ms | 1963.9ms | 362.0ms | 2149.3ms |
+| string/replace | 322.7ms | 1892.5ms | 387.9ms | 2114.0ms |
+| string/case-convert | 314.1ms | 1982.7ms | 375.3ms | 2156.0ms |
+| string/substring | 140.7ms | 493.2ms | 159.9ms | 596.3ms |
+| string/trim | 293.7ms | 1918.1ms | 291.6ms | 2119.2ms |
+| string/startsWith-endsWith | 267.6ms | 1862.6ms | 294.5ms | 2101.2ms |
+| array/push-pop | 211.9ms | 370.1ms | 221.6ms | 510.3ms |
+| array/sort-i32 | 229.6ms | 464.8ms | 288.3ms | 561.7ms |
+| array/map-filter | 249.3ms | 493.0ms | 251.0ms | 567.7ms |
+| array/reduce | 213.4ms | 372.8ms | 269.1ms | 519.7ms |
+| array/indexOf | 245.5ms | 378.5ms | 256.9ms | 517.2ms |
+| array/slice | 232.6ms | 388.4ms | 235.7ms | 548.2ms |
+| array/reverse | 203.1ms | 389.8ms | 263.6ms | 510.8ms |
+| array/forEach | 219.2ms | 360.8ms | 262.5ms | 512.0ms |
+| array/find | 251.7ms | 1701.0ms | 292.7ms | 1841.8ms |
 | dom/create-elements | — | — | — | — |
 | dom/set-attributes | — | — | — | — |
 | dom/read-attributes | — | — | — | — |
 | dom/modify-text | — | — | — | — |
-| mixed/csv-parse | 457.6ms | 2344.0ms | 456.6ms | 2455.0ms |
-| mixed/text-search | 312.3ms | 2130.3ms | 433.1ms | 2402.7ms |
-| mixed/fibonacci | 72.90ms | 439.4ms | 70.29ms | 510.5ms |
-| mixed/matrix-multiply | 326.1ms | 530.4ms | 336.4ms | 622.3ms |
-| mixed/sieve | 318.1ms | 509.8ms | 319.6ms | 634.3ms |
+| mixed/csv-parse | 408.4ms | 2112.5ms | 456.8ms | 2229.4ms |
+| mixed/text-search | 304.2ms | 1933.3ms | 373.0ms | 2177.3ms |
+| mixed/fibonacci | 61.87ms | 386.6ms | 61.63ms | 465.2ms |
+| mixed/matrix-multiply | 259.5ms | 495.2ms | 304.3ms | 592.5ms |
+| mixed/sieve | 274.2ms | 484.2ms | 268.9ms | 585.2ms |

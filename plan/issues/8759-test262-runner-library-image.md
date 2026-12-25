@@ -67,8 +67,7 @@ Before the reviews' corrections the sum on the library was 712: a program now as
 
 ## Not in this change
 
-- **CI does not use it yet.** The daily run needs one job that builds the library, and the shards that download it. If the job fails,
-  the measurement must not run. The merge queue needs nothing: no test up to ES2015 names Temporal.
+- **The daily CI run** takes it since #9413. The merge queue needs nothing: no test up to ES2015 names Temporal.
 - **What is left of the time** on the library is mostly the runtime: a program reserves and fills all its functions again and
   compares them with the library's (#8374, step 5).
 

@@ -1469,11 +1469,61 @@ jobs:
           fi
           { echo "scope=$scope"; echo "chunks=$chunks"; echo "max_parallel=$max_parallel"; echo "matrix=[$(seq -s, 1 "$chunks")]"; } >> "$GITHUB_OUTPUT"
 
+  # (#9413) A Temporal file compiles about 30 % faster on the library compiled once than with its text (#8759). Only a full
+  # standalone run has such files, and nothing it waits for is asked in `if:`, so the merge queue skips this at once.
+  # Soft in every part: without `built`, or without a library that fits, a shard compiles the text as before.
+  compile-realm-library:
+    name: compile the Temporal library once
+    if: |
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.measurement_target != 'linear' &&
+       (inputs.compiler_path_measurement || inputs.full_run))
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      built: ${{ steps.upload.outcome == 'success' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            /*
+            !/dashboard/
+            !/docs/
+            !/plan/
+            !/website/
+            !/tests/*.test.ts
+            !/tests/equivalence/
+            /tests/test262-*
+          sparse-checkout-cone-mode: false
+      - name: Setup Node and pnpm (cached)
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          test262: "true"
+      - name: Set up the test262 runner
+        uses: ./.github/actions/test262-runner-setup
+        with:
+          providers: "false"
+      - name: Compile the library
+        run: node --max-old-space-size=6144 --stack-size=4000 scripts/prewarm-test262-realm-library.mjs
+      - name: Upload the library
+        id: upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: test262-realm-library-${{ github.run_id }}
+          path: .test262-cache/realm-library
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
   test262-ir-measurement-shard:
     name: test262 IR standalone measurement shard ${{ matrix.chunk }}
     # Not `gate` (#8796): it is a required check itself, so waiting for it only
     # delays the shards.
-    needs: compiler-path-measurement-plan
+    needs: [compiler-path-measurement-plan, compile-realm-library]
     # (#7551) `!cancelled()` + explicit results: `changes` (an ancestor of the
     # plan) does not run on schedule, and GitHub propagates a skipped ancestor
     # through the plan's always() into any dependant without a status function
@@ -1553,6 +1603,23 @@ jobs:
             --editions "${{ needs.compiler-path-measurement-plan.outputs.editions }}" \
             --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
           echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/edition-paths.txt" >> "$GITHUB_ENV"
+
+      - name: Fetch the Temporal library (#9413)
+        if: needs.compile-realm-library.outputs.built == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: test262-realm-library-${{ github.run_id }}
+          path: .test262-cache/realm-library
+
+      - name: Take the Temporal library if it is this compiler's (#9413)
+        if: needs.compile-realm-library.result != 'skipped'
+        run: |
+          if node scripts/check-test262-realm-library.mjs; then
+            echo "TEST262_REALM_LIBRARY=compiled" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No compiled Temporal library here: this shard compiles its text, which is slower."
+          fi
 
       - name: Run shard
         run: scripts/test262-run-shard.sh ${{ matrix.chunk }} ${{ matrix.target.name }}

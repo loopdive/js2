@@ -670,7 +670,7 @@ export function buildBuiltinFunctionArgument(
         { op: "i32.const", value: argument },
         { op: "sequence.get", type: d.vectorArrayTypeIdx },
       ],
-      else: [globalGet(d.undefinedGlobal), { op: "value.from_object" }],
+      else: builtinUndefined(d),
     },
   ];
 }

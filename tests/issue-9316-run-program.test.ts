@@ -54,7 +54,7 @@ describe("#9316 a script", () => {
   });
 
   it("says that the compiler lacks something, and calls it no error of the program", async () => {
-    const { err, code } = await script(`console.log(/a{1001}/.test("a"));`);
+    const { err, code } = await script(`console.log(/a{10001}/.test("a"));`);
     expect(code).toBe(1);
     expect(err).toMatch(/^js2: not supported yet: /);
   });
