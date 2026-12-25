@@ -9,7 +9,7 @@
 export type NumberBufferElement = "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32" | "float32" | "float64";
 
 export interface IrNumberBuffer {
-  /** One per program: its declaration's place. */
+  /** Unique in the program: where the array is declared or its literal stands. */
   readonly id: string;
   readonly name: string;
   readonly element: NumberBufferElement;

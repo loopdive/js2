@@ -16,8 +16,9 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
 /**
  * What a text answers for itself: a RegExp literal with match indices, a protocol of RegExp that the source may replace
  * (`Symbol.match`), and the built-in constructors its classes extend. `super(…)` of any other one is a run-time abort.
+ * (#9225) So is whether its agent may block, which only the host's text for that says.
  */
-type OwnObjectFacts = "namesSymbol" | "newTargetConstructors";
+type OwnObjectFacts = "namesSymbol" | "newTargetConstructors" | "cannotBlock";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {

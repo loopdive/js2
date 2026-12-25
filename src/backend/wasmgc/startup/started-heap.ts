@@ -6,6 +6,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { LiveCode } from "../../../wasm/physical/started-module.js";
+import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import type { StateReader } from "./object-readers.js";
 import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 
@@ -24,12 +25,16 @@ export interface StartedObject {
 }
 /** What a program that has started can still use. */
 export interface StartedHeap {
+  /** (#9181) Without the reader of thrown values where no `throw` is left. */
+  readonly exports: PhysicalModuleStorage["exports"];
   /** By global index. The other globals are not needed any more. */
   readonly globals: ReadonlyMap<number, StartedValue>;
   readonly objects: readonly StartedObject[];
   /** All functions of the program. The ones that were only for its start have no code. */
   readonly functions: readonly WasmFunction[];
 }
+
+const readsThrown = (name: string): boolean => Object.values<string>(THROWN_VALUE_EXPORTS).includes(name);
 
 /** Nothing when a slot holds what no code can make, or when there are more than `room` values. */
 export function readStartedHeap(
@@ -41,10 +46,14 @@ export function readStartedHeap(
   const globals = new Map<number, StartedValue>();
   const unread: number[] = [];
   const code = new LiveCode(module, (index) => unread.push(index));
-  for (const { desc } of module.exports) {
-    if (desc.kind === "func") code.reach(desc.index);
-    if (desc.kind === "global") unread.push(desc.index);
-  }
+  let exports = module.exports.filter(({ name }) => !readsThrown(name));
+  const publish = (added: typeof exports): void => {
+    for (const { desc } of added) {
+      if (desc.kind === "func") code.reach(desc.index);
+      if (desc.kind === "global") unread.push(desc.index);
+    }
+  };
+  publish(exports);
   const functionIndices = new Map(module.functions.map((_, index) => [reader.function(index), index]));
   const numbers = new Map<unknown, number>();
   const found: object[] = [];
@@ -97,6 +106,9 @@ export function readStartedHeap(
       if (!readGlobal(global)) return undefined;
     } else if (objects.length < found.length) {
       if (!readObject(found[objects.length]!)) return undefined;
-    } else return { globals, objects, functions: code.withoutOthers() };
+    } else if (code.throws && exports.length < module.exports.length) {
+      publish(module.exports.filter(({ name }) => readsThrown(name)));
+      exports = module.exports;
+    } else return { exports, globals, objects, functions: code.withoutOthers() };
   }
 }
