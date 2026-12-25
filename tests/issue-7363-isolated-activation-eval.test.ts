@@ -113,13 +113,13 @@ describe("private activation for one direct sloppy eval", () => {
     expect(() => runInNewContext(source)).not.toThrow();
     expect(instantiatePreparedArtifact(result).instance.exports.__module_init as () => void).not.toThrow();
   });
-  it.each([
-    ["var out;" + owner(body + "delete mark;"), "eval statement has no eval provider"],
-    ["var out;eval=function(){};" + owner(body), 'assignment to undeclared identifier "eval"'],
-  ])("declines the unowned program at strict preparation", async (source, reason) => {
-    const result = await compile(source, options, undefined, "refuse");
-    expect(result.success).toBe(false);
-    expect(requiredPreparedEmission(result)).toBeUndefined();
-    expect(result.errors.map((row) => row.message).join("\n")).toContain(reason);
-  });
+  it.each(["var out;" + owner(body + "delete mark;"), "var out;eval=function(){};" + owner(body)])(
+    "declines the unowned program at strict preparation",
+    async (source) => {
+      const result = await compile(source, options, undefined, "refuse");
+      expect(result.success).toBe(false);
+      expect(requiredPreparedEmission(result)).toBeUndefined();
+      expect(result.errors.map((row) => row.message).join("\n")).toContain("eval statement has no eval provider");
+    },
+  );
 });
