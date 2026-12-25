@@ -124,7 +124,8 @@ describe("#9025 instances of classes", () => {
   it(
     "a program of classes without an object literal or a prototype in reach has records and site caches",
     async () => {
-      const wat = await compileWat(CLASSES);
+      // (#9150) The facts turn these classes into structs. They say nothing of a program that spells `caller`.
+      const wat = await compileWat(`${CLASSES} put("caller");`);
       expect(watFunctionNames(wat)).toEqual(
         expect.arrayContaining(["__create_compact_record", "__fill_property_site", "__fill_owner_site"]),
       );
