@@ -1275,7 +1275,7 @@ function reserveGlobalNames(
   wrappers: Set<PrimitiveObjectConstructor>,
   methodValues: Set<string>,
 ): void {
-  for (const { name, family } of HELD_GLOBALS.values()) if (readsGlobal(name)) realmFamilies.add(family);
+  for (const { name, family } of HELD_GLOBALS.values()) if (family && readsGlobal(name)) realmFamilies.add(family);
   for (const wrapper of Object.values(OBJECT_OF_PRIMITIVE)) {
     if (!readsGlobal(wrapper)) continue;
     wrappers.add(wrapper);

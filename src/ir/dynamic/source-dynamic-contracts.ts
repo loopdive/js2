@@ -1100,14 +1100,16 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     createsFunctionValues: () => objects.functions,
     changesPrototypes: () => objects.setsPrototypeOf,
     iteratesByProtocol: () => iteratesByProtocol(objects),
-    heldRealmObject: (name) => {
-      const object = realmObjectOf(name);
-      if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
-      return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
-    },
+    heldRealmObject: (name) => heldRealmObject(objects, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: forInPlanOf(checker, objects.realmFamilies.has("proxy")),
   }) satisfies ProgramDynamicContracts["resolver"];
+/** The identity `name` has as an object of the realm, if the program holds its family. */
+function heldRealmObject({ realmFamilies }: ProgramObjects, name: string): ReturnType<typeof heldGlobalFunction> {
+  const object = realmObjectOf(name);
+  if (object) return realmFamilies.has(object.family) ? object.id : undefined;
+  return realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
+}
 
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
 function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
