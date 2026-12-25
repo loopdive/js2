@@ -4658,6 +4658,14 @@
       "nextBoundary": "Declares proven types of parameters and results in a checked program (#8886, #9065); moves with src/checker/index.ts."
     },
     {
+      "path": "src/checker/misread-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9200 leaf of src/checker/parse-user-source.ts (valid syntax that TypeScript's parser misreads); it depends only on the TS wrapper and the strictness of a node and moves with its parent."
+    },
+    {
       "path": "src/checker/parse-user-source.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
