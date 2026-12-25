@@ -282,9 +282,7 @@ jobs:
 
   # The LONG-POLE package (react-dom, which runs its own upstream suite) gets
   # its own lane so its duration and its failures never gate the fast lane's
-  # promotion. (#9473) Keep packages that finish in minutes out of this lane:
-  # react-dom's row is superseded by nearly every merge, the lane then promotes
-  # what is left at once, and the open PR blocks the fast lane's result.
+  # promotion.
   measure-slow:
     name: Measure npm-compat (${{ matrix.package }})
     needs: resolve
@@ -368,7 +366,6 @@ jobs:
     uses: ./.github/workflows/npm-compat-promote.yml
     with:
       source_sha: ${{ github.sha }}
-      partial_pattern: npm-compat-partial-fast-*
       lane: fast
     secrets: inherit
 
@@ -378,6 +375,5 @@ jobs:
     uses: ./.github/workflows/npm-compat-promote.yml
     with:
       source_sha: ${{ github.sha }}
-      partial_pattern: npm-compat-partial-slow-*
       lane: slow
     secrets: inherit
