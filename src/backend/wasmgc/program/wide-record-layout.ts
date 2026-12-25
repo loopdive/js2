@@ -22,12 +22,13 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
-import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { objectHeader } from "./record-allocation.js";
 
 const i32 = { kind: "i32" } as const;
 const anyref = { kind: "anyref" } as const;
+const eqref = { kind: "eqref" } as const;
 const data = flags.writable | flags.enumerable | flags.configurable;
 
 export interface WideLayout extends NativeReceiverSlots {
@@ -38,8 +39,9 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly record: number;
   /** The keys of one shape by their slots. */
   readonly keys: number;
-  /** The two slots where a key was found last. */
+  /** What a place of the code that reads or sets a key remembers (`wide-record-places.ts`), and the array of all. */
   readonly place: number;
+  readonly places: number;
   /** The record's own two fields follow those of the ordinary object. */
   readonly shapeField: number;
   readonly valuesField: number;
@@ -79,7 +81,26 @@ export const shapeOf = (d: WideLayout, owner: number): NeutralInstr[] => [
 ];
 const valuesOf = (d: WideLayout, owner: number): NeutralInstr[] => [get(owner), recordGet(d.record, d.valuesField)];
 
-/** The shape, its array, the values, the record, the keys and the place of a key, whose indices the pass gives in this order. */
+/** The fields of a place. All start as 0 or null. */
+export const PLACE = {
+  /** The two slots where the key was found last. */
+  last: 0,
+  before: 1,
+  /** A read: the shape that lacks the key, as `top`, `protoSeq` and `topSeq` prove for its prototypes. A write: before it. */
+  shape: 2,
+  /** A write: the shape after it. */
+  next: 3,
+  top: 4,
+  protoSeq: 5,
+  topSeq: 6,
+  /** Any other object that holds the key itself, and its property. */
+  object: 7,
+  entry: 8,
+  /** How often `object` was another one. */
+  changes: 9,
+} as const;
+
+/** The shape, its array, the values, the record, the keys, the place and all places, whose indices the pass gives in this order. */
 export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
   const field = (name: string, type: StructTypeDef["fields"][number]["type"], mutable = false) => ({
     name,
@@ -124,10 +145,37 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       name: "$WidePlace",
       final: true,
       superTypeIdx: -1,
-      fields: [field("last", i32, true), field("before", i32, true)],
+      fields: [
+        field("last", i32, true),
+        field("before", i32, true),
+        field("shape", shape, true),
+        field("next", shape, true),
+        field("top", nullableRef(d.object), true),
+        field("protoSeq", i32, true),
+        field("topSeq", i32, true),
+        field("object", eqref, true),
+        field("entry", nullableRef(d.propEntry), true),
+        field("changes", i32, true),
+      ],
     },
+    { kind: "array", name: "$WidePlaces", element: nullableRef(d.place), mutable: true },
   ];
 }
+
+/** A place that remembers nothing yet. */
+export const newPlace = (d: WideLayout): NeutralInstr[] => [
+  n(0),
+  n(0),
+  objectNull(d.shape),
+  objectNull(d.shape),
+  objectNull(d.object),
+  n(0),
+  n(0),
+  objectNull(COMPARABLE_OBJECT),
+  objectNull(d.propEntry),
+  n(0),
+  { op: "record.new", type: d.place },
+];
 
 /** The shape without keys of the objects with one prototype. */
 export const rootShape = (d: WideLayout, sibling: NeutralInstr, proto: NeutralInstr): NeutralInstr[] =>
@@ -255,11 +303,18 @@ export function hashKeys(
   ];
 }
 
-/** An object without properties that starts at the shape in `root`. */
-export const allocateWideRecord = (d: WideLayout, prototype: number, root: number): NeutralInstr[] => [
-  ...objectHeader(d, prototype, d.shapeField),
-  get(root),
-  objectNull(d.values),
+/** An object of the shape in the local `shape`, with one of `values` for each of its keys. */
+export const allocateWideRecord = (
+  d: WideLayout,
+  prototype: number,
+  shape: number,
+  values: readonly NeutralInstr[] = [],
+): NeutralInstr[] => [
+  ...objectHeader(d, prototype, d.shapeField, values.length),
+  get(shape),
+  ...(values.length > 0
+    ? [...values, { op: "sequence.new_fixed", type: d.values, length: values.length } as const]
+    : [objectNull(d.values)]),
   { op: "record.new", type: d.record },
 ];
 

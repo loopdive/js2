@@ -30,7 +30,7 @@ export const ABSENT = -1;
 export const UNCERTAIN = -2;
 
 // An object with more keys, or beyond the shapes, is a dictionary and becomes an ordinary object.
-const MAX_KEYS = 64;
+export const MAX_KEYS = 64;
 const MAX_CHILDREN = 64;
 const MAX_SHAPES = 1 << 14;
 /** Prototypes with a root. The objects of any further one, and those with a long chain, start as ordinary objects. */

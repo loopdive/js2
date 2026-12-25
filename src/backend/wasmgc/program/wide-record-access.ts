@@ -86,17 +86,19 @@ const findSlot = (
   { op: "br_if", depth: uncertain },
 ];
 
-/** `found` runs before the value of an own key is read. */
+/** `found` runs before the value of an own key is read, and `lacking` before the prototype is asked. */
 export function readBody(
   d: WideLayout,
   at: Locals,
   calls: Pick<WideCalls, "slot">,
   access: Extract<WideAccess, { kind: "get" | "probe" }>,
   found: readonly NeutralInstr[] = [],
+  lacking: readonly NeutralInstr[] = [],
 ): NeutralInstr[] {
   const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, O.proto)];
   return [
     ...findSlot(d, at, calls, [...found, ...loadWideValue(d, at.owner, at.slot)], 0),
+    ...lacking,
     ...(access.kind === "probe"
       ? [objectNull(ANY_OBJECT)]
       : [...proto, isNull, miss, ...proto, get(KEY), get(access.receiver), call(access.get)]),

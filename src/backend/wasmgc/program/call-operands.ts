@@ -7,11 +7,25 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
 const MAX_DISTANCE = 96;
+/** An operand with whole statements in it, such as an object literal in another, is as long as the source makes it. */
+const MAX_STATEMENT_DISTANCE = 4096;
+
+/** How many operands a statement takes: an instruction that leaves nothing. */
+function statementOperands(
+  op: NeutralInstr,
+  signature: (index: number) => FuncTypeDef | undefined,
+  target: (op: NeutralInstr) => number | undefined,
+): number | undefined {
+  if (op.op === "local.set" || op.op === "global.set" || op.op === "drop") return 1;
+  const id = op.op === "call" ? target(op) : undefined;
+  const called = id === undefined ? undefined : signature(id);
+  return called?.results.length === 0 ? called.params.length : undefined;
+}
 
 /**
  * The place of the instruction that leaves the operand `fromEnd` (1 for the last) of the instruction at `ops[at]`.
- * It walks backward over single-result expressions only, and an unsupported producer has no answer. Nothing is
- * evaluated here or moved across a call or branch.
+ * It walks backward over single-result expressions, with `statements` also over the straight-line statements between
+ * them, and an unsupported producer has no answer. Nothing is evaluated here or moved across a call or branch.
  */
 export function operandPlace(
   ops: readonly NeutralInstr[],
@@ -19,10 +33,16 @@ export function operandPlace(
   fromEnd: number,
   signature: (index: number) => FuncTypeDef | undefined,
   target: (op: NeutralInstr) => number | undefined,
+  statements = false,
 ): number | undefined {
   let remaining = fromEnd;
-  for (let i = at - 1; i >= 0 && i >= at - MAX_DISTANCE; i--) {
+  for (let i = at - 1; i >= 0 && i >= at - (statements ? MAX_STATEMENT_DISTANCE : MAX_DISTANCE); i--) {
     const op = ops[i]!;
+    const taken = statements ? statementOperands(op, signature, target) : undefined;
+    if (taken !== undefined) {
+      remaining += taken;
+      continue;
+    }
     if (remaining === 1) return i;
     switch (op.op) {
       case "local.get":
@@ -115,8 +135,11 @@ export function callOperands(mod: PhysicalModuleStorage<NeutralInstr>) {
 
   const operand = (ops: readonly NeutralInstr[], at: number, fromEnd: number): number | undefined =>
     operandPlace(ops, at, fromEnd, signature, target);
+  /** `operand` past the statements between the operands. */
+  const statementOperand = (ops: readonly NeutralInstr[], at: number, fromEnd: number): number | undefined =>
+    operandPlace(ops, at, fromEnd, signature, target, true);
   /** The place of the first operand of the call at `ops[at]`, which takes at least one. */
   const firstOperand = (ops: readonly NeutralInstr[], at: number): number | undefined =>
     operand(ops, at, signature(target(ops[at]))!.params.length);
-  return { types, target, signature, operand, firstOperand };
+  return { types, target, signature, operand, statementOperand, firstOperand };
 }

@@ -353,8 +353,9 @@ export function fusePropertyReads<
   const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
+  // A read of a wide record remembers where it found its key, which no test of a field does.
   const fields =
-    receivers && layout?.fieldTest
+    receivers && layout?.fieldTest && !recorded.readKeys
       ? fuseFieldTests(
           paired,
           layout,

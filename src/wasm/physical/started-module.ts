@@ -90,10 +90,15 @@ export const rewriteBodies = (instr: Instr, rewrite: (body: Instr[]) => Instr[])
   rewriteChildren(instr as NeutralInstr, rewrite as unknown as Parameters<typeof rewriteChildren>[1]) as Instr;
 
 /**
- * `module`, whose start empties the array in the global `name` when it is done: the array only keeps what the program
- * can make again, and what a start leaves behind becomes part of the module.
+ * `module`, whose start empties the arrays in the globals `names` when it is done: they only keep what the program can
+ * make again, and what a start leaves behind becomes part of the module.
  */
-export function withEmptiedArray<M extends PhysicalModuleStorage<NeutralInstr>>(module: M, name: string): M {
+export const withEmptiedArrays = <M extends PhysicalModuleStorage<NeutralInstr>>(
+  module: M,
+  names: readonly string[],
+): M => names.reduce(withEmptiedArray<M>, module);
+
+function withEmptiedArray<M extends PhysicalModuleStorage<NeutralInstr>>(module: M, name: string): M {
   const position = module.globals.findIndex((global) => global.name === name);
   if (position < 0 || module.startFuncIdx === undefined) return module;
   const { type } = module.globals[position]!;

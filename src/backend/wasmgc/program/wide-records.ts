@@ -2,7 +2,15 @@
 //
 // (#9448) Objects of constructors as wide records, in programs whose constructors the compact records do not know
 // (`compact-records.ts`). TypeScript's own compiler is one: its nodes come from functions that are chosen at run time.
-import { localGet as get, localTee as tee, nullableRef, objectAs } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  localGet as get,
+  localTee as tee,
+  nullableRef,
+  objectAs,
+  objectNull,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { WIDE_PLACES } from "./wide-record-places.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -14,7 +22,10 @@ import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
-import { readKeysBySlot, wideKeyReader } from "./wide-record-key-reads.js";
+import { ownPropertyMemory, wideKeyReader } from "./wide-record-key-reads.js";
+import { wideKeyWriter } from "./wide-record-key-writes.js";
+import { type KeyAccess, rememberPlaces } from "./wide-record-sites.js";
+import { wideLiterals } from "./wide-record-literals.js";
 import { allocateWideRecord, wideAppend, wideMaterializer, type WideLayout, wideTypes } from "./wide-record-layout.js";
 import { installShapeGlobals, wideAppends, wideRoot, wideSlot, wideStep, wideTable } from "./wide-record-shapes.js";
 
@@ -77,6 +88,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     record: first + 3,
     keys: first + 4,
     place: first + 5,
+    places: first + 6,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
   };
@@ -105,13 +117,31 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   };
   const root = add((type) => wideRoot(d, type, shapeGlobals), [owner], shape);
 
+  const places = {
+    all:
+      globals.push({ name: WIDE_PLACES, type: nullableRef(d.places), mutable: false, init: [objectNull(d.places)] }) -
+      1,
+    remembered: globals.push({ name: "widePlacesRemembered", type: { kind: "i32" }, mutable: true, init: [n(0)] }) - 1,
+  };
+  const place = nullableRef(d.place);
+  const readCalls = {
+    slot: calls.slot,
+    get: reads.get,
+    absent,
+    rememberOwn: add((type) => ownPropertyMemory(d, type, places), [any, any, place]),
+  };
   const keyReads = [{ kind: "fused", index: reads.fused } as const, { kind: "get", index: reads.get } as const].map(
     (read) => {
       const general = { ...read, ordinary: functions.push({ ...functions[read.index]!, exported: false }) - 1 };
-      const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, general);
-      return { ...general, reader: add(reader, [any, any, nullableRef(d.place)], any) };
+      const reader = (type: number) => wideKeyReader(d, type, readCalls, general, places);
+      return { ...general, remembering: add(reader, [any, any, i32], any) };
     },
   );
+  const writer = (type: number) => wideKeyWriter(d, type, { ...calls, set: source.set, absent }, places);
+  const keyAccesses: KeyAccess[] = [
+    ...keyReads,
+    { kind: "set", index: source.set, remembering: add(writer, [any, any, any, i32], i32) },
+  ];
 
   const signatures = indexPhysicalTypes(types).entries;
   const rewrite = (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn) => {
@@ -120,7 +150,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     functions[index] = change(fn, signatures[fn.typeIdx]!.definition as FuncTypeDef);
   };
   // `absent` reads the tables of prototypes, which can be records too.
-  for (const index of [...readers, absent])
+  const copies = keyReads.filter(({ index }) => readers.has(index)).map(({ ordinary }) => ordinary);
+  for (const index of [...readers, absent, ...copies])
     rewrite(index, (fn, { params }) => exposeMap(fn, params.length, d, expand, rewriteChildren));
   const accesses: [number | undefined, WideAccess][] = [
     [reads.get, { kind: "get", get: reads.get, receiver: 2 }],
@@ -135,8 +166,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     rewrite(index, (fn, type) => leaveRecord(fn, type, d));
   functions[source.create] = createWideRecord(creator, ordinary, d, root);
   return {
-    module: { ...mod, types, functions, globals },
+    module: wideLiterals({ ...mod, types, functions, globals }, d, { root, step: calls.step }),
     fast: guarded,
-    readKeys: (complete) => readKeysBySlot(complete, d, keyReads),
+    readKeys: (complete) => rememberPlaces(complete, d, keyAccesses, places.all),
   };
 }

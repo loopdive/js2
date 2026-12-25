@@ -1269,6 +1269,8 @@ export function requireCompletedNativeRuntimeSlots(
     create !== undefined && set !== undefined && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
           create,
+          createDefault: intrinsicIndex("js.object.create-default"),
+          defineData: intrinsicIndex("js.object.define-data"),
           fresh,
           initFunctions,
           construction,
@@ -1278,6 +1280,10 @@ export function requireCompletedNativeRuntimeSlots(
               match: tx.physicalIndex(k.kernel.functions.match),
               source: sourceClosureOrdinal(k.kernel),
             },
+          functionObject: k && {
+            match: tx.physicalIndex(k.kernel.functions.match),
+            bag: tx.physicalIndex(k.kernel.functions.bag),
+          },
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           copy: intrinsicIndex("js.object.try-copy-own-data"),
           copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),

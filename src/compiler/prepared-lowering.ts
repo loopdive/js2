@@ -2,7 +2,7 @@
 //
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
-import { type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
+import { type StartModule, withEmptiedArrays } from "../wasm/physical/started-module.js";
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
@@ -11,6 +11,8 @@ import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-mod
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
+import { operateOnWords } from "../backend/wasmgc/program/word-operations.js";
+import { WIDE_PLACES } from "../backend/wasmgc/program/wide-record-places.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../emit/binary.js";
@@ -33,6 +35,9 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
   }
   return hashes;
 }
+
+/** What an access keeps for the next one. */
+const REMAKEABLE_ARRAYS = [KEPT_INDEX_TEXTS, WIDE_PLACES];
 
 /** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
 export interface LoweredPreparedProgram {
@@ -57,7 +62,7 @@ export function lowerPreparedProgram(
   };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule =>
-    lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start);
+    lower(shareLocals(operateOnWords(start ? withEmptiedArrays(passed, REMAKEABLE_ARRAYS) : passed)), start);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (onLibrary) return { module: finish(program), started: false };
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;

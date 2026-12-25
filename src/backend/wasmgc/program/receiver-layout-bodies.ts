@@ -36,6 +36,9 @@ export interface ReceiverReadTargets {
 export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
+    /** What makes an empty object literal and defines its properties. */
+    readonly createDefault?: number;
+    readonly defineData?: number;
     /** The initializer of object literals of three fields, where the program holds one. */
     readonly fresh?: number;
     /** What makes a new closure a source function object. */
@@ -51,6 +54,8 @@ export interface NativeReceiverSlots {
     };
     /** The function objects of source closures. `match` answers `source` for exactly these. */
     readonly closure?: { readonly root: number; readonly match: number; readonly source: number };
+    /** Whether a value is a function, and the ordinary object with a function's properties. */
+    readonly functionObject?: { readonly match: number; readonly bag: number };
     readonly copy?: number;
     readonly copyFour?: number;
     readonly replace?: number;
