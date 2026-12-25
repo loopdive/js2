@@ -111,6 +111,12 @@ export function valueClaims(
           (isPositive(right) && isBelow(left))
         );
       }
+      case ts.SyntaxKind.AsteriskToken:
+        // `k * a <= slack` is `a <= slack / k`.
+        return (
+          greatest === ZERO &&
+          scaled(node).some(({ part, times }) => isAtMost(part, ZERO, Math.floor(slack / times), holds))
+        );
       case ts.SyntaxKind.SlashToken:
       case ts.SyntaxKind.GreaterThanGreaterThanToken:
       case ts.SyntaxKind.BarToken: {
@@ -189,7 +195,11 @@ export function valueClaims(
         );
       }
       case ts.SyntaxKind.AsteriskToken:
-        return isAnyPositive && isPositive(left) && isPositive(right);
+        return (
+          least === ZERO &&
+          ((slack >= 0 && isPositive(left) && isPositive(right)) ||
+            scaled(node).some(({ part, times }) => isAtLeast(part, ZERO, Math.floor(slack / times), holds)))
+        );
       case ts.SyntaxKind.SlashToken:
         return isAnyPositive && divisor !== undefined && divisor > 0 && isPositive(left);
       case ts.SyntaxKind.PercentToken:
@@ -235,6 +245,20 @@ export function valueClaims(
   };
 
   return { isAtMost, isAtLeast, isInteger };
+}
+
+/** The other operand of a product with an integer literal above zero. */
+function scaled({
+  left,
+  right,
+}: ts.BinaryExpression): readonly { readonly part: ts.Expression; readonly times: number }[] {
+  return [
+    [left, right],
+    [right, left],
+  ].flatMap(([part, factor]) => {
+    const times = numericLiteralValue(factor!);
+    return Number.isInteger(times) && times! > 0 ? [{ part: part!, times: times! }] : [];
+  });
 }
 
 /** `x / k`, `x >> k` or `x | 0`: the value is no greater than an `x` that is not negative. */

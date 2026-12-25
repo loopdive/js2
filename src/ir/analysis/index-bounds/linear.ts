@@ -65,7 +65,9 @@ export function linearValues(
       return factors.length > MOST_FACTORS ? undefined : factors;
     }
     const definition = definitionOf(node);
-    return definition && factorsOf(definition);
+    const factors = definition && factorsOf(definition);
+    // Of a factor without a name nothing is known, but the name of the product may be a factor of others.
+    return factors?.every((factor) => linearsOf(factor).length > 0) ? factors : undefined;
   });
 
   /** Equal products are one object. */
