@@ -219,6 +219,11 @@ type PhysicalData =
 export class PhysicalModuleReservations {
   readonly #module: PhysicalModuleStorage;
   readonly #keepsNeutral: boolean;
+  /**
+   * Whether {@link verifyLayout} audits this ledger. (#9174) Without it no snapshot is taken: only that audit
+   * compares them, and they are as large as the module.
+   */
+  readonly #audited = preparedValidationEnabled();
   #state: PhysicalModuleState = "reserving";
   readonly #cache = new Map<string, number>();
   readonly #keys = new Set<PhysicalResourceKey>();
@@ -379,6 +384,7 @@ export class PhysicalModuleReservations {
   }
 
   #snapshot(data: PhysicalData): string {
+    if (!this.#audited) return "";
     try {
       return dataText(data);
     } catch (error) {
@@ -387,6 +393,7 @@ export class PhysicalModuleReservations {
   }
 
   #captureFunction(data: PhysicalData): PhysicalDataSnapshot {
+    if (!this.#audited) return undefined;
     try {
       return capturePhysicalDataSnapshot(data);
     } catch (error) {
@@ -454,7 +461,7 @@ export class PhysicalModuleReservations {
    * the next of these points is reported there (#7354 Perf4).
    */
   verifyLayout(): void {
-    if (!preparedValidationEnabled()) return;
+    if (!this.#audited) return;
     for (const key of populationKeys) {
       const actual = this.#module[key];
       const expected = this.#expected[key];

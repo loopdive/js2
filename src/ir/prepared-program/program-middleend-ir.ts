@@ -5,6 +5,7 @@ import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-ca
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
+import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -14,6 +15,7 @@ import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { functionPasses } from "./function-passes.js";
@@ -55,7 +57,7 @@ export function optimizePreparedIrProgramIr(
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, beforeInlining, afterInlining } = functionPasses(
+  const { hygiene, validate, beforeInlining, unrolled, afterInlining } = functionPasses(
     {
       standalone,
       nativeNumbers,
@@ -119,7 +121,10 @@ export function optimizePreparedIrProgramIr(
   const planned = standalone
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
-  const functions = narrowIntegers(planned.map(foldIntoArms)).map(afterInlining);
+  const reentryOf = reentryIn(planned);
+  const functions = narrowIntegers(planned.map(foldIntoArms)).map((fn) =>
+    afterInlining(staticArrays(unrolled(fn), reentryOf(fn), allocations)),
+  );
   const ir = { ...inlined, ...tagged.module, functions };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
   for (const fn of ir.functions) {
