@@ -44,8 +44,8 @@ of `$`; the module is shorter than before; a program whose template has no `$` d
 2026-12-25, on main 7f910289b3.
 
 - `tests/prepared-string-replace-string-search.test.ts` compares 275 combinations for each method with Node.
-- Size: a program with `"aba".replace("a", "x")` 23,693 to 23,552 bytes; one with a template known only at run time
-  61,580 to 62,032.
+- Size: a program with `"aba".replace("a", "x")` 23,693 to 23,549 bytes; one with a template known only at run time
+  61,580 to 62,039.
 - marked loads now. Its first sample call then needs `Number.parseInt` as in PR 8827 (with it 1 of 2 calls answer as
   Node) and the second the iteration of a string (#9010).
 - All 805 rows of `scripts/prepared-byte-identity.mts` equal main.
