@@ -105,6 +105,11 @@ export class LlvmReader {
     while (this.next.line === line && this.next.kind !== "end") this.at++;
   }
 
+  /** What stands behind the last part that was read, in its line. */
+  skipRest(): void {
+    this.skipLine(this.tokens[this.at - 1]!.line);
+  }
+
   /** The name of a block, where one begins here. */
   labelBefore(): string | undefined {
     const [name, colon] = [this.next, this.tokens[this.at + 1]!];

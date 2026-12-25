@@ -40,6 +40,11 @@ export class StaticData {
     return address;
   }
 
+  /** What a reserved place holds at the start. */
+  fillWith(offset: number, bytes: Uint8Array): void {
+    this.segments.push({ offset, bytes });
+  }
+
   /** `placed` hears the address before the initializer is read, which can name the variable. */
   variable(
     { type: declared, initializer, position, name }: Variable,

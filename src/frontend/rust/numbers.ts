@@ -40,6 +40,8 @@ const BITS_OF_WORDS: Readonly<Record<string, IrBinop>> = {
   xor: "js.bitxor",
 };
 
+export type { Carrier };
+
 const COMPARISON = /^(?:eq|ne|lt|le|gt|ge)(?:_[su])?$/;
 const I32 = irTypeOf("i32");
 

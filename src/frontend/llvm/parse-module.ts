@@ -33,10 +33,8 @@ function readStatement(reader: LlvmReader): Statement {
   const result = kind === "local" ? reader.take().text : undefined;
   if (result !== undefined) reader.expect("=");
   const instruction = readInstruction(reader);
-  const { kind: read } = instruction;
-  if (read !== "switch") reader.skipLine(read === "call" && instruction.next ? line + 1 : line);
-  else reader.skipLine();
-  if (read === "landing") while (EXCEPTION_CLAUSES.includes(reader.next.text)) reader.skipLine();
+  reader.skipRest();
+  if (instruction.kind === "landing") while (EXCEPTION_CLAUSES.includes(reader.next.text)) reader.skipLine();
   return { result, instruction, line };
 }
 

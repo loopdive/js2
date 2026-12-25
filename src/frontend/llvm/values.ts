@@ -176,5 +176,5 @@ export function knownInteger({ operand }: Value): number | undefined {
   return operand.kind === "integer" ? Number(operand.value) : undefined;
 }
 
-export const isGlobal = (operand: Operand): operand is Extract<Operand, { kind: "global" }> =>
+export const isGlobal = (operand: Operand): operand is Operand & { readonly kind: "global"; readonly name: string } =>
   operand.kind === "global";

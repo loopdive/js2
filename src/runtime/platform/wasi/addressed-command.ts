@@ -17,7 +17,8 @@ import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import { WASI } from "./system-calls.js";
 
 export interface AddressedProgram {
-  readonly hosts: readonly { readonly name: string; readonly host: string }[];
+  /** Without a module, the function is one of WASI. */
+  readonly hosts: readonly { readonly name: string; readonly host: string; readonly module?: string }[];
   readonly segments: readonly { readonly offset: number; readonly bytes: Uint8Array }[];
   /** The program's functions that the host can call besides `_start`. */
   readonly exports?: readonly string[];
@@ -42,9 +43,9 @@ export function toAddressedCommand<M extends PhysicalModuleStorage>(
     })),
   ];
   const stubs = hosts.map(({ name }) => position(module.functions, name));
-  const calls = hosts.map(({ host }, index): HostFunction => {
+  const calls = hosts.map(({ host, module: from = WASI }, index): HostFunction => {
     const { params, results } = module.types[module.functions[stubs[index]!]!.typeIdx] as FuncTypeDef;
-    return { module: WASI, name: host, params, results };
+    return { module: from, name: host, params, results };
   });
   importHostFunctions(module, calls);
   calls.forEach(({ params }, funcIdx) =>

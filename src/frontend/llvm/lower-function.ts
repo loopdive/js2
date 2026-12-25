@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Translates a function of LLVM's IR into ours. */
+import type { MemorySpace } from "../../ir/core/memory-access.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { writeFlow } from "../rust/flow.js";
 import { accessOf, type Numbers } from "../rust/numbers.js";
@@ -99,9 +100,15 @@ export class FunctionBody {
       case "select":
         return this.select(instruction);
       case "load":
-        return this.load(type, values.one(instruction.address), spaceOf(instruction.address));
+        return this.load(type, values.one(instruction.address), memoryOf(spaceOf(instruction.address)));
       case "store":
-        this.store(instruction.value.type, instruction.address, values.read(instruction.value));
+        this.store(
+          instruction.value.type,
+          values.one(instruction.address),
+          values.read(instruction.value),
+          0,
+          memoryOf(spaceOf(instruction.address)),
+        );
         return [];
       case "address":
         return [this.address(instruction)];
@@ -148,28 +155,17 @@ export class FunctionBody {
       .map(({ kind }, index) => this.numbers.pick(conditions[index] ?? conditions[0]!, a[index]!, b[index]!, kind));
   }
 
-  /** `space` is that of the pointer. */
-  load(type: LlvmType, address: IrValueId, space: number): Ids {
+  private load(type: LlvmType, address: IrValueId, space: MemorySpace | undefined): Ids {
     return this.home.layout
       .leavesOf(type)
-      .map(({ kind, offset }) =>
-        this.numbers.builder.emitMemoryLoad(accessOf(kind), address, offset, "any", memoryOf(space)),
-      );
+      .map(({ kind, offset }) => this.numbers.builder.emitMemoryLoad(accessOf(kind), address, offset, "any", space));
   }
 
-  private store(type: LlvmType, target: Value, ids: Ids): void {
-    const address = this.values.one(target);
+  store(type: LlvmType, address: IrValueId, ids: Ids, behind = 0, space?: MemorySpace): void {
     this.home.layout
       .leavesOf(type)
       .forEach(({ kind, offset }, index) =>
-        this.numbers.builder.emitMemoryStore(
-          accessOf(kind),
-          address,
-          ids[index]!,
-          offset,
-          "any",
-          memoryOf(spaceOf(target)),
-        ),
+        this.numbers.builder.emitMemoryStore(accessOf(kind), address, ids[index]!, behind + offset, "any", space),
       );
   }
 
@@ -295,7 +291,7 @@ const pathOf = (path: readonly Value[]): number[] =>
 
 export const spaceOf = ({ type }: Value): number => (type.kind === "pointer" ? type.space : 0);
 /** On a GPU, 3 is the memory that the threads of a group share. */
-export const memoryOf = (space: number): "group" | undefined => (space === 3 ? "group" : undefined);
+export const memoryOf = (space: number): MemorySpace | undefined => (space === 3 ? "group" : undefined);
 
 const TRUTH: LlvmType = { kind: "integer", bits: 1 };
 const NOTHING: LlvmType = { kind: "void" };

@@ -3,7 +3,7 @@
 import type { IrUnop } from "../../ir/core/nodes.js";
 import { saturating } from "../rust/integers.js";
 import { carrierOf } from "../rust/numbers.js";
-import { comparedNumbers } from "./calculate.js";
+import { calculatedNumber, comparedNumbers } from "./calculate.js";
 import { type FunctionBody, spaceOf } from "./lower-function.js";
 import type { Instruction, Value } from "./syntax.js";
 import { type Ids, knownInteger } from "./values.js";
@@ -30,6 +30,12 @@ export function calledIntrinsic(body: FunctionBody, name: string, call: Call): I
   const [a, b] = call.arguments.map((argument) => values.read(argument)[0]!);
   const order = ORDERS[operation];
   if (order) return [numbers.pick(comparedNumbers(numbers, order, leaf, a!, b!), a!, b!, leaf.kind)];
+  if (operation === "abs") {
+    const isNegative = comparedNumbers(numbers, "slt", leaf, a!, numbers.constant(leaf.kind, 0));
+    const opposite = calculatedNumber(numbers, "sub", leaf, numbers.constant(leaf.kind, 0), a!);
+    return [numbers.pick(isNegative, opposite, a!, leaf.kind)];
+  }
+  if (operation === "ctlz" && leaf.kind === "i32") return [numbers.unary("i32.clz", a!, "i32")];
   if (operation === "usub.sat") return [saturating(numbers, "Sub", { kind: leaf.kind, signed: false }, a!, b!)];
   if (operation === "fabs") return [numbers.unary(`${leaf.kind}.abs` as IrUnop, a!, carrierOf(leaf.kind))];
   return undefined;

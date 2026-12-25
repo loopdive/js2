@@ -11,8 +11,8 @@ import { StaticData } from "./static-data.js";
 import type { FunctionDefinition, Node, TranslationUnit, Variable } from "./syntax.js";
 import { type FunctionType, isScalar, kindOf } from "./types.js";
 
-/** What the names of the functions begin with that the host of the program provides. */
-const HOST = "__wasi_";
+/** The names of the functions that the host of the program provides: those of WASI, and those of a GPU. */
+const HOST = /^__(wasi|webgpu)_(.*)$/;
 /** The library's function that a program begins with. */
 const START = "__start";
 
@@ -61,7 +61,7 @@ export class CModule extends AddressedModule {
     const { definition } = found;
     let callable = this.callables.get(definition);
     if (!callable) {
-      const ref = name.startsWith(HOST) ? this.host(definition) : this.placed(found, at);
+      const ref = HOST.test(name) ? this.host(definition) : this.placed(found, at);
       callable = { type: definition.type, ref };
       this.callables.set(definition, callable);
     }
@@ -103,10 +103,17 @@ export class CModule extends AddressedModule {
 
   private placed({ definition, unit }: FoundFunction, at: Node): IrFuncRef {
     const { name, type, position, body } = definition;
+    const elsewhere = body ? undefined : this.functionElsewhere(name);
+    if (elsewhere) return elsewhere;
     if (!body) refuse(`the function ${name} is declared, but the library does not have it`, at);
     return this.placeFunction({ name, position, result: resultOf(type) }, (builder) =>
       lowerFunction(this, unit, definition, builder),
     );
+  }
+
+  /** A function that C only declares, in a program that is written in several languages. */
+  protected functionElsewhere(_name: string): IrFuncRef | undefined {
+    return undefined;
   }
 
   private host(definition: FunctionDefinition): IrFuncRef {
@@ -115,7 +122,9 @@ export class CModule extends AddressedModule {
       if (!isScalar(parameter)) refuse("a function of the host takes numbers only", definition);
       return kindOf(parameter);
     });
-    return this.placeHost(name.slice(HOST.length), name, { parameters, result: resultOf(type) }, position);
+    const [, from, host] = HOST.exec(name)!;
+    const signature = { parameters, result: resultOf(type) };
+    return this.placeHost(host!, name, signature, position, from === "wasi" ? undefined : from);
   }
 }
 

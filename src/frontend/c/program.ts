@@ -7,6 +7,7 @@ import { LIBRARY } from "./library/library.js";
 import { CModule } from "./module.js";
 import { parseC } from "./parser.js";
 import { type CSource, type FindInclude, preprocess } from "./preprocessor.js";
+import type { TranslationUnit } from "./syntax.js";
 
 export interface CProgramOptions {
   /** Reads the files that the program includes with `#include "name"`. */
@@ -24,15 +25,20 @@ export interface CProgram {
   readonly memorySize: number;
 }
 
-export function cProgram(source: CSource, { include, defines = {} }: CProgramOptions = {}): CProgram {
+/** The parts of a program in C: the file, and the library that it uses. */
+export function cUnits(source: CSource, { include, defines = {} }: CProgramOptions = {}): TranslationUnit[] {
   const find: FindInclude = (name, from) => {
     const own = from === undefined ? undefined : include?.(name, from);
     const text = HEADERS.get(name);
     return own ?? (text === undefined ? undefined : { name: `<${name}>`, text });
   };
   const unitOf = (file: CSource) => parseC(preprocess(file, find, defines), file.name);
+  return [unitOf(source), unitOf({ name: "<library>", text: LIBRARY })];
+}
+
+export function cProgram(source: CSource, options?: CProgramOptions): CProgram {
   const { name: fileName } = source;
-  const module = new CModule([unitOf(source), unitOf({ name: "<library>", text: LIBRARY })], fileName);
+  const module = new CModule(cUnits(source, options), fileName);
   const input = module.translate({ position: { file: fileName, line: 1, column: 1 } });
   const { hosts, segments, data } = module;
   return { input, hosts, segments, memorySize: data.size };

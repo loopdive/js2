@@ -13,6 +13,7 @@ export class Statements {
   readonly names = new Names();
   readonly jumps = new Jumps();
   readonly needs = new Set<Declaration>();
+  usesGroupMemory = false;
   private readonly lines: string[] = [];
 
   /** `atomic`: another instruction of the kernel changes the memory in one step, so each access has to say so. */
@@ -129,6 +130,7 @@ export class Statements {
 
   private place(address: IrValueId, offset: number, space: MemorySpace | undefined): string {
     const behind = offset ? ` + ${offset}u` : "";
+    if (space) this.usesGroupMemory = true;
     return `${space ? "group_memory" : "memory"}[(${this.names.as(address, "u32")}${behind}) >> 2u]`;
   }
 

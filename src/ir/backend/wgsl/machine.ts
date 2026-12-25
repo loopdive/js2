@@ -31,7 +31,7 @@ const NEIGHBOURS = 32;
 
 export const DECLARATIONS = {
   /** Values that threads show each other. Those of a round and the next lie apart, so that nobody overwrites them. */
-  shown: `var<workgroup> shown: array<array<f32, group_threads>, 2>;
+  shown: `var<workgroup> shown: array<f32, 2u * group_threads>;
 var<private> round: u32 = 0u;
 fn neighbour_xor(by: u32) -> u32 { return thread_index ^ by; }
 fn neighbour_down(by: u32, width: u32) -> u32 {
@@ -39,9 +39,9 @@ fn neighbour_down(by: u32, width: u32) -> u32 {
   return select(thread_index, thread_index + by, behind < width);
 }`,
   exchange: `fn exchange(value: f32, other: u32) -> f32 {
-  shown[0][thread_index] = value;
+  shown[thread_index] = value;
   workgroupBarrier();
-  let found = shown[0][other];
+  let found = shown[other];
   workgroupBarrier();
   return found;
 }`,
@@ -112,19 +112,19 @@ export const GPU_FUNCTIONS: Readonly<Record<string, GpuFunction>> = {
   offer: {
     parameters: ["f32"],
     result: undefined,
-    text: ([value]) => `shown[round][thread_index] = ${value}`,
+    text: ([value]) => `shown[round * group_threads + thread_index] = ${value}`,
     needs: ["shown"],
   },
   take_xor: {
     parameters: ["u32"],
     result: "f32",
-    text: ([by]) => `shown[round ^ 1u][neighbour_xor(${by})]`,
+    text: ([by]) => `shown[(round ^ 1u) * group_threads + neighbour_xor(${by})]`,
     needs: ["shown"],
   },
   take_down: {
     parameters: ["u32", "u32"],
     result: "f32",
-    text: ([by, width]) => `shown[round ^ 1u][neighbour_down(${by}, ${width})]`,
+    text: ([by, width]) => `shown[(round ^ 1u) * group_threads + neighbour_down(${by}, ${width})]`,
     needs: ["shown"],
   },
   wait: called("wait", ["i32"], "i32", ["shown", "wait"]),

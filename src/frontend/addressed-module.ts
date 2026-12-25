@@ -31,6 +31,8 @@ export interface HostStub {
   /** The name of the function in the module, and that of the host's. */
   readonly name: string;
   readonly host: string;
+  /** Where the host has it, if not in WASI. */
+  readonly module?: string;
 }
 
 interface NewFunction {
@@ -114,8 +116,9 @@ export abstract class AddressedModule {
     name: string,
     { parameters, result }: Signature,
     position: ProgramFunction["position"],
+    module?: string,
   ): IrFuncRef {
-    this.hosts.push({ name, host });
+    this.hosts.push({ name, host, ...(module && { module }) });
     return this.placeFunction({ name, position, result }, (builder) => {
       parameters.forEach((kind, index) => builder.addParam(`arg${index}`, irTypeOf(kind)));
       builder.openBlock();

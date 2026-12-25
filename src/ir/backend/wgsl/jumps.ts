@@ -48,7 +48,7 @@ export class Jumps {
 
   private direct(label: IrLabelId, mode: Mode): string | undefined {
     if (mode === "break") return this.around.at(-1)!.label === label ? "break;" : undefined;
-    const loop = this.around.findLast(({ isLoop }) => isLoop);
+    const [loop] = this.around.filter(({ isLoop }) => isLoop).slice(-1);
     return loop?.label === label ? "continue;" : undefined;
   }
 }
