@@ -88,6 +88,12 @@ interface, within the size limit. Tried on 2026-12-25 with `function-runner`
 9.2.4; nothing was uploaded to Shopify, so whether its production network accepts
 WasmGC is not known.
 
+## An HTTP server on Node's own `http`
+
+[`examples/http-server`](../examples/http-server/README.md) compiles an ordinary
+Node server together with Node's original modules. A small host outside moves the
+bytes between TCP and the module. The answers are the same as in Node; it is much slower.
+
 ## Not tried
 
 - WasmEdge, WAMR and Wasmer: no official package was available on the machine used.

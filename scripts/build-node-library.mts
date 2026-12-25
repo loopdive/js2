@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { format, resolveConfig } from "prettier";
 
-import { shippedFiles } from "../src/node-library/library-text.ts";
+import { shippedFiles, wholeModules } from "../src/node-library/library-text.ts";
 import { SHIPPED_MODULES } from "../src/node-library/shipped-modules.ts";
 import { NodeLibrary, standInsHash } from "./node-lib/lib-source.mts";
 import { checkMembers, moduleMembers, provides } from "./node-lib/program.mts";
@@ -24,14 +24,14 @@ function generated(): string {
   const library = new NodeLibrary(CHECKOUT);
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
-  const files = shippedFiles(library, [...SHIPPED_MODULES]);
+  // A program that names every lazy export, and one that names none: a stand-in can give way to Node's file in the first.
+  const taking = (mentions: boolean) => shippedFiles(library, wholeModules(SHIPPED_MODULES), () => mentions);
+  const [whole, plain] = [taking(true), taking(false)];
+  const isIn = (id: string) => whole.files.some((file) => file.standIn && file.id === id);
+  const files = [...whole.files, ...plain.files.filter(({ id, standIn }) => standIn && !isIn(id))];
   checkMembers(library, files);
-  const asked = new Set(files.flatMap(({ bindings }) => bindings.map(({ name }) => name)));
-  const runtime = [
-    "loader",
-    "process",
-    ...library.bindingNames().flatMap((name) => (asked.has(name) ? [`bindings/${name}`] : [])),
-  ];
+  const asked = new Set([...whole.bindings, ...plain.bindings].map(({ name }) => name));
+  const runtime = ["loader", "process", ...[...asked].sort().map((name) => `bindings/${name}`)];
   const constant = (name: string, entries: readonly (readonly [string, string])[]): string =>
     `export const ${name}: Readonly<Record<string, string>> = {\n${entries
       .map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},\n`)

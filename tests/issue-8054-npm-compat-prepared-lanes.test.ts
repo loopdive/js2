@@ -109,7 +109,7 @@ export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(iterations) {
   return sum;
 }
 `;
-      const program = resolvedDriverProgram(root, "standalone-static", driver);
+      const program = await resolvedDriverProgram(root, "standalone-static", driver);
       expect(program.projectResolutions).toMatchObject({
         "./node_modules/pkg/index.js": { dep: "./node_modules/dep/index.js" },
       });
