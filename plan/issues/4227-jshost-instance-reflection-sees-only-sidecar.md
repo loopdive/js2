@@ -1,10 +1,11 @@
 ---
 id: 4227
 title: "js-host: reflection over a constructed instance sees ONLY the sidecar expando — for-in/Object.keys/`in` miss every ctor field (drift since 2026-08-06)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-08
-updated: 2026-08-08
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -64,3 +65,7 @@ bisect over the fixture is cheap (~10 s per point, no acorn compile needed).
 - [ ] Standalone answers unchanged (the #4194 unit suite stays green).
 - [ ] Builtin receivers unchanged in both lanes (the #4071 rule: name lists
       never sourced from carrier internals).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

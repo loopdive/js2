@@ -1,10 +1,10 @@
 ---
 id: 2071
 title: "constructor returning a foreign plain object cannot override `this` — ctor Wasm return type is (ref $Struct), needs externref-based return ABI"
-status: suspended
+status: ready
 sprint: Backlog
 created: 2026-06-11
-updated: 2026-08-22
+updated: 2026-12-25
 priority: low
 feasibility: hard
 reasoning_effort: high
@@ -206,3 +206,7 @@ targeting that binding, and the resolver feeds both the `new F()` lowering and
 the escape gate (wide blast radius, narrow win).
 
 Resume from #4491's "Suspended Work" section.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-24. The open points above are unchanged.

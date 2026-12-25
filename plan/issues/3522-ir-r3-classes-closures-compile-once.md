@@ -1,10 +1,10 @@
 ---
 id: 3522
 title: "IR-only R3: compile-once classes, members, and closures"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-07-21
-updated: 2026-09-05
+updated: 2026-12-25
 assignee: ttraenkler/codex
 branch: codex/3522-f2-owner-aware-direct-calls
 priority: critical
@@ -5506,3 +5506,7 @@ current-main merge (`5da655f286fcd569203cd2012b23dc21bf1c626d`, included in
 candidate merge commit `f8037b04efed8373a7013d400ab4f0588c74645d`) changes
 one unrelated corpus emit (`website/playground/examples/js/async.ts::gc`);
 the W1-D candidate A/B comparison itself was identical before that merge.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-05. The open points above are unchanged.

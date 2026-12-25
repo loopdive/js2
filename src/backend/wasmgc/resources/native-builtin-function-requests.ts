@@ -116,6 +116,10 @@ export interface NativeBuiltinFunctionRequirements {
   readonly forInKeys?: true;
   /** (#9369) The program lists the string or the enumerable keys of any object, the global object too. */
   readonly listsGlobalKeys?: true;
+  /** (#9190) The program asks which objects the realm made. */
+  readonly brandsBuiltIns?: true;
+  /** (#9262) The program freezes the built-ins when it starts. */
+  readonly freezesBuiltIns?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -214,6 +218,8 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     "nonExtensibleObjects",
     "forInKeys",
     "listsGlobalKeys",
+    "brandsBuiltIns",
+    "freezesBuiltIns",
   ] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalKeys", ...flags].includes(key)))
     fail("unknown requirement field");

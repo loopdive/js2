@@ -1,10 +1,11 @@
 ---
 id: 3747
 title: "Silent runtime bug: assigning a closure to an existing object-literal property loses callability (typeof reports 'object', call throws/returns null) — no diagnostic"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-28
-updated: 2026-08-12
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -142,3 +143,7 @@ Calling that imported value still reports `[object Object] is not a function`.
 The regression suite marks this exact case as an expected failure while keeping
 the newly working ambient UMD cases as ordinary passing tests. This issue stays
 open for the underlying pre-existing-property carrier change.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3747.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

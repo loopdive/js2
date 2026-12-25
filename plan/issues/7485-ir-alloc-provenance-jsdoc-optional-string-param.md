@@ -1,9 +1,10 @@
 ---
 id: 7485
 title: "Ordinary pipeline: IR alloc-provenance check fails for String(g0()) over an omitted JSDoc string param"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -60,3 +61,7 @@ null-pointer trap in the last row; with #7435: the alloc-provenance CE).
 - No unit fails the final alloc-provenance check after being claimed: either the IR carries a live allocation site
   through the call, or the selector refuses the unit before claiming it.
 - A test pins the rows on both targets.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7485.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

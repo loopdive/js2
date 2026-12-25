@@ -1,10 +1,11 @@
 ---
 id: 7322
 title: "A class field write to a captured local is lost; `[n = 5] = []` assigns NaN"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -49,3 +50,7 @@ function f(n: number): number { [n = 5] = []; return n; }   // f(1)
 - Both return the JS value on gc, standalone and wasi.
 - A regression test covers each shape: a local and a parameter for item 2,
   and a static block next to the field for item 1.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7322.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

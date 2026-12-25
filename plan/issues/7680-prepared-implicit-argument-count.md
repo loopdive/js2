@@ -1,9 +1,10 @@
 ---
 id: 7680
 title: "Prepared path: implicit arguments.length in function expressions and literal reads"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -37,3 +38,7 @@ three. Both gains use the original harness and their required sloppy variant
 in verified standalone IR/WasmGC. Four cases still stop at the unresolved
 `THE_ANSWER` identifier in module initialization. All 42 prepared arguments
 tests and 67 neighboring binding and hoisting tests pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7651 (`cdd6699850`, 2026-11-30); covered by `tests/issue-7562-prepared-arguments.test.ts`.

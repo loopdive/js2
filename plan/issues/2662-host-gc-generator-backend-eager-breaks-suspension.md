@@ -1,8 +1,9 @@
 ---
 id: 2662
 title: "host (gc) generator backend is EAGER-buffered — breaks lazy/suspension semantics on the default path (architecture)"
-status: blocked
-updated: 2026-07-21
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 model: fable
 fable_role: implement
 assignee: ttraenkler/fable-dev-1
@@ -418,3 +419,7 @@ on both lanes (post-#3032-W6 native routing). See the review doc
 `plan/agent-context/fable-substrate-async-review-2026-07-24.md` (probes
 a4n/a4k/a4l) and the new narrow shape-gate issue #3586 (`s += yield` knocks
 even a NON-escaping generator onto the eager buffer).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

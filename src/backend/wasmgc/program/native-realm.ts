@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import { objectModes } from "./realm-object-modes.js";
 import { heldFamilies, type HeldFamilies } from "./native-realm-held-families.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-literals.js";
@@ -60,7 +61,6 @@ import {
   unheldKeysOf,
   type NativeRealmRequirements,
   OWN_KEY_WALKS,
-  ownKeyFlags,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import {
@@ -443,7 +443,7 @@ function beginRealm(
     tx,
     {
       ...builtinRows,
-      ...ownKeyFlags(requirements.description.features),
+      ...objectModes(requirements.description.features),
     },
     {
       arguments: substrate.arguments,
