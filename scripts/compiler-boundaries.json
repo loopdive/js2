@@ -22034,6 +22034,14 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
     },
     {
+      "path": "src/test262/source-phase-imports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9365",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: rewrites a declaration TypeScript cannot parse before the program is compiled (#9365)."
+    },
+    {
       "path": "src/test262/deferred-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -10,6 +10,7 @@ import type { CompileOptions } from "../index.js";
 import type { ts } from "../ts-api.js";
 import { attributesOnTheirLine } from "./import-attributes-line-break.js";
 import { moduleLinking } from "./prepared-module-linking.js";
+import { withoutSourceImports } from "./source-phase-imports.js";
 
 type Files = Record<string, string>;
 
@@ -27,7 +28,8 @@ interface AnalyzedFiles {
 }
 
 /**
- * `files` and their analysis, with every import attribute where the parser looks for it, and each module of `names` that
+ * `files` and their analysis, with every source phase import as one the parser knows and every import attribute where it
+ * looks for it, and each module of `names` that
  * cannot be linked replaced by one that throws.
  */
 export function linkedGraph(
@@ -44,11 +46,15 @@ export function linkedGraph(
     return { files: replaced, ast: analyze(replaced) };
   };
   const supplied = { files, ast: analyze(files) };
-  const parsed = withTexts(supplied, attributesOnTheirLine(supplied.ast.sourceFiles));
+  const phased = withTexts(supplied, withoutSourceImports(supplied.ast.sourceFiles));
+  const parsed = withTexts(phased, attributesOnTheirLine(phased.ast.sourceFiles));
   return names.size === 0 ? parsed : withTexts(parsed, unlinkableModules(parsed.ast, names, options));
 }
 
-/** What stands for each module of `names` that cannot be linked, itself or for one it requests, directly or not. */
+/**
+ * What stands for each module of `names` that cannot be linked, itself or for one it requests, directly or not. The whole
+ * graph loads before any of it links (§16.2.1.6.1.1), so a module that is absent or does not parse comes first.
+ */
 function unlinkableModules(
   ast: MultiTypedAST,
   names: ReadonlySet<string>,
@@ -56,21 +62,22 @@ function unlinkableModules(
 ): ReadonlyMap<string, string> {
   const linking = moduleLinking(ast, options);
   const standIns = new Map<ts.SourceFile, string>();
-  const standIn = (module: ts.SourceFile): string | undefined => {
-    if (linking.failsToParse(module)) return UNLINKABLE;
+  const standIn = (module: ts.SourceFile, fails: (module: ts.SourceFile) => boolean): string | undefined => {
+    if (fails(module)) return UNLINKABLE;
     for (const [, requested] of linking.requestsOf(module)) {
       const text = requested ? standIns.get(requested) : ABSENT;
       if (text) return text;
     }
-    return linking.unlinkedPlace(module) ? UNLINKABLE : undefined;
+    return undefined;
   };
   const modules = ast.sourceFiles.filter(({ fileName }) => names.has(normalizeMultiFileName(fileName)));
-  for (let size = -1; size !== standIns.size; ) {
-    size = standIns.size;
-    for (const module of modules) {
-      const text = standIns.has(module) ? undefined : standIn(module);
-      if (text) standIns.set(module, text);
+  for (const fails of [linking.failsToParse, (module: ts.SourceFile) => linking.unlinkedPlace(module) !== undefined])
+    for (let size = -1; size !== standIns.size; ) {
+      size = standIns.size;
+      for (const module of modules) {
+        const text = standIns.has(module) ? undefined : standIn(module, fails);
+        if (text) standIns.set(module, text);
+      }
     }
-  }
   return new Map([...standIns].map(([{ fileName }, text]) => [normalizeMultiFileName(fileName), text]));
 }
