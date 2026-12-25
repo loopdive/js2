@@ -8,11 +8,22 @@ import {
   YEAR_MONTH_FIELDS,
   calendarDateFromFields,
   calendarYearMonthFromFields,
-  isoDateToFields,
   mergeCalendarFields,
   prepareCalendarFields,
+  toDateFields,
+  withDay,
 } from "./calendar-fields.js";
-import { requireISOCalendar, toConstructorCalendar } from "./calendar-id.js";
+import {
+  dateOf,
+  daysInMonthOf,
+  daysInYearOf,
+  eraOf,
+  eraYearOf,
+  inLeapYearOf,
+  monthCodeOf,
+  monthsInYearOf,
+} from "./calendar-getters.js";
+import { toConstructorCalendar } from "./calendar-id.js";
 import { constructors, createTemporalDate, createTemporalDuration, createTemporalYearMonth } from "./create.js";
 import type { Duration } from "./duration.js";
 import {
@@ -34,8 +45,9 @@ import {
   isoDaysInYear,
   isoYearMonthWithinLimits,
 } from "./iso-calendar.js";
-import { createMonthCode, temporalYearMonthToString } from "./iso-format.js";
+import { temporalYearMonthToString } from "./iso-format.js";
 import { parseTemporalYearMonthString } from "./iso-parse.js";
+import { monthCodeToString } from "./month-code.js";
 import { getDifferenceSettings, getTemporalOverflowOption, getTemporalShowCalendarNameOption } from "./options.js";
 import type { PlainDate } from "./plain-date.js";
 import { type PlainDateSlots, plainYearMonthSlots } from "./slots.js";
@@ -47,25 +59,18 @@ function requirePlainYearMonth(value: object): PlainDateSlots {
   return requireSlots(plainYearMonthSlots, value, "Temporal.PlainYearMonth");
 }
 
-/** The date of the receiver of a getter, whose calendar must have arithmetic. */
-function requireISOPlainYearMonth(value: object): ISODate {
-  const { isoDate, calendar } = requirePlainYearMonth(value);
-  requireISOCalendar(calendar);
-  return isoDate;
-}
-
 /** The operations of ToTemporalYearMonth. */
 const YEAR_MONTH: PartialDateType = {
   slots: plainYearMonthSlots,
+  part: "year-month",
   fieldNames: YEAR_MONTH_FIELDS,
   parse: parseTemporalYearMonthString,
   fromFields: calendarYearMonthFromFields,
 };
 
 /** The first day of the month, with which the arithmetic works. No PlainDate has that of the earliest month. */
-function toFirstDay({ isoDate, calendar }: PlainDateSlots): ISODate {
-  const { year, month } = isoDate;
-  return calendarDateFromFields(calendar, isoDateToFields({ year, month, day: 1 }), "constrain");
+function toFirstDay(yearMonth: PlainDateSlots): ISODate {
+  return calendarDateFromFields(yearMonth.calendar, withDay(toDateFields(yearMonth, "year-month"), 1), "constrain");
 }
 
 /** AddDurationToYearMonth, up to the creation of the year and month. */
@@ -77,7 +82,7 @@ function addDurationToYearMonth(yearMonth: PlainDateSlots, duration: DurationRec
   }
   const months = createDateDuration(duration.years, duration.months, 0, 0);
   const added = calendarDateAdd(calendar, toFirstDay(yearMonth), months, overflow);
-  return calendarYearMonthFromFields(calendar, isoDateToFields(added), overflow);
+  return calendarYearMonthFromFields(calendar, toDateFields({ isoDate: added, calendar }, "year-month"), overflow);
 }
 
 /** DifferenceTemporalPlainYearMonth, up to the creation of the duration. */
@@ -127,44 +132,40 @@ export class PlainYearMonth {
     return requirePlainYearMonth(this).calendar;
   }
 
-  get era(): undefined {
-    requireISOPlainYearMonth(this);
-    return undefined;
+  get era(): string | undefined {
+    return eraOf(requirePlainYearMonth(this));
   }
 
-  get eraYear(): undefined {
-    requireISOPlainYearMonth(this);
-    return undefined;
+  get eraYear(): number | undefined {
+    return eraYearOf(requirePlainYearMonth(this));
   }
 
   get year(): number {
-    return requireISOPlainYearMonth(this).year;
+    return dateOf(requirePlainYearMonth(this)).year;
   }
 
   get month(): number {
-    return requireISOPlainYearMonth(this).month;
+    return dateOf(requirePlainYearMonth(this)).month;
   }
 
   get monthCode(): string {
-    return createMonthCode(requireISOPlainYearMonth(this).month);
+    return monthCodeToString(monthCodeOf(requirePlainYearMonth(this)));
   }
 
   get daysInYear(): number {
-    return isoDaysInYear(requireISOPlainYearMonth(this).year);
+    return daysInYearOf(requirePlainYearMonth(this));
   }
 
   get daysInMonth(): number {
-    const { year, month } = requireISOPlainYearMonth(this);
-    return isoDaysInMonth(year, month);
+    return daysInMonthOf(requirePlainYearMonth(this));
   }
 
   get monthsInYear(): number {
-    requireISOPlainYearMonth(this);
-    return 12;
+    return monthsInYearOf(requirePlainYearMonth(this));
   }
 
   get inLeapYear(): boolean {
-    return isLeapYear(requireISOPlainYearMonth(this).year);
+    return inLeapYearOf(requirePlainYearMonth(this));
   }
 
   add(temporalDurationLike: unknown, options: unknown = undefined): PlainYearMonth {
@@ -180,12 +181,17 @@ export class PlainYearMonth {
   }
 
   with(temporalYearMonthLike: unknown, options: unknown = undefined): PlainYearMonth {
-    const { isoDate, calendar } = requirePlainYearMonth(this);
+    const yearMonth = requirePlainYearMonth(this);
+    const { calendar } = yearMonth;
     if (!isPartialTemporalObject(temporalYearMonthLike)) {
       throw typeError("expected an object with year or month properties and neither calendar nor timeZone");
     }
-    requireISOCalendar(calendar);
-    const fields = mergeCalendarFields(isoDateToFields(isoDate), temporalYearMonthLike, YEAR_MONTH_FIELDS);
+    const fields = mergeCalendarFields(
+      calendar,
+      toDateFields(yearMonth, "year-month"),
+      temporalYearMonthLike,
+      YEAR_MONTH_FIELDS,
+    );
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
     return createTemporalYearMonth(calendarYearMonthFromFields(calendar, fields, overflow), calendar);
   }
@@ -219,12 +225,12 @@ export class PlainYearMonth {
   }
 
   toPlainDate(item: unknown): PlainDate {
-    const { isoDate, calendar } = requirePlainYearMonth(this);
+    const yearMonth = requirePlainYearMonth(this);
+    const { calendar } = yearMonth;
     if (!isObject(item)) throw typeError("expected an object with the property day");
-    const { year, month } = isoDate;
-    const { day } = prepareCalendarFields(item, ["day"]);
+    const { day } = prepareCalendarFields(calendar, item, ["day"]);
     return createTemporalDate(
-      calendarDateFromFields(calendar, isoDateToFields({ year, month, day }), "constrain"),
+      calendarDateFromFields(calendar, withDay(toDateFields(yearMonth, "year-month"), day), "constrain"),
       calendar,
     );
   }
