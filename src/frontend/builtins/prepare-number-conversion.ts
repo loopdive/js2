@@ -2,7 +2,7 @@
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 import {
-  HELD_STRING_FUNCTION_NAMES,
+  isNumberStringFunctionName,
   REALM_STRING_FUNCTION_NAMES,
   type RealmStringFunctionName,
 } from "../../shared/contracts/realm-string-functions.js";
@@ -77,12 +77,8 @@ function ambientConversionCalls(
     ts.forEachChild(node, collect);
   };
   if (!invalidated) roots.forEach(collect);
-  return (call) => {
-    if (invalidated || !canonical() || !calls.has(call) || !shape(call) || !pristine(call.expression as ts.Identifier))
-      return false;
-    const signature = checker.getResolvedSignature(call);
-    return !!signature?.declaration && isCurrentCompilerLibrarySourceFile(signature.declaration.getSourceFile());
-  };
+  // An admitted call stays one while the library's files are current: preloading may replace them.
+  return (call) => calls.has(call) && canonical() && pristine(call.expression as ts.Identifier);
 }
 
 /** Source binding evidence only; native Number semantics require their own provider. */
@@ -93,9 +89,6 @@ export function prepareNumberConversionResolver(
 ): { readonly preparedNumberCall: (call: ts.CallExpression) => boolean } {
   return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
 }
-
-const isHeldStringFunction = (name: string): boolean =>
-  (HELD_STRING_FUNCTION_NAMES as readonly string[]).includes(name);
 
 /**
  * (#7354 Str2) The Prepared program's conversion plans: `Number(v)`, `String(v)`, (#7350 B3a) `Boolean(v)` and
@@ -127,7 +120,7 @@ export function prepareConversionResolvers(
   const typed = [
     stringCall,
     ...Object.values(calls),
-    ...stringFunctionCalls.filter(([name]) => !isHeldStringFunction(name)).map(([, admits]) => admits),
+    ...stringFunctionCalls.filter(([name]) => isNumberStringFunctionName(name)).map(([, admits]) => admits),
   ];
   const answersTyped = (call: ts.CallExpression): boolean => typed.some((admits) => admits(call));
   return {

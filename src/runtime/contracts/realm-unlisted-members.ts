@@ -52,8 +52,6 @@ const symbolMethod =
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
-/** The global function `name`, which `Number` holds too (§21.1.2.12-13); the catalog has its row (#8213). */
-const globalFunction = (name: string): UnlistedMembers => ({ properties: [reference(name, `%${name}%`)], rows: [] });
 
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
@@ -64,8 +62,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
-  "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
-  "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
@@ -80,7 +76,7 @@ export const UNLISTED_MEMBER_ROWS: readonly NativeRealmIntrinsic[] = Object.valu
 /** The constructors whose rows, with their prototypes', list every own key once the members above are added. */
 const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
-  ...["Promise", "RegExp", "Set", "String", "Symbol", "TypedArray"],
+  ...["Promise", "RegExp", "Set", "SharedArrayBuffer", "String", "Symbol", "TypedArray"],
   ...["WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],

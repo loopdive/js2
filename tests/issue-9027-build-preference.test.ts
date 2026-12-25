@@ -2,7 +2,7 @@
 /** #9027: `prefer` trades size for speed and never changes what a program computes. */
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { compile, type CompileOptions } from "../src/index.js";
+import { type CompileOptions, compile } from "../src/index.js";
 import { optimizeBinaryAsync, optimizerArgs, requestedOptimization } from "../src/optimize.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 
@@ -43,6 +43,10 @@ describe("#9027 the Prepared path", () => {
       expect(fast).toEqual(balanced);
     });
 
+    it("(#9354) leaves the passes over the IR out of a quick build", async () => {
+      expect(await build("quick-build")).not.toEqual(await build(undefined));
+    });
+
     it("hands the preference to Binaryen", async () => {
       const [compact, balanced, fast] = [await build("compact", 3), await build(undefined, 3), await build("fast", 3)];
       const { binary: singleLoops } = await optimizeBinaryAsync(await build("compact"), { level: 3 });
@@ -71,21 +75,34 @@ describe("#9027 the options", () => {
     expect(await build({ optimize: 3 })).toEqual(await build({ optimize: true }));
   });
 
+  it("(#9354) a quick build runs no optimizer, whatever the level", async () => {
+    expect(await build({ prefer: "quick-build" })).toEqual(await build({ prefer: "quick-build", optimize: 3 }));
+    expect(run(await build({ prefer: "quick-build" }))).toBe(run(await build({})));
+    expect(requestedOptimization({ optimize: 3, prefer: "quick-build" })).toBeUndefined();
+  });
+
+  const ENLARGED_CALLER = "--inline-max-combined-binary-size=200000";
+
   it("without a preference the command line stays as it was", () => {
     expect(requestedOptimization({})).toBeUndefined();
     expect(requestedOptimization({ optimize: false, prefer: "fast" })).toBeUndefined();
-    expect(optimizerArgs({})).toEqual(["-O3"]);
-    expect(optimizerArgs({ level: 2 })).toEqual(["-O2"]);
+    expect(optimizerArgs({})).toEqual(["-O3", ENLARGED_CALLER]);
+    expect(optimizerArgs({ level: 2 })).toEqual(["-O2", ENLARGED_CALLER]);
   });
 
   it("a compact build replaces the level, a fast one keeps it", () => {
-    expect(optimizerArgs({ level: 4, prefer: "compact" })).toEqual(["-Oz"]);
-    expect(optimizerArgs({ level: 2, prefer: "fast" })).toEqual(["-O2", "--flexible-inline-max-function-size=50"]);
+    expect(optimizerArgs({ level: 4, prefer: "compact" })).toEqual(["-Oz", ENLARGED_CALLER]);
+    expect(optimizerArgs({ level: 2, prefer: "fast" })).toEqual([
+      "-O2",
+      "--flexible-inline-max-function-size=50",
+      ENLARGED_CALLER,
+    ]);
   });
 
   it("gives Binaryen no option twice", () => {
     const hints = ["--flexible-inline-max-function-size=64"];
-    expect(optimizerArgs({ prefer: "fast" }, hints)).toEqual(["-O3"]);
+    expect(optimizerArgs({ prefer: "fast" }, hints)).toEqual(["-O3", ENLARGED_CALLER]);
+    expect(optimizerArgs({}, ["--inline-max-combined-binary-size=400000"])).toEqual(["-O3"]);
   });
 
   it("names a preference it does not know", async () => {

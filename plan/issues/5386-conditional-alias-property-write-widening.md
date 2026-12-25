@@ -1,7 +1,9 @@
 ---
 id: 5386
 title: "Preserve property type changes through conditional object aliases"
-status: in-review
+status: done
+completed: 2026-09-08
+pr: 5746
 sprint: current
 created: 2026-09-08
 updated: 2026-09-08

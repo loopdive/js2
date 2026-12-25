@@ -197,7 +197,7 @@ function mayInspectScriptVars(node: ts.Node): ReceiverUse {
       ? "instanceof"
       : true;
   }
-  if (readsOneNamedOwnKey(parent, receiver)) return false;
+  if (readsOneNamedOwnKey(parent, receiver) || testsOneNamedKey(parent, receiver)) return false;
   // These uses can observe identity, truthiness or conversion methods (the latter are pinned separately).
   if (ts.isTypeOfExpression(parent) || ts.isVoidExpression(parent) || ts.isPrefixUnaryExpression(parent)) return false;
   if (
@@ -242,6 +242,13 @@ function readsOneNamedOwnKey(parent: ts.Node, receiver: ts.Expression): boolean 
     isUnboundIntrinsic(parent.getSourceFile(), "Object")
   );
 }
+
+/** `"k" in this` asks for one key, which the mention scan records as well. */
+const testsOneNamedKey = (parent: ts.Node, receiver: ts.Expression): boolean =>
+  ts.isBinaryExpression(parent) &&
+  parent.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+  parent.right === receiver &&
+  ts.isStringLiteralLike(parent.left);
 
 // The declarations and writes of `name` anywhere in `sf`. A direct eval cannot add one unnoticed: computed
 // source keeps every candidate anyway, and literal source is scanned like the file.
@@ -352,6 +359,22 @@ export interface LiteralDynamicTexts {
   readonly eval: (argument: ts.Expression) => string | undefined;
   /** (#8141) The texts a `Function` site's arguments parse as. */
   readonly function: (site: ts.CallExpression | ts.NewExpression) => readonly string[] | undefined;
+  /** (#9230) The texts that a call of another callee runs where that holds a function constructor. */
+  readonly heldConstructor?: (site: ts.CallExpression | ts.NewExpression) => readonly string[];
+}
+
+/** The texts that a call runs whose callee is no name of `eval` or `Function`. */
+function textsOfOtherCall(
+  site: ts.CallExpression | ts.NewExpression,
+  callee: ts.Expression,
+  literalTexts: LiteralDynamicTexts,
+): readonly string[] {
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "evalScript")
+    return literalTexts.heldConstructor?.(site) ?? [];
+  // (#9193) The test262 host runs the text as a further Script, whose declarations may repeat a program's name.
+  const source = site.arguments?.[0];
+  const text = source && literalTexts.eval(source);
+  return text === undefined ? [] : [text];
 }
 
 const stringLiteralTexts: LiteralDynamicTexts = {
@@ -575,6 +598,9 @@ export function elideDeadTopLevelBindings(
           if (texts === undefined) unknownDynamicCodePositions.push(node.getStart(sf));
           else for (const text of texts) recordLiteralDynamicSource(text, node.getStart(sf));
         }
+      } else {
+        for (const text of textsOfOtherCall(node, callee, literalTexts))
+          recordLiteralDynamicSource(text, node.getStart(sf));
       }
     }
     if (ts.isIdentifier(node)) {

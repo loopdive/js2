@@ -20,7 +20,7 @@ export function isParsedAsJs(node: ts.Node): boolean {
 }
 
 /** Move `node`, parsed elsewhere, to the place `at` under `parent`: TypeScript reports an error of it there. */
-export function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {
+export function adoptNode<T extends ts.Node>(node: T, at: Pick<ts.Node, "getStart" | "end">, parent: ts.Node): T {
   const range = { pos: at.getStart(), end: at.end };
   const place = (moved: ts.Node): void => {
     ts.setTextRange(moved, range);
@@ -93,6 +93,17 @@ export interface AddedVariable {
 export interface Split {
   readonly names: ReadonlyMap<number, string>;
   readonly variables: ReadonlyMap<number, ReadonlyMap<string, AddedVariable>>;
+}
+
+/** The names of all identifiers of `file`: a new variable must have none of them. */
+export function namesIn(file: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, collect);
+  };
+  collect(file);
+  return names;
 }
 
 /**

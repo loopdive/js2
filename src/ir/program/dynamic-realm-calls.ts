@@ -228,6 +228,17 @@ export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrVal
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
+/** Element `index` of the record `record`, an argument vector of the realm's own, becomes `value`. */
+export function setElement(
+  b: { readonly fresh: () => IrValueId },
+  record: IrValueId,
+  index: number,
+  value: IrValueId,
+): IrInstr[] {
+  const position = b.fresh();
+  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
+}
+
 /**
  * Call(`callee`, `thisArg`, list) into `result`, where list is `head`'s elements from `from` followed by `tail`'s
  * (null: none).
@@ -468,9 +479,15 @@ export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_H
 export const builtinOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
 
+/** The name of the function that holds the algorithm of the built-in `key`. */
+export const builtinFunctionName = (key: string): string => `__realm_builtin:${key}`;
+
+/** The name of the function that calls a held built-in by its identity. */
+export const REALM_BUILTIN_CALLER_NAME = "__realm_builtin_caller";
+
 export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
   const key = builtinOfHelper(symbol);
-  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
+  return key === undefined ? undefined : { name: builtinFunctionName(key), parameters: BUILTIN_CALL_PARAMETERS };
 };
 
 /**
@@ -478,6 +495,10 @@ export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefine
  * writes it as the drain of the realm's job queue (`dynamic-promise-jobs.ts`).
  */
 export const REALM_DRAIN_JOBS_HELPER = "__ir_realm_drain_jobs";
+/** (#9157) The same after an error that ends the start (`drainLastJobs`). */
+export const REALM_DRAIN_LAST_JOBS_HELPER = "__ir_realm_drain_last_jobs";
+/** (#9257) The host enters the program again: what is due runs. */
+export const REALM_RESUME_HELPER = "__ir_realm_resume";
 
 /** The builders a synthesized realm error (a TypeError or a RangeError) is written with. */
 export interface RealmErrorBuilders {
@@ -580,7 +601,7 @@ export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: Ir
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";
 
-type ErrorAnswerBuilders = Pick<ChainBuilders, "fresh" | "text" | "intrinsic">;
+export type ErrorAnswerBuilders = Pick<ChainBuilders, "fresh" | "text" | "intrinsic">;
 
 /** {@link realmErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
 const realmErrorAnswer = (

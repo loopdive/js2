@@ -1,7 +1,9 @@
 ---
 id: 8333
 title: "Prepared IR path: async functions as coroutines over the native generator frame, with Await on the realm's promises (§27.7)"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8401
 assignee: ttraenkler/claude-es2018-async
 created: 2026-12-21
 updated: 2026-12-21

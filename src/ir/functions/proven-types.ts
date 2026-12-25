@@ -11,7 +11,6 @@
  */
 import type { ProvenDeclaration, ProvenType } from "../../shared/proven-types.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { aliasedSymbol } from "../../shared/aliased-symbol.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isNumber, type Known } from "../analysis/object-flow/known.js";
@@ -20,8 +19,14 @@ import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { parameterIsWritten } from "../numeric/lattice-param-facts.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { enclosingFunction } from "./function-declaration-values.js";
-import { type CallsInSight, callsInSight, type NamedFunction, passedArguments } from "./calls-in-sight.js";
-import { isDeclaredNumber, numberParameters, takesProvenType } from "./number-parameters.js";
+import {
+  type CallsInSight,
+  callsInSight,
+  declarationRead,
+  type NamedFunction,
+  passedArguments,
+} from "./calls-in-sight.js";
+import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
 /** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
@@ -29,16 +34,14 @@ export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
+  isScript?: boolean,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
   const typedArrays = typedArrayFlow({
     sources,
     calls: () => calls,
-    declarationOf: (name) => {
-      const symbol = identifierValueSymbol(checker, name);
-      return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
-    },
+    declarationOf: (name) => declarationRead(checker, name),
     isBuiltinConstructor: pristineBuiltinGlobal(checker, sources),
     keepsInitializer: (variable) =>
       isLetOrConstDeclarationList(variable.parent as ts.VariableDeclarationList) &&
@@ -46,19 +49,20 @@ export function provenTypes(
       ts.isIdentifier(variable.name) &&
       preparedOtherWrites(checker, variable.name)?.length === 0,
   });
-  const parameters = numberParameters(checker, sources, calls, typedArrays);
+  const numbers = provenNumbers(checker, sources, calls, typedArrays);
   const proven: ProvenDeclaration[] = [
-    ...parameters.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
+    ...numbers.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
     ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
   ];
-  const numbers: ReadonlySet<ts.Node> = new Set(parameters);
+  const heldNumbers: ReadonlySet<ts.Node> = new Set(numbers);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
-  const [source, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
-  if (!source || others.length > 0) return proven;
-  const types = knownTypes(source, checker, (node) =>
-    ts.isParameter(node) && (numbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined,
-  );
+  // Where no module does more than pass values, the entry, whose results the host gets.
+  const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
+  if (others.length > 0) return proven;
+  const numberOf = (node: ts.Node) =>
+    ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
+  const types = knownTypes(source, checker, { proven: numberOf, isScript });
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));
@@ -87,20 +91,43 @@ const PASSES_VALUES: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.CallExpression,
   ts.SyntaxKind.NumericLiteral,
   ts.SyntaxKind.EndOfFileToken,
+  // (#9274) What the entry for the host is written with, too (`checker/host-functions.ts`).
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.VoidKeyword,
+  ts.SyntaxKind.ExportDeclaration,
+  ts.SyntaxKind.NamedExports,
 ]);
 
+/** Converts its operand, and stores nothing. */
+const isConversion = (node: ts.Node): boolean =>
+  ts.isPrefixUnaryExpression(node) &&
+  (node.operator === ts.SyntaxKind.PlusToken || node.operator === ts.SyntaxKind.ExclamationToken);
+
 /**
- * A module of functions that only call what it imports, and `Number`, with what they get, as the typed entry of a
- * benchmark does. It can change neither an object nor a built-in.
+ * A module of functions that only call what it imports, and `Number`, with what they get, convert it and answer it, as
+ * the typed entry of a benchmark does. It can change neither an object nor a built-in. What it imports it only calls:
+ * an imported object that it passes or exports could be changed by who gets it.
  */
 function onlyPassesValues(source: ts.SourceFile, checker: ts.TypeChecker): boolean {
-  const isKnown = (name: ts.Identifier): boolean =>
-    name.text === "Number" ||
-    identifierValueSymbol(checker, name)?.declarations?.some((each) => each.getSourceFile() === source) === true;
+  const isKnown = (name: ts.Identifier): boolean => {
+    const { parent } = name;
+    const isCalled = ts.isCallExpression(parent) && parent.expression === name;
+    if (isCalled && name.text === "Number") return true;
+    const symbol = ts.isExportSpecifier(parent)
+      ? checker.getExportSpecifierLocalTargetSymbol(parent)
+      : identifierValueSymbol(checker, name);
+    return (
+      symbol?.declarations?.some(
+        (each) => each.getSourceFile() === source && (isCalled || !(symbol.flags & ts.SymbolFlags.Alias)),
+      ) === true
+    );
+  };
   const doesMore = (node: ts.Node): boolean => {
     if (ts.isImportDeclaration(node)) return false;
+    // The name others see it by, which may be a string, is none that the module reads.
+    if (ts.isExportSpecifier(node)) return doesMore(node.propertyName ?? node.name);
     if (ts.isIdentifier(node)) return !isKnown(node);
-    return !PASSES_VALUES.has(node.kind) || forEachChild(node, doesMore) === true;
+    return !(PASSES_VALUES.has(node.kind) || isConversion(node)) || forEachChild(node, doesMore) === true;
   };
   return forEachChild(source, doesMore) !== true;
 }

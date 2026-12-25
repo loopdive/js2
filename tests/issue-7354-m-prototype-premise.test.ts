@@ -34,10 +34,9 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
   }, 180_000);
 
   // (#9167) The read holds Number.prototype.
-  it("answers a number's constructor", async () => {
-    await agreesWithNode(
-      "function f(v){ return v.constructor; } var out = String((1).constructor === Number) + (f(1) === Number);",
-    );
+  it("reads the constructor of a number literal and of a dynamic value", async () => {
+    const source = "function f(){ return (1).constructor; } function g(v){ return v.constructor; }";
+    await agreesWithNode(`${source} var out = f().name + (f() === g(2)) + g("a").name;`, true, runnerOptions());
   }, 180_000);
 
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.

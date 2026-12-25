@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import {
@@ -178,14 +179,16 @@ export function requireNativePrimitiveWrapperLayouts(
 ): NativePrimitiveWrapperLayoutReservations {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied layout owner");
-  if (owner.sourcePlan !== expectedPlan || preparedIrDataMismatch(expectedPlan, owner.plan))
-    fail("substituted or changed declaration plan");
+  if (owner.sourcePlan !== expectedPlan) fail("substituted declaration plan");
   if (owner.sourceDependencies !== expectedDependencies) fail("substituted dependency identity");
   const fields = Object.getOwnPropertyDescriptors(expectedDependencies);
   for (const role of dependencyKeys)
     if (!fields[role] || !Object.hasOwn(fields[role], "value") || fields[role]!.value !== owner.dependencies[role])
       fail("changed dependency identity");
   if (stateRole(expectedDependencies) !== owner.dependencies.realmState) fail("changed realm state identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return pack;
+  if (preparedIrDataMismatch(expectedPlan, owner.plan)) fail("changed declaration plan");
   const prerequisite = dependencies(tx, owner.dependencies);
   if (
     preparedIrDataMismatch(

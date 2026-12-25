@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { WasmFunction } from "../model/module-records.js";
-import type { Instr, LocalDef } from "../model/instructions.js";
+import { type Instr, type LocalDef, SOURCE_POS } from "../model/instructions.js";
 import type { LoweredInstr } from "../model/neutral-instructions.js";
 
 // Capture language operations before any input callback.
@@ -164,7 +164,7 @@ export function copyOwnedFunctionDefinition(
     const keys = ownKeys(value);
     for (let index = 0; index < keys.length; index++) {
       const key = keys[index]!;
-      if (typeof key !== "string") fail("symbol payload field");
+      if (typeof key !== "string" && key !== SOURCE_POS) fail("symbol payload field");
       if (array && key === "length") continue;
       const d = descriptor(value, key)!;
       if (!hasOwn(d, "value") || !d.enumerable) fail("enumerable own data required");

@@ -2,7 +2,7 @@
 /** What one source of a program names and leaves unproven, read from its syntax. */
 import { ts } from "../../src/ts-api.ts";
 import { COMPUTED_SPECIFIER } from "../node-lib/lib-source.mts";
-import { isEsModule, unverifiedBy } from "./unverified.mts";
+import { isEsModule, unverifiedInProgram } from "./unverified.mts";
 
 export interface ModuleReference {
   readonly specifier: string;
@@ -18,6 +18,9 @@ export interface SourceFacts {
   readonly unverified: ReadonlySet<string>;
   readonly esModule: boolean;
 }
+
+/** The options that a test says Node has to start with. */
+export const flagsOf = (text: string): string | undefined => /\/\/ Flags:\s+(--.*)/.exec(text)?.[1]?.trim();
 
 const SHORT_CIRCUITS = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
@@ -55,7 +58,7 @@ export function sourceFacts(fileName: string, text: string): SourceFacts {
   const visit = (node: ts.Node, conditional: boolean): void => {
     const specifier = specifierOf(node);
     if (specifier !== undefined) references.push({ specifier, conditional, required: isRequire(node) });
-    const reason = unverifiedBy(node, inModule);
+    const reason = unverifiedInProgram(node, inModule);
     if (reason) unverified.add(reason);
     ts.forEachChild(node, (child) => visit(child, conditional || runsConditionally(node)));
   };

@@ -15,6 +15,7 @@ import {
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -409,7 +410,10 @@ export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
             truth(ops[i + 5]) &&
             !(repeated ??= repeatedReads(fn.body)).has(store.index);
           const consume = throughLocal || truth(store);
-          if (consume || valueTest(ops[i + 3]) || savedConsumer(ops, i + 3, valueTest, undefinedTest)) {
+          if (
+            (consume || valueTest(ops[i + 3]) || savedConsumer(ops, i + 3, valueTest, undefinedTest)) &&
+            !forcesMiss()
+          ) {
             const target = consume ? (predicate ??= add(true)) : (value ??= add(false));
             out.push(op, { op: "object.as", type: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
             i += throughLocal ? 5 : consume ? 3 : 2;
@@ -545,7 +549,7 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralIns
       memo.set(ops, out);
       const positions = sites.get(ops);
       for (const [i, op] of ops.entries()) {
-        if (!budget || positions?.get(i) !== root) {
+        if (!budget || positions?.get(i) !== root || forcesMiss()) {
           out.push(rewriteChildren(op, rewrite));
           continue;
         }

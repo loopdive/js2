@@ -26,3 +26,10 @@ export const IR_DYN_ASYNC_FUNCTION = "__ir_dyn_async_function";
  * that is still pending, which no job is left to settle.
  */
 export const IR_DYN_ASYNC_OUTCOME = "__ir_dyn_async_outcome";
+
+/**
+ * (#9209) `IR_DYN_PROMISE_FULFILL(promise, value)` and `IR_DYN_PROMISE_REJECT(promise, error)` settle a pending promise
+ * the program's own machinery made: FulfillPromise and RejectPromise (§27.2.1.4, §27.2.1.7).
+ */
+export const IR_DYN_PROMISE_FULFILL = "__ir_dyn_promise_fulfill";
+export const IR_DYN_PROMISE_REJECT = "__ir_dyn_promise_reject";

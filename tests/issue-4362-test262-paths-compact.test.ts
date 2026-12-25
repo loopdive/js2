@@ -11,13 +11,9 @@
 //   1. the shared directory is factored into the label and stripped from each
 //      link (full path stays in href + title, so nothing is lost),
 //   2. only the first 6 links render; the rest sit behind a `+N` button.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { JSDOM, VirtualConsole } from "jsdom";
+import type { JSDOM } from "jsdom";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
-const INDEX_HTML = resolve(import.meta.dirname, "..", "website", "index.html");
-const VIEW_STATE_JS = resolve(import.meta.dirname, "..", "website", "components", "t262-view-state.js");
+import { bootLandingPage, measured } from "./helpers/landing-page.js";
 
 const MANY_PATHS = [
   "language/expressions/addition",
@@ -44,46 +40,13 @@ const catalog = {
 let dom: JSDOM;
 
 beforeAll(async () => {
-  const html = readFileSync(INDEX_HTML, "utf8");
-  dom = new JSDOM(html, {
-    runScripts: "dangerously",
-    pretendToBeVisual: true,
-    url: "https://js2wasm.test/",
-    virtualConsole: new VirtualConsole(),
-    beforeParse(w: any) {
-      w.matchMedia = () => ({
-        matches: false,
-        addEventListener() {},
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-      });
-      w.scrollTo = () => {};
-      // (fa1e5df779) The page's inline scripts now call `window.t262ViewState`
-      // synchronously; it comes from an external classic script jsdom does not
-      // fetch here, so without it the whole hydration block throws on load.
-      // Evaluate the real file rather than a stub.
-      w.eval(readFileSync(VIEW_STATE_JS, "utf8"));
-      w.IntersectionObserver = class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      };
-      w.fetch = async (u: unknown) => {
-        const s = String(u);
-        return s.includes("feature-examples.json") && !s.includes("standalone")
-          ? { ok: true, status: 200, json: async () => catalog }
-          : { ok: false, status: 404, json: async () => ({}) };
-      };
-    },
-  });
-  await new Promise((r) => setTimeout(r, 1500));
-}, 60_000);
+  ({ dom } = await bootLandingPage({ "ir/feature-examples-standalone.json": measured("standalone", catalog) }));
+});
 afterAll(() => dom?.window?.close());
 
 function box(name: string) {
-  const row = [...dom.window.document.querySelectorAll(".feat-row")].find(
-    (r) => (r as HTMLElement).dataset.featName === name,
+  const row = [...dom.window.document.querySelectorAll(".feat-row")].find((r) =>
+    r.querySelector(".feat-name")?.textContent?.trim().startsWith(name),
   );
   const el = row?.querySelector(".feat-test262-paths");
   return {

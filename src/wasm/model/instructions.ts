@@ -76,12 +76,30 @@ export interface LocalDef {
   type: ValType;
 }
 
-/** Source position for source map generation */
+/** Source position for source map generation; line and column count from 0. */
 export interface SourcePos {
   file: string;
   line: number;
   column: number;
 }
+
+/**
+ * Where an instruction comes from. A copy (`{ ...instr }`) takes the symbol along, while `JSON.stringify` and
+ * `Object.entries` do not see it, so a pass decides the same with positions as without.
+ */
+export const SOURCE_POS: unique symbol = Symbol("source position");
+
+export interface Positioned {
+  [SOURCE_POS]?: SourcePos;
+}
+
+/** `instr` at `position`, unless it has a place of its own. */
+export function atPosition<I extends Positioned>(instr: I, position: SourcePos | undefined): I {
+  return position && !instr[SOURCE_POS] ? { ...instr, [SOURCE_POS]: position } : instr;
+}
+
+/** (#9407) The arm of an `if` that runs rarely. It says how fast the arms have to be, never what the condition is. */
+export type RareArm = "then" | "else";
 
 type InstrBase =
   // locals are function-scoped and never shift — they stay raw `number`.
@@ -179,7 +197,7 @@ type InstrBase =
   | { op: "f64.convert_i32_u" }
   | { op: "block"; blockType: BlockType; body: Instr[] }
   | { op: "loop"; blockType: BlockType; body: Instr[] }
-  | { op: "if"; blockType: BlockType; then: Instr[]; else?: Instr[] }
+  | { op: "if"; blockType: BlockType; then: Instr[]; else?: Instr[]; rare?: RareArm }
   | { op: "br"; depth: number }
   | { op: "br_if"; depth: number }
   | { op: "br_on_non_null"; depth: number }
@@ -380,7 +398,7 @@ type InstrBase =
   | { op: "v128.load32_zero"; align: number; offset: number }
   | { op: "v128.load64_zero"; align: number; offset: number };
 
-export type Instr = InstrBase & { sourcePos?: SourcePos };
+export type Instr = InstrBase & Positioned;
 
 export type BlockType = { kind: "empty" } | { kind: "val"; type: ValType } | { kind: "type"; typeIdx: TypeHandle };
 

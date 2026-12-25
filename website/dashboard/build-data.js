@@ -5,9 +5,9 @@
  * No dependencies — uses only Node.js built-ins.
  */
 
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, statSync } from "fs";
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
-import { execFileSync } from "node:child_process";
+import { compareCompletion, loadIssues, parseFrontmatter, walkFiles } from "./load-issues.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const OUT = join(import.meta.dirname, "data");
@@ -16,87 +16,6 @@ const LEGACY_SPRINT_ROOT = join(ROOT, "plan/sprints");
 
 mkdirSync(OUT, { recursive: true });
 
-const ISSUE_ROOT = join(ROOT, "plan/issues");
-
-function git(args) {
-  return execFileSync("git", args, {
-    cwd: ROOT,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
-}
-
-function getTrackedMarkdownFiles(root) {
-  try {
-    return new Set(
-      git(["ls-files", root])
-        .split("\n")
-        .map((file) => file.trim())
-        .filter((file) => file.endsWith(".md"))
-        .map((file) => join(ROOT, file)),
-    );
-  } catch {
-    return null;
-  }
-}
-
-function getStableGeneratedAt(paths) {
-  const candidates = paths.filter((p) => existsSync(p));
-  if (!candidates.length) return "";
-  try {
-    return git(["log", "-1", "--no-merges", "--format=%aI", "--", ...candidates]);
-  } catch {
-    return "";
-  }
-}
-
-function isIssueFileName(name) {
-  return /^\d+[a-z]?(?:-.+)?\.md$/i.test(name);
-}
-
-function walkFiles(root) {
-  if (!existsSync(root)) return [];
-  const out = [];
-  for (const name of readdirSync(root)) {
-    const file = join(root, name);
-    const stat = statSync(file);
-    if (stat.isDirectory()) {
-      out.push(...walkFiles(file));
-    } else {
-      out.push(file);
-    }
-  }
-  return out;
-}
-
-// ── Frontmatter parser ───────────────────────────────────────
-function parseFrontmatter(text) {
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
-  if (!m) return {};
-  const obj = {};
-  for (const line of m[1].split("\n")) {
-    const idx = line.indexOf(":");
-    if (idx < 0) continue;
-    const key = line.slice(0, idx).trim();
-    let val = line.slice(idx + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
-      val = val.slice(1, -1);
-    if (val.startsWith("[") && val.endsWith("]"))
-      val = val
-        .slice(1, -1)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-    obj[key] = val;
-  }
-  return obj;
-}
-
-function extractTitle(text) {
-  const m = text.match(/^#\s+.*?—\s*(.+)$/m) || text.match(/^#\s+(.+)$/m);
-  return m ? m[1].trim() : "Untitled";
-}
-
 function extractSprintNumber(name) {
   const match = String(name).match(/(\d+)/);
   return match ? parseInt(match[1], 10) : null;
@@ -104,82 +23,6 @@ function extractSprintNumber(name) {
 
 function extractSprintNumberFromLabel(label) {
   return extractSprintNumber(label);
-}
-
-// ── Load issues ──────────────────────────────────────────────
-function normalizeIssueStatus(rawStatus) {
-  const status = String(rawStatus || "").trim();
-  if (status === "in_progress") return "in-progress";
-  if (status === "review" || status === "in-review" || status === "in_review") return "in-review";
-  if (status) return status;
-  return "ready";
-}
-
-// When the same issue ID appears in multiple sprint snapshot directories
-// (e.g. a done issue in sprints/42/ and a carry-forward in sprints/45/),
-// prefer the version with the highest-priority status so that done issues
-// don't show up as "ready" in a later sprint's board.
-const STATUS_PRIORITY = {
-  done: 0,
-  "wont-fix": 1,
-  blocked: 2,
-  "in-review": 3,
-  "in-progress": 4,
-  ready: 5,
-  deferred: 6,
-  backlog: 7,
-};
-function issueStatusPriority(status) {
-  return STATUS_PRIORITY[status] ?? 8;
-}
-
-function loadIssues() {
-  if (!existsSync(ISSUE_ROOT)) return [];
-  const trackedFiles = getTrackedMarkdownFiles("plan/issues");
-  const raw = walkFiles(ISSUE_ROOT)
-    .filter((file) => isIssueFileName(file.split("/").pop()))
-    .filter((file) => !trackedFiles || trackedFiles.has(file))
-    .map((file) => {
-      const text = readFileSync(file, "utf-8");
-      const f = file.split("/").pop();
-      const fm = parseFrontmatter(text);
-      const id = String(fm.id || f.replace(".md", ""));
-      const title = fm.title || extractTitle(text);
-      // Sprint membership: prefer explicit `sprint:` frontmatter, but fall
-      // back to the parent directory name. The repo convention is that an
-      // issue file at `plan/issues/sprints/<N>/<id>-…md` belongs to sprint
-      // <N>, even when the frontmatter omits the field. (The dashboard
-      // previously dropped 55+ sprint-47 issues that didn't have an explicit
-      // `sprint:` line — that's the root cause behind "sprint shows only one
-      // ticket" reports.)
-      const dirSegments = file.split("/");
-      const sprintsIdx = dirSegments.lastIndexOf("sprints");
-      const sprintFromDir =
-        sprintsIdx >= 0 && sprintsIdx + 1 < dirSegments.length - 1 ? dirSegments[sprintsIdx + 1] : "";
-      const slug = f.replace(".md", "");
-      return {
-        id,
-        title,
-        slug,
-        priority: fm.priority || "medium",
-        feasibility: fm.feasibility || "",
-        depends_on: fm.depends_on || [],
-        goal: fm.goal || "",
-        status: normalizeIssueStatus(fm.status),
-        sprint: fm.sprint || sprintFromDir,
-      };
-    });
-
-  // Deduplicate by ID — same issue can appear in multiple sprint snapshot dirs.
-  // Keep the copy with the highest-priority status (done beats ready/deferred).
-  const byId = new Map();
-  for (const issue of raw) {
-    const existing = byId.get(issue.id);
-    if (!existing || issueStatusPriority(issue.status) < issueStatusPriority(existing.status)) {
-      byId.set(issue.id, issue);
-    }
-  }
-  return [...byId.values()].sort((a, b) => String(b.id).localeCompare(String(a.id), undefined, { numeric: true })); // newest first
 }
 
 const issues = {
@@ -191,7 +34,7 @@ const issues = {
   done: [],
 };
 
-for (const iss of loadIssues()) {
+for (const iss of loadIssues(ROOT)) {
   if (iss.status === "backlog") {
     issues.backlog.push(iss);
   } else if (iss.status === "blocked") {
@@ -207,6 +50,8 @@ for (const iss of loadIssues()) {
     issues.ready.push(iss);
   }
 }
+
+issues.done.sort(compareCompletion);
 
 const allIssueEntries = [
   ...issues.backlog,
@@ -243,27 +88,6 @@ writeFileSync(join(OUT, "issues.json"), JSON.stringify(issues, null, 2));
 console.log(
   `Issues: ${issues.backlog.length} backlog, ${issues.ready.length} ready, ${issues.inprogress.length} in-progress, ${issues.review.length} in-review, ${issues.blocked.length} blocked, ${issues.done.length} done (incl. wont-fix)`,
 );
-
-// ── Load test262 runs ────────────────────────────────────────
-const runsPath = join(ROOT, "benchmarks/results/runs/index.json");
-let runs = [];
-if (existsSync(runsPath)) {
-  const all = JSON.parse(readFileSync(runsPath, "utf-8"));
-  // Before Mar 20: smaller suite, keep all > 20K.
-  // After the suite expansion, keep only full conformance runs and exclude
-  // tiny crash artifacts, but do not require totals to stay near the old
-  // proposal-inclusive 48K size because official-scope runs are lower.
-  runs = all
-    .filter((r) => {
-      const ts = r.timestamp || "";
-      if (ts < "2026-03-20") return r.total >= 20000;
-      return r.total >= 40000;
-    })
-    .sort((a, b) => String(a.timestamp || "").localeCompare(String(b.timestamp || "")));
-}
-// Copy runs to data/ for the dashboard to fetch
-writeFileSync(join(OUT, "runs.json"), JSON.stringify(runs));
-console.log(`Test262 runs: ${runs.length} entries (filtered from raw data)`);
 
 // ── Load sprints ─────────────────────────────────────────────
 function findSprintFiles() {
@@ -408,7 +232,7 @@ console.log(`Sprints: ${sprints.length} entries`);
 
 // ── Also write embedded data for file:// mode ────────────────
 const embedded = `// Auto-generated by build-data.js — do not edit
-window.__DASHBOARD_DATA__ = ${JSON.stringify({ issues, runs, sprints })};
+window.__DASHBOARD_DATA__ = ${JSON.stringify({ issues, sprints })};
 `;
 writeFileSync(join(import.meta.dirname, "data.js"), embedded);
 console.log("Wrote dashboard/data.js (embedded mode)");

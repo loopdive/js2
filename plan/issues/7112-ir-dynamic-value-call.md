@@ -1,7 +1,9 @@
 ---
 id: 7112
 title: "IR: bare call through a dynamic value (`func()`) in planned member closures"
-status: in-review
+status: done
+completed: 2026-10-25
+pr: 6832
 sprint: current
 created: 2026-10-21
 updated: 2026-10-25

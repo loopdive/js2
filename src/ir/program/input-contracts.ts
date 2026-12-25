@@ -50,4 +50,6 @@ export interface TypedIrProgramOptions {
   readonly controls: IrPreparationControls;
   /** `PreparedIrProgram.wholeRuntime`. */
   readonly wholeRuntime?: true;
+  /** The caller gives the input's functions away: they are frozen in place, not copied. Every compile does. */
+  readonly ownsFunctions?: true;
 }

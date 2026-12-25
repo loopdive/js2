@@ -19,7 +19,13 @@ import { stringObjectOwnsIndex, stringOwnsKey } from "./string-own-properties.js
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldSpelledValues, readSpelledValues, unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  holdsFamily,
+  isKernelObject,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 
@@ -42,6 +48,23 @@ export interface OwnPropertyQuery extends OwnPropertyKey {
   readonly object: IrValueId;
   readonly enumerable: boolean;
 }
+
+/**
+ * `object` where the once-evaluated `value` holds an object the kernel serves, emitted once for objects and functions,
+ * else `other` with its kind.
+ */
+export const byKernelObject =
+  (b: ChainBuilders, instr: IrInstr) =>
+  (value: IrValueId, object: Arm, other: (kind: CarrierKind, r: IrValueId) => IrInstr[], r: IrValueId): IrInstr[] =>
+    b.splitKinds(
+      instr,
+      value,
+      isKernelObject,
+      object,
+      (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER),
+      r,
+      CARRIER,
+    );
 
 /**
  * The answer of `query` where its object holds `kind`, never `undefined` or `null` (the caller's ToObject threw), as a
@@ -186,11 +209,11 @@ function unheldSymbolKeyTests(
 }
 
 /**
- * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, (#7560) a
+ * (#7561) The run-time abort of an operation that reads stored own properties alone (a map of definitions, (#7560) a
  * read of its elements as an array-like) where `object` is a String object that owns the virtual index `property`, or
  * any where the operation has no one key; `then` otherwise, and wherever no String object can exist. A constant key that
  * is no index needs no test. (#8399) `indexed`: the answer in the abort's place, where an index property settles it (a
- * properties map's). An own-key list is no such operation.
+ * properties map's) or (#9295) has steps of its own (a define's). An own-key list is no such operation.
  */
 export function unlessStringObject(
   b: ChainBuilders,

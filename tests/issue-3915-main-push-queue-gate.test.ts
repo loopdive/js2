@@ -252,8 +252,6 @@ describe("#3915 wiring: benchmark-refresh.yml", () => {
   });
 
   it("takes freshness from the artifact's own generatedAt, never from git log", () => {
-    expect(gate).toContain("benchmark-manifest.json");
-    expect(gate).toContain("generatedAt");
     expect(gate).toContain("--stale-after-hours 6");
     // The value handed to --last-refresh must come from reading the artifact.
     // `git log -1 --format=%ct -- <path>` returns EMPTY in this fetch-depth: 1
@@ -263,7 +261,7 @@ describe("#3915 wiring: benchmark-refresh.yml", () => {
       .split("\n")
       .filter((l) => /^\s*LAST_REFRESH=/.test(l))
       .join("\n");
-    expect(assignment).toContain("benchmark-manifest.json");
+    expect(assignment).toContain("benchmark-lifecycle.mjs published-at");
     expect(assignment).not.toMatch(/git\s+log/);
   });
 });
