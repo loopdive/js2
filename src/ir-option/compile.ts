@@ -333,7 +333,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const result = await compileOnConsole(ast, compileWith);
+  const { result, warnings: libraryWarnings } = await compileOnConsole(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
@@ -347,6 +347,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         ),
         ...placeOf(declarationOf(symbol, ast)),
       })),
+      ...libraryWarnings.map(undefine),
       ...result.errors.map(locate),
       ...unsupportedWarnings(result, program.entry),
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),

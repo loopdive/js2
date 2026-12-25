@@ -11,12 +11,13 @@ import { compiledLibrary } from "./compiled-library-store.js";
 /**
  * (#9263) The program on the compiled console library, for a program that may print objects and where there is a library
  * store. A program does not always fit on the library, which can carry neither a second library nor a runtime function
- * that depends on the program. Whatever goes wrong here, the program is compiled as ever, with a warning that names it.
+ * that depends on the program. Whatever goes wrong here, the program is compiled as ever, with a warning that names it. The
+ * result stays the object the compiler made: what is known about it (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnConsole(
   { sourceFiles, checker, entryFile }: MultiTypedAST,
   compileWith: (options: Partial<Test262CompileOptions>) => Promise<CompileResult>,
-): Promise<CompileResult> {
+): Promise<{ readonly result: CompileResult; readonly warnings: readonly CompileError[] }> {
   const warnings: CompileError[] = [];
   try {
     const compiled = mayPrintObjects(sourceFiles, checker) && (await compiledLibrary(WHOLE_CONSOLE));
@@ -27,13 +28,12 @@ export async function compileOnConsole(
         realmLibraries: [{ library: CONSOLE_LIBRARY, kind: "compiled", load: () => library }],
         emitWat: false, // The library is finished Wasm, so the module has no text form.
       });
-      if (result.success) return result;
+      if (result.success) return { result, warnings };
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const message = `The program does not use the compiled console library, so this build takes longer (${reason}).`;
     warnings.push({ message, line: 1, column: 1, severity: "warning", file: entryFile.fileName });
   }
-  const result = await compileWith({});
-  return { ...result, errors: [...warnings, ...result.errors] };
+  return { result: await compileWith({}), warnings };
 }
