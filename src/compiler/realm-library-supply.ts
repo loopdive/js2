@@ -58,8 +58,12 @@ export const withUses = (supply: SourceSupply): readonly SourceSupply[] => [
   supply,
 ];
 
-/** The library's name in the graph, which no file system path and no dynamic-code source has. */
-const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
+/**
+ * The library's name in the graph, which no file system path and no dynamic-code source has. Startup runs sources that
+ * nothing imports by name, so the name begins with the library's place: one that reads another's global is after it.
+ */
+const libraryFileName = ({ name }: RealmLibrary, place: number): string =>
+  `<realm-library:${String(place).padStart(2, "0")}:${name}>.js`;
 
 /** A literal dynamic-code text of a program, parsed to look for the names of libraries. */
 export interface ParsedDynamicCode extends Pick<LiteralDynamicCodeText, "isComposed"> {
@@ -123,13 +127,15 @@ export const withLibrarySources = (
   supplies: readonly SourceSupply[],
 ): Record<string, string> => ({
   ...files,
-  ...Object.fromEntries(supplies.map(({ library, text }) => [libraryFileName(library), `// @ts-nocheck\n${text}`])),
+  ...Object.fromEntries(
+    supplies.map(({ library, text }, place) => [libraryFileName(library, place), `// @ts-nocheck\n${text}`]),
+  ),
 });
 
 /** Tell the front end which of `sources` are libraries'. */
 export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly SourceSupply[]): void {
-  for (const { library } of supplies) {
-    const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library)));
+  for (const [place, { library }] of supplies.entries()) {
+    const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library, place)));
     if (source === undefined)
       throw new Error(`the program's graph lacks the source of the realm library ${library.name}`);
     markLibrarySource(source, library);
