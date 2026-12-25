@@ -19,10 +19,10 @@ import {
   buildCollectionPut,
   buildCollectionRemove,
   buildCollectionSize,
-  createRealmCollection,
   type CollectionOperands,
 } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import {
+  KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
   type KeyedCollection,
@@ -166,14 +166,19 @@ export const COLLECTION_STORAGE_ROWS = {
       const d = storageOperands(dependencies, tx);
       const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
       return buildCollectionCreate(
+        d,
         COLLECTION_CARRIED.flatMap((name, selector) => {
           const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
           if (!prototype) return [];
-          const held: NeutralInstr[] = [
-            { op: "call", funcIdx: initializer },
-            { op: "global.get", index: prototype.global },
-          ];
-          return [{ selector, create: createRealmCollection(d, held, REALM_BRAND[name]) }];
+          return {
+            selector,
+            prototype: [
+              { op: "call", funcIdx: initializer },
+              { op: "global.get", index: prototype.global },
+            ],
+            brand: REALM_BRAND[name],
+            keyed: KEYED_COLLECTIONS.some((collection) => collection.name === name && collection.keyed),
+          };
         }),
       );
     },

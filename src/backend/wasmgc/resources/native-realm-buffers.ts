@@ -229,7 +229,6 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.reflect-array-length": "element-unmodelled",
   "js.object.descriptor-define": "element-unmodelled",
   "js.object.define-element-data": "element-unmodelled",
-  "js.object.descriptors-define": "object-unmodelled",
   "js.object.set-integrity": "integrity",
   "js.object.create-with-prototype": "prototype-of-new",
   "js.object.set-prototype-link": "prototype-of-object",
@@ -491,13 +490,7 @@ export function fillNativeRealmBuffers(
     }),
   );
   if (typed.integrity)
-    fill(
-      typed.integrity,
-      buildElementIntegrityDefinition(typedOperands, {
-        preventExtensions: kernel.functions.preventExtensions.handle,
-        unmodelled: typed.unmodelled.handle,
-      }),
-    );
+    fill(typed.integrity, buildElementIntegrityDefinition(typedOperands, kernel.functions.preventExtensions.handle));
   if (typed.chain) {
     tx.fillGlobal(typed.chain.linked, [{ op: "i32.const", value: 0 }]);
     fill(

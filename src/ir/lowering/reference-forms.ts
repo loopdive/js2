@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The expression forms every Reference shares on the Prepared lane, lowered on the dynamic carrier: its read, an
- * assignment, a compound assignment or update, and a call with its `this`. What the reference is made of, a name the
- * records of `with` bodies resolve (`object-environment.ts`), (#8385) a private name (`private-elements.ts`) or
- * (#8901) `super` (`super-references.ts`), is its module's.
+ * assignment, a compound assignment or update, and a call or (#9123) a tagged template with its `this`. What the
+ * reference is made of, a name the records of `with` bodies resolve (`object-environment.ts`), (#8385) a private name
+ * (`private-elements.ts`) or (#8901) `super` (`super-references.ts`), is its module's.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -23,8 +23,8 @@ export interface CallableReference extends CarrierReference {
 
 /**
  * The ordinary lowering the forms share with other references, in the scope they stand in: `operand` lowers a value as
- * a dynamic one, `compound` a compound assignment or update through a {@link CarrierReference}, and `call` a call of a
- * function value with its `this`.
+ * a dynamic one, `compound` a compound assignment or update through a {@link CarrierReference}, and `call` a call or
+ * tagged template of a function value with its `this`.
  */
 export interface ReferenceFormHost {
   operand(expr: ts.Expression): IrValueId;
@@ -34,7 +34,7 @@ export interface ReferenceFormHost {
     rhs: ts.Expression | null,
     reference: CarrierReference,
   ): { readonly old: IrValueId; readonly updated: IrValueId };
-  call(expr: ts.CallExpression, callee: IrValueId, thisValue: IrValueId): IrValueId;
+  call(expr: ts.CallExpression | ts.TaggedTemplateExpression, callee: IrValueId, thisValue: IrValueId): IrValueId;
 }
 
 /**
@@ -64,8 +64,8 @@ export function lowerReferenceForm(
     const values = host.compound(expr.operand, expr.operator, null, ref);
     return ts.isPrefixUnaryExpression(expr) ? values.updated : values.old;
   }
-  if (ts.isCallExpression(expr)) {
-    const ref = resolve(skipOuterExpressions(expr.expression));
+  if (ts.isCallExpression(expr) || ts.isTaggedTemplateExpression(expr)) {
+    const ref = resolve(skipOuterExpressions(ts.isCallExpression(expr) ? expr.expression : expr.tag));
     return ref && host.call(expr, ref.read(), ref.base);
   }
   return resolve(expr)?.read();

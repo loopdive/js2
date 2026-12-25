@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { NATIVE_REALM_CATALOG, completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
 import { COMPLETE_ROW_IDS } from "../src/runtime/contracts/realm-unlisted-members.js";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { runInNewContext } from "node:vm";
 
 afterEach(() => vi.restoreAllMocks());
@@ -145,13 +145,15 @@ Object.defineProperty(Object, "keys", { value: function () { return [1, 2, 3]; }
 );
 
 it(
-  "a listed member without an algorithm aborts when called",
+  "(#9201) a static found in the list of keys runs when called",
   async () =>
-    abortsAtRunTime(
+    agreesWithNode(
       `var d; for (const k of Reflect.ownKeys(Map)) if (k === "groupBy") d = Reflect.getOwnPropertyDescriptor(Map, k);
-var group = d.value; var out = String(group([1], function () { return 1; }).size);`,
+var group = d.value, m = group([1, 2, 3], function (v) { return v % 2; });
+var out = m.size + m.get(1).join();`,
+      false,
       runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
+      freshRealmOut,
     ),
   SLOW,
 );

@@ -50,12 +50,15 @@ export const objectFromEntries = (b: ObjectStaticBuilders, instr: IrInstr, itera
   ];
 };
 
-/** Where GroupBy keeps its groups: the group of a key (`undefined` for none) and the store of a new one. */
+/** Where GroupBy keeps its groups. */
 export interface Groups {
   /** The callback's answer as a key into the result. */
   readonly keyOf: (answer: IrValueId, key: IrValueId) => IrInstr[];
-  readonly find: (key: IrValueId, group: IrValueId) => IrInstr[];
-  readonly add: (key: IrValueId, group: IrValueId) => IrInstr[];
+  /** The group of a key into `group` (`undefined` for none), and the store of a new one at the place `instrs` found. */
+  readonly find: (
+    key: IrValueId,
+    group: IrValueId,
+  ) => { readonly instrs: IrInstr[]; readonly add: (group: IrValueId) => IrInstr[] };
 }
 
 /**
@@ -76,15 +79,16 @@ export function groupBy(
       const [position, answer, key, found, missing, list, length] = Array.from({ length: 7 }, b.fresh);
       b.kinds.learn(found, ["undefined", "object"]);
       b.kinds.learn(list, ["object"]);
+      const { instrs, add } = groups.find(key, found);
       return [
         b.intrinsic(instr, "js.number.box", [index], position),
         ...callbackCall(b, instr, what, callback, self, [value, position], answer),
         ...groups.keyOf(answer, key),
-        ...groups.find(key, found),
+        ...instrs,
         ...b.kindTest(instr, "undefined", found, missing),
         b.branch(
           missing,
-          (s) => [...emptyArray(b, s), ...groups.add(key, s)],
+          (s) => [...emptyArray(b, s), ...add(s)],
           (s) => [carried(found, s)],
           list,
           CARRIER,
@@ -111,8 +115,10 @@ export const objectGroupBy = (
   const object = b.fresh();
   const groups: Groups = {
     keyOf: (answer, key) => toPropertyKey(b, instr, answer, key),
-    find: (key, group) => [realmCall("js.object.get", [object, key, object], group)],
-    add: (key, group) => createDataProperty(b, object, key, group),
+    find: (key, group) => ({
+      instrs: [realmCall("js.object.get", [object, key, object], group)],
+      add: (made) => createDataProperty(b, object, key, made),
+    }),
   };
   const group = groupBy(b, instr, "Object.groupBy", operands, groups, object);
   return (r) => [realmCall("js.object.create-null", [], object), ...group(r)];

@@ -26,8 +26,9 @@ import { heldStringStaticIds, stringStaticTests } from "./dynamic-string-statics
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 
-/** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, (#8540) `Atomics.wait`'s four. */
-const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(program, "atomics") ? 4 : 3);
+/** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, `Atomics.wait`'s and `Reflect.set`'s four. */
+const builtinArguments = (program: LegalizationProgram): number =>
+  holdsFamily(program, "atomics") || holdsFamily(program, "reflect") ? 4 : 3;
 
 /** The rungs of the built-ins a value of `program` may be. */
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>

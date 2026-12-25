@@ -749,9 +749,11 @@ export interface IrFromAstResolver
    * snapshot of a receiver, its length and element, and per-visit liveness.
    * Every plan shares one externref/i32 ABI and preserves the #2964 snapshot
    * ordering. The ordinary pipeline binds runtime symbols; (#7377) the
-   * Prepared producer binds the realm's `js.object.*` contracts.
+   * Prepared producer binds the realm's `js.object.*` contracts. (#9343)
+   * `object` makes the object to walk of a receiver that may be a string.
    */
-  dynamicForInPlan?(): {
+  dynamicForInPlan?(receiver: ts.Expression): {
+    readonly object?: IrFuncRef;
     readonly keys: IrFuncRef;
     readonly len: IrFuncRef;
     readonly get: IrFuncRef;
