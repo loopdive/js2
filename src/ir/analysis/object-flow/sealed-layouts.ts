@@ -10,12 +10,15 @@ import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
 import type { AbstractObject } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
+import type { ElementKind, ProvenArrays } from "./proven-arrays.js";
 
 /** Which of null and undefined a value can be besides its type. */
 type Nullable = "never" | "null" | "undefined" | "both";
 
+/** `array`: one of `proven-arrays.ts`. */
 export type FieldType = { readonly nullable: Nullable } & (
   | { readonly kind: "int32" | "number" | "boolean" | "string" | "dynamic" }
+  | { readonly kind: "array"; readonly elements: ElementKind }
   | { readonly kind: "instance"; readonly layouts: readonly SealedLayout[] }
 );
 
@@ -44,9 +47,14 @@ export interface Refusal {
 export interface SealedLayouts {
   /** One for each kind of object; a function that a helper makes once per call can have several. */
   readonly all: readonly (SealedLayout | Refusal)[];
+  /** The same, by what stands for the instances of a constructor. */
+  readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
+  /** The one function of the file that `value` is. */
+  functionOf(value: Known): AbstractObject | undefined;
   typeOf(expression: ts.Expression): FieldType;
+  typeOfValue(value: Known): FieldType;
 }
 
 /** Objects that the language makes with more than a prototype and properties. */
@@ -81,7 +89,7 @@ const canChange = (above: AbstractObject, name: string, object: AbstractObject):
   above.isHandedOut ||
   (!object.isAlways(name) && above.lastStore(name) >= object.born);
 
-export function sealedLayouts(known: KnownTypes): SealedLayouts {
+export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "kindOf">): SealedLayouts {
   const { flow } = known;
   const layouts = new Map<AbstractObject, SealedLayout | Refusal>();
   const instances = instancesOf(flow);
@@ -100,6 +108,8 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
     if (present.every(isNumber)) return { kind: "number", nullable };
     const [first, ...others] = present;
     if (others.length === 0 && (first === "boolean" || first === "string")) return { kind: first, nullable };
+    const elements = arrays?.kindOf(value);
+    if (elements) return { kind: "array", elements, nullable };
     const held = objectsOf({ types: new Set(present) }).map(layout);
     const isSealed = held.length === present.length && held.every((each) => each !== undefined);
     return isSealed ? { kind: "instance", nullable, layouts: held } : dynamic;
@@ -127,24 +137,48 @@ export function sealedLayouts(known: KnownTypes): SealedLayouts {
   }
   for (const fill of pending) fill();
 
-  const all = [...layouts.values()];
+  const functionOf = (callee: Known): AbstractObject | undefined => {
+    const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
+    // The iterator of a generator function comes from there too, with methods of its own.
+    const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
+    return isDeclared ? fn : undefined;
+  };
   return {
-    all,
-    target: ({ expression }) => {
-      const callee = known.expression(expression);
-      const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
-      // The iterator of a generator function comes from there too, with methods of its own.
-      const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
-      return isDeclared ? (fn.origin.at as ts.Node) : undefined;
-    },
+    all: [...layouts.values()],
+    ofInstance: layouts,
+    target: ({ expression }) => functionOf(known.expression(expression))?.origin.at as ts.Node | undefined,
+    functionOf,
     typeOf: (expression) => typeOf(known.expression(expression)),
+    typeOfValue: typeOf,
+  };
+}
+
+/** The values that the analysis has found in a program after about a second. */
+const SMALL = 10_000;
+
+/** Several times what the largest programs measured take, so that no program can keep the compiler busy for ever. */
+const MOST_ROUNDS = 200;
+
+/**
+ * Whether going on with an unfinished analysis can give enough layouts: not where three quarters of the constructors of
+ * a large program are refused already, since the sites of the others then mix with ordinary objects.
+ */
+export function whileLayoutsArePossible(): (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean {
+  let rounds = 0;
+  return (flow, hasRunFromOutside) => {
+    if (++rounds > MOST_ROUNDS) return false;
+    if (!hasRunFromOutside || flow.growth.count < SMALL) return true;
+    const instances = instancesOf(flow);
+    const possible = instances.filter((object) => refusalOf(object) === undefined);
+    return instances.length === 0 || possible.length * 4 > instances.length;
   };
 }
 
 const instancesOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter((object) => flow.madeWith(object, "instance") === object);
 
-function nullableOf({ types }: Known): Nullable {
+function nullableOf({ types, open }: Known): Nullable {
+  if (open) return "both";
   const [isNull, isUndefined] = [types.has("null"), types.has("undefined")];
   if (isNull && isUndefined) return "both";
   return isNull ? "null" : isUndefined ? "undefined" : "never";

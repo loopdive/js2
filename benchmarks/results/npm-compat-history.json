@@ -67438,6 +67438,60 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-25T13:16:17.996Z",
+      "sourceRevision": "2ccbcec4f1cb963f0003dda86849757c5bd0b68a",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.0169339257187842,
+            "dynamic": 1.0484845776673963
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.39398434897273793
+          },
+          "linear": {
+            "dynamic": 0.3965133952331917
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1624473736716792,
+            "dynamic": 0.1839035909981181
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14511008102601036,
+            "dynamic": 0.19250524832885543
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06298768302840833,
+            "dynamic": 0.06745062430540946
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.10840028770345471,
+            "dynamic": 0.11940984203634576
+          }
+        }
+      }
     }
   ]
 }

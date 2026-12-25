@@ -170,13 +170,15 @@ interface Allocation {
  * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
  * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
  * raytrace 5 %.
+ * (#9045) A sealed instance is no record, but the reads that may get one test for records all the same.
  */
 const mostlyKnown = (
   allocations: readonly Allocation[],
+  sealed: number,
   entryOf: (binding: number | undefined) => number | null | undefined,
 ): boolean => {
   const constructed = allocations.flatMap(({ bindings }) => bindings);
-  return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length;
+  return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length + sealed;
 };
 
 // Collect the source closure registrations and allocations together. A closure
@@ -265,7 +267,10 @@ export function specializeRecordAllocations(
     for (const allocation of shared.get(index)!) allocation.bindings = bindings;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
-  const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
+  const { recordsOnly = false, sealedAllocations = 0 } = slots;
+  const everywhere = recordsOnly && mostlyKnown([...candidates.values()].flat(), sealedAllocations, entryOf);
+  // The few records left would give every generic access of the program a cache.
+  if (recordsOnly && !everywhere && sealedAllocations > 0) return;
   const reader: ConstructorReader = {
     mod,
     calls,
