@@ -1,7 +1,9 @@
 ---
 id: 7132
 title: "IR: a heterogeneously assigned script var binds to legacy's externref slot (census step 3)"
-status: in-review
+status: done
+completed: 2026-11-04
+pr: 6866
 sprint: current
 created: 2026-10-22
 updated: 2026-10-22
