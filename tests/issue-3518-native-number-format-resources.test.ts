@@ -63,12 +63,12 @@ describe("complete formatter resource ownership", () => {
     expect(rows.filter((row) => row.space === "function")).toHaveLength(13);
     expect(rows.filter((row) => row.space === "global")).toHaveLength(3);
     expect(rows.filter((row) => row.space === "type")).toHaveLength(2);
-    expect(rows[8]!.reservation).toBe(pack.ryu.mulShift);
-    expect(rows[9]!.reservation).toBe(pack.ryu.tableType);
-    expect(rows[10]!.reservation).toBe(pack.ryu.inverse);
-    expect(rows[11]!.reservation).toBe(pack.ryu.powers);
-    expect(rows[12]!.reservation).toBe(pack.ryu.digits);
-    expect(rows[13]!.reservation).toBe(pack.ryu.toBuffer);
+    expect(rows[7]!.reservation).toBe(pack.ryu.mulShift);
+    expect(rows[8]!.reservation).toBe(pack.ryu.tableType);
+    expect(rows[9]!.reservation).toBe(pack.ryu.inverse);
+    expect(rows[10]!.reservation).toBe(pack.ryu.powers);
+    expect(rows[11]!.reservation).toBe(pack.ryu.digits);
+    expect(rows[12]!.reservation).toBe(pack.ryu.toBuffer);
     expect(module.functions.map((fn) => fn.name)).toEqual(
       recipe.declarations.filter((row) => row.space === "function").map((row) => row.name),
     );
