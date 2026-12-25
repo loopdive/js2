@@ -6,11 +6,13 @@ import * as projection from "../src/ir/program/function-value-projection.js";
 import { ts } from "../src/ts-api.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 // Mixed reads, the wrapper and the grouped writes enable the compact record planner.
 const source = `
   "use strict";
+  ${ORDINARY_INSTANCES}
   var item;
   var Entry = function Entry(n) { this.label = "new"; this.amount = n; this.done = false; };
   function createEntry(n) { return new Entry(n); }

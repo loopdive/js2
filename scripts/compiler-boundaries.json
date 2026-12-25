@@ -2750,6 +2750,118 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/classes/sealed-shapes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "The structs of sealed constructors (#8948): IR class shapes from the facts of sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-instances.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "Frontend operations on sealed instances (#8948): asked by the AST lowering for a site, they emit IR; moves with it."
+    },
+    {
+      "path": "src/ir/classes/sealed-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8948",
+      "nextBoundary": "The sealed constructors of a program (#8948): sites and prototype globals; moves with program-source.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-callables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The calls with one known function (#9045), from the object flow; moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/constant-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9099",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9099); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-addends.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Instances as operands of `+` (#9117); moves with sealed-calls.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "The constructors with structs, by function object, and what they keep (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-invocations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "The forms of a call that runs one known function (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Which nodes of a source or a body the sealed facts are asked for (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The typed slots of locals in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The two forms of a value in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-facts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8948",
+      "nextBoundary": "The consumer's view of the object flow (#8948): which constructors get a struct; moves with object-flow/ under frontend/ts."
+    },
+    {
+      "path": "src/ir/classes/general-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8948",
+      "nextBoundary": "Uses of an object that no struct answers (#8948); moves with object-flow/ under frontend/ts."
+    },
+    {
       "path": "src/ir/classes/class-initializer-units.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14314,6 +14426,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/first-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9099",
+      "nextBoundary": "Object flow over the source, before lowering (#9099); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/keys.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14464,6 +14584,22 @@
       "destination": "frontend-ts",
       "owner": "8944",
       "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/start-up.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8944",
+      "nextBoundary": "Object flow over the source, before lowering (#8944); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/analysis/object-flow/steady.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Object flow over the source, before lowering (#9117); moves with program-source.ts under frontend/ts."
     },
     {
       "path": "src/ir/analysis/object-flow/statements.ts",
@@ -16167,6 +16303,14 @@
       "destination": "backend-wasmgc",
       "owner": "8886",
       "nextBoundary": "Reservation and fill of the number buffers of a program (#8886); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/ir/prepared-program/program-sealed-classes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8948",
+      "nextBoundary": "Collection and reservation of the struct types of sealed classes (#8948); moves with program-consumer.ts into the backend/wasmgc program boundary."
     },
     {
       "path": "src/ir/prepared-program/program-startup-adapter.ts",

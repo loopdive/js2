@@ -1,0 +1,196 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8948) What the analysis (`analysis/object-flow/sealed-layouts.ts`) says about the places of one source, for the
+ * constructors whose instances can be structs: its layouts, without those that a struct cannot stand for. (#9117) A
+ * function that has a body for each call of the helper that makes it has a view of its places for each of them.
+ */
+import type { ts } from "../../ts-api.js";
+import { ts as api } from "../../ts-api.js";
+import type { Context } from "../analysis/object-flow/contexts.js";
+import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
+import type { AbstractObject } from "../analysis/object-flow/objects.js";
+import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { steadyObject } from "../analysis/object-flow/steady.js";
+import { constantVars } from "./constant-vars.js";
+import { generalUses, spelledKey } from "./general-uses.js";
+import { hasDirectText } from "./sealed-addends.js";
+import { type SealedCallable, sealedCallables } from "./sealed-callables.js";
+import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
+import { type Access, type Places, placesIn } from "./sealed-places.js";
+
+/** A member access that instances of sealed constructors reach. */
+export interface SealedAccess {
+  readonly key: string;
+  /** Every sealed constructor whose instances reach the access. At least one. */
+  readonly receivers: readonly SealedConstructor[];
+  /** Whether a value that is no instance of `receivers`, null and undefined aside, can reach it too. */
+  readonly hasOtherReceivers: boolean;
+  readonly mayBeNullish: boolean;
+}
+
+/** A `new` that makes an instance of a sealed constructor. */
+export interface SealedConstruction {
+  readonly maker: SealedConstructor;
+  /** The constructor's code, where it has a body for direct calls and the callee is never undefined or null. */
+  readonly callable: SealedCallable | undefined;
+  /** With `callable`: whether the callee needs no evaluation, since it is there for good. */
+  readonly isSteady: boolean;
+  /** Whether the constructor can return another instance of its own. */
+  readonly mayReturnInstance: boolean;
+}
+
+/** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
+export interface SealedView {
+  readonly accesses: ReadonlyMap<ts.Node, SealedAccess>;
+  readonly constructions: ReadonlyMap<ts.Node, SealedConstruction>;
+  readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
+  /** The functions that `+` runs to turn an operand into text, where instances reach it. */
+  readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  typeOf(expression: ts.Expression): FieldType;
+  /** What the local holds, over all its stores. */
+  typeOfLocal(local: ts.VariableDeclaration): FieldType;
+  /** The number that every read of the name gives, where it is a constant of the program. */
+  constantOf(name: ts.Identifier): number | undefined;
+}
+
+export interface SealedFacts extends SealedView {
+  readonly constructors: readonly SealedConstructor[];
+  /** The functions that a direct call or `new` runs, each with what holds in its body. */
+  readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
+  /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
+  holdsScalar(local: ts.VariableDeclaration): boolean;
+  /** Whether every call of the function has an object as `this`; so has one that nothing calls. */
+  receivesObject(fn: ts.Node): boolean;
+}
+
+export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFacts {
+  const { flow } = known;
+  const { contexts, functions } = flow;
+  const layouts = sealedLayouts(known);
+  const places = placesIn(source);
+
+  /** What `node` makes, where it is always an instance of the one function that it calls. */
+  const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
+    const made = known.expression(node);
+    const [instance] = objectsOf(made);
+    const isDirect =
+      instance &&
+      isOnly(made, instance) &&
+      isOnly(known.expression(node.expression), flow.madeWith(instance, "function"));
+    return isDirect ? instance : undefined;
+  };
+  const madeOtherwise = new Set(
+    places.constructions.flatMap((node) => (instanceAt(node) ? [] : objectsOf(known.expression(node)))),
+  );
+  const uses = generalUses(source, known);
+  const receivesObject = (fn: ts.Node): boolean => {
+    const selves = contexts.each(fn, () => (functions.isReached(fn) ? functions.activation(fn).self : only()));
+    return selves.every(({ types, open }) => !open && [...types].every((type) => typeof type !== "string"));
+  };
+  const constructors = new SealedConstructors(
+    known,
+    layouts,
+    (instance) =>
+      !madeOtherwise.has(instance) &&
+      !uses.has(instance) &&
+      !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, receivesObject)) &&
+      !places.newTargets.has(instance.origin.at as ts.Node),
+  );
+
+  const accessAt = (node: Access): SealedAccess | undefined => {
+    const { types, open } = known.expression(node.expression);
+    const key = spelledKey(node);
+    const instances = [...types].filter(
+      (type) => typeof type !== "string" && constructors.of(type) !== undefined,
+    ) as AbstractObject[];
+    if (instances.length === 0 || key === undefined) return undefined;
+    for (const instance of instances) constructors.reach(instance, key);
+    return {
+      key,
+      receivers: instances.map((instance) => constructors.of(instance)!),
+      hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
+      mayBeNullish: open !== undefined || [...types].some(isNullish),
+    };
+  };
+  const calls = new Map<object, SealedCall | undefined>();
+  const callAt = (call: ts.CallExpression): SealedCall | undefined => {
+    const here = contexts.copy(call, call);
+    if (!calls.has(here)) {
+      calls.set(here, undefined); // for a function that hands its arguments on to itself
+      calls.set(here, invocations.call(call));
+    }
+    return calls.get(here);
+  };
+  const callableOf = sealedCallables(known, layouts, receivesObject, callAt);
+  const invocations = sealedInvocations(known, layouts, constructors, accessAt, callableOf);
+
+  const constructionAt = (node: ts.NewExpression): SealedConstruction | undefined => {
+    const instance = instanceAt(node);
+    const maker = instance && constructors.of(instance);
+    if (!maker) return undefined;
+    const fn = flow.madeWith(instance, "function")!;
+    const { context, at } = fn.origin;
+    const isListed = !node.arguments?.some(api.isSpreadElement);
+    const callable = isListed && known.expression(node.expression).types.size === 1 ? callableOf(fn) : undefined;
+    const result = contexts.within(context, () => known.declared(at as SealedCallable["fn"]));
+    return {
+      maker,
+      callable,
+      isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
+      mayReturnInstance: ownObjects(result).length > 0,
+    };
+  };
+
+  const viewIn = (context: Context | undefined, { accesses, constructions, calls, addends }: Places): SealedView => {
+    const here =
+      <K, V>(get: (of: K) => V) =>
+      (of: K): V =>
+        contexts.within(context, () => get(of));
+    const typeOf = here(layouts.typeOf);
+    return {
+      accesses: found(accesses, here(accessAt)),
+      constructions: found(constructions, here(constructionAt)),
+      calls: found(calls, here(callAt)),
+      addends: found(addends, here(invocations.addend)),
+      typeOf,
+      typeOfLocal: here((local) => layouts.typeOfValue(known.declared(local))),
+      constantOf: constantVars(known, typeOf),
+    };
+  };
+  const all = viewIn(undefined, places);
+  const bodies = new Map<SealedCallable, SealedView>();
+  const addBodies = ({ calls, constructions, addends }: SealedView): void => {
+    const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
+    const called = run.map(({ callable }) => callable);
+    const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
+    for (const callable of [...called, ...constructing]) {
+      if (bodies.has(callable)) continue;
+      const { context, fn } = callable;
+      const view = context ? viewIn(context, placesIn(fn.body)) : all;
+      bodies.set(callable, view);
+      if (context) addBodies(view);
+    }
+  };
+  addBodies(all);
+  return {
+    ...all,
+    constructors: constructors.all,
+    bodies,
+    holdsScalar(local) {
+      const { kind, nullable } = all.typeOfLocal(local);
+      return nullable === "never" && (kind === "int32" || kind === "number" || kind === "boolean");
+    },
+    receivesObject,
+  };
+}
+
+/** What `at` gives for each of the nodes, where it gives something. */
+const found = <N extends ts.Node, V>(nodes: readonly N[], at: (node: N) => V | undefined): ReadonlyMap<N, V> =>
+  new Map(
+    nodes.flatMap((node) => {
+      const value = at(node);
+      return value === undefined ? [] : [[node, value] as const];
+    }),
+  );

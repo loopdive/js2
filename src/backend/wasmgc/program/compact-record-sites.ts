@@ -161,6 +161,19 @@ interface Allocation {
   bindings: readonly (number | undefined)[];
 }
 
+/**
+ * (#9045) Whether at least half of the objects a program makes with `new` come from a known constructor that has no
+ * struct. A sealed instance is no record, but the reads that may get one test for records all the same.
+ */
+const mostlyRecords = (
+  allocations: readonly Allocation[],
+  sealed: number,
+  entryOf: (binding: number | undefined) => number | null | undefined,
+): boolean => {
+  const constructed = allocations.flatMap(({ bindings }) => bindings);
+  return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length + sealed;
+};
+
 // Collect the source closure registrations and allocations together. A closure
 // global can have an undefined placeholder before its single initialization.
 export function specializeRecordAllocations(
@@ -247,6 +260,10 @@ export function specializeRecordAllocations(
     for (const allocation of shared.get(index)!) allocation.bindings = bindings;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
+  const { recordsOnly, sealedAllocations = 0 } = slots;
+  // The few records left would give every generic access of the program a cache.
+  const isWorthRecords = () => mostlyRecords([...candidates.values()].flat(), sealedAllocations, entryOf);
+  if (recordsOnly && sealedAllocations > 0 && !isWorthRecords()) return;
   const reader: ConstructorReader = {
     mod,
     calls,

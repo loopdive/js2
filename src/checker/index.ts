@@ -1209,9 +1209,10 @@ export function analyzeMultiSource(
   const bareSpecifierLookup = buildBareSpecifierLookup(normalizedFiles, specifierMap);
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
+  const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
-    ...(analyzeOptions?.jsDocIsComment ? { jsDocParsingMode: ts.JSDocParsingMode.ParseNone } : {}),
+    jsDocParsingMode,
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
@@ -1282,7 +1283,7 @@ export function analyzeMultiSource(
   const { program, refusals: fixedWidthRefusals } =
     analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
       ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
-          prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+          prepare(compilerHost.getSourceFile(fileName, { languageVersion, jsDocParsingMode })!),
         )
       : { program: written, refusals: [] };
 
