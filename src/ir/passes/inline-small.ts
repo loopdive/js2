@@ -451,6 +451,8 @@ function inlineBody(
     recursiveSet.has(callee.unitId) ||
     callee.closureSubtype !== undefined ||
     callee.asyncRuntime !== undefined ||
+    // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
+    callee.realmOfParameter !== undefined ||
     suspendsFunction(callee)
   )
     return;
