@@ -164,8 +164,11 @@ import {
 } from "./dynamic-iterator-record.js";
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
+import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
+import { forwardedArguments } from "./forwarded-arguments.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicForInObject, dynamicWithObject } from "./dynamic-object-constructors.js";
@@ -524,6 +527,7 @@ export function legalizeDynamicValues(
   const uses = valueUses(fn, definitions, program, boxedNumber);
   const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
+  const forwarded = forwardedArguments(fn, program, definitions, useCounts);
   const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
@@ -696,6 +700,7 @@ export function legalizeDynamicValues(
       // `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
+        if (forwarded.consumed.has(instr.result!)) return [];
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
         const operator =
           symbol && (addition.expansionOf(symbol) ?? comparisons.expansionOf(symbol) ?? numerics.expansionOf(symbol));
@@ -709,7 +714,7 @@ export function legalizeDynamicValues(
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
-        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
+        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         // (#8894) Its function is made of the program's sources, not written here (`dynamic-import-helper.ts`).
         if (symbol !== undefined && moduleHelperOf(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
@@ -722,7 +727,13 @@ export function legalizeDynamicValues(
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
-        const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions, guardSourceEntries);
+        const method = dynamicPrototypeMethodCall(
+          objectStatics,
+          instr,
+          definitions,
+          guardSourceEntries,
+          forwarded.creations,
+        );
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
         // (G1) a built-in's run-time abort.
@@ -745,6 +756,7 @@ export function legalizeDynamicValues(
       // nothing over the legalized operand, only for an operand of a kind the carrier holds. (A callable pack is
       // a coercion to the callable type, not to the carrier.)
       case "coerce.to_externref": {
+        if (forwarded.consumed.has(instr.result!)) return [];
         const target = instr.resultType;
         const toCarrier = target?.kind === "dynamic" || (target?.kind === "val" && target.val.kind === "externref");
         // (#8348) A frame's view of a reference is no value of the language, so no kind admits it.
@@ -757,8 +769,13 @@ export function legalizeDynamicValues(
     }
   };
   const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const numbers = numberSlots(
+    objectStatics,
+    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, strings.answerOf),
+    strings.expand,
+  );
   const lower = (instr: IrInstr): IrInstr[] =>
-    [...strings.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
+    [...numbers.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
@@ -770,7 +787,7 @@ export function legalizeDynamicValues(
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
-    ...(slots.length > 0 ? { slots: strings.slotTypes(slots) } : {}),
+    ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

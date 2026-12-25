@@ -150,7 +150,7 @@ Revised 2026-12-23 after the measurements above.
    was not claimed before, so nothing can be refused half way.
 3. **The result keeps its type.** The rows already say what they answer.
    - A Boolean that is only tested (`if (s.includes(x))`) is the test itself, without a box.
-   - `src/ir/program/string-answer-flow.ts` follows numbers into sums and local variables. A variable that holds nothing but
+   - `src/ir/program/carrier-kind-flow.ts` follows numbers into sums and local variables. A variable that holds nothing but
      numbers becomes an `f64`.
    - For a receiver that may be something else, the answer is a number only if no object of the program can have a method of that
      name. `memberIsRealms` (next to the proof) says so from the names in the source.
