@@ -290,7 +290,7 @@ import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
-import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
+import { lowerBridgeCall } from "./realm/bridge-calls.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
@@ -7234,7 +7234,8 @@ function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): I
 }
 
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
-  if (statementPosition && lowerRunRealmJobs(expr, cx)) return null;
+  const bridged = lowerBridgeCall(expr, cx, lowerExpr);
+  if (bridged !== undefined) return bridged;
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
