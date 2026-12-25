@@ -13,6 +13,7 @@ import { constantFold } from "../passes/constant-fold.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectConversion } from "../passes/project-conversion.js";
+import { repeatComparisons } from "../passes/repeat-comparisons.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
@@ -181,7 +182,7 @@ export function optimizePreparedIrProgramIr(
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
       const searched = backend === "linear" ? hygiene(searchInRuns(batched)) : batched;
       const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(searched))));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
+      return validate(repeatComparisons(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted)));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

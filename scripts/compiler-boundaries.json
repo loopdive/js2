@@ -16601,6 +16601,14 @@
       "nextBoundary": "Move the complete branch-on-operands implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
     },
     {
+      "path": "src/ir/passes/branches-taken-apart.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete branches-taken-apart implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/constant-fold.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16639,6 +16647,14 @@
       "destination": "ir-passes",
       "owner": "8884",
       "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/repeat-comparisons.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete repeat-comparisons implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
     },
     {
       "path": "src/ir/passes/rewriting.ts",
