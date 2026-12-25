@@ -60,9 +60,9 @@ counters of the character-read loops. The ordinary pipeline does not run `narrow
 
 - 797 of the 805 programs of the byte comparison keep their bytes. The other eight have a counter that is written inside
   `try` and is an i32 now.
-- Speed guard against main d2ee0c1967: all eight programs pass, between 1.06 times as fast
-  and 1.06 times as long over two runs. Splay had both ends, so that is noise. Six of its eight programs get about 600 bytes smaller, Acorn 34 and 211
-  bytes larger.
+- Speed guard against main d2ee0c1967: all eight programs pass. Splay varied between runs, so it was timed 20 times in
+  both orders: 3.02 ms before, 2.98 ms after. The programs of Octane get about 600 bytes smaller, Acorn 34 and 211 bytes
+  larger.
 - 9,198 calls of random functions with loops, `try` and `switch` answer what Node does, half of them compiled with
   `JS2WASM_IR_CHECK_PROOFS=1`. 325 files of test262 (`try`, `switch`, loops, bitwise operators, `map`, `indexOf`) on the
   IR path: 324 pass before and after, the same one fails.

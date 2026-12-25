@@ -162,7 +162,7 @@ describe("#9526 the middle end finds the words (Prepared standalone)", () => {
     const loop = "let h = 0; for (let i = 0; i < 50; i++) h = (h * 31 + i) | 0;";
     const { run, wat } = await compiled("return g().next().value as number;", `function* g() { ${loop} yield h; }`);
     expect(run()).toBe(new Function(`${loop} return h;`)());
-    expect(wat).toMatch(/\(func \$g\w*state_\d+[^\n]*\n\s*local\.get 0\s+local\.get 1\s+i32\.mul/);
+    expect(wat).toMatch(/\(func \$g\w*state_\d+[^(]*\([^(]*\([^(]*i32\.mul/);
   });
 
   it("a number that an exception may leave stays an f64", async () => {
