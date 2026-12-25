@@ -110,6 +110,14 @@ if (out !== "undefined|undefined|true|false|Collator,DateTimeFormat,NumberFormat
   SLOW,
 );
 
+it("the namespace has the services the realm models and no key for another one (#9264)", async () => {
+  // Node has the later services.
+  const source = `var error; try { new Intl.PluralRules(); } catch (e) { error = e.name; }
+var out = [typeof Intl.PluralRules, "Segmenter" in Intl, error].join();
+if (out !== "undefined,false,TypeError") throw out;`;
+  expect(await runPrepared(source, runnerOptions())).toBe("returned");
+});
+
 it(
   "calling a service without new stops at the realm's named abort",
   async () => {
