@@ -6,6 +6,7 @@
  *
  * Usage: npx tsx scripts/lodash-es-e2e.ts
  */
+import "./lib/direct-path.mjs";
 import { compile, compileProject } from "../src/index.ts";
 import { buildImports } from "../src/runtime.ts";
 import { readFileSync } from "fs";
