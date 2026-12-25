@@ -8,6 +8,8 @@ export class Raised extends Error {
     readonly exception: string,
     readonly text: string,
     readonly at: Node,
+    /** A `raise` of the program or the library, not something that failed. */
+    readonly isDeliberate = false,
   ) {
     super(`${exception}: ${text}`);
   }

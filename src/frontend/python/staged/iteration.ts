@@ -2,9 +2,22 @@
 /** What a `for` loop, an unpacking or a function such as `zip` takes its values from. */
 import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
-import { Ended, raise, Raised } from "./errors.js";
+import { keysOf } from "./dicts.js";
+import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { Cells, type DictObject, int, IteratorObject, str, typeName, type Value } from "./values.js";
+import {
+  Cells,
+  type DictObject,
+  int,
+  IteratorObject,
+  isNumber,
+  type Range,
+  str,
+  typeName,
+  type Value,
+} from "./values.js";
+
+const ENDED = -1;
 
 /** An iterator whose state is how many values it has given. `at` answers the one with that number, if there is one. */
 export function counting(
@@ -16,9 +29,9 @@ export function counting(
   return new IteratorObject(name, (node) => {
     const position = state.get("position")!;
     if (position.kind !== "int") return refuse("the position of this iterator is known only at run time", node);
-    const value = at(position.value, node);
     // One that has ended stays so.
-    run.heap.set(state, "position", int(value ? position.value + 1 : Infinity));
+    const value = position.value === ENDED ? undefined : at(position.value, node);
+    run.heap.set(state, "position", int(value ? position.value + 1 : ENDED));
     return value;
   });
 }
@@ -34,15 +47,17 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       const letters = [...value.value];
       return counting(run, "str_iterator", (index) => (index < letters.length ? str(letters[index]!) : undefined));
     }
-    case "dict":
     case "set":
+      requireOrder(value, at);
+      return overEntries(run, value, () => keysOf(value), at);
+    case "dict":
       return overEntries(run, value, () => keysOf(value), at);
     case "view":
       return overEntries(run, value.of, () => value.read(), at);
     case "range": {
-      const { start, stop, step } = value;
-      if (start.kind !== "int" || stop.kind !== "int" || step.kind !== "int") break;
-      const length = Math.max(0, Math.ceil((stop.value - start.value) / step.value));
+      const { start, step } = value;
+      const length = knownLength(value);
+      if (length === undefined || start.kind !== "int" || step.kind !== "int") break;
       return counting(run, "range_iterator", (index) =>
         index < length ? int(start.value + index * step.value) : undefined,
       );
@@ -54,20 +69,31 @@ export function iteratorOf(run: Evaluator, value: Value, at: Node): IteratorObje
       if (value.type.find("__getitem__")) refuse("a loop over an instance needs __iter__", at);
       break;
     }
-    case "dynamic":
-      if (value.type.startsWith("list")) break;
   }
-  return value.kind === "range" || (value.kind === "dynamic" && value.type.startsWith("list"))
+  return value.kind === "range" || (value.kind === "dynamic" && !isNumber(value))
     ? refuse("values whose number is known only at run time are not supported here", at)
     : raise("TypeError", `'${typeName(value)}' object is not iterable`, at);
 }
 
-export const keysOf = ({ cells, keys }: DictObject): readonly Value[] => [...cells.keys()].map((key) => keys.get(key)!);
+/** How many numbers a range has, if that is known. */
+export const knownLength = ({ start, stop, step }: Range): number | undefined =>
+  start.kind === "int" && stop.kind === "int" && step.kind === "int"
+    ? Math.max(0, Math.ceil((stop.value - start.value) / step.value))
+    : undefined;
+
+/** Python's order of a set follows from its hashes, which for texts are others in each run. */
+function requireOrder(set: DictObject, at: Node): void {
+  if (set.cells.size > 1 && keysOf(set).some(({ kind }) => kind !== "str"))
+    refuse("the order of this set is not supported: use sorted()", at);
+}
+
+/** The values of `value` for a use that does not depend on their order. */
+export const membersOf = (run: Evaluator, value: Value, at: Node): readonly Value[] =>
+  value.kind === "set" ? keysOf(value) : run.iterate(value, at);
 
 function overEntries(run: Evaluator, { kind, cells }: DictObject, read: () => readonly Value[], at: Node) {
   const { size } = cells;
   return counting(run, `${kind}_iterator`, (index) => {
-    if (index === Infinity) return undefined;
     if (cells.size !== size)
       raise("RuntimeError", `${kind === "dict" ? "dictionary" : "Set"} changed size during iteration`, at);
     return read()[index];
@@ -77,24 +103,4 @@ function overEntries(run: Evaluator, { kind, cells }: DictObject, read: () => re
 /** What is left in it, one value when it is asked for. */
 export function* valuesOf(iterator: IteratorObject, at: Node): Iterable<Value> {
   for (let value = iterator.next(at); value; value = iterator.next(at)) yield value;
-}
-
-/**
- * The values of a generator expression, all of them now. Python makes each when it is asked for, which nobody can tell
- * unless one of them does something.
- */
-export function generated(run: Evaluator, at: Node, make: () => readonly Value[]): IteratorObject {
-  const { heap, residual } = run;
-  const mark = heap.mark();
-  const { effects } = residual;
-  let values: readonly Value[];
-  try {
-    values = make();
-  } catch (error) {
-    if (!(error instanceof Raised || error instanceof Ended)) throw error;
-    return refuse("a generator that may raise an exception is not supported", at);
-  }
-  if (residual.effects !== effects || heap.changesSince(mark).some(({ before }) => before))
-    refuse("a generator that changes or prints something is not supported", at);
-  return counting(run, "generator", (index) => values[index]);
 }

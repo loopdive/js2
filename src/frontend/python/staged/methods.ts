@@ -4,8 +4,7 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { keyName } from "./functions.js";
-import { keysOf } from "./iteration.js";
+import { enter, entriesOf, keyName, keysOf, missingKey } from "./dicts.js";
 import { overAll } from "./loops.js";
 import { comparison, isKnownTrue } from "./operators.js";
 import { calculated } from "./scalars.js";
@@ -36,16 +35,21 @@ const text = (value: Value | undefined, at: Node): string =>
 const oneOf = (value: Value | undefined, at: Node, holds: (each: string) => boolean): Value =>
   bool(value?.kind === "tuple" ? value.items.some((item) => holds(text(item, at))) : holds(text(value, at)));
 
+/** What Python takes for white space, which is not quite JavaScript's `\s`. */
+const SPACE = "[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
+const SPACES = new RegExp(SPACE);
+const EDGES = new RegExp(`^${SPACE}|${SPACE}$`, "g");
+
 const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "str" }>>>>> = {
   "%": takes(1, (run, self, [values], at) => percentFormatted(run, self.value, values!, at)),
   endswith: takes(1, (_, { value }, [end], at) => oneOf(end, at, (each) => value.endsWith(each))),
   startswith: takes(1, (_, { value }, [start], at) => oneOf(start, at, (each) => value.startsWith(each))),
   lower: takes(0, (_, { value }) => str(value.toLowerCase())),
   upper: takes(0, (_, { value }) => str(value.toUpperCase())),
-  strip: takes(0, (_, { value }) => str(value.trim())),
+  strip: takes(0, (_, { value }) => str(value.replace(EDGES, ""))),
   replace: takes(2, (_, { value }, [old, next], at) => str(value.replaceAll(text(old, at), () => text(next, at)))),
   split: takes([0, 1], (_, { value }, [separator = NONE], at) => {
-    if (separator.kind === "none") return new ListObject((value.trim() ? value.trim().split(/\s+/) : []).map(str));
+    if (separator.kind === "none") return new ListObject(value.split(SPACES).filter(Boolean).map(str));
     const by = text(separator, at) || raise("ValueError", "empty separator", at);
     return new ListObject(value.split(by).map(str));
   }),
@@ -53,10 +57,10 @@ const TEXT: Readonly<Record<string, Signature<MethodOf<Extract<Scalar, { kind: "
     if (items?.kind === "dynamic") return joinedLater(run, separator, items, at);
     const texts = run
       .iterate(items!, at)
-      .map((item) =>
+      .map((item, index) =>
         typeName(item) === "str"
           ? (item as Scalar)
-          : raise("TypeError", `expected str instance, ${typeName(item)} found`, at),
+          : raise("TypeError", `sequence item ${index}: expected str instance, ${typeName(item)} found`, at),
       );
     return joined(
       run,
@@ -93,9 +97,6 @@ const SEQUENCE: Readonly<Record<string, Signature<MethodOf<ListObject | Tuple>>>
   }),
 };
 
-const entriesOf = ({ cells, keys }: DictObject): readonly (readonly [Value, Value])[] =>
-  [...cells].map(([key, value]) => [keys.get(key)!, value]);
-
 const view = (name: string, read: (self: DictObject) => readonly Value[]): Signature<MethodOf<DictObject>> =>
   takes(0, (_, self) => ({ kind: "view", name, of: self, read: () => read(self) }));
 
@@ -106,14 +107,15 @@ const DICT: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
   get: takes([1, 2], (_, { cells }, [key, otherwise = NONE], at) => cells.get(keyName(key!, at)) ?? otherwise),
   pop: takes([1, 2], (run, { cells }, [key, otherwise], at) => {
     const name = keyName(key!, at);
-    const found = cells.get(name) ?? otherwise ?? raise("KeyError", name, at);
+    const found = cells.get(name) ?? otherwise ?? missingKey(run, key!, at);
     if (cells.has(name)) run.heap.delete(cells, name);
     return found;
   }),
+};
+
+const SET: Readonly<Record<string, Signature<MethodOf<DictObject>>>> = {
   add: takes(1, (run, self, [value], at) => {
-    const name = keyName(value!, at);
-    self.keys.set(name, value!);
-    if (!self.cells.has(name)) run.heap.set(self.cells, name, NONE);
+    enter(self, value!, NONE, at, run.heap);
     return NONE;
   }),
 };
@@ -123,7 +125,7 @@ const METHODS: Readonly<Partial<Record<Value["kind"], Readonly<Record<string, Si
   list: { ...SEQUENCE, ...LIST },
   tuple: SEQUENCE,
   dict: DICT,
-  set: DICT,
+  set: SET,
 };
 
 export function methodOfBuiltin(run: Evaluator, self: Value, name: string): Value | undefined {

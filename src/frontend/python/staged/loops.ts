@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Loops: run at compile time, or left as a loop of the residual program whose variables are found by trial. */
 import { PythonCompileError, refuse } from "../diagnostics.js";
-import type { Node, Statement, StatementOf } from "../syntax.js";
+import type { Expression, Node, Statement, StatementOf } from "../syntax.js";
 import { Joiner } from "./branches.js";
+import { Ended, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { truthOf, evaluate } from "./expressions.js";
-import type { Change } from "./heap.js";
+import type { Change, Heap, Mark } from "./heap.js";
 import { lengthOf } from "./operators.js";
 import { iteratorOf } from "./iteration.js";
 import type { Scope } from "./scope.js";
@@ -51,7 +52,7 @@ export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Co
   if (iterable.kind === "dynamic") return overList(run, iterable, at, pass);
   if (iterable.kind !== "range") {
     const values = iteratorOf(run, iterable, at.iterable);
-    return repeated(run, () => {
+    return repeated(run, at, () => {
       const value = values.next(at);
       return value && (() => pass(value));
     });
@@ -62,6 +63,7 @@ export function runFor(run: Evaluator, scope: Scope, at: StatementOf<"for">): Co
   const { start, step } = iterable as { readonly start: { value: number }; readonly step: { value: number } };
   return repeated(
     run,
+    at,
     (index) => (index < length.value ? () => pass(int(start.value + index * step.value)) : undefined),
     rest,
   );
@@ -75,7 +77,10 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
       at,
       (body) => ({ kind: "while", condition: residual.make({ kind: "bool", value: true }), body }),
       () => {
+        const mark = run.heap.mark();
         const condition = truthOf(run, scope, at.condition);
+        if (run.heap.changesSince(mark).length)
+          refuse("a condition that changes something in a loop that stays is not supported", at.condition);
         const leave = residual.inside(() => residual.emit({ kind: "break" }));
         residual.emit({
           kind: "if",
@@ -89,6 +94,7 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
   let isOver = false;
   return repeated(
     run,
+    at,
     () =>
       isOver
         ? undefined
@@ -103,7 +109,7 @@ export function runWhile(run: Evaluator, scope: Scope, at: StatementOf<"while">)
 }
 
 /** Run a loop whose passes are known. The first pass that leaves code makes it a loop of the residual program, if there is one. */
-function repeated(run: Evaluator, next: NextPass, rest?: Rest): Completion {
+function repeated(run: Evaluator, at: Node, next: NextPass, rest?: Rest): Completion {
   const { heap, residual } = run;
   let copies = 0;
   for (let index = 0; index < MAX_PASSES; index++) {
@@ -111,6 +117,10 @@ function repeated(run: Evaluator, next: NextPass, rest?: Rest): Completion {
     if (!pass) return undefined;
     const mark = heap.mark();
     const tried = trial(run, pass);
+    if (tried.error instanceof Raised || tried.error instanceof Ended) {
+      residual.append(tried.code);
+      throw tried.error;
+    }
     const canStay = rest && !copies && (tried.error !== undefined || next(index + 1));
     if (canStay && (tried.code.length || tried.error instanceof PythonCompileError)) {
       heap.undoTo(mark);
@@ -129,11 +139,11 @@ function repeated(run: Evaluator, next: NextPass, rest?: Rest): Completion {
       if (tried.code.length) copies++;
       if (tried.error) throw tried.error;
     }
-    if (copies > MAX_COPIES) throw new Error("a loop at compile time leaves too much code");
+    if (copies > MAX_COPIES) refuse("a loop that runs at compile time leaves too much code", at);
     if (tried.end === "break") return undefined;
     if (tried.end && tried.end !== "continue") return tried.end;
   }
-  throw new Error("a loop at compile time does not end");
+  return refuse("a loop at compile time has too many passes", at);
 }
 
 function trial(
@@ -194,83 +204,126 @@ export const overAll = (run: Evaluator, list: Dynamic, at: Node, pass: (item: Va
   });
 };
 
-const elementType = ({ type }: Dynamic): ScalarType => type.slice(5, -1) as ScalarType;
+export const elementType = ({ type }: Dynamic): ScalarType => type.slice(5, -1) as ScalarType;
 
 type LoopStatement = Parameters<Evaluator["residual"]["emit"]>[0];
+
+/** A place that the passes of a loop change, with what is there at the start of each. */
+interface Head {
+  readonly cells: Cells;
+  readonly name: string;
+  value: Value;
+}
 
 /**
  * A loop of the residual program. What a pass changes is a variable of it, so its first value may not be taken for a
  * constant: passes are tried until each value at the end of one fits what its start assumed.
  */
 function loop(run: Evaluator, at: Node, statement: (body: Statement[]) => LoopStatement, pass: Pass): void {
-  const { heap, residual, memory } = run;
-  const start = memory?.begin(at);
-  const heads: { readonly cells: Cells; readonly name: string; head: Value }[] = [];
+  const { heap, residual } = run;
+  const start = run.memory?.begin(at);
+  const heads: Head[] = [];
   const joiner = new Joiner(run);
-  let first: readonly Change[] = [];
   for (let trials = 0; trials < MAX_TRIALS; trials++) {
     const mark = heap.mark();
-    for (const { cells, name, head } of heads) heap.set(cells, name, head);
+    for (const { cells, name, value } of heads) heap.set(cells, name, value);
     const inner = heap.mark();
     let isStable = true;
-    joiner.startPass();
+    let first: readonly Change[] = [];
     const code = residual.inside(() => {
-      const end = pass();
-      if (end && end !== "continue") refuse("'break' and 'return' in a loop that stays are not supported", at);
+      const { newest } = residual;
+      if (!reachesEnd(run, at, pass)) return;
       const changes = heap.changesSince(inner);
       first = changes.filter(({ before }) => !before);
-      for (const { cells, name, before } of changes)
-        if (before && before.kind !== "unclear" && !heads.some((each) => each.cells === cells && each.name === name))
-          heads.push({ cells, name, head: before });
-      const ends = heads.map(
-        ({ cells, name }) => cells.get(name) ?? refuse(`'${name}' has no value in the next pass`, at),
-      );
-      const settled =
-        start && memory
-          ? settle(
-              run,
-              start,
-              heads.map(({ head }) => head),
-              ends,
-              at,
-            )
-          : ends;
-      heads.forEach((each, index) => {
-        const joined = joiner.join(each.head, settled[index]!, `'${each.name}'`, at);
-        isStable &&= isSame(joined, each.head);
-        each.head = joined;
-      });
+      requireSameKeys(heap, inner, changes, at);
+      isStable = joinEnds(run, joiner, heads, changes, start && { start, newest }, at);
       if (isStable) assignNext(run, joiner);
     });
     heap.undoTo(mark);
     if (!isStable) continue;
     for (const { variable, left } of joiner.pairs) residual.assign(variable, residual.of(left));
     residual.emit(statement(code));
-    for (const { cells, name, head } of heads) heap.set(cells, name, head);
-    for (const { cells, name } of first) {
-      if (cells instanceof DictCells) refuse("a new key of a dict in a loop that stays is not supported", at);
+    for (const { cells, name, value } of heads) heap.set(cells, name, value);
+    for (const { cells, name } of first)
       heap.blur(cells, name, `'${name}' needs a value before this loop, because it is used behind it`, at);
-    }
     return;
   }
   refuse("the values that this loop changes cannot be found", at);
 }
 
+/** Whether control gets behind `pass`; if not, its code ends with the exception. */
+function reachesEnd(run: Evaluator, at: Node, pass: Pass): boolean {
+  try {
+    const end = pass();
+    if (end && end !== "continue") refuse("'break' and 'return' in a loop that stays are not supported", at);
+    return true;
+  } catch (error) {
+    if (error instanceof Raised) run.raiseLater(error);
+    else if (!(error instanceof Ended)) throw error;
+    return false;
+  }
+}
+
+function requireSameKeys(heap: Heap, start: Mark, changes: readonly Change[], at: Node): void {
+  for (const { cells } of changes)
+    if (cells instanceof DictCells && !heap.hasOrderOf(cells, start))
+      refuse("other keys of a dict in a loop that stays are not supported", at);
+}
+
+/** Make the start of each pass fit the end of this one, too; answer whether it did already. */
+function joinEnds(
+  run: Evaluator,
+  joiner: Joiner,
+  heads: Head[],
+  changes: readonly Change[],
+  memory: PassMemory | undefined,
+  at: Node,
+): boolean {
+  joiner.startPass();
+  for (const { cells, name, before } of changes)
+    if (before && before.kind !== "unclear" && !heads.some((each) => each.cells === cells && each.name === name))
+      heads.push({ cells, name, value: before });
+  const ends = heads.map(({ cells, name }) => cells.get(name) ?? refuse(`'${name}' has no value in the next pass`, at));
+  const settled = memory ? settle(run, memory, heads, ends, at) : ends;
+  let isStable = true;
+  heads.forEach((head, index) => {
+    const joined = joiner.join(head.value, settled[index]!, `'${head.name}'`, at);
+    isStable &&= isSame(joined, head.value);
+    head.value = joined;
+  });
+  return isStable;
+}
+
+interface PassMemory {
+  /** Where the memory of the loop starts. */
+  readonly start: Value;
+  /** The newest variable before the pass. */
+  readonly newest: number;
+}
+
 /** `ends` with their tensors at the start of the memory of the loop, where the next pass does not write. */
 function settle(
   run: Evaluator,
-  start: Value,
-  heads: readonly Value[],
+  { start, newest }: PassMemory,
+  heads: readonly Head[],
   ends: readonly Value[],
   at: Node,
 ): readonly Value[] {
   const kept = new Set<Instance>();
+  const storages = new Set<string>();
   const collect = (value: Value, head: Value | undefined): void => {
     if (head && isSame(value, head)) return;
     if (value.kind === "tuple") for (const item of value.items) collect(item, undefined);
-    else if (value.kind === "instance" && value.type.isValue) kept.add(value);
+    else if (value.kind === "instance" && value.type.isValue && !kept.has(value)) {
+      const storage = run.memory!.storageOf(value);
+      // Moved, it would no longer share its elements with the other one.
+      if (!run.residual.isNewer(storage, newest) || storages.has(storage.name))
+        refuse("a loop that stays can only go on with tensors that it has made and nothing else holds", at);
+      storages.add(storage.name);
+      kept.add(value);
+    }
   };
-  ends.forEach((value, index) => collect(value, heads[index]));
+  ends.forEach((value, index) => collect(value, heads[index]!.value));
   const moved = run.memory!.settle(start, [...kept], at);
   const places = new Map([...kept].map((value, index) => [value, moved[index]!]));
   const replaced = (value: Value): Value =>
@@ -293,10 +346,15 @@ function assignNext({ residual }: Evaluator, { pairs }: Joiner): void {
   changing.forEach(({ variable }, index) => residual.assign(variable, residual.of(next[index]!)));
 }
 
-/** `[element(item) for item in list]` for a list of the residual program. */
-export function collected(run: Evaluator, list: Dynamic, at: Node, element: (item: Value) => Value): Dynamic {
+/** `[element(item) for item in values]`, where `values` belongs to the residual program. */
+export function collected(
+  run: Evaluator,
+  values: Expression,
+  item: Dynamic,
+  at: Node,
+  element: (item: Value) => Value,
+): Dynamic {
   const { heap, residual } = run;
-  const item = residual.fresh(elementType(list));
   const result = { kind: "dynamic", name: residual.fresh("int").name } as const;
   const mark = heap.mark();
   let type: ScalarType | undefined;
@@ -319,6 +377,6 @@ export function collected(run: Evaluator, list: Dynamic, at: Node, element: (ite
     annotation: { kind: "list", element: { kind: "name", name: type!, position }, position },
     value: residual.make({ kind: "list", elements: [] }),
   });
-  residual.emit({ kind: "for", target: residual.name(item.name), iterable: residual.of(list), body });
+  residual.emit({ kind: "for", target: residual.name(item.name), iterable: values, body });
   return { ...result, type: `list[${type as Exclude<ScalarType, "bool">}]` };
 }

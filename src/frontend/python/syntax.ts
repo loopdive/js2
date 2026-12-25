@@ -225,7 +225,12 @@ export type Statement =
             readonly body: readonly Statement[];
           }
         | { readonly kind: "return"; readonly value: Expression | undefined }
-        | { readonly kind: "raise"; readonly error: Expression }
+        | {
+            readonly kind: "raise";
+            readonly error: Expression;
+            /** Any exception, with its text as the whole message: `KeyError` would quote it. */
+            readonly isWhole?: boolean;
+          }
         | { readonly kind: "global"; readonly names: readonly string[] }
         | { readonly kind: "assert"; readonly condition: Expression; readonly message: Expression | undefined }
         | {

@@ -46,6 +46,22 @@ export class Heap {
     cells.delete(name);
   }
 
+  /** Give a dict's keys the order of `names`. */
+  reorder(cells: Cells, names: readonly string[]): void {
+    const all = [...cells];
+    if (all.every(([name], index) => name === names[index])) return;
+    this.writes.push({ cells, name: "", before: undefined, all });
+    const values = new Map(all);
+    cells.clear();
+    for (const name of names) store(cells, name, values.get(name)!);
+  }
+
+  /** Whether the keys of a dict are those that it had at `mark`, in the same order. */
+  hasOrderOf(cells: Cells, { writes }: Mark): boolean {
+    const later = this.writes.slice(writes).filter((write) => write.cells === cells);
+    return later.every(({ before, all }) => before && !all);
+  }
+
   mark(): Mark {
     return { writes: this.writes.length, nextObject: Cells.next };
   }

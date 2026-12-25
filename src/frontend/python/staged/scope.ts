@@ -25,6 +25,7 @@ export class Scope {
     readonly file: FileScope | undefined,
     /** The function that it belongs to; `class`: the code of a class, whose names its methods do not see. */
     readonly running?: "class" | { readonly callee: FunctionObject; readonly self: Value | undefined },
+    private readonly className = "",
   ) {}
 
   get module(): FileScope {
@@ -32,8 +33,8 @@ export class Scope {
   }
 
   find(name: string, at: Node): Value | undefined {
-    if (this.globals.has(name)) return this.module.cells.get(name);
     for (let scope: Scope | undefined = this; scope; scope = scope.outer) {
+      if (scope.globals.has(name)) return this.module.cells.get(name);
       const value = scope.cells.get(name);
       if (value) return value;
       if (scope.isLocal(name)) return scope === this ? unboundLocal(name, at) : unboundFree(name, at);
@@ -43,6 +44,12 @@ export class Scope {
 
   private isLocal(name: string): boolean {
     return typeof this.running === "object" && this.running.callee.locals.has(name);
+  }
+
+  /** The name of a function or class that is defined here, as Python reports it. */
+  qualified(name: string): string {
+    if (this.running === "class") return `${this.className}.${name}`;
+    return this.running ? `${this.running.callee.qualifiedName}.<locals>.${name}` : name;
   }
 
   /** What functions and comprehensions in it see: not the names of a class. */

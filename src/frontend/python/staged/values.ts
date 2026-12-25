@@ -132,6 +132,7 @@ export class ClassObject {
     readonly bases: readonly ClassObject[],
     readonly definition?: ClassDefinition,
     private readonly isLibrary = false,
+    readonly qualifiedName = name,
   ) {
     this.isValue = bases.some(({ isValue }) => isValue);
     this.order = [this, ...merged([...bases.map(({ order }) => order), bases], bases, definition)];
@@ -191,6 +192,7 @@ export class FunctionObject {
     readonly body: readonly Statement[],
     readonly scope: Scope,
     readonly definition: FunctionDefinition | Node,
+    readonly qualifiedName: string,
   ) {
     this.locals = localNames(body);
   }
@@ -273,7 +275,7 @@ export const isScalar = (value: Value): value is Scalar =>
 
 /** `int` for a constant and for a variable of that type; the name of the class for an instance. */
 export function typeName(value: Value): string {
-  if (value.kind === "dynamic") return value.type;
+  if (value.kind === "dynamic") return value.type.replace(/\[.*/, "");
   if (value.kind === "instance") return value.type.name;
   if (value.kind === "iterator" || value.kind === "view") return value.name;
   return value.kind === "none" ? "NoneType" : value.kind;

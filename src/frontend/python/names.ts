@@ -12,29 +12,23 @@ export interface AssignedNames {
 export function assignedNames(statements: readonly Statement[]): AssignedNames {
   const globals: string[] = [];
   const locals: string[] = [];
-  const visit = (statement: Statement): void => {
-    switch (statement.kind) {
-      case "global":
-        globals.push(...statement.names);
-        return;
-      case "assign":
-      case "augmented":
-        if (statement.target.kind === "name") locals.push(statement.target.name);
-        return;
-      case "if":
-        statement.then.forEach(visit);
-        statement.otherwise.forEach(visit);
-        return;
-      case "for":
-        locals.push(nameOf(statement.target));
-        statement.body.forEach(visit);
-        return;
-      case "while":
-        statement.body.forEach(visit);
-    }
-  };
-  statements.forEach(visit);
+  eachStatement(statements, (statement) => {
+    if (statement.kind === "global") globals.push(...statement.names);
+    else if (statement.kind === "for") locals.push(nameOf(statement.target));
+    else if ((statement.kind === "assign" || statement.kind === "augmented") && statement.target.kind === "name")
+      locals.push(statement.target.name);
+  });
   return { globals, locals };
+}
+
+/** Visit all statements of a function or module, also those in others, but not the code of definitions in it. */
+function eachStatement(statements: readonly Statement[], visit: (statement: Statement) => void): void {
+  for (const statement of statements) {
+    visit(statement);
+    if (statement.kind === "if") eachStatement([...statement.then, ...statement.otherwise], visit);
+    else if (statement.kind === "for" || statement.kind === "while" || statement.kind === "with")
+      eachStatement(statement.body, visit);
+  }
 }
 
 /** All names that `statements` make local to the function they are the body of. */
@@ -46,10 +40,8 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
     else if (target?.kind === "starred") bind(target.value);
     else if (target?.kind === "tuple" || target?.kind === "list") target.elements.forEach(bind);
   };
-  const visit = (statement: Statement): void => {
+  eachStatement(statements, (statement) => {
     if ("target" in statement) bind(statement.target);
-    if ("body" in statement && statement.kind !== "function" && statement.kind !== "class")
-      statement.body.forEach(visit);
     switch (statement.kind) {
       case "global":
         globals.push(...statement.names);
@@ -67,16 +59,12 @@ export function localNames(statements: readonly Statement[]): ReadonlySet<string
       case "assign":
         statement.also?.forEach(bind);
         return;
-      case "if":
-        [...statement.then, ...statement.otherwise].forEach(visit);
-        return;
       case "with":
         statement.items.forEach(({ target }) => bind(target));
         return;
       case "delete":
         statement.targets.forEach(bind);
     }
-  };
-  statements.forEach(visit);
+  });
   return new Set(locals.filter((name) => !globals.includes(name)));
 }

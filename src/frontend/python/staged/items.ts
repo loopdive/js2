@@ -4,8 +4,9 @@ import { refuse } from "../diagnostics.js";
 import type { Node } from "../syntax.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { keyName } from "./functions.js";
-import { compared } from "./scalars.js";
+import { enter, keyName, missingKey } from "./dicts.js";
+import { compared, keyOf } from "./scalars.js";
+import { textOf } from "./text.js";
 import {
   type DictObject,
   type Dynamic,
@@ -37,29 +38,15 @@ export function itemOf(run: Evaluator, object: Value, index: Value, at: Node): V
       const letters = [...object.value];
       if (index.kind === "slice") return str(sliced(letters, index, at).join(""));
       return index.kind === "dynamic"
-        ? fromTable(run, letters.map(str), index, at)
+        ? itemLater(run, object, "str", index)
         : str(letters[position(index, letters.length, "string", at)]!);
     }
     case "dict":
       if (index.kind === "dynamic") return fromTable(run, consecutive(object, at), index, at, true);
-      return (
-        object.cells.get(keyName(index, at)) ??
-        raise(
-          "KeyError",
-          index.kind === "str" ? `'${index.value}'` : String("value" in index ? index.value : "None"),
-          at,
-        )
-      );
+      return object.cells.get(keyName(index, at)) ?? missingKey(run, index, at);
     case "dynamic":
       if (object.type.startsWith("list") && typeName(index) === "int")
-        return run.residual.hold(
-          object.type.slice(5, -1) as ScalarType,
-          run.residual.make({
-            kind: "index",
-            object: run.residual.of(object),
-            index: run.residual.of(index as Scalar),
-          }),
-        );
+        return itemLater(run, object, object.type.slice(5, -1) as ScalarType, index as Scalar);
       break;
     case "instance": {
       const own = run.special(object, "__getitem__", [index], at);
@@ -76,16 +63,19 @@ export function setItem(run: Evaluator, object: Value, index: Value, value: Valu
     items[position(index, items.length, "list assignment", at)] = value;
     run.heap.set(object.cells, "items", tuple(items));
   } else if (object.kind === "dict") {
-    const key = keyName(index, at);
-    if (!object.cells.has(key)) object.keys.set(key, index);
-    run.heap.set(object.cells, key, value);
+    enter(object, index, value, at, run.heap);
   } else if (!run.special(object, "__setitem__", [index, value], at))
     refuse(`an assignment to '${typeName(object)}[${typeName(index)}]' is not supported`, at);
 }
 
 function position(index: Value, length: number, what: string, at: Node): number {
-  if (index.kind !== "int") return raise("TypeError", `${what} indices must be integers, not ${typeName(index)}`, at);
-  const place = index.value < 0 ? index.value + length : index.value;
+  if (index.kind !== "int" && index.kind !== "bool") {
+    const [kinds, given] =
+      what === "string" ? ["integers", `'${typeName(index)}'`] : ["integers or slices", typeName(index)];
+    return raise("TypeError", `${what.split(" ")[0]} indices must be ${kinds}, not ${given}`, at);
+  }
+  const wanted = Number(index.value);
+  const place = wanted < 0 ? wanted + length : wanted;
   return place >= 0 && place < length ? place : raise("IndexError", `${what} index out of range`, at);
 }
 
@@ -111,6 +101,9 @@ function consecutive(dict: DictObject, at: Node): readonly Value[] {
   );
 }
 
+const itemLater = ({ residual }: Evaluator, object: Scalar | Dynamic, type: ScalarType, index: Scalar): Value =>
+  residual.hold(type, residual.make({ kind: "index", object: residual.of(object), index: residual.of(index) }));
+
 /** One of the constants `items`, picked by the residual program. */
 function fromTable(run: Evaluator, items: readonly Value[], index: Dynamic, at: Node, isDict = false): Value {
   const type = items[0] && typeName(items[0]);
@@ -121,10 +114,12 @@ function fromTable(run: Evaluator, items: readonly Value[], index: Dynamic, at: 
   )
     return refuse("an index known only at run time needs constants of one type: numbers or texts", at);
   const { residual } = run;
-  if (isDict) run.assert(compared(residual, ">=", index, int(0))!, "IndexError", str("a negative key"), at);
+  if (isDict) {
+    const missing = () => textOf(run, index, at);
+    run.assert(compared(residual, ">=", index, int(0))!, "KeyError", missing, at);
+    run.assert(compared(residual, "<", index, int(items.length))!, "KeyError", missing, at);
+  }
   const constants = items as readonly Scalar[];
-  const table = residual.table(`${type} ${JSON.stringify(constants)}`, () =>
-    constants.map((item) => residual.of(item)),
-  );
+  const table = residual.table(constants.map(keyOf).join(), () => constants.map((item) => residual.of(item)));
   return residual.hold(type, residual.make({ kind: "index", object: table, index: residual.of(index) }));
 }

@@ -30,6 +30,17 @@ describe("evaluated Python", () => {
     },
   );
 
+  // Small programs that once had another result here: each with what the original prints and raises behind an arrow.
+  it.each(
+    read("evaluated/programs.txt")
+      .split("\n====\n")
+      .slice(0, -1)
+      .map((each) => each.split("\n-->\n")),
+  )("does what the original does: %j", async (program, expected) => {
+    const { output, error } = await run(program!);
+    expect(output + (error === undefined ? "" : `!${error}`)).toBe(expected);
+  });
+
   it("leaves one loop over the tokens of nanoGPT, and no class or dictionary", () => {
     const name = "nanogpt/generate";
     const program = residualProgram({ name, text: read(`${name}.py`) }, besides(name));
@@ -51,6 +62,7 @@ describe("evaluated Python", () => {
       "TypeError: Cannot create a consistent method resolution order (MRO) for bases A, B",
     ],
     ["print(missing)", "NameError: name 'missing' is not defined"],
+    ["print({}['a'])", "KeyError: 'a'"],
     ["[1][3]", "IndexError: list index out of range"],
   ])("raises what Python raises: %j", async (program, error) => {
     expect((await run(program)).error).toBe(error);
@@ -59,8 +71,12 @@ describe("evaluated Python", () => {
   it.each([
     ["x = [1]\nx.sort()", "line 2, column 1: 'list.sort' is not supported"],
     ["import os\nos.getcwd()", "line 2, column 1: the module 'os' is not supported"],
-    ["print({}['a'])", "line 1, column 7: Python raises KeyError here: 'a'"],
-    ["class A:\n    __slots__ = ('x',)", "line 1, column 1: __slots__ is not supported"],
+
+    ["class A:\n    __slots__ = ('x',)", "line 1, column 1: __slots__ in a class is not supported"],
+    ["print(list({3, 1, 2}))", "the order of this set is not supported"],
+    ["print(2.5 ** 0.3)", "line 1, column 7: a power with this exponent is not supported"],
+    ["import torch\nprint(torch.ones(3) @ torch.ones(3))", "line 2, column 7: "],
+    ["import torch\nx = torch.ones(2, 2)\nx += x.t()", "line 3, column 1: a change of a tensor by a part of itself"],
     ["import torch\nx = torch.zeros(2)\nx.cumsum(0)", "line 3, column 1: 'Tensor.cumsum' is not supported"],
     [
       "import torch\nfor step in range(3):\n    x = torch.nn.init.normal_(torch.empty(1)).item()\n    if x > 0.5:\n        y = 1\nprint(y)",

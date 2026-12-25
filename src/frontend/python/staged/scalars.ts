@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Arithmetic on numbers and texts: done now where both are known, otherwise by the residual program. */
-import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, Node } from "../syntax.js";
-import { raise } from "./errors.js";
+import { calculatedNow, type NumberConstant } from "./arithmetic.js";
 import type { Residual } from "./residual.js";
 import {
   bool,
@@ -11,7 +10,6 @@ import {
   int,
   isConstant,
   isNumber,
-  type None,
   type Scalar,
   type ScalarType,
   str,
@@ -19,41 +17,7 @@ import {
   type Value,
 } from "./values.js";
 
-type NumberConstant = Exclude<Constant, { kind: "str" }>;
 const isNumberConstant = (value: Value): value is NumberConstant => isConstant(value) && value.kind !== "str";
-
-function exact(value: number, at: Node): Constant {
-  return Number.isSafeInteger(value) ? int(value + 0) : refuse("an int beyond 2**53 - 1 is not supported", at);
-}
-
-/** Python's `left operator right` for two known numbers. */
-function calculatedNow(operator: ArithmeticOperator, one: NumberConstant, two: NumberConstant, at: Node): Constant {
-  const left = Number(one.value);
-  const right = Number(two.value);
-  const isFloat = one.kind === "float" || two.kind === "float";
-  const number = (value: number): Constant => (isFloat ? float(value) : exact(value, at));
-  switch (operator) {
-    case "+":
-      return number(left + right);
-    case "-":
-      return number(left - right);
-    case "*":
-      return number(left * right);
-    case "**":
-      if (left === 0 && right < 0) return raise("ZeroDivisionError", "zero to a negative power", at);
-      if (left < 0 && !Number.isInteger(right)) return refuse("a complex number is not supported", at);
-      if (isFloat || right < 0) return float(left ** right);
-      // JavaScript's power of floats is not always exact.
-      return exact(Math.abs(left) > 1 && right > 53 ? Infinity : Number(BigInt(left) ** BigInt(right)), at);
-    case "@":
-      return refuse("'@' of numbers is not supported", at);
-  }
-  if (right === 0) return raise("ZeroDivisionError", isFloat ? "float division by zero" : "division by zero", at);
-  if (operator === "/") return float(left / right);
-  const remainder = left % right;
-  const modulo = remainder !== 0 && remainder < 0 !== right < 0 ? remainder + right : remainder;
-  return number(operator === "%" ? modulo : Math.round((left - modulo) / right));
-}
 
 /** An operation with a neutral number is the other one, if both are integers. */
 function neutral(operator: ArithmeticOperator, left: Scalar, right: Scalar): Scalar | undefined {
@@ -65,7 +29,11 @@ function neutral(operator: ArithmeticOperator, left: Scalar, right: Scalar): Sca
   return (operator === "*" && isInt(left, 1)) || (operator === "+" && isInt(left, 0)) ? right : undefined;
 }
 
-const keyOf = (value: Scalar): string => (value.kind === "dynamic" ? value.name : `${value.kind} ${value.value}`);
+/** Different for any two values that a program can tell apart. */
+export const keyOf = (value: Scalar): string =>
+  value.kind === "dynamic"
+    ? value.name
+    : `${value.kind} ${typeof value.value === "string" ? JSON.stringify(value.value) : Object.is(value.value, -0) ? "-0" : value.value}`;
 
 /** `left operator right` for numbers and texts; undefined for other values. */
 export function calculated(
@@ -78,8 +46,8 @@ export function calculated(
   if (isNumberConstant(left) && isNumberConstant(right)) return calculatedNow(operator, left, right, at);
   const areTexts = typeName(left) === "str" && typeName(right) === "str" && operator === "+";
   if (areTexts && left.kind === "str" && right.kind === "str") return str(left.value + right.value);
-  if (left.kind === "str" && right.kind === "int" && operator === "*")
-    return str(left.value.repeat(Math.max(0, right.value)));
+  if (left.kind === "str" && (right.kind === "int" || right.kind === "bool") && operator === "*")
+    return str(left.value.repeat(Math.max(0, Number(right.value))));
   if (!areTexts && !(isNumber(left) && isNumber(right))) return undefined;
   const [one, two] = [left as Scalar, right as Scalar];
   const known = neutral(operator, one, two);
@@ -149,6 +117,3 @@ export const calledLater = (residual: Residual, type: ScalarType, name: string, 
       ),
     ),
   );
-
-export const isInteger = (value: Value | None): value is Scalar =>
-  typeName(value) === "int" || typeName(value) === "bool";

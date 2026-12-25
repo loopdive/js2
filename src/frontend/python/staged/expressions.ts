@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's expressions at compile time. */
 import { refuse } from "../diagnostics.js";
-import type { ComprehensionClause, Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
+import type { Expression, ExpressionOf, Node, Parameter } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { keyName } from "./functions.js";
+import { keyName } from "./dicts.js";
 import { isPythonBuiltin } from "./python-names.js";
 import { itemOf } from "./items.js";
-import { generated, iteratorOf, valuesOf as valuesIn } from "./iteration.js";
-import { collected } from "./loops.js";
+import { enter, entriesOf } from "./dicts.js";
+import { iteratorOf, valuesOf as valuesIn } from "./iteration.js";
+import { collected, elementType } from "./loops.js";
 import { comparison, isKnownTrue, negation, operated, truth } from "./operators.js";
 import { negated } from "./scalars.js";
 import { Scope } from "./scope.js";
@@ -30,6 +31,7 @@ import {
   type Scalar,
   str,
   tuple,
+  type Tuple,
   isSame,
   typeName,
   type Value,
@@ -63,10 +65,10 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   dict: (run, scope, at) => {
     const dict = new DictObject();
     for (const { key, value } of at.entries) {
+      const name = key && evaluate(run, scope, key);
       const given = evaluate(run, scope, value);
-      if (key) enter(dict, evaluate(run, scope, key), given, key);
-      else if (given.kind === "dict")
-        for (const [name, one] of given.cells) enter(dict, given.keys.get(name)!, one, at);
+      if (name) enter(dict, name, given, key!);
+      else if (given.kind === "dict") for (const [name, one] of entriesOf(given)) enter(dict, name, one, at);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
     return dict;
@@ -152,9 +154,14 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
     const keywords = new Map<string, Value>();
     for (const { name, value } of at.keywords) {
       const given = evaluate(run, scope, value);
-      if (name !== undefined) keywords.set(name, given);
+      const named = (key: string, one: Value): void => {
+        if (keywords.has(key)) refuse(`the keyword argument '${key}' is given twice`, value);
+        keywords.set(key, one);
+      };
+      if (name !== undefined) named(name, given);
       else if (given.kind === "dict")
-        for (const [key, one] of given.cells) keywords.set(nameOfKey(given, key, value), one);
+        for (const [key, one] of entriesOf(given))
+          named(key.kind === "str" ? key.value : refuse("keywords must be strings", value), one);
       else refuse(`'**' of a ${typeName(given)} is not supported`, value);
     }
     run.residual.position = run.lineOf(scope, at);
@@ -162,11 +169,16 @@ const EVALUATE: { readonly [K in Expression["kind"]]: Evaluate<K> } = {
   },
 };
 
+/** Python has one object for each of these numbers. */
+const isSmall = (value: number): boolean => value >= -5 && value <= 256;
+
 /** For the library, `is` asks what surely is the same at compile time. In a program it has Python's meaning. */
 function requireKnownIdentity(left: Value, right: Value, at: Node): void {
   const isLater = left.kind === "dynamic" || right.kind === "dynamic";
-  if (isLater && typeName(left) === typeName(right) && !isSame(left, right))
-    refuse("whether two values known only at run time are the same object is not supported", at);
+  const isShared = ["none", "bool", "ellipsis"].includes(left.kind) || (left.kind === "int" && isSmall(left.value));
+  const isCopy = left !== right && !isShared && isSame(left, right);
+  if (isCopy || (isLater && typeName(left) === typeName(right) && !isSame(left, right)))
+    refuse("whether these are the same object is not supported", at);
 }
 
 export const evaluate = (run: Evaluator, scope: Scope, expression: Expression): Value =>
@@ -188,17 +200,6 @@ function superOf(scope: Scope): Value {
   return { kind: "super", self: self!, owner: callee.owner! };
 }
 
-function nameOfKey(dict: DictObject, key: string, at: Expression): string {
-  const name = dict.keys.get(key)!;
-  return name.kind === "str" ? name.value : refuse("keywords must be strings", at);
-}
-
-function enter(dict: DictObject, key: Value, value: Value, at: Expression): void {
-  const name = keyName(key, at);
-  if (!dict.cells.has(name)) dict.keys.set(name, key);
-  dict.cells.set(name, value);
-}
-
 /** A function with the defaults that it has where its definition runs. */
 export function functionOf(
   run: Evaluator,
@@ -213,7 +214,7 @@ export function functionOf(
       standard ? [[parameter, evaluate(run, scope, standard)] as const] : [],
     ),
   );
-  return new FunctionObject(name, parameters, defaults, body, scope.inside, at);
+  return new FunctionObject(name, parameters, defaults, body, scope.inside, at, scope.qualified(name));
 }
 
 function comprehended(run: Evaluator, outer: Scope, at: ExpressionOf<"comprehension">): Value {
@@ -223,54 +224,57 @@ function comprehended(run: Evaluator, outer: Scope, at: ExpressionOf<"comprehens
   const iterable = evaluate(run, outer, first!.iterable);
   const makesList = at.result === "list" || at.result === "generator";
   if (iterable.kind === "dynamic" && makesList && at.clauses.length === 1 && !first!.conditions.length)
-    return collected(run, iterable, at, (item) => {
+    return collected(run, run.residual.of(iterable), run.residual.fresh(elementType(iterable)), at, (item) => {
       assign(run, scope, first!.target, item);
       return evaluate(run, scope, at.element);
     });
-  const outermost = iteratorOf(run, iterable, first!.iterable);
-  if (at.result !== "generator") return collectedNow(run, scope, at, outermost);
-  if (at.clauses.length === 1) return lazily(run, scope, at, outermost);
-  const values = tuple([...valuesIn(outermost, first!.iterable)]);
-  return generated(
-    run,
-    at,
-    () => (collectedNow(run, scope, at, iteratorOf(run, values, first!.iterable)) as ListObject).items,
-  );
+  const values = lazily(run, scope, at, iteratorOf(run, iterable, first!.iterable));
+  if (at.result === "generator") return values;
+  if (makesList) return new ListObject([...valuesIn(values, at)]);
+  const made = new DictObject(at.key ? "dict" : "set");
+  for (const entry of valuesIn(values, at)) {
+    const [key, value] = at.key ? (entry as Tuple).items : [entry, NONE];
+    enter(made, key!, value!, at);
+  }
+  return made;
 }
 
-/** A generator with one `for`, which makes each value when it is asked for. */
-function lazily(run: Evaluator, scope: Scope, at: ExpressionOf<"comprehension">, outermost: IteratorObject): Value {
-  const { target, conditions } = at.clauses[0]!;
-  return new IteratorObject("generator", (node) => {
-    for (const value of valuesIn(outermost, node)) {
-      assign(run, scope, target, value);
-      if (conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition)))
-        return evaluate(run, scope, at.element);
-    }
-    return undefined;
-  });
-}
-
-function collectedNow(
+/** The elements of a comprehension, each made when it is asked for: a tuple of key and value for a dict. */
+function lazily(
   run: Evaluator,
   scope: Scope,
   at: ExpressionOf<"comprehension">,
   outermost: IteratorObject,
-): ListObject | DictObject {
-  const items: Value[] = [];
-  const dict = new DictObject(at.result === "set" ? "set" : "dict");
-  const visit = ([clause, ...inner]: readonly ComprehensionClause[], given?: IteratorObject): void => {
-    if (clause) {
-      const { target, iterable, conditions } = clause;
-      const values = given ?? iteratorOf(run, evaluate(run, scope, iterable), iterable);
-      for (const value of valuesIn(values, iterable)) {
-        assign(run, scope, target, value);
-        if (conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition))) visit(inner);
+): IteratorObject {
+  // The iterators of the clauses that run, by their number, and that of the innermost one.
+  const state = new Cells([
+    ["0", outermost],
+    ["depth", int(0)],
+  ]);
+  const last = at.clauses.length - 1;
+  const goTo = (depth: number): void => run.heap.set(state, "depth", int(depth));
+  return new IteratorObject("generator", (node) => {
+    const start = state.get("depth")!;
+    if (start.kind !== "int") return refuse("the position of this generator is known only at run time", node);
+    let depth = start.value;
+    while (depth >= 0) {
+      const { target, conditions } = at.clauses[depth]!;
+      const value = (state.get(String(depth)) as IteratorObject).next(node);
+      if (!value) {
+        goTo(--depth);
+        continue;
       }
-    } else if (at.key) enter(dict, evaluate(run, scope, at.key), evaluate(run, scope, at.element), at);
-    else if (at.result === "set") enter(dict, evaluate(run, scope, at.element), NONE, at);
-    else items.push(evaluate(run, scope, at.element));
-  };
-  visit(at.clauses, outermost);
-  return at.key || at.result === "set" ? dict : new ListObject(items);
+      assign(run, scope, target, value);
+      if (!conditions.every((condition) => isKnownTrue(run, evaluate(run, scope, condition), condition))) continue;
+      if (depth === last) {
+        const key = at.key && evaluate(run, scope, at.key);
+        const element = evaluate(run, scope, at.element);
+        return key ? tuple([key, element]) : element;
+      }
+      const { iterable } = at.clauses[depth + 1]!;
+      goTo(++depth);
+      run.heap.set(state, String(depth), iteratorOf(run, evaluate(run, scope, iterable), iterable));
+    }
+    return undefined;
+  });
 }

@@ -14,6 +14,9 @@ language_feature: python
 goal: ir-full-coverage
 sprint: current
 related: [9491, 9497, 9520, 9535]
+import-cycles-allow:
+  - frontend->ir: 53 # 2026-12-25 (#9550): Python (45) and C (42, both with the 35 of main) in one program; nothing in src/ir imports a frontend
+  - sccCountOver1: 7 # 2026-12-25 (#9550): the parts of the evaluator call each other as expressions, functions and statements of Python do; no file outside of staged/ joins
 ---
 
 # Run nanoGPT's PyTorch model through the shared IR
@@ -55,6 +58,14 @@ A model with 10.66 million parameters (nanoGPT's character model) also gives PyT
 Node 22, one thread: 4.7 s against 0.7 s for PyTorch. The kernels use no vector instructions yet.
 
 **Checked against the originals:** `tests/issue-9550-evaluated-python.test.ts` compares with texts from CPython 3.13 and
-PyTorch. Besides, 170 small programs ran on both: the differences found are fixed or listed in the README of the folder.
+PyTorch 2.
+
+**Review.** One with fresh context ran 190 more programs; about 100 of them had another result than the original or ended
+in an internal error. The worst: an exception in a loop that stays dropped the loop's code, views of tensors lost their
+connection in such loops, a key that a dict has on one of two ways was counted, and kernels wrote integers as floats.
+All are fixed or refused now. 404 small programs were compared at the end: each prints and raises what the original
+does, or is refused with the line, except for the differences listed in the README of the folder. 38 of those that were
+wrong once are tests. The review also found code written several times (entering a key, the length of a range, the walk
+over statements, the results of the kernels) and unused code; each of these has one place now.
 
 **Next:** trained parameters, vector instructions, a GPU.

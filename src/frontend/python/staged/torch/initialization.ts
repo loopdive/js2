@@ -3,13 +3,19 @@
 export const INITIALIZATION = `import _kernels as _k
 
 
+def _all(tensor):
+    """The address of its elements, if nothing else lies between them."""
+    assert tensor.is_contiguous(), "random numbers for a part of a tensor are not supported"
+    return tensor._floats()
+
+
 def uniform_(tensor, a=0.0, b=1.0, generator=None):
-    _k.uniform(tensor._address, tensor.numel(), a, b)
+    _k.uniform(_all(tensor), tensor.numel(), a, b)
     return tensor
 
 
 def normal_(tensor, mean=0.0, std=1.0, generator=None):
-    _k.normal(tensor._address, tensor.numel(), mean, std)
+    _k.normal(_all(tensor), tensor.numel(), mean, std)
     return tensor
 
 

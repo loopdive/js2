@@ -53,6 +53,10 @@ void kernel_fill_where(float *to, const int *mask, float value, SHAPE, STEPS(to)
   EACH if (AT(mask)) AT(to) = value;
 }
 
+void kernel_fill_int_where(int *to, const int *mask, int value, SHAPE, STEPS(to), STEPS(mask)) {
+  EACH if (AT(mask)) AT(to) = value;
+}
+
 /* The operators, in the order of the numbers that tensors.ts gives them. */
 #define COMBINE(result, operator) EACH *result++ = AT(one) operator AT(two)
 #define COMBINATIONS(type)                    \
@@ -329,8 +333,20 @@ void kernel_normal(float *at, int count, double mean, double deviation) {
     normal_block(at + count - 16, mean, deviation);
   }
 }
-/* One sample of each row: the largest quotient of a weight and an exponential number. */
-void kernel_multinomial(int *to, const float *weights, int rows, int n) {
+/*
+ * One sample of each row: the largest quotient of a weight and an exponential number. 1 for a weight that is none, 2 for
+ * a row without weights.
+ */
+int kernel_multinomial(int *to, const float *weights, int rows, int n) {
+  for (int row = 0; row < rows; row++) {
+    float sum = 0;
+    for (int i = 0; i < n; i++) {
+      float weight = weights[row * n + i];
+      if (!(weight >= 0 && weight <= 3.4028234663852886e38f)) return 1;
+      sum += weight;
+    }
+    if (sum <= 0) return 2;
+  }
   for (int row = 0; row < rows; row++, weights += n) {
     float most = -1;
     for (int i = 0; i < n; i++) {
@@ -341,5 +357,6 @@ void kernel_multinomial(int *to, const float *weights, int rows, int n) {
       }
     }
   }
+  return 0;
 }
 `;

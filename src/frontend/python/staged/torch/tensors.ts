@@ -16,14 +16,18 @@ bool = "torch.bool"
 class Tensor:
     """Elements of four bytes each at an address: single floats, or integers for the other types."""
 
-    def __init__(self, shape, dtype, address, strides=None):
+    def __init__(self, shape, dtype, address, strides=None, storage=None):
         self.shape = _staged.size(tuple(shape))
         self.dtype = dtype
         self._address = address
         self._strides = _strides_of(self.shape) if strides is None else tuple(strides)
+        # The same for all tensors that share elements.
+        self._storage = address if storage is None else storage
 
     device = "cpu"
-    requires_grad = False
+
+    def _view(self, shape, strides, address=None):
+        return Tensor(shape, self.dtype, self._address if address is None else address, strides, self._storage)
 
     def size(self, dim=None):
         return self.shape if dim is None else self.shape[dim]
@@ -62,6 +66,7 @@ class Tensor:
         return made
 
     def copy_(self, source):
+        assert source.dtype == self.dtype, "a conversion between types is not supported"
         source = source._expanded(self.shape)
         _k.copy(self._address, source._address, *_four(self.shape, 1), *_four(self._strides), *_four(source._strides))
         return self
@@ -83,7 +88,7 @@ class Tensor:
             else:
                 assert size == wanted, "the sizes of the tensors do not match"
                 strides.append(stride)
-        return Tensor(shape, self.dtype, self._address, strides)
+        return self._view(shape, strides)
 
     def view(self, *shape):
         if len(shape) == 1 and isinstance(shape[0], tuple):
@@ -95,7 +100,7 @@ class Tensor:
         assert _staged.product(shape) == total, "the shape does not fit the number of elements"
         strides = _strides_for(self.shape, self._strides, shape)
         assert strides is not None, "view needs a tensor whose elements lie together: use reshape or contiguous"
-        return Tensor(shape, self.dtype, self._address, strides)
+        return self._view(shape, strides)
 
     def reshape(self, *shape):
         return self.contiguous().view(*shape)
@@ -104,11 +109,10 @@ class Tensor:
         order = list(range(len(self.shape)))
         one, two = order[one], order[two]
         order[one], order[two] = two, one
-        return Tensor(
-            [self.shape[axis] for axis in order], self.dtype, self._address, [self._strides[axis] for axis in order]
-        )
+        return self._view([self.shape[axis] for axis in order], [self._strides[axis] for axis in order])
 
     def t(self):
+        assert len(self.shape) <= 2, "only a tensor of two dimensions can be transposed this way"
         return self.transpose(0, 1) if len(self.shape) == 2 else self
 
     @property
@@ -118,7 +122,7 @@ class Tensor:
     def _narrow(self, dim, start, length):
         shape = list(self.shape)
         shape[dim] = length
-        return Tensor(shape, self.dtype, self._address + 4 * (start * self._strides[dim]), self._strides)
+        return self._view(shape, self._strides, self._address + 4 * (start * self._strides[dim]))
 
     def split(self, size, dim=0):
         dim = range(len(self.shape))[dim]
@@ -154,19 +158,23 @@ class Tensor:
                 length = max(_bound(one.stop, size, size) - start, 0)
                 keeps = True
             else:
+                assert one is not True and one is not False, "an index that is a truth value is not supported"
                 start, length, keeps = _index(one, size), 1, False
             address += 4 * (start * stride)
             if keeps:
                 shape.append(length)
                 strides.append(stride)
-        return Tensor(shape + list(self.shape[axis:]), self.dtype, address, strides + list(self._strides[axis:]))
+        return self._view(shape + list(self.shape[axis:]), strides + list(self._strides[axis:]), address)
 
     def __getitem__(self, index):
-        return self._at(index)
+        found = self._at(index)
+        copies = any(isinstance(one, list) for one in (index if isinstance(index, tuple) else (index,)))
+        return found.clone() if copies else found
 
     def __setitem__(self, index, value):
         if isinstance(index, Tensor):
             assert index.dtype == bool, "an assignment through a tensor of indices is not supported"
+            assert index.shape == self.shape, "a mask needs the shape of the tensor"
             self._fill_where(index, value)
         elif isinstance(value, Tensor):
             self._at(index).copy_(value)
@@ -175,8 +183,11 @@ class Tensor:
         return self
 
     def _fill_where(self, mask, value):
+        assert mask.dtype == bool and not isinstance(value, Tensor), "this mask or value is not supported"
+        assert self.dtype == float32 or not isinstance(value, _staged.float), "integers with a float are not supported"
         mask = mask._expanded(self.shape)
-        _k.fill_where(self._address, mask._address, value, *_four(self.shape, 1), *_four(self._strides), *_four(mask._strides))
+        fill = _k.fill_where if self.dtype == float32 else _k.fill_int_where
+        fill(self._address, mask._address, value, *_four(self.shape, 1), *_four(self._strides), *_four(mask._strides))
 
     def masked_fill(self, mask, value):
         made = self.clone()
@@ -191,6 +202,7 @@ class Tensor:
             other = _empty((1,), self.dtype)
             other.fill_(number)
         assert self.dtype == other.dtype, "tensors of two types are not supported"
+        assert self.dtype != bool or operator >= 4, "arithmetic on truth values is not supported"
         if self.dtype != float32:
             operator += 16
         shape = _broadcast(self.shape, other.shape)
@@ -222,17 +234,22 @@ class Tensor:
         assert self.dtype == float32, "a division of integers is not supported"
         return self._with(other, 3)
 
+    def _become(self, other, result):
+        shares = isinstance(other, Tensor) and other._storage is self._storage and other is not self
+        assert not shares, "a change of a tensor by a part of itself is not supported"
+        return self.copy_(result)
+
     def __iadd__(self, other):
-        return self.copy_(self + other)
+        return self._become(other, self + other)
 
     def __isub__(self, other):
-        return self.copy_(self - other)
+        return self._become(other, self - other)
 
     def __imul__(self, other):
-        return self.copy_(self * other)
+        return self._become(other, self * other)
 
     def __itruediv__(self, other):
-        return self.copy_(self / other)
+        return self._become(other, self / other)
 
     def __lt__(self, other):
         return self._with(other, 4, bool)
@@ -268,7 +285,10 @@ class Tensor:
         return self._number()
 
     def _number(self):
-        return _k.load(self._address) if self.dtype == float32 else _k.load_int(self._address)
+        if self.dtype == float32:
+            return _k.load(self._address)
+        number = _k.load_int(self._address)
+        return number != 0 if self.dtype == bool else number
 
     def tolist(self):
         if len(self.shape) == 0:
@@ -278,18 +298,27 @@ class Tensor:
             return [Tensor((), self.dtype, self._address + 4 * (index * stride))._number() for index in _staged.indices(size)]
         return [self[index].tolist() for index in range(self.shape[0])]
 
-    def to(self, *_, **__):
+    def to(self, target, non_blocking=False):
+        _require_known(target, self.dtype)
         return self
 
     def cpu(self):
         return self
 
     def detach(self):
-        return self
+        return self._view(self.shape, self._strides)
 
     def long(self):
         assert self.dtype != float32, "a conversion to integers is not supported"
-        return Tensor(self.shape, long, self._address, self._strides)
+        if self.dtype == long:
+            return self
+        copy = self.clone()
+        return Tensor(self.shape, long, copy._address)
+
+
+def _require_known(target, dtype):
+    """Everything is on the CPU, and tensors keep their type."""
+    assert target == "cpu" or target == dtype, "another device or type is not supported"
 
 
 def _has(items, wanted):
@@ -341,6 +370,7 @@ def _broadcast(one, two):
 
 def _index(index, size):
     if isinstance(index, Tensor):
+        assert len(index.shape) == 0 and index.dtype == long, "a tensor of indices is not supported"
         index = index.item()
     place = index + size if index < 0 else index
     if not 0 <= place < size:
@@ -374,6 +404,7 @@ def arange(start, end=None, dtype=None, device=None):
     if end is None:
         start, end = 0, start
     assert dtype is None or dtype == long, "arange of floats is not supported"
+    assert end >= start, "arange downwards is not supported"
     made = _empty((end - start,), long)
     _k.count(made._address, start, end - start)
     return made
@@ -413,6 +444,9 @@ def cat(tensors, dim=0):
     first = tensors[0]
     dim = range(len(first.shape))[dim]
     shape = list(first.shape)
+    for one in tensors:
+        assert len(one.shape) == len(shape), "the tensors need the same number of dimensions"
+        assert all(axis == dim or one.shape[axis] == shape[axis] for axis in range(len(shape))), "the sizes of the tensors do not match"
     shape[dim] = sum([one.shape[dim] for one in tensors])
     made = _empty(shape, first.dtype)
     start = 0
@@ -437,7 +471,8 @@ def matmul(one, two):
     return made
 
 
-def topk(input, k):
+def topk(input, k, dim=-1):
+    assert dim is -1 or dim is len(input.shape) - 1, "only the last dimension is supported"
     n = input.shape[-1]
     assert k <= n, "selected index k out of range"
     rows = _staged.product(input.shape[:-1])
@@ -451,12 +486,19 @@ def multinomial(input, num_samples, replacement=False):
     assert num_samples is 1, "multinomial takes one sample here"
     rows, n = input.shape
     made = _empty((rows, 1), long)
-    _k.multinomial(made._address, input._floats(), rows, n)
+    problem = _k.multinomial(made._address, input._floats(), rows, n)
+    if problem == 1:
+        raise RuntimeError("probability tensor contains either \`inf\`, \`nan\` or element < 0")
+    if problem == 2:
+        raise RuntimeError("invalid multinomial distribution (sum of probabilities <= 0)")
     return made
 
 
-def argmax(input, dim=-1, keepdim=False):
-    values, indices = topk(input, 1)
+def argmax(input, dim=None, keepdim=False):
+    if dim is None:
+        assert not keepdim, "argmax over all elements that keeps the dimensions is not supported"
+        input, dim = input.reshape(-1), -1
+    values, indices = topk(input, 1, dim)
     return indices if keepdim else indices._at((..., 0))
 
 

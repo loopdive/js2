@@ -7,6 +7,7 @@ import type { Evaluator } from "./evaluator.js";
 import type { Change } from "./heap.js";
 import {
   Cells,
+  DictCells,
   type Dynamic,
   Instance,
   isSame,
@@ -44,7 +45,7 @@ export class Joiner {
     if (isSame(left, right)) return left;
     if (isScalar(left) && isScalar(right) && typeName(left) === typeName(right)) return this.variable(left, right);
     if (left.kind === "tuple" && right.kind === "tuple" && left.items.length === right.items.length)
-      return tuple(left.items.map((item, index) => this.join(item, right.items[index]!, what, at)));
+      return { ...left, items: left.items.map((item, index) => this.join(item, right.items[index]!, what, at)) };
     if (left.kind === "instance" && right.kind === "instance" && left.type === right.type && left.type.isValue) {
       const joined = new Instance(left.type);
       for (const [name, value] of left.cells)
@@ -82,6 +83,8 @@ export class Joiner {
 interface Way<T> {
   readonly code: Statement[];
   readonly changes: readonly Change[];
+  /** The keys of the dicts that changed. */
+  readonly keys: ReadonlyMap<Cells, readonly string[]>;
   /** Undefined: control does not get to the end. */
   readonly end: { readonly result: T } | undefined;
 }
@@ -99,8 +102,10 @@ function way<T>(run: Evaluator, make: () => T): Way<T> {
     }
   });
   const changes = heap.changesSince(mark);
+  const dicts = changes.flatMap(({ cells }) => (cells instanceof DictCells ? [cells] : []));
+  const keys = new Map(dicts.map((cells) => [cells, [...cells.keys()]]));
   heap.undoTo(mark);
-  return { code, changes, end };
+  return { code, changes, keys, end };
 }
 
 /** Run `whenTrue` or `whenFalse`; `join` makes one result of two. */
@@ -120,12 +125,13 @@ export function branched<T>(
   let result: T | undefined;
   if (then.end && otherwise.end) {
     result = join(joiner, then.end.result, otherwise.end.result);
-    joinChanges(run, joiner, then.changes, otherwise.changes, at);
+    joinChanges(run, joiner, then, otherwise, at);
   } else {
     const [reached] = [then, otherwise].filter(({ end }) => end);
     for (const { cells, name, after } of reached?.changes ?? [])
       if (after) run.heap.set(cells, name, after);
       else run.heap.delete(cells, name);
+    for (const [cells, names] of reached?.keys ?? []) run.heap.reorder(cells, names);
     result = reached?.end?.result;
   }
   const ending = (side: "left" | "right") =>
@@ -146,10 +152,18 @@ export function branched<T>(
 function joinChanges(
   run: Evaluator,
   joiner: Joiner,
-  left: readonly Change[],
-  right: readonly Change[],
+  { changes: left, keys: leftKeys }: Way<unknown>,
+  { changes: right, keys: rightKeys }: Way<unknown>,
   at: Node,
 ): void {
+  const keys = new Map(
+    [...leftKeys.keys(), ...rightKeys.keys()].map((cells) => {
+      const [one, two] = [leftKeys, rightKeys].map((names) => names.get(cells) ?? [...cells.keys()]);
+      if (one!.length !== two!.length || one!.some((name, index) => name !== two![index]))
+        refuse("a dict with other keys on one of two ways is not supported", at);
+      return [cells, one!];
+    }),
+  );
   const valueIn = (changes: readonly Change[], cells: Cells, name: string): Change["after"] => {
     const change = changes.find((each) => each.cells === cells && each.name === name);
     return change ? change.after : cells.peek(name);
@@ -164,6 +178,7 @@ function joinChanges(
     if (value) run.heap.set(cells, name, value);
     else if (!hasNone) run.heap.blur(cells, name, `'${name}' has a value here only on one of two ways`, at);
     else if (cells.peek(name)) run.heap.delete(cells, name);
+  for (const [cells, names] of keys) run.heap.reorder(cells, names);
 }
 
 export const chosen = (

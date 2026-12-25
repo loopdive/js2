@@ -83,11 +83,18 @@ export function reprOf(run: Evaluator, value: Value, at: Node): Scalar {
   return refuse(`the text of a ${value.kind === "instance" ? value.type.name : value.kind} is not supported`, at);
 }
 
+const SHORT_ESCAPES: Readonly<Record<string, string>> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+
 function quoted(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
-  const escapes: Readonly<Record<string, string>> = { "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "'": "\\'" };
-  const escaped = quote === "'" ? /[\\\n\r\t']/g : /[\\\n\r\t]/g;
-  return quote + text.replace(escaped, (char) => escapes[char]!) + quote;
+  const escaped = [...text].map((char) => {
+    if (char === "\\" || char === quote) return `\\${char}`;
+    if (char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
+    const code = char.codePointAt(0)!;
+    const [mark, size] = code < 0x100 ? ["x", 2] : code < 0x10000 ? ["u", 4] : ["U", 8];
+    return SHORT_ESCAPES[char] ?? `\\${mark}${code.toString(16).padStart(size as number, "0")}`;
+  });
+  return quote + escaped.join("") + quote;
 }
 
 /** The texts one behind the other. */
@@ -111,6 +118,7 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
   if (!spec) return textOf(run, value, at);
   const [, fill = " ", align, sign = "", zero, width, separator, precision, type] =
     SPEC.exec(spec) ?? refuse(`the format '${spec}' is not supported`, at);
+  if (zero && separator) refuse("zeros with a separator are not supported", at);
   if (!isConstant(value)) return refuse("a format of a value known only at run time is not supported", at);
   const body = formattedNow(
     value,
@@ -118,8 +126,9 @@ export function formatted(run: Evaluator, value: Value, spec: string, at: Node):
     spec,
     at,
   );
-  const signed = typeof value.value === "number" && value.value >= 0 ? sign + body : body;
+  const signed = typeof value.value === "number" && !body.startsWith("-") ? sign + body : body;
   const size = Number(width ?? 0);
+  if (zero && !align && value.kind === "str") return str(signed.padEnd(size, "0"));
   if (zero && !align)
     return str(signed.replace(/^([-+ ]?)(.*)$/, (_, first, rest) => first + rest.padStart(size - first.length, "0")));
   const side = align ?? (value.kind === "str" ? "<" : ">");
@@ -155,22 +164,34 @@ function formattedNow(
     case "%":
       return grouped(fixed(type === "%" ? number * 100 : number, precision ?? 6)) + (type === "%" ? "%" : "");
     case "e":
-      return number.toExponential(precision ?? 6).replace(/e([-+])(\d)$/, "e$10$2");
+      return exponential(number, precision ?? 6, at);
   }
   return refuse(`the format '${spec}' is not supported`, at);
 }
 
+/** 50 digits behind those of the result that lie in the middle between two results. */
+const TIE = /50{49}$/;
+
+function exponential(value: number, digits: number, at: Node): string {
+  if (!Number.isFinite(value)) return floatText(value);
+  if (digits > 50 || TIE.test(value.toExponential(digits + 50).replace(/e.*$/, "")))
+    return refuse("this format of this number is not supported", at);
+  return value.toExponential(digits).replace(/e([-+])(\d)$/, "e$10$2");
+}
+
 /** With the digits of the exact value, of which `toFixed` gives as many as it is asked for. */
 export const fixed = (value: number, digits: number): string =>
-  (Object.is(value, -0) ? "-" : "") + roundedHalfEven(value, digits);
+  Number.isFinite(value) ? (Object.is(value, -0) ? "-" : "") + roundedHalfEven(value, digits) : floatText(value);
 
 /** `toFixed` rounds a tie away from zero, Python to the even digit. */
 function roundedHalfEven(value: number, digits: number): string {
+  // From here on `toFixed` answers with an exponent.
+  if (Math.abs(value) >= 1e21) return String(BigInt(value)) + (digits ? `.${"0".repeat(digits)}` : "");
   const rounded = value.toFixed(digits);
   if (digits > 50) return rounded;
   const exact = value.toFixed(Math.min(100, digits + 50));
   const tail = exact.slice(exact.length - 50);
-  if (!/^50*$/.test(tail)) return rounded;
+  if (!TIE.test(tail)) return rounded;
   const shorter = exact.slice(0, exact.length - 50).replace(/\.$/, "");
   return /[02468]$/.test(shorter) ? shorter : rounded;
 }
@@ -190,9 +211,10 @@ export function percentFormatted(run: Evaluator, text: string, value: Value, at:
     }
     const next = values.shift() ?? refuse("not enough arguments for format string", at);
     const spec = `${flags.includes("-") ? "<" : ""}${flags.replace("-", "")}${width}${precision ? `.${precision}` : ""}`;
-    if (type === "s")
-      parts.push(formatted(run, textOf(run, next, at), width ? `${flags.includes("-") ? "<" : ">"}${width}` : "", at));
-    else
+    if (type === "s") {
+      const place = width ? `${flags.includes("-") ? "<" : ">"}${width}` : "";
+      parts.push(formatted(run, textOf(run, next, at), place + (precision ? `.${precision}` : ""), at));
+    } else
       parts.push(
         formatted(
           run,

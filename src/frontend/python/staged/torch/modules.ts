@@ -2,6 +2,8 @@
 /** `torch.nn`: the modules a model is made of. */
 export const MODULES = `import math
 
+import _staged
+
 import torch
 from torch import Tensor
 from torch.nn import functional
@@ -10,18 +12,34 @@ from torch.nn import init
 
 class Parameter(Tensor):
     def __init__(self, data, requires_grad=True):
-        super().__init__(data.shape, data.dtype, data._address, data._strides)
+        super().__init__(data.shape, data.dtype, data._address, data._strides, data._storage)
         self.requires_grad = requires_grad
+
+
+def _joined(prefix, name):
+    return prefix + "." + name if prefix else name
+
+
+def _add_once(found, name, value):
+    if any(value is other for _, other in found):
+        return False
+    found.append((name, value))
+    return True
 
 
 class Module:
     training = True
+
+    def __init__(self):
+        self._persistent = []
 
     def __call__(self, *args, **keywords):
         return self.forward(*args, **keywords)
 
     def register_buffer(self, name, tensor, persistent=True):
         setattr(self, name, tensor)
+        if persistent:
+            self._persistent.append(name)
 
     def register_parameter(self, name, parameter):
         setattr(self, name, parameter)
@@ -30,39 +48,51 @@ class Module:
         setattr(self, name, module)
 
     def _own(self, kind):
-        return [(name, value) for name, value in self.__dict__.items() if isinstance(value, kind)]
+        return [(name, value) for name, value in _staged.attributes(self).items() if isinstance(value, kind)]
 
     def named_children(self):
-        return self._own(Module)
+        found = []
+        for name, module in self._own(Module):
+            _add_once(found, name, module)
+        return found
 
     def children(self):
         return [module for _, module in self.named_children()]
 
-    def named_modules(self, prefix=""):
-        found = [(prefix, self)]
-        for name, module in self.named_children():
-            found += module.named_modules(prefix + ("." if prefix else "") + name)
+    def _visit(self, found, prefix, once):
+        """Itself and all modules in it, each once or under each of its names."""
+        if once and not _add_once(found, prefix, self):
+            return found
+        if not once:
+            found.append((prefix, self))
+        for name, module in self._own(Module):
+            module._visit(found, _joined(prefix, name), once)
         return found
+
+    def named_modules(self):
+        return self._visit([], "", True)
 
     def modules(self):
         return [module for _, module in self.named_modules()]
 
-    def _named_tensors(self, kind, once):
+    def named_parameters(self):
         found = []
         for prefix, module in self.named_modules():
-            for name, value in module._own(kind):
-                if not (once and any(value is other for _, other in found)):
-                    found.append((prefix + ("." if prefix else "") + name, value))
+            for name, parameter in module._own(Parameter):
+                _add_once(found, _joined(prefix, name), parameter)
         return found
 
-    def named_parameters(self, prefix="", recurse=True):
-        return self._named_tensors(Parameter, True)
-
-    def parameters(self, recurse=True):
+    def parameters(self):
         return [parameter for _, parameter in self.named_parameters()]
 
     def state_dict(self):
-        return dict(self._named_tensors(Tensor, False))
+        found = {}
+        for prefix, module in self._visit([], "", False):
+            buffers = [(name, getattr(module, name)) for name in module._persistent]
+            for name, tensor in module._own(Parameter) + buffers:
+                if tensor is not None:
+                    found[_joined(prefix, name)] = tensor
+        return found
 
     def load_state_dict(self, state, strict=True):
         own = self.state_dict()
@@ -85,13 +115,11 @@ class Module:
     def eval(self):
         return self.train(False)
 
-    def to(self, *_, **__):
+    def to(self, target):
+        torch._require_known(target, torch.float32)
         return self
 
     def cpu(self):
-        return self
-
-    def requires_grad_(self, requires_grad=True):
         return self
 
 

@@ -13,7 +13,7 @@ import { kernelModule, stagedModule } from "./support.js";
 import { FileScope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import { TORCH } from "./torch/library.js";
-import { Cells, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
+import { Cells, type Dynamic, type Instance, ModuleObject, str, tuple, type Value } from "./values.js";
 
 export interface SourceFile {
   readonly name: string;
@@ -24,30 +24,30 @@ export interface SourceFile {
 export type FindModule = (name: string) => SourceFile | undefined;
 
 export function residualProgram(main: SourceFile, find: FindModule): readonly Statement[] {
-  const modules = new Map<string, ModuleObject>();
+  const modules = new Cells();
   const start = { position: { line: 1, column: 1 } };
 
   const load = (name: string, file: SourceFile, isLibrary: boolean, at: Node): ModuleObject => {
     const cells: Cells = new Cells([["__name__", str(name)]]);
     const module = new ModuleObject(name, cells, isLibrary ? "library" : "program");
     // Before it runs, because another module that it imports can ask for it.
-    modules.set(name, module);
+    run.heap.set(modules, name, module);
     const scope = new FileScope(cells, file.name, isLibrary);
     run.inFile(scope, at, () => runStatements(run, scope, parsePython(file.text)));
     return module;
   };
 
   const importModule = (name: string, at: Node): ModuleObject => {
-    const known = modules.get(name);
+    const known = modules.get(name) as ModuleObject | undefined;
     if (known) return known;
     const parent = name.includes(".") ? importModule(name.slice(0, name.lastIndexOf(".")), at) : undefined;
     const library = TORCH.get(name);
     const own = library === undefined ? find(name) : { name, text: library };
     if (!own && parent && parent.origin !== "absent") refuse(`cannot import '${name}'`, at);
     const module = own ? load(name, own, library !== undefined, at) : new ModuleObject(name, new Cells(), "absent");
-    modules.set(name, module);
-    parent?.cells.set(name.slice(name.lastIndexOf(".") + 1), module);
-    if (name === "torch") run.memory = loopMemory(run, module);
+    run.heap.set(modules, name, module);
+    if (parent) run.heap.set(parent.cells, name.slice(name.lastIndexOf(".") + 1), module);
+    if (module.cells.has("_begin_loop")) run.memory = loopMemory(run, module);
     return module;
   };
 
@@ -77,6 +77,7 @@ export function residualProgram(main: SourceFile, find: FindModule): readonly St
 function loopMemory(run: Evaluator, { cells }: ModuleObject): Evaluator["memory"] {
   return {
     begin: (at) => run.call(cells.get("_begin_loop")!, positional(), at),
+    storageOf: (tensor) => tensor.cells.get("_storage") as Dynamic,
     settle: (start: Value, kept: readonly Instance[], at) =>
       run.iterate(run.call(cells.get("_settle")!, positional(start, tuple(kept)), at), at) as readonly Instance[],
   };

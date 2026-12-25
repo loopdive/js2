@@ -72,10 +72,10 @@ else:
     print("a small one")
 
 # From here on a size is known only at run time.
-grown = seen = b[:, :1]
+grown = b[:, :1]
 for step in range(4):
     grown = torch.cat((grown, grown[:, -1:] * 0.5), dim=1)
-    seen = grown if grown.size(1) <= 3 else grown[:, -3:]
 show("grown", grown)
+seen = grown if grown.size(1) <= 3 else grown[:, -3:]
 show("seen", seen)
 print("size", seen.size(0), grown.numel())

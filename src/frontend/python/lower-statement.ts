@@ -144,9 +144,9 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     }
     body.bound = undefined;
   },
-  raise: (body, { error }) => {
+  raise: (body, { error, isWhole }) => {
     const { builder } = body;
-    const raised = raisedError(body, error);
+    const raised = raisedError(body, error, isWhole);
     const { raise } = body.module;
     if (raise) raise(builder, raised.name, raised.message.id);
     const thrown = raise ? raised.message : reported(body, raised, error);
@@ -275,9 +275,9 @@ interface RaisedError {
   readonly constant?: string;
 }
 
-function raisedError(body: PythonBody, error: Expression): RaisedError {
+function raisedError(body: PythonBody, error: Expression, isWhole = false): RaisedError {
   const [callee, args, keywords] = error.kind === "call" ? [error.callee, error.args, error.keywords] : [error, [], []];
-  if (callee.kind !== "name" || !EXCEPTIONS.has(callee.name) || isOwnName(body, callee.name))
+  if (callee.kind !== "name" || !(isWhole || EXCEPTIONS.has(callee.name)) || isOwnName(body, callee.name))
     return refuse("only a built-in exception can be raised", error);
   if (args.length > 1 || keywords.length) refuse("an exception takes one text", error);
   const { name } = callee;

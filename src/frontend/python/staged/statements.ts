@@ -1,17 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Python's statements at compile time. */
 import { refuse } from "../diagnostics.js";
-import type { ArithmeticOperator, ClassDefinition, FunctionDefinition, Statement, StatementOf } from "../syntax.js";
+import type {
+  ArithmeticOperator,
+  ClassDefinition,
+  FunctionDefinition,
+  Node,
+  Statement,
+  StatementOf,
+} from "../syntax.js";
 import { branched } from "./branches.js";
-import { raise } from "./errors.js";
+import { classOf } from "./classes.js";
+import { Ended, Raised } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate, functionOf, truthOf } from "./expressions.js";
 import { runFor, runWhile } from "./loops.js";
 import { operated } from "./operators.js";
-import { Scope } from "./scope.js";
-import { assign, remove } from "./targets.js";
-import { textOf } from "./text.js";
-import { ClassObject, NONE, str, type Value } from "./values.js";
+import type { Scope } from "./scope.js";
+import { assign, reference, remove } from "./targets.js";
+import { reprOf, textOf } from "./text.js";
+import { type ListObject, NONE, str, tuple, type Value } from "./values.js";
 
 /** How control leaves a block before its end. */
 export type Completion = { readonly kind: "return"; readonly value: Value } | "break" | "continue" | undefined;
@@ -41,7 +49,7 @@ const CONTROL = {
       if (target) assign(run, scope, target, entered);
       return value;
     });
-    const end = runStatements(run, scope, at.body);
+    const end = guarded(run, scope, at, contexts);
     for (const context of contexts.reverse()) run.callMethod(context, "__exit__", [NONE, NONE, NONE], at);
     return end;
   },
@@ -50,9 +58,9 @@ const CONTROL = {
     const { error } = at;
     const [callee, args] = error.kind === "call" ? [error.callee, error.args] : [error, []];
     if (callee.kind !== "name" || args.length > 1) return refuse("only a built-in exception can be raised", at);
-    const text = args[0] ? textOf(run, evaluate(run, scope, args[0]), at) : str("");
-    if (text.kind === "str") return raise(callee.name, text.value, at);
-    return run.raiseText(callee.name, text, at);
+    const textFor = callee.name === "KeyError" ? reprOf : textOf;
+    const text = args[0] ? textFor(run, evaluate(run, scope, args[0]), at) : str("");
+    return run.raiseText(callee.name, text, at, true);
   },
   break: () => "break",
   continue: () => "continue",
@@ -70,11 +78,9 @@ const IN_PLACE: Partial<Record<ArithmeticOperator, string>> = {
 };
 
 const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]: Run<K, void> } = {
-  function: (run, scope, at) => {
-    const made = functionOf(run, scope, at.name, at.parameters, at.body, at);
-    bind(run, scope, at.name, decorated(run, scope, made, at));
-  },
-  class: (run, scope, at) => bind(run, scope, at.name, decorated(run, scope, classOf(run, scope, at), at)),
+  function: (run, scope, at) =>
+    define(run, scope, at, () => functionOf(run, scope, at.name, at.parameters, at.body, at)),
+  class: (run, scope, at) => define(run, scope, at, () => classOf(run, scope, at)),
   from: (run, scope, at) => {
     const module = run.importModule(at.module, at);
     for (const { name, local, position } of at.names) {
@@ -100,13 +106,10 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
     for (const each of [target, ...also]) assign(run, scope, each, given);
   },
   augmented: (run, scope, at) => {
-    const old = evaluate(run, scope, at.target);
+    const place = reference(run, scope, at.target);
+    const old = place.read();
     const value = evaluate(run, scope, at.value);
-    if (old.kind === "list" && at.operator === "+") run.callMethod(old, "extend", [value], at);
-    else {
-      const inPlace = run.special(old, IN_PLACE[at.operator] ?? "", [value], at);
-      assign(run, scope, at.target, inPlace ?? operated(run, at.operator, old, value, at));
-    }
+    place.write(changedInPlace(run, at.operator, old, value, at) ?? operated(run, at.operator, old, value, at));
   },
   assert: (run, scope, at) => {
     const condition = truthOf(run, scope, at.condition);
@@ -115,7 +118,7 @@ const EFFECT: { readonly [K in Exclude<Statement["kind"], keyof typeof CONTROL>]
       refuse(at.message.value, at);
     run.assert(
       condition,
-      "AssertionError",
+      scope.module.isLibrary ? "NotImplementedError" : "AssertionError",
       () => (at.message ? textOf(run, evaluate(run, scope, at.message), at.message) : str("")),
       at,
     );
@@ -143,37 +146,51 @@ export function runStatements(run: Evaluator, scope: Scope, statements: readonly
 const bind = (run: Evaluator, scope: Scope, name: string, value: Value): void =>
   run.heap.set(scope.target(name), name, value);
 
-function decorated(
+/** The decorators are evaluated before the definition and called behind it, the last one first. */
+function define(
   run: Evaluator,
   scope: Scope,
-  value: Value,
-  { decorators = [] }: FunctionDefinition | ClassDefinition,
-): Value {
-  return decorators.reduceRight<Value>(
-    (made, decorator) => run.call(evaluate(run, scope, decorator), { values: [made], keywords: new Map() }, decorator),
-    value,
+  { name, decorators = [] }: FunctionDefinition | ClassDefinition,
+  make: () => Value,
+): void {
+  const callees = decorators.map((decorator) => evaluate(run, scope, decorator));
+  const value = callees.reduceRight<Value>(
+    (made, callee, index) => run.call(callee, { values: [made], keywords: new Map() }, decorators[index]!),
+    make(),
   );
+  bind(run, scope, name, value);
 }
 
-function classOf(run: Evaluator, scope: Scope, at: ClassDefinition): ClassObject {
-  const bases = (at.bases ?? []).map((base) => {
-    const found = evaluate(run, scope, base);
-    return found.kind === "class" ? found : refuse("only a class of the program can be extended", base);
+/** What `old operator= value` makes of `old` itself; undefined if it makes a new value. */
+function changedInPlace(
+  run: Evaluator,
+  operator: ArithmeticOperator,
+  old: Value,
+  value: Value,
+  at: Node,
+): Value | undefined {
+  if (old.kind !== "list") return run.special(old, IN_PLACE[operator] ?? "", [value], at);
+  if (operator === "+") run.callMethod(old, "extend", [value], at);
+  else run.heap.set(old.cells, "items", tuple((operated(run, operator, old, value, at) as ListObject).items));
+  return old;
+}
+
+/** The code of a `with`. Its contexts learn about no exception, so one that belongs to the program may not see any. */
+function guarded(run: Evaluator, scope: Scope, at: StatementOf<"with">, contexts: readonly Value[]): Completion {
+  if (contexts.every((context) => context.kind === "instance" && context.type.isFromLibrary))
+    return runStatements(run, scope, at.body);
+  const unsupported = (): never => refuse("a 'with' whose code may raise an exception is not supported", at);
+  let end: Completion;
+  const code = run.residual.inside(() => {
+    try {
+      end = runStatements(run, scope, at.body);
+    } catch (error) {
+      if (error instanceof Raised || error instanceof Ended) unsupported();
+      throw error;
+    }
   });
-  const type = new ClassObject(at.name, bases, at, scope.module.isLibrary);
-  const inside = new Scope(type.cells, scope, scope.module, "class");
-  const { body = [] } = at;
-  runStatements(run, inside, body);
-  if (type.cells.has("__slots__")) refuse("__slots__ is not supported", at);
-  for (const statement of body)
-    if (
-      (statement.kind === "declaration" || (statement.kind === "assign" && statement.annotation)) &&
-      statement.target.kind === "name"
-    )
-      type.annotated.push(statement.target.name);
-  for (const value of type.cells.values()) {
-    const method = value.kind === "descriptor" ? value.callee : value;
-    if (method.kind === "function") method.owner ??= type;
-  }
-  return type;
+  // Anything but a call that prints can fail.
+  if (code.some(({ kind }) => kind !== "expression")) unsupported();
+  run.residual.append(code);
+  return end;
 }

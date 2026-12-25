@@ -9,8 +9,6 @@ type Unplaced<T> = T extends Node ? Omit<T, "position"> : never;
 export class Residual {
   /** Where the evaluated program is. */
   position: PythonPosition = { line: 1, column: 1 };
-  /** How often the program has printed, also where that code is dropped again. */
-  effects = 0;
   /** The kernels that may be called. */
   readonly kernels = new Set<string>();
   private block: Statement[] = [];
@@ -18,11 +16,6 @@ export class Residual {
   private known = new Map<string, Dynamic>();
   private readonly tables = new Map<string, { readonly name: string; readonly value: Expression }>();
   private count = 0;
-
-  /** Whether the current block has code. */
-  get isEmpty(): boolean {
-    return this.block.length === 0;
-  }
 
   emit(statement: Unplaced<Statement>): void {
     this.block.push({ ...statement, position: this.position } as Statement);
@@ -52,6 +45,15 @@ export class Residual {
 
   fresh<T extends Dynamic["type"]>(type: T): Dynamic & { readonly type: T } {
     return { kind: "dynamic", type, name: `t${++this.count}` };
+  }
+
+  /** The number of the newest variable. */
+  get newest(): number {
+    return this.count;
+  }
+
+  isNewer({ name }: Dynamic, than: number): boolean {
+    return Number(name.slice(1)) > than;
   }
 
   assign({ name }: Dynamic, value: Expression): void {

@@ -5,16 +5,18 @@ import { EXCEPTIONS } from "../exceptions.js";
 import type { Node } from "../syntax.js";
 import { attributeOf } from "./attributes.js";
 import { branched } from "./branches.js";
-import { Ended, raise, type Raised } from "./errors.js";
+import { Ended, raise, Raised } from "./errors.js";
 import { bindArguments } from "./functions.js";
 import { Heap } from "./heap.js";
-import { iteratorOf, keysOf, valuesOf } from "./iteration.js";
+import { keysOf } from "./dicts.js";
+import { iteratorOf, valuesOf } from "./iteration.js";
 import { Residual } from "./residual.js";
 import type { FileScope } from "./scope.js";
 import { Scope } from "./scope.js";
 import { runStatements } from "./statements.js";
 import {
   type Arguments,
+  type Dynamic,
   type ClassObject,
   type FunctionObject,
   Instance,
@@ -31,6 +33,8 @@ const MAX_DEPTH = 200;
 /** What the library does around a loop, so that its body can use the same memory again. */
 export interface LoopMemory {
   begin(at: Node): Value;
+  /** The variable with the address that all views of the same elements have in common. */
+  readonly storageOf: (tensor: Instance) => Dynamic;
   /** Move `kept` to the start of the loop's memory and give the rest back. */
   settle(start: Value, kept: readonly Instance[], at: Node): readonly Instance[];
 }
@@ -61,7 +65,8 @@ export class Evaluator {
       case "class":
         return this.construct(callee, args, at);
       case "instance":
-        return this.callMethod(callee, "__call__", args.values, at, args.keywords);
+        if (callee.type.find("__call__")) return this.callMethod(callee, "__call__", args.values, at, args.keywords);
+        return raise("TypeError", `'${typeName(callee)}' object is not callable`, at);
       default:
         return refuse(`'${typeName(callee)}' object is not callable`, at);
     }
@@ -96,11 +101,17 @@ export class Evaluator {
   private callFunction(callee: FunctionObject, args: Arguments, at: Node): Value {
     if (this.depth === MAX_DEPTH) refuse(`${callee.name}() calls itself too often at compile time`, at);
     const { module } = callee.scope;
-    const scope = new Scope(bindArguments(callee, args, at), callee.scope, module, { callee, self: args.values[0] });
     const { position } = this.residual;
     this.depth++;
     try {
-      const end = this.inFile(module, at, () => runStatements(this, scope, callee.body));
+      const end = this.inFile(module, at, () => {
+        const running = { callee, self: args.values[0] };
+        return runStatements(
+          this,
+          new Scope(bindArguments(callee, args, at), callee.scope, module, running),
+          callee.body,
+        );
+      });
       return typeof end === "object" ? end.value : NONE;
     } finally {
       this.depth--;
@@ -117,7 +128,6 @@ export class Evaluator {
       case "str":
         return [...value.value].map(str);
       case "dict":
-      case "set":
         return keysOf(value);
       case "view":
         return value.read();
@@ -129,9 +139,7 @@ export class Evaluator {
   /** Raise unless `condition` holds. */
   assert(condition: Scalar, exception: string, text: Scalar | (() => Scalar), at: Node): void {
     const fail = (): void => {
-      const message = typeof text === "function" ? text() : text;
-      if (message.kind === "str") raise(exception, message.value, at);
-      this.raiseText(exception, message, at);
+      this.raiseText(exception, typeof text === "function" ? text() : text, at);
     };
     branched(
       this,
@@ -147,17 +155,18 @@ export class Evaluator {
     this.emitRaise(exception, str(text), at);
   }
 
-  /** The residual program raises, where control gets to. */
-  raiseText(exception: string, text: Scalar, at: Node): never {
+  /** Where the text is known only at run time, the residual program raises, if control gets there. */
+  raiseText(exception: string, text: Scalar, at: Node, isDeliberate = false): never {
+    if (text.kind === "str") throw new Raised(exception, text.value, at, isDeliberate);
     this.emitRaise(exception, text, at);
     throw new Ended();
   }
 
   private emitRaise(exception: string, text: Scalar, at: Node): void {
-    if (!EXCEPTIONS.has(exception))
+    if (!EXCEPTIONS.has(exception) && exception !== "KeyError")
       refuse(`Python raises ${exception} here${text.kind === "str" ? `: ${text.value}` : ""}`, at);
     const { residual } = this;
-    residual.emit({ kind: "raise", error: residual.call(exception, [residual.of(text)]) });
+    residual.emit({ kind: "raise", isWhole: true, error: residual.call(exception, [residual.of(text)]) });
   }
 
   /** The line that the residual program names for `at`: the program's own, also while the library runs. */
@@ -170,6 +179,8 @@ export class Evaluator {
     try {
       return run();
     } catch (error) {
+      // The library met its own limits, or values that it does not expect.
+      if (error instanceof Raised && file.isLibrary && !error.isDeliberate) refuse(error.text, at);
       if (!(error instanceof PythonCompileError) || error.file) throw error;
       throw file.isLibrary ? new PythonCompileError(error.detail, at.position) : error.in(file.fileName);
     }

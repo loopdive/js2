@@ -2,26 +2,17 @@
 /** Assignments. */
 import { refuse } from "../diagnostics.js";
 import type { Expression } from "../syntax.js";
-import { setAttribute } from "./attributes.js";
+import { attributeOf, setAttribute } from "./attributes.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
 import { evaluate } from "./expressions.js";
-import { keyName } from "./functions.js";
-import { setItem } from "./items.js";
+import { keyName, missingKey } from "./dicts.js";
+import { itemOf, setItem } from "./items.js";
 import type { Scope } from "./scope.js";
-import { type Cells, ListObject, type Value } from "./values.js";
+import { ListObject, type Value } from "./values.js";
 
 export function assign(run: Evaluator, scope: Scope, target: Expression, value: Value): void {
   switch (target.kind) {
-    case "name":
-      run.heap.set(scope.target(target.name), target.name, value);
-      return;
-    case "attribute":
-      setAttribute(run, evaluate(run, scope, target.object), target.name, value, target);
-      return;
-    case "index":
-      setItem(run, evaluate(run, scope, target.object), evaluate(run, scope, target.index), value, target);
-      return;
     case "tuple":
     case "list": {
       const { elements } = target;
@@ -37,7 +28,39 @@ export function assign(run: Evaluator, scope: Scope, target: Expression, value: 
       return;
     }
     default:
-      refuse("an assignment to this is not supported", target);
+      reference(run, scope, target).write(value);
+  }
+}
+
+/** A place whose parts are evaluated once, however often it is read or written. */
+export function reference(
+  run: Evaluator,
+  scope: Scope,
+  target: Expression,
+): { readonly read: () => Value; readonly write: (value: Value) => void } {
+  switch (target.kind) {
+    case "name":
+      return {
+        read: () => evaluate(run, scope, target),
+        write: (value) => run.heap.set(scope.target(target.name), target.name, value),
+      };
+    case "attribute": {
+      const object = evaluate(run, scope, target.object);
+      return {
+        read: () => attributeOf(run, object, target.name, target),
+        write: (value) => setAttribute(run, object, target.name, value, target),
+      };
+    }
+    case "index": {
+      const object = evaluate(run, scope, target.object);
+      const index = evaluate(run, scope, target.index);
+      return {
+        read: () => itemOf(run, object, index, target),
+        write: (value) => setItem(run, object, index, value, target),
+      };
+    }
+    default:
+      return refuse("an assignment to this is not supported", target);
   }
 }
 
@@ -46,26 +69,24 @@ const countText = (count: number, extra: number, hasRest: boolean): string =>
     ? `too many values to unpack (expected ${count})`
     : `not enough values to unpack (expected ${hasRest ? `at least ${count - 1}` : count}, got ${count + extra})`;
 
-const absent = ({ kind }: Expression, name: string): readonly [string, string] =>
-  kind === "index"
-    ? ["KeyError", name]
-    : kind === "name"
-      ? ["NameError", `name '${name}' is not defined`]
-      : ["AttributeError", name];
-
 export function remove(run: Evaluator, scope: Scope, target: Expression): void {
-  const [cells, name] = place(run, scope, target);
-  if (!cells.has(name)) raise(...absent(target, name), target);
-  run.heap.delete(cells, name);
-}
-
-function place(run: Evaluator, scope: Scope, target: Expression): readonly [Cells, string] {
-  if (target.kind === "name") return [scope.target(target.name), target.name];
-  if (target.kind === "attribute" || target.kind === "index") {
-    const object = evaluate(run, scope, target.object);
-    if (target.kind === "attribute" && object.kind === "instance") return [object.cells, target.name];
-    if (target.kind === "index" && object.kind === "dict")
-      return [object.cells, keyName(evaluate(run, scope, target.index), target)];
+  if (target.kind === "name") {
+    // Raises for a name without a value.
+    evaluate(run, scope, target);
+    if (!scope.target(target.name).has(target.name)) raise("NameError", `name '${target.name}' is not defined`, target);
+    run.heap.delete(scope.target(target.name), target.name);
+    return;
   }
-  return refuse("'del' of this is not supported", target);
+  if (target.kind !== "attribute" && target.kind !== "index") refuse("'del' of this is not supported", target);
+  const object = evaluate(run, scope, target.object);
+  if (target.kind === "attribute" && object.kind === "instance") {
+    if (!object.cells.has(target.name))
+      refuse("'del' of an attribute that the object has not is not supported", target);
+    run.heap.delete(object.cells, target.name);
+  } else if (target.kind === "index" && object.kind === "dict") {
+    const index = evaluate(run, scope, target.index);
+    const key = keyName(index, target);
+    if (!object.cells.has(key)) missingKey(run, index, target);
+    run.heap.delete(object.cells, key);
+  } else refuse("'del' of this is not supported", target);
 }

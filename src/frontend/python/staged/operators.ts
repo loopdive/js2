@@ -2,9 +2,11 @@
 /** Truth, comparisons and operators between any two values. */
 import { refuse } from "../diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js";
+import { chosen } from "./branches.js";
 import { raise } from "./errors.js";
 import type { Evaluator } from "./evaluator.js";
-import { keyName } from "./functions.js";
+import { keyName } from "./dicts.js";
+import { knownLength } from "./iteration.js";
 import { calculated, compared } from "./scalars.js";
 import {
   bool,
@@ -14,6 +16,7 @@ import {
   isSame,
   isScalar,
   ListObject,
+  type Range,
   type Scalar,
   tuple,
   typeName,
@@ -43,11 +46,15 @@ export function operated(run: Evaluator, operator: ArithmeticOperator, left: Val
   const scalar = calculated(run.residual, operator, left, right, at);
   if (scalar) return scalar;
   if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
-    return tuple([...left.items, ...right.items]);
+    return { ...left, items: [...left.items, ...right.items] };
   if (operator === "+" && left.kind === "list" && right.kind === "list")
     return new ListObject([...left.items, ...right.items]);
-  if (operator === "*" && (left.kind === "tuple" || left.kind === "list") && right.kind === "int") {
-    const items = Array.from({ length: Math.max(0, right.value) }, () => left.items).flat();
+  if (
+    operator === "*" &&
+    (left.kind === "tuple" || left.kind === "list") &&
+    (right.kind === "int" || right.kind === "bool")
+  ) {
+    const items = Array.from({ length: Math.max(0, Number(right.value)) }, () => left.items).flat();
     return left.kind === "tuple" ? tuple(items) : new ListObject(items);
   }
   if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
@@ -66,7 +73,10 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
   const scalar = compared(run.residual, operator, left, right);
   if (scalar) return scalar;
   const [own, reflected] = COMPARISON[operator]!;
-  const special = run.special(left, own, [right], at) ?? run.special(right, reflected, [left], at);
+  const special =
+    run.special(left, own, [right], at) ??
+    (operator === "!=" ? unequal(run, left, right, at) : undefined) ??
+    run.special(right, reflected, [left], at);
   if (special) return special;
   if (operator !== "==" && operator !== "!=") {
     if ((left.kind === "tuple" || left.kind === "list") && right.kind === left.kind)
@@ -74,6 +84,12 @@ export function comparison(run: Evaluator, operator: ComparisonOperator, left: V
     return refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at);
   }
   return negatedIf(run, isNegated, equal(run, left, right, at));
+}
+
+/** Without a method for `!=`, Python negates the one for `==`. */
+function unequal(run: Evaluator, left: Value, right: Value, at: Node): Value | undefined {
+  const isEqual = run.special(left, "__eq__", [right], at);
+  return isEqual && negation(run, truth(run, isEqual, at));
 }
 
 /** The first items that differ decide, or else the lengths. */
@@ -102,28 +118,41 @@ export function isKnownTrue(run: Evaluator, value: Value, at: Node): boolean {
 const negatedIf = (run: Evaluator, isNegated: boolean, value: Scalar): Scalar =>
   isNegated ? negation(run, value) : value;
 
+/** Values that are equal to nothing but themselves. */
+const BY_IDENTITY: ReadonlySet<Value["kind"]> = new Set<Value["kind"]>([
+  "instance",
+  "class",
+  "function",
+  "builtin",
+  "module",
+  "none",
+  "ellipsis",
+  "iterator",
+]);
+
 /** `==` for values whose class says nothing about it. */
 function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
-  if ((left.kind !== "tuple" && left.kind !== "list") || right.kind !== left.kind) {
-    if (left.kind === "dict" || left.kind === "set") refuse(`'==' of a ${left.kind} is not supported`, at);
-    return bool(isSame(left, right));
+  if ((left.kind === "tuple" || left.kind === "list") && right.kind === left.kind)
+    return left.items.length === right.items.length ? allEqual(run, left.items, right.items, at) : bool(false);
+  if ((left.kind === "dict" || left.kind === "set") && right.kind === left.kind) {
+    const { cells } = right;
+    if (left.cells.size !== cells.size || ![...left.cells.keys()].every((key) => cells.has(key))) return bool(false);
+    const others = [...left.cells.keys()].map((key) => cells.get(key)!);
+    return allEqual(run, [...left.cells.values()], others, at);
   }
-  const { items } = right;
-  if (left.items.length !== items.length) return bool(false);
-  return left.items.reduce<Scalar>(
-    (all, item, index) => both(run, all, () => truth(run, comparison(run, "==", item, items[index]!, at), at)),
-    bool(true),
-  );
+  if (left.kind === "method" && right.kind === "method")
+    return bool(isSame(left.self, right.self) && isSame(left.callee, right.callee));
+  if (BY_IDENTITY.has(left.kind) || BY_IDENTITY.has(right.kind)) return bool(isSame(left, right));
+  const isKnown = (value: Value): boolean => isScalar(value) || value.kind === "tuple" || value.kind === "list";
+  if (isKnown(left) && isKnown(right) && typeName(left) !== typeName(right)) return bool(false);
+  return refuse(`'==' of a ${typeName(left)} and a ${typeName(right)} is not supported`, at);
 }
 
-/** `left and right` for truth values; `right` has no effects. */
-export function both(run: Evaluator, left: Scalar, right: () => Scalar): Scalar {
-  if (left.kind === "bool") return left.value ? right() : left;
-  const other = right();
-  if (other.kind === "bool") return other.value ? left : other;
-  const { residual } = run;
-  return residual.hold("bool", residual.make({ kind: "and", left: residual.of(left), right: residual.of(other) }));
-}
+const allEqual = (run: Evaluator, left: readonly Value[], right: readonly Value[], at: Node): Scalar =>
+  left.reduce<Scalar>((all, item, index) => {
+    const isEqual = (): Scalar => truth(run, comparison(run, "==", item, right[index]!, at), at);
+    return chosen(run, all, isEqual, () => all, at) as Scalar;
+  }, bool(true));
 
 export function negation(run: Evaluator, value: Scalar): Scalar {
   if (value.kind === "bool") return bool(!value.value);
@@ -134,6 +163,8 @@ export function negation(run: Evaluator, value: Scalar): Scalar {
 function contains(run: Evaluator, container: Value, value: Value, at: Node): Scalar {
   if (container.kind === "dict" || container.kind === "set") return bool(container.cells.has(keyName(value, at)));
   if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
+  const own = run.special(container, "__contains__", [value], at);
+  if (own) return truth(run, own, at);
   if (container.kind !== "tuple" && container.kind !== "list" && container.kind !== "view")
     return refuse(`'in' a ${typeName(container)} is not supported`, at);
   return bool(run.iterate(container, at).some((item) => isKnownTrue(run, comparison(run, "==", item, value, at), at)));
@@ -151,7 +182,7 @@ export function truth(run: Evaluator, value: Value, at: Node): Scalar {
     const own = run.special(value, "__bool__", [], at) ?? run.special(value, "__len__", [], at);
     return own ? truth(run, own, at) : bool(true);
   }
-  return "items" in value || value.kind === "dict" || value.kind === "set"
+  return "items" in value || ["dict", "set", "view", "range"].includes(value.kind)
     ? truth(run, lengthOf(run, value, at), at)
     : bool(true);
 }
@@ -183,9 +214,10 @@ export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
   return raise("TypeError", `object of type '${typeName(value)}' has no len()`, at);
 }
 
-function rangeLength(run: Evaluator, { start, stop, step }: Extract<Value, { kind: "range" }>, at: Node): Scalar {
-  if (start.kind === "int" && stop.kind === "int" && step.kind === "int")
-    return int(Math.max(0, Math.ceil((stop.value - start.value) / step.value)));
+function rangeLength(run: Evaluator, range: Range, at: Node): Scalar {
+  const length = knownLength(range);
+  if (length !== undefined) return int(length);
+  const { start, stop, step } = range;
   if (step.kind !== "int" || step.value !== 1) return refuse("the length of this range is not supported", at);
   const difference = calculated(run.residual, "-", stop, start, at)!;
   return difference.kind === "int"
