@@ -152,9 +152,7 @@ export function scriptVarProperties({
             site.left === target &&
             site.operatorToken.kind === ts.SyntaxKind.EqualsToken
           ) {
-            const sites = receiverWrites.get(key);
-            if (sites) sites.add(site);
-            else receiverWrites.set(key, new Set([site]));
+            receiverWrites.set(key, (receiverWrites.get(key) ?? new Set()).add(site));
           } else if (scriptReceiverWrites) otherMemberUses.add(key);
         }
       } else if (name) {
@@ -315,10 +313,7 @@ export function scriptVarProperties({
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;
     // The global lookup is valid outside object environments (#8135: a function or class in a `with` body would
     // capture one). Block, catch and function scopes may still shadow the property; require the exact write symbol.
-    for (let child: ts.Node = node; child.parent; child = child.parent) {
-      const parent = child.parent;
-      if (ts.isWithStatement(parent) && parent.statement === child) return false;
-    }
+    if (isInWithBody(node)) return false;
     return (
       (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
       expected
@@ -360,6 +355,10 @@ export function scriptVarProperties({
 const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
   node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
+
+const isInWithBody = (node: ts.Node): boolean =>
+  ts.findAncestor(node, (each) => each.parent && ts.isWithStatement(each.parent) && each.parent.statement === each) !==
+  undefined;
 
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */
 const isRealmGlobalKey = (name: string): boolean => realmGlobalMayHold(name) || !name.length;

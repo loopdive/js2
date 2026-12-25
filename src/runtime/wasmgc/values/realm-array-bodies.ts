@@ -191,7 +191,7 @@ export function buildOwnKeyListDefinition(
       ...(globalObject ? TABLE_WALK_LOCALS : []),
     ],
     body: [
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
+      ...abortAtPartialReceivers(d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),

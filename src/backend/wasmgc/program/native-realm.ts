@@ -1151,7 +1151,10 @@ export function fillNativeRealmResources(
     fillNativeObjectLookupResources(tx, k.lookup);
     fillNativeObjectStorageResources(tx, k.storage);
     if (k.wrappers) fillNativeRealmWrappers(tx, k.wrappers);
-    fillNativeObjectSameValueResources(tx, k.sameValue);
+    fillNativeObjectSameValueResources(tx, k.sameValue, {
+      ordinary: k.layouts.object,
+      closure: k.descriptorDependencies.closures.root,
+    });
     fillNativeObjectDescriptorResources(tx, k.descriptors, k.kernel.exception);
     fillNativeBuiltinFunctionResources(tx, k.kernel);
     if (k.arrays)
@@ -1165,6 +1168,7 @@ export function fillNativeRealmResources(
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        arrays: k.arrays,
         bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
         storage: k.storage,
@@ -1314,6 +1318,7 @@ export function requireCompletedNativeRuntimeSlots(
       ? {
           constructible,
           closureLayout: intrinsicIndex("js.object.has-source-closure-layout"),
+          isOrdinary: intrinsicIndex("js.object.is-ordinary-carrier"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(

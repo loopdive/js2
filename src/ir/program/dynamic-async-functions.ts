@@ -16,7 +16,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { PROMISE_ID } from "./dynamic-promise-capability.js";
-import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./dynamic-promise-jobs.js";
+import { callWith, createResolvingFunctions, promiseFunction, reactTo, settlePromise } from "./dynamic-promise-jobs.js";
 import { promiseResolve } from "./dynamic-promise-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { argumentOf, attempt, plainError, realmCall, vectorOf } from "./dynamic-realm-calls.js";
@@ -179,6 +179,12 @@ function rejectedPromise(b: ObjectStaticBuilders, instr: IrInstr, error: IrValue
  */
 export const asyncFunctionRejected = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   rejectedPromise(b, instr, instr.args[0]!, instr.result!);
+
+/** `IR_DYN_PROMISE_FULFILL(promise, value)` or, with the state `rejected`, `IR_DYN_PROMISE_REJECT(promise, error)`. */
+export const settledPromise =
+  (state: Parameters<typeof settlePromise>[3]) =>
+  (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+    settlePromise(b, instr, instr.args[0]!, state, instr.args[1]!);
 
 /** (#8898) `answer`, or where it throws a promise rejected with the error (IfAbruptRejectPromise, §27.2.1.1.1). */
 export const orRejected =
