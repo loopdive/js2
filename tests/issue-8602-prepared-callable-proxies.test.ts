@@ -167,6 +167,11 @@ note("call", function () { return own.call(logs, a) + "" + own.call(logs, 1) + s
 note("not callable", function () { return own.call(new Proxy({}, {}), a); });
 `));
 
+  it("is asked for its prototype on the left side of `instanceof` (#9007)", () =>
+    agrees(`function A() {}
+note("of an instance", function () { return new Proxy(new A(), {}) instanceof A; });
+note("of another object", function () { return new Proxy({}, {}) instanceof A; });`));
+
   it("is a grouping, flattening and searching callback, a comparator of a copy and a disposer", () =>
     agrees(`
 var down = new Proxy(function (a, b) { return b - a; }, { apply: function (t, self, args) { return t(args[0], args[1]); } });

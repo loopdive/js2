@@ -12,7 +12,7 @@ import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** `key` with -0 as +0 into `result` (§24.1.3.9 step 5): the one difference between SameValue and SameValueZero. */
-function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, result: IrValueId): IrInstr[] {
+export function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, result: IrValueId): IrInstr[] {
   const kinds = b.kinds.kindsOf(key);
   if (!kinds.includes("number")) return [carried(key, result)];
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
