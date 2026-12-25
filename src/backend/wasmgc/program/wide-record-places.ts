@@ -20,15 +20,12 @@ import {
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
-import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
-import { literalPropertyKey } from "./literal-property-key.js";
 import { type SetSites, setKeys } from "./operand-start.js";
-import { literalOperands } from "./receiver-helper-sites.js";
+import { literalKeyOperands } from "./receiver-helper-sites.js";
 import { accessLocals, block } from "./wide-record-access.js";
 import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
@@ -122,7 +119,6 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   accesses: readonly PlacedAccess[],
 ): M {
   const isCall = directCallMatcher(mod);
-  const signatures = indexPhysicalTypes(mod.types).entries;
   const setSites = setKeys(mod);
   const globals = [...mod.globals];
   const places = new Map<number, number>();
@@ -137,14 +133,7 @@ export function usePlaces<M extends PhysicalModuleStorage<NeutralInstr>>(
   const own = new Set(accesses.flatMap(({ index, withPlace }) => [index, withPlace]));
   const functions = mod.functions.map((fn, index) => {
     if (own.has(index)) return fn;
-    const type = signatures[fn.typeIdx]!.definition as FuncTypeDef;
-    const literalOf = literalOperands(fn);
-    /** A parameter can hold another key than the function's writes to it say. */
-    const literalKey = (key: NeutralInstr | undefined): number | undefined => {
-      if (key?.op === "local.get" && key.index < type.params.length) return;
-      const global = literalOf(key);
-      return global !== undefined && literalPropertyKey(mod.globals[global], d.hashedString) ? global : undefined;
-    };
+    const literalKey = literalKeyOperands(mod, fn, d.hashedString);
     const rewrite = projectionRewriter((ops, child) => {
       const out: NeutralInstr[] = [];
       for (const [i, op] of ops.entries()) {

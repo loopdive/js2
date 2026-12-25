@@ -180,6 +180,25 @@ export function literalOperands(fn: WasmFunction<NeutralInstr>) {
         : undefined;
 }
 
+/**
+ * The global of the literal property key that an operand of `fn` loads. A parameter can hold another key than the
+ * function's writes to it say.
+ */
+export function literalKeyOperands(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  fn: WasmFunction<NeutralInstr>,
+  hashedString: number,
+) {
+  const type = indexPhysicalTypes(mod.types).entries[fn.typeIdx]!.definition;
+  const params = type.kind === "func" ? type.params.length : 0;
+  const literalOf = literalOperands(fn);
+  return (key: NeutralInstr | undefined): number | undefined => {
+    if (key?.op === "local.get" && key.index < params) return;
+    const global = literalOf(key);
+    return global !== undefined && literalPropertyKey(mod.globals[global], hashedString) ? global : undefined;
+  };
+}
+
 function observeCalls(
   mod: PhysicalModuleStorage<NeutralInstr>,
   fn: WasmFunction<NeutralInstr>,

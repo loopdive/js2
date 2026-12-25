@@ -6,7 +6,7 @@ import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-l
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
-import { globalVariableSlots } from "./global-variable-slots.js";
+import { globalVariableSlots, stringMethodSlots } from "./global-variable-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -1334,6 +1334,7 @@ export function requireCompletedNativeRuntimeSlots(
         getters: new Map(
           k.kernel.entries.map(({ getter, singleton }) => [tx.physicalIndex(getter), tx.physicalIndex(singleton)]),
         ),
+        stringMethods: stringMethodSlots(tx, pack, k, intrinsicIndex),
         ...(sourceTypes?.closures &&
           initFunctions.length > 0 && {
             functionObjects: {

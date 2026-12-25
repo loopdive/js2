@@ -14,6 +14,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { FunctionObjectSlots } from "./pending-function-objects.js";
+import type { StringMethodSlots } from "./string-method-cells.js";
 
 export interface BuiltinSingletonReadSlots {
   readonly state: number;
@@ -21,6 +22,8 @@ export interface BuiltinSingletonReadSlots {
   readonly getters: ReadonlyMap<number, number>;
   /** (#9471) Where the program holds source function objects: what makes them. */
   readonly functionObjects?: FunctionObjectSlots;
+  /** (#9614) Where the program reads methods of texts by name. */
+  readonly stringMethods?: StringMethodSlots;
 }
 interface Sites extends BuiltinSingletonReadSlots {
   readonly program: ReadonlySet<number>;

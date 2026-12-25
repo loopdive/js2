@@ -14,6 +14,7 @@ import { type OrdinaryAllocation, ordinaryAllocation } from "./record-allocation
 import { absentOnParents, shadowsData } from "./record-shadowing.js";
 import { type Block, distinctTypes, exposeMap, leaveRecord, mapReaders, profileProbe } from "./record-table-reads.js";
 import { wideAccess, type WideAccess } from "./wide-record-access.js";
+import { fillRecords } from "./wide-record-runs.js";
 import { placedRead, wideKeyReader } from "./wide-record-key-reads.js";
 import { placedWrite, wideKeyWriter } from "./wide-record-key-writes.js";
 import { allocateWideRecord, wideAppend, wideMaterializer, type WideLayout, wideTypes } from "./wide-record-layout.js";
@@ -79,6 +80,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     record: first + 3,
     keys: first + 4,
     place: first + 5,
+    fill: first + 6,
     shapeField: object.fields.length,
     valuesField: object.fields.length + 1,
   };
@@ -125,12 +127,8 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     return placedRead(read, add(reader, [any, any, place], any));
   });
   const set = general(source.set);
-  placed.push(
-    placedWrite(
-      set,
-      add((type) => wideKeyWriter(d, type, calls, set), [any, any, any, place], i32),
-    ),
-  );
+  const write = add((type) => wideKeyWriter(d, type, calls, set), [any, any, any, place], i32);
+  placed.push(placedWrite(set, write));
 
   const signatures = indexPhysicalTypes(types).entries;
   const rewrite = (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn) => {
@@ -156,6 +154,12 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    placeKeys: (complete) => usePlaces(complete, d, placed),
+    placeKeys: (complete) =>
+      fillRecords(usePlaces(complete, d, placed), d, {
+        write,
+        initializers: new Set(slots.initializers),
+        isOrdinary: source.construction?.isOrdinary,
+        undefinedGlobal: source.undefinedGlobal,
+      }),
   };
 }

@@ -22,6 +22,7 @@ import { replaceTailFrames } from "./tail-frames.js";
 import { fuseBoundTypeTests } from "./bound-type-tests.js";
 import { projectMethodSubtypes } from "./method-subtypes.js";
 import { registeredI31Difference } from "./number-projection.js";
+import { readStringMethodsFromCells } from "./string-method-cells.js";
 import { keepSmallIntegers } from "./small-integers.js";
 import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
@@ -64,28 +65,32 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
     ...profiling,
     fingerprint: (baseline: M) => profiling.fingerprint(finish(project(baseline))),
   };
+  // Last, because the passes above find the reads of methods by their calls.
+  const withCells = (module: M) => readStringMethodsFromCells(module, realm?.stringMethods);
   const projected = applyTruthinessProfile(
     mod,
     project(
-      fusePropertyReads(
-        mod,
-        liftInvocationContext(closed, targetProfile),
-        training,
-        (fused, onProject) =>
-          outlineRelationalMissArms(
-            specializeNumberRegions(
-              mod,
-              keepSmallIntegers(
+      withCells(
+        fusePropertyReads(
+          mod,
+          liftInvocationContext(closed, targetProfile),
+          training,
+          (fused, onProject) =>
+            outlineRelationalMissArms(
+              specializeNumberRegions(
                 mod,
-                outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+                keepSmallIntegers(
+                  mod,
+                  outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+                ),
+                onProject,
               ),
-              onProject,
+              registeredI31Difference(mod.types),
             ),
-            registeredI31Difference(mod.types),
-          ),
-        compactRecordParentCache,
-        targetProfile,
-        preparedGuardedCallHeat(mod.types),
+          compactRecordParentCache,
+          targetProfile,
+          preparedGuardedCallHeat(mod.types),
+        ),
       ),
     ),
   );

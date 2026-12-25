@@ -1,0 +1,183 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9597) A constructor's assignments to a new wide record as one step: the record gets all values and the last shape at
+// once. A fill remembers the shapes of the last record that got the keys one by one.
+import {
+  i32Const as n,
+  i32Local,
+  ifEmpty,
+  increment,
+  localGet as get,
+  localSet as set,
+  localSlotTable,
+  localTee as tee,
+  nullableRef,
+  objectAs,
+  objectIs,
+  objectNull,
+  recordGet,
+  recordSet,
+  whileLoopInstrs,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { FuncTypeDef, GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { guardExtensible } from "./record-table-reads.js";
+import { block } from "./wide-record-access.js";
+import { FILL, publishShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
+import { provenAbsent } from "./wide-record-shapes.js";
+
+// A place whose records keep changing their prototype, or whose keys a prototype has, stops learning.
+const LESSONS = 64;
+
+const anyref: ValType = { kind: "anyref" };
+const i32: ValType = { kind: "i32" };
+const miss = { op: "br_if", depth: 0 } as const;
+const eqz = { op: "i32.eqz" } as const;
+const unlessSame: NeutralInstr[] = [{ op: "object.same" }, eqz, miss];
+
+/** The fill of a run that assigns the keys in these globals. */
+export const fillGlobal = (d: WideLayout, keys: readonly number[]): GlobalDef<NeutralInstr> => ({
+  name: "wideFill",
+  type: nullableRef(d.fill),
+  mutable: false,
+  init: [
+    ...[objectNull(d.shape), objectNull(d.shape), objectNull(d.shape)],
+    ...keys.map((index): NeutralInstr => ({ op: "global.get", index })),
+    { op: "sequence.new_fixed", type: d.values, length: keys.length },
+    n(LESSONS),
+    { op: "record.new", type: d.fill },
+  ],
+});
+
+export const fillerType = (d: WideLayout, width: number): FuncTypeDef => ({
+  kind: "func",
+  params: [anyref, ...Array.from({ length: width }, () => anyref), nullableRef(d.fill)],
+  results: [i32],
+});
+
+export const learnerType = (d: WideLayout): FuncTypeDef => ({
+  kind: "func",
+  params: [anyref, nullableRef(d.fill)],
+  results: [],
+});
+
+/** The record in parameter 0, which leaves the block unless it is one with a shape. */
+const loadRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [
+  get(0),
+  objectIs(d.record),
+  eqz,
+  miss,
+  get(0),
+  objectAs(d.record),
+  tee(owner),
+  recordGet(d.record, d.shapeField),
+  tee(shape),
+  { op: "object.is_null" },
+  miss,
+];
+
+/** (object, values, fill): whether the object was a new record and has got the keys of the fill with these values. */
+export function wideFiller(d: WideLayout, typeIdx: number, width: number): WasmFunction<NeutralInstr> {
+  const fill = 1 + width;
+  const { at, locals } = localSlotTable(fill + 1, {
+    owner: { name: "owner", type: nullableRef(d.record) },
+    to: { name: "to", type: nullableRef(d.shape) },
+    row: { name: "row", type: nullableRef(d.values) },
+  });
+  const learned = (field: keyof typeof FILL): NeutralInstr[] => [get(fill), recordGet(d.fill, FILL[field])];
+  return {
+    name: "__fill_wide_record_" + width,
+    typeIdx,
+    exported: false,
+    locals,
+    body: [
+      block([
+        ...loadRecord(d, at.owner, at.to),
+        ...[get(at.to), ...learned("from"), ...unlessSame],
+        ...guardExtensible(d, at.owner),
+        // What the last shape remembers of the prototypes holds for all of the run, see `wideFillLearner`.
+        ...[...learned("to"), set(at.to), ...provenAbsent(d, at.owner, at.to)],
+        ...[...learned("first"), recordGet(d.shape, SHAPE.room)],
+        { op: "sequence.new_default", type: d.values },
+        set(at.row),
+        ...Array.from({ length: width }, (_, slot): NeutralInstr[] => [
+          get(at.row),
+          n(slot),
+          get(1 + slot),
+          { op: "sequence.set", type: d.values },
+        ]).flat(),
+        ...[get(at.owner), get(at.row), recordSet(d.record, d.valuesField)],
+        ...publishShape(d, at.owner, [get(at.to)]),
+        n(1),
+        { op: "return" },
+      ]),
+      n(0),
+    ],
+  };
+}
+
+/**
+ * (object, fill): the fill learns the shapes of a record that has just got the keys one by one. It takes them only where
+ * every shape of the run knows the same about the prototypes, so that the filler has to ask the last one only.
+ */
+export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<NeutralInstr> {
+  const fill = 1;
+  const { at, locals } = localSlotTable(2, {
+    owner: { name: "owner", type: nullableRef(d.record) },
+    to: { name: "to", type: nullableRef(d.shape) },
+    keys: { name: "keys", type: nullableRef(d.values) },
+    first: { name: "first", type: nullableRef(d.shape) },
+    from: { name: "from", type: nullableRef(d.shape) },
+    slot: i32Local("slot"),
+  });
+  const left: NeutralInstr[] = [get(fill), recordGet(d.fill, FILL.left)];
+  const of = (shape: number, field: keyof typeof SHAPE): NeutralInstr[] => [
+    get(shape),
+    recordGet(d.shape, SHAPE[field]),
+  ];
+  const learn = (field: "from" | "first" | "to"): NeutralInstr[] => [
+    get(fill),
+    get(at[field]),
+    recordSet(d.fill, FILL[field]),
+  ];
+  const keyIn = (type: number, keys: NeutralInstr[]): NeutralInstr[] => [
+    ...keys,
+    get(at.slot),
+    { op: "sequence.get", type },
+  ];
+  const unlessEqual: NeutralInstr[] = [{ op: "i32.ne" }, ifEmpty<NeutralInstr>([{ op: "return" }])];
+  const unlessShared: NeutralInstr[] = [{ op: "object.same" }, eqz, ifEmpty<NeutralInstr>([{ op: "return" }])];
+  return {
+    name: "__learn_wide_fill",
+    typeIdx,
+    exported: false,
+    locals,
+    body: [
+      block([
+        ...[...left, eqz, miss],
+        ...[get(fill), ...left, n(1), { op: "i32.sub" } as const, recordSet(d.fill, FILL.left)],
+        ...loadRecord(d, at.owner, at.to),
+        ...[get(fill), recordGet(d.fill, FILL.keys), tee(at.keys), { op: "sequence.length" } as const, tee(at.slot)],
+        ...[...of(at.to, "count"), { op: "i32.ne" } as const, miss],
+        ...[get(at.to), set(at.from)],
+        ...whileLoopInstrs<NeutralInstr>([
+          get(at.slot),
+          eqz,
+          { op: "br_if", depth: 1 },
+          ...increment(at.slot, -1),
+          ...[...keyIn(d.values, [get(at.keys)]), ...keyIn(d.keys, of(at.to, "keys")), ...unlessShared],
+          ...[...of(at.from, "top"), ...of(at.to, "top"), ...unlessShared],
+          ...[...of(at.from, "protoSeq"), ...of(at.to, "protoSeq"), ...unlessEqual],
+          ...[...of(at.from, "topSeq"), ...of(at.to, "topSeq"), ...unlessEqual],
+          ...[get(at.from), tee(at.first), recordGet(d.shape, SHAPE.parent), set(at.from)],
+        ]),
+        // The filler writes without a look at the room.
+        ...[...of(at.first, "room"), ...of(at.to, "count"), { op: "i32.lt_u" } as const, miss],
+        ...learn("from"),
+        ...learn("first"),
+        ...learn("to"),
+      ]),
+    ],
+  };
+}

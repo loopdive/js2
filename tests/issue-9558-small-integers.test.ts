@@ -55,6 +55,20 @@ texts.forEach(function (t) {
 out += ("ab" + texts[2]).charCodeAt(2) + ";" + ("ab" + texts[2]).codePointAt(3) + ";";`,
   ],
   [
+    "two values are added",
+    `values.forEach(function (y) { each(function (x) { return x + y; }); each(function (x) { x += y; return x; }); });`,
+  ],
+  [
+    "one of some small constants is added, compared and used as an index",
+    `function size(v) { if (v > 65535) return 2; if (v === -1) return 0; return 1; }
+function wide(v) { return v === 1 ? 1073741823 : v === 2 ? -1073741823 : v === 3 ? -0 : 0; }
+function sized(v) { var p = v; p += size(v); return p; }
+each(sized); each(function (x) { return x - size(x); }); each(function (x) { return x < size(x); }); each(function (x) { return x + wide(x); });
+[1, 2, 3, 4].forEach(function (k) { each(function (x) { return x + wide(k); }); each(function (x) { return x - wide(k); }); });
+each(function (x) { var at = size(x), t = "abc"; return t.charCodeAt(at) + "," + at + "," + 1 / wide(3); });
+each(function (x) { var at = x === 1 ? 2.5 : x === 2 ? NaN : x; return "abcdef".charCodeAt(at) + "abcdef".charCodeAt(at + 1); });`,
+  ],
+  [
     "a scanner's loop",
     `function scan(text) { var pos = 0, end = text.length, names = []; while (pos < end) { var ch = text.charCodeAt(pos), start = pos;
   if (ch >= 97 && ch <= 122) { pos++; while (pos < end && (ch = text.charCodeAt(pos)) >= 97 && ch <= 122) pos++; names.push(text.slice(start, pos)); }

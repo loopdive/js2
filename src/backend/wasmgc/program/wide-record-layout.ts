@@ -40,6 +40,8 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly keys: number;
   /** Where a key was found last (`wide-record-places.ts`). */
   readonly place: number;
+  /** What a run of assignments does to a new record (`wide-record-fills.ts`). */
+  readonly fill: number;
   /** The record's own two fields follow those of the ordinary object. */
   readonly shapeField: number;
   readonly valuesField: number;
@@ -47,6 +49,9 @@ export interface WideLayout extends NativeReceiverSlots {
 
 /** The two slots where the key was found last, and the shape that an object got with the key last. */
 export const PLACE = { last: 0, before: 1, next: 2 } as const;
+
+/** The shape a new record has, the first and the last one it gets, the keys, and how often these may still change. */
+export const FILL = { from: 0, first: 1, to: 2, keys: 3, left: 4 } as const;
 
 /** A shape is its parent and one key more. */
 export const SHAPE = {
@@ -72,7 +77,7 @@ export const SHAPE = {
 
 const FIRST_ROOM = 4;
 // One object with many keys must not make every later one large.
-const MAX_ROOM = 24;
+export const MAX_ROOM = 24;
 const NOT_ASKED = -1;
 
 export const hashOf = (d: WideLayout) => recordGet(d.hashedString, HASHED_STRING_HASH_FIELD);
@@ -82,7 +87,7 @@ export const shapeOf = (d: WideLayout, owner: number): NeutralInstr[] => [
 ];
 const valuesOf = (d: WideLayout, owner: number): NeutralInstr[] => [get(owner), recordGet(d.record, d.valuesField)];
 
-/** The shape, its array, the values, the record, the keys and the place of a key, whose indices the pass gives in this order. */
+/** The shape, its array, the values, the record, the keys, the place of a key and a fill, whose indices the pass gives in this order. */
 export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
   const field = (name: string, type: StructTypeDef["fields"][number]["type"], mutable = false) => ({
     name,
@@ -128,6 +133,20 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       final: true,
       superTypeIdx: -1,
       fields: [field("last", i32, true), field("before", i32, true), field("next", shape, true)],
+    },
+    {
+      kind: "struct",
+      name: "$WideFill",
+      final: true,
+      superTypeIdx: -1,
+      fields: [
+        field("from", shape, true),
+        field("first", shape, true),
+        field("to", shape, true),
+        // Literals have the type of every text, not that of a hashed one.
+        field("keys", nullableRef(d.values)),
+        field("left", i32, true),
+      ],
     },
   ];
 }
@@ -324,6 +343,16 @@ export function wideMaterializer(d: WideLayout, typeIdx: number): WasmFunction<N
   };
 }
 
+/** The record gets the shape that `next` loads and its number of keys. */
+export function publishShape(d: WideLayout, owner: number, next: readonly NeutralInstr[]): NeutralInstr[] {
+  const count: NeutralInstr[] = [...next, recordGet(d.shape, SHAPE.count)];
+  return [
+    ...[get(owner), ...next, recordSet(d.record, d.shapeField)],
+    ...[get(owner), ...count, recordSet(d.object, O.count)],
+    ...[get(owner), ...count, recordSet(d.object, O.nextSeq)],
+  ];
+}
+
 /** (record, next shape, value): the record gets the last key of the shape. */
 export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const [owner, next, value] = [0, 1, 2];
@@ -402,15 +431,7 @@ export function wideAppend(d: WideLayout, typeIdx: number): WasmFunction<Neutral
         [get(at.slot), get(at.row), { op: "sequence.length" }, { op: "i32.ge_u" }, ifEmpty<NeutralInstr>(grow)],
       ),
       ...storeWideValue(d, owner, at.slot, value),
-      get(owner),
-      get(next),
-      recordSet(d.record, d.shapeField),
-      get(owner),
-      ...count,
-      recordSet(d.object, O.count),
-      get(owner),
-      ...count,
-      recordSet(d.object, O.nextSeq),
+      ...publishShape(d, owner, [get(next)]),
     ],
   };
 }
