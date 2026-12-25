@@ -64,9 +64,15 @@ Node. Three groups gave wrong answers, and most of them do so on main in a modul
 6. A built-in replaced as a property of the global object (`globalThis.Math = …`), or a method
    of one deleted.
 7. A built-in changed through a value that nothing is known of (`this.q = Number.prototype;
-   q.toFixed = …`). For 6 and 7 the object flow already keeps one object for all that happens to
-   unknown values. Built-ins now read from it as soon as such a value can be one of them
-   (`Outside.handOutBuiltIns`). No second model of the global object is needed.
+   q.toFixed = …`).
+
+For 6 and 7 the object flow already keeps one object for all that happens to unknown values. The
+first version let the built-ins read from it once some code could turn a built-in into such a
+value, and listed the ways. A second review found five more ways (a key that is put together,
+`Object.getPrototypeOf`, a literal `{ Math }`, a strict accessor on `Object.prototype`, a species),
+so there is no list any more: an unknown value may always be a built-in or the global object, and it
+inherits from `Object.prototype` (`Outside.builtIns`, `ProgramFlow.#aboveOpen`). No second model of
+the global object is needed.
 
 **Acceptance criteria**
 
@@ -79,20 +85,26 @@ Node. Three groups gave wrong answers, and most of them do so on main in a modul
 
 ## Result
 
+Measured on 2026-12-25, x64 cloud machine, Node 25.9.0, `-O4`.
+
 - `fib(35)` as a script: 29 ms on linear memory, 31 ms on WasmGC (270 and 330 ms before).
 - 1,446 test262 files (all 746 scripts of the picked directories that declare a function at the
-  top and call it, and 700 spread over the rest): 1,255 pass, 72 are skipped. The other 119
-  stop on main in the same way.
-- The 534 programs of the review answer as in Node or stop as on main, on both backends.
-- The proven types and the struct layouts of Richards, DeltaBlue, RayTrace, NavierStokes, Crypto,
-  Splay, RegExp and Box2D are the same as on main, and the analysis is not slower.
-- Compile time of `crypto.js` and `raytrace.js` of Octane as scripts: unchanged. Their code is
-  unchanged, too (see below).
+  top and call it, and 700 spread over the rest), on the state before the second review: 1,256
+  pass, 72 are skipped. Main passes 1,255 of them and none that the branch does not.
+- About 920 programs of two reviews, compared with Node: none has a wrong answer that main does
+  not give as well.
+- The proven types and the struct layouts of Richards, DeltaBlue, RayTrace, NavierStokes, Splay,
+  RegExp and Box2D are the same as on main, and the analysis is not slower. Crypto loses two
+  proven types (a store under a computed key into an array that nothing is known of may now change
+  `String.prototype`), and its code is byte for byte the one of main on both backends.
 
 - `tests/helpers/prepared-print-agreement.ts` now prints texts: a dynamic value handed to
   `console.log` made each test program hold the whole console library, which took minutes.
 
 ## Not covered
+
+`String.prototype[Symbol.search]` replaced and then called for a text as the pattern: the object
+flow does not follow that, on main either.
 
 A method of the global object can give that object back: `this.valueOf()[k]`. Reading a computed
 property of it stops today on both backends. Whoever adds that read has to let

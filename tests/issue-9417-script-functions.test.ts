@@ -45,6 +45,8 @@ const PROVEN: Readonly<Record<string, Script>> = {
 /** The program changes a built-in through the global object, or through a value that may be the built-in. */
 const CHANGED: Readonly<Record<string, string>> = {
   "a built-in that a property replaces": `globalThis.Math = { max() { return "s"; } }; print(kind(Math.max(1, 2)));`,
+  "a built-in that is deleted as a property": `delete globalThis.Math; Object.prototype.Math = { max: () => "s" };
+     print(kind(Math.max(1, 2)));`,
   "a built-in that a pattern replaces": `[globalThis.Math] = [{ PI: "s" }]; print(kind(Math.PI));`,
   "a class that the top of the script replaces": `this.Date = function () { this.getTime = () => "s"; };
      print(kind(new Date().getTime()));`,
@@ -137,6 +139,8 @@ const THROUGH_THE_GLOBAL_OBJECT: Readonly<Record<string, string>> = {
 const IN_A_MODULE: Readonly<Record<string, string>> = {
   "a parameter that a function in the body replaces": `${KIND} function own(q) { function q() {} return kind(q); } own(1);`,
   "a built-in that a property replaces": `${KIND} globalThis.Math = { PI: "s" }; kind(Math.PI);`,
+  "a built-in that a property of another name for the global object replaces": `${KIND} const all = globalThis;
+     all.Math = { PI: "s" }; kind(Math.PI);`,
   "a method of a prototype behind a global": `${KIND_OF_TWO} globalThis.q = Number.prototype;
      globalThis.q.toFixed = () => 1; kind((1).toFixed(1));`,
 };
