@@ -1,9 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clock, the page and the copies of
- * strings. A program that asks for one imports it; any other program stays closed.
+ * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, the copies of
+ * strings, and (#9257) when to enter it again. A program that asks for one imports it; any other program stays closed.
  */
-import { CLOCK_NOW, EMBEDDER_CLOCK } from "../../../shared/contracts/host-time.js";
+import {
+  AGENT_NOW,
+  AGENT_REST,
+  AGENT_WAIT,
+  CLOCK_NOW,
+  EMBEDDER_CLOCK,
+  EMBEDDER_MONOTONIC_CLOCK,
+  EMBEDDER_WAKE,
+} from "../../../shared/contracts/host-time.js";
+import { RUN_JOBS, VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
 import {
   FILL_UNITS,
@@ -12,13 +21,15 @@ import {
   MAILBOX,
   SEND_UNITS,
 } from "../../../shared/contracts/text-copy-abi.js";
-import { VALUE_BRIDGE_PREFIX } from "../../../shared/contracts/value-bridge-abi.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { Import } from "../../../wasm/model/module-records.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { ifEmpty, localGet, localSet } from "../../wasmgc/values/emit-idioms.js";
 import {
   askedPosition,
+  START_UP,
   contractPosition,
+  defineFunction,
   type HostFunction,
   importHostFunctions,
   openModule,
@@ -28,81 +39,158 @@ import {
 type Provenance = { readonly capabilityId: string; readonly providerId: string };
 type Module = PhysicalModuleStorage & { platformCapabilityImportProvenance?: Map<Import, Provenance> };
 
+type Host = HostFunction & { readonly provenance?: Provenance };
+
 interface Service {
   /** The runtime function that asks. */
   readonly contract: string;
-  /** The host's function, for a runtime function with these parameters. */
-  host(params: readonly ValType[]): HostFunction & { readonly provenance?: Provenance };
-  /** Its body, with the host's function at `funcIdx`. */
-  body(funcIdx: number, module: Module): Instr[];
+  /** What it asks, for a runtime function with these parameters. */
+  hosts(params: readonly ValType[]): readonly Host[];
+  /** Its code, with `hosts` at these indices. */
+  code(funcIndices: readonly number[], module: Module): Pick<WasmFunction, "locals" | "body">;
+  /** What it answers while the compiler runs the start, where that does not depend on the host. */
+  readonly whileCompiling?: Instr[];
 }
 
 const F64 = { kind: "f64" } as const;
 const I32 = { kind: "i32" } as const;
 const EXTERNREF = { kind: "externref" } as const;
+const NOW: LocalDef = { name: "now", type: F64 };
+const [DEADLINE, NOW_LOCAL] = [1, 2];
 
-/** The exported global through which a string goes to and from JavaScript, added for the first service that asks. */
-function ensureMailbox({ globals, exports }: Module): number {
-  const name = VALUE_BRIDGE_PREFIX + MAILBOX;
+const CLOCK: Host = { ...EMBEDDER_CLOCK, params: [], results: [F64], provenance: EMBEDDER_CLOCK };
+const MONOTONIC_CLOCK: Host = {
+  ...EMBEDDER_MONOTONIC_CLOCK,
+  params: [],
+  results: [F64],
+  provenance: EMBEDDER_MONOTONIC_CLOCK,
+};
+const PAGE: Host = { ...EMBEDDER_PAGE, params: [F64], results: [F64], provenance: EMBEDDER_PAGE };
+const WAKE: Host = { ...EMBEDDER_WAKE, params: [F64], results: [], provenance: EMBEDDER_WAKE };
+
+const bodyOnly = (...body: Instr[]) => ({ locals: [], body });
+
+/** The mutable global `name`, added for the first service that asks, and exported if the embedder needs it. */
+function ensureGlobal({ globals, exports }: Module, name: string, type: ValType, init: Instr, isExported = false) {
   const known = globals.findIndex((global) => global.name === name);
   if (known >= 0) return known;
-  const index = globals.push({ name, type: EXTERNREF, mutable: true, init: [{ op: "ref.null.extern" }] }) - 1;
-  exports.push({ name, desc: { kind: "global", index } });
+  const index = globals.push({ name, type, mutable: true, init: [init] }) - 1;
+  if (isExported) exports.push({ name, desc: { kind: "global", index } });
   return index;
 }
 
+/** Through this global a string goes to and from JavaScript. */
+const mailboxOf = (module: Module): number =>
+  ensureGlobal(module, VALUE_BRIDGE_PREFIX + MAILBOX, EXTERNREF, { op: "ref.null.extern" }, true);
+
+/** The time of the start. */
+const originOf = (module: Module): number => ensureGlobal(module, "__origin", F64, { op: "f64.const", value: 0 });
+
+/** The agent's time, which begins with the program: so a start that ran in the compiler counts as one that took no time. */
+const agentTime = (now: number, module: Module): Instr[] => [
+  { op: "call", funcIdx: now },
+  { op: "global.get", index: originOf(module) },
+  { op: "f64.sub" },
+];
+
 const SERVICES: readonly Service[] = [
+  // A time value is a whole number, whatever the embedder answers.
   {
     contract: CLOCK_NOW,
-    host: () => ({ ...EMBEDDER_CLOCK, params: [], results: [F64], provenance: EMBEDDER_CLOCK }),
-    // A time value is a whole number, whatever the embedder answers.
-    body: (funcIdx) => [{ op: "call", funcIdx }, { op: "f64.floor" }],
+    hosts: () => [CLOCK],
+    code: ([now]) => bodyOnly({ op: "call", funcIdx: now! }, { op: "f64.floor" }),
+  },
+  {
+    contract: AGENT_NOW,
+    hosts: () => [MONOTONIC_CLOCK],
+    code: ([now], module) => bodyOnly(...agentTime(now!, module)),
+    whileCompiling: [{ op: "f64.const", value: 0 }],
+  },
+  {
+    contract: AGENT_WAIT,
+    hosts: () => [MONOTONIC_CLOCK],
+    // Nothing else may run before the end of the wait, so the host does not get the control back.
+    code: ([now], module) => ({
+      locals: [NOW],
+      body: [
+        {
+          op: "loop",
+          blockType: { kind: "empty" },
+          body: [
+            ...agentTime(now!, module),
+            localSet(NOW_LOCAL),
+            localGet(NOW_LOCAL),
+            localGet(DEADLINE),
+            { op: "f64.lt" },
+            { op: "br_if", depth: 0 },
+          ],
+        },
+        localGet(NOW_LOCAL),
+      ],
+    }),
+  },
+  {
+    contract: AGENT_REST,
+    hosts: () => [MONOTONIC_CLOCK, WAKE],
+    code: ([now, wake], module) => ({
+      locals: [NOW],
+      body: [
+        ...agentTime(now!, module),
+        localSet(NOW_LOCAL),
+        localGet(DEADLINE),
+        localGet(NOW_LOCAL),
+        { op: "f64.sub" },
+        { op: "f64.const", value: 0 },
+        { op: "f64.max" },
+        { op: "call", funcIdx: wake! },
+        localGet(NOW_LOCAL),
+      ],
+    }),
+    // The start of the instance asks.
+    whileCompiling: [localGet(0)],
   },
   {
     contract: PAGE_EXCHANGE,
-    host: () => ({ ...EMBEDDER_PAGE, params: [F64], results: [F64], provenance: EMBEDDER_PAGE }),
-    body: (funcIdx) => [
-      { op: "local.get", index: 0 },
-      { op: "call", funcIdx },
-    ],
+    hosts: () => [PAGE],
+    code: ([exchange]) => bodyOnly(localGet(0), { op: "call", funcIdx: exchange! }),
   },
   {
     contract: FILL_UNITS,
-    host: ([units]) => ({
-      module: JS_STRING_MODULE,
-      name: JS_STRING_COPIES.fill,
-      params: [EXTERNREF, units!, I32],
-      results: [I32],
-    }),
+    hosts: ([units]) => [
+      {
+        module: JS_STRING_MODULE,
+        name: JS_STRING_COPIES.fill,
+        params: [EXTERNREF, units!, I32],
+        results: [I32],
+      },
+    ],
     // The mailbox keeps no string alive.
-    body: (funcIdx, module) => {
-      const mailbox = ensureMailbox(module);
-      return [
+    code: ([fill], module) => {
+      const mailbox = mailboxOf(module);
+      return bodyOnly(
         { op: "global.get", index: mailbox },
-        { op: "local.get", index: 0 },
+        localGet(0),
         { op: "i32.const", value: 0 },
-        { op: "call", funcIdx },
+        { op: "call", funcIdx: fill! },
         { op: "drop" },
         { op: "ref.null.extern" },
         { op: "global.set", index: mailbox },
-      ];
+      );
     },
   },
   {
     contract: SEND_UNITS,
-    host: (params) => ({
-      module: JS_STRING_MODULE,
-      name: JS_STRING_COPIES.send,
-      params,
-      results: [{ kind: "ref_extern" }],
-    }),
-    body: (funcIdx, module) => [
-      { op: "local.get", index: 0 },
-      { op: "local.get", index: 1 },
-      { op: "local.get", index: 2 },
-      { op: "call", funcIdx },
-      { op: "global.set", index: ensureMailbox(module) },
+    hosts: (params) => [
+      { module: JS_STRING_MODULE, name: JS_STRING_COPIES.send, params, results: [{ kind: "ref_extern" }] },
     ],
+    code: ([send], module) =>
+      bodyOnly(
+        localGet(0),
+        localGet(1),
+        localGet(2),
+        { op: "call", funcIdx: send! },
+        { op: "global.set", index: mailboxOf(module) },
+      ),
   },
 ];
 
@@ -116,28 +204,51 @@ function paramsOf({ functions, types }: Module, at: number): readonly ValType[] 
 export function withHostServices<M extends Module>(program: M): M {
   const asked = SERVICES.flatMap((service) => {
     const at = askedPosition(program, service.contract);
-    return at === undefined ? [] : [{ ...service, at, host: service.host(paramsOf(program, at)) }];
+    return at === undefined ? [] : [{ ...service, at, hosts: service.hosts(paramsOf(program, at)) }];
   });
   if (asked.length === 0) return program;
   const module = openModule(program);
-  const imports = importHostFunctions(
-    module,
-    asked.map(({ host }) => host),
-  );
+  const hosts = [...new Set(asked.flatMap((service) => service.hosts))];
+  const imports = importHostFunctions(module, hosts);
   module.platformCapabilityImportProvenance = new Map(
     imports.flatMap((entry, index) => {
-      const { provenance } = asked[index]!.host;
+      const { provenance } = hosts[index]!;
       return provenance ? [[entry, provenance] as const] : [];
     }),
   );
-  asked.forEach(({ at, body }, index) => replaceBody(module, at, { locals: [], body: body(index, module) }));
+  for (const { at, hosts: own, code } of asked) {
+    const indices = own.map((host) => hosts.indexOf(host));
+    replaceBody(module, at, code(indices, module));
+  }
+  if (hosts.includes(MONOTONIC_CLOCK)) startClock(module, hosts.indexOf(MONOTONIC_CLOCK));
   return module;
+}
+
+/** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
+function startClock(module: Module, now: number): void {
+  const [start, defersStart, runJobs] = [
+    module.startFuncIdx,
+    module.exports.some(({ name }) => name === START_UP),
+    module.exports.find(({ name }) => name === RUN_JOBS)?.desc.index,
+  ];
+  const call = (funcIdx: FuncHandle | undefined): Instr[] => (funcIdx === undefined ? [] : [{ op: "call", funcIdx }]);
+  module.startFuncIdx = defineFunction(
+    module,
+    "__start_clock",
+    { params: [], results: [] },
+    bodyOnly(
+      { op: "call", funcIdx: now },
+      { op: "global.set", index: originOf(module) },
+      ...call(start),
+      ...(defersStart ? [] : call(runJobs)),
+    ),
+  );
 }
 
 /** `program` that traps where it asks its embedder: what depends on the answer cannot run while compiling. */
 export function trappingOnServices<M extends PhysicalModuleStorage>(program: M): M {
   const module = { ...program, functions: [...program.functions] };
-  for (const { contract } of SERVICES)
-    replaceBody(module, contractPosition(program, contract), { locals: [], body: [{ op: "unreachable" }] });
+  for (const { contract, whileCompiling = [{ op: "unreachable" } as const] } of SERVICES)
+    replaceBody(module, contractPosition(program, contract), bodyOnly(...whileCompiling));
   return module;
 }

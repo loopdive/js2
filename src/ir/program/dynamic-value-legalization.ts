@@ -214,6 +214,8 @@ import {
   SUPER_CONSTRUCT_LIST_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
+  REALM_DRAIN_LAST_JOBS_HELPER,
+  REALM_RESUME_HELPER,
   builtinOfHelper,
   ARRAY_APPEND_HELPER,
   ARRAY_SPREAD_HELPER,
@@ -225,7 +227,7 @@ import {
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { drainAgentJobs } from "./dynamic-agent-waiters.js";
+import { drainAgentJobs, drainLastJobs, resumeAgent } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ARRAY_FROM_CREATE,
   IR_DYN_ARRAY_FROM_DEFINE,
@@ -371,6 +373,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
+  [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],

@@ -6,8 +6,7 @@ import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
-import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
-import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
+import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
@@ -45,7 +44,7 @@ export function lowerPreparedProgram(
   const command = environment === "wasi";
   const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
     if (backend === "linear")
-      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start }));
+      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start }));
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };

@@ -410,7 +410,8 @@ async function measure(fixture: Fixture, api: Api) {
     // separate backend property. Do not record an ignored synthetic control.
     assert(options.target === "standalone" || options.target === "wasi");
     const resolved = { ...options, emitWat: true };
-    const result = await settle(api.compile(source, resolved), "compile:" + fixture.id);
+    // The settlement is the direct path's, a choice the child does not inherit from vitest's environment.
+    const result = await settle(api.compile(source, { ...resolved, ir: false }), "compile:" + fixture.id);
     const record: any = {
       source,
       options: resolved,

@@ -16,6 +16,7 @@ const word = vector + VECTOR_BYTES;
 const subscription = word + WORD_BYTES;
 const event = subscription + SUBSCRIPTION_BYTES;
 const bytes = event + EVENT_BYTES;
+const end = bytes + CHUNK_BYTES;
 
 export const HOST_AREA = {
   /** The `iovec` of the one buffer a call writes: its address, then its length. */
@@ -27,7 +28,12 @@ export const HOST_AREA = {
   event,
   /** The text on its way out. */
   bytes,
-  end: bytes + CHUNK_BYTES,
+  end,
+  /**
+   * (#9287) What the library of `src/stdlib/system` shares with the host, in the one page a command begins with. Only
+   * programs with the library have it.
+   */
+  system: { start: end, size: 0xc000 },
 } as const;
 
 /** Writes what `value` leaves to `address`. */

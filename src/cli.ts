@@ -84,7 +84,7 @@ Options:
                     only.
   --no-ir           Use the legacy compiler. The default is the IR path (#9177),
                     which stops with an error at what it does not support yet
-                    (--target wasi, --link, --wit, --utf8-storage, timers).
+                    (--link, --wit, --utf8-storage, most of Node's modules).
   --ir              Compile a program on the IR path without what it does not
                     support: that code throws when it is reached (#8980).
   --js-string-builtins

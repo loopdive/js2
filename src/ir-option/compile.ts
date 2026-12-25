@@ -10,20 +10,24 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
+import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
-import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
+import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
+import { GLOBAL_LIBRARIES, RUNS_LATER } from "../compiler/global-libraries.js";
+import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
+import { startsWithMain } from "./command-main.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
+import { joinSystem, missesSystem, systemUse, type SystemUse } from "./system-program.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -50,7 +54,6 @@ function placeIn(source: ts.SourceFile, position: number) {
 function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
   const target = requestedCompileTarget(options);
-  if (target === "wasi") reasons.push("the target 'wasi'");
   if (options.jsStringBuiltins && target === "linear") reasons.push("'jsStringBuiltins' with linear memory");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
@@ -59,13 +62,18 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
-/** The checker's errors in the sources `judged` names, as the legacy compiler grades them. */
+/**
+ * The checker's errors in the sources `judged` names, as the legacy compiler grades them. A name that only the checker
+ * misses is none: `setImmediate` is Node's, but here, and a command's `system` brings `process`.
+ */
 function checkerErrors(
   { diagnostics, checker }: MultiTypedAST,
   judged: (source: ts.SourceFile) => boolean,
+  system: SystemUse | undefined,
 ): CompileError[] {
   return diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
+    .filter((diagnostic) => !missesLibraryGlobal(GLOBAL_LIBRARIES, diagnostic) && !(system && missesSystem(diagnostic)))
     .map((diagnostic) => ({
       ...placeIn(diagnostic.file!, diagnostic.start ?? 0),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
@@ -83,6 +91,7 @@ function sourceErrors(
   ast: MultiTypedAST,
   { files, resolutions }: IrPathProgram,
   options: CompileOptions,
+  system: SystemUse | undefined,
 ): CompileError[] | undefined {
   const isLoneText = !resolutions && Object.keys(files).length === 1;
   const judged = (source: ts.SourceFile): boolean =>
@@ -96,8 +105,13 @@ function sourceErrors(
   const early = sources.flatMap((source) =>
     sourceEarlyErrors(source, options).map((error) => ({ ...error, file: source.fileName })),
   );
-  return [...checkerErrors(ast, judged), ...early];
+  return [...checkerErrors(ast, judged, system), ...early];
 }
+
+const isWasiCommand = (options: CompileOptions): boolean => resolveCompileTargetProfile(options).environment === "wasi";
+
+/** A WASI host shares numbers only with a command, as the direct path's commands do. */
+const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
 function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
@@ -105,7 +119,7 @@ function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, opti
     ...target,
     localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
   }));
-  if (options.hostBridge === "off") return targets.filter(takesOnlyNumbers);
+  if (!hasBridge(options)) return targets.filter(takesOnlyNumbers);
   const mayAnswerOther = otherResults(checker, sourceFiles);
   return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
@@ -125,37 +139,44 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
   );
 }
 
+const isFunction = (symbol: ts.Symbol, { checker, entryFile }: MultiTypedAST): boolean =>
+  checker.getTypeOfSymbolAtLocation(symbol, entryFile).getCallSignatures().length > 0;
+
 /** What the checked program needs beyond its answers, and its exports that take or return more than data. */
 function programLacks(
   ast: MultiTypedAST,
   lost: readonly ts.Symbol[],
   ofPage: ReadonlySet<string>,
+  system: SystemUse | undefined,
   options: CompileOptions,
 ): Lack[] {
-  const isFunction = (symbol: ts.Symbol): boolean =>
-    ast.checker.getTypeOfSymbolAtLocation(symbol, ast.entryFile).getCallSignatures().length > 0;
-  const functions = options.hostBridge === "off" ? [] : lost.filter(isFunction);
+  const functions = hasBridge(options) ? lost.filter((symbol) => isFunction(symbol, ast)) : [];
   const exports = functions.map((symbol) => ({
     what: `the export '${symbol.name}', which takes or returns more than data,`,
     at: declarationOf(symbol, ast),
   }));
-  return [...programNeeds(ast, ofPage), ...exports];
+  return [...programNeeds(ast, ofPage, system), ...exports];
 }
+
+/** Whether the program's own code has the word. */
+const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
+  sourceFiles.some(({ isDeclarationFile, text }) => !isDeclarationFile && word.test(text));
 
 /** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
 function addBridge(
   program: JavaScriptProgram,
   targets: readonly BridgedExport[],
   ast: MultiTypedAST,
-  more: string,
+  { callsMain, more }: { readonly callsMain: boolean; readonly more: string },
   options: CompileOptions,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
-    (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+    (pattern) => names(ast, pattern),
     requestedCompileTarget(options) === "linear" ? "memory" : options.jsStringBuiltins ? "mailbox" : "packs",
+    callsMain,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
@@ -257,21 +278,32 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     },
     program.resolutions,
   );
-  const refusal = sourceErrors(ast, program, options);
+  const isCommand = isWasiCommand(options);
+  const system = isCommand ? systemUse(ast) : undefined;
+  const refusal = sourceErrors(ast, program, options, system);
   if (refusal) return failResult(refusal.map(undefine));
 
   const targets = programExports(ast, options);
-  const lost = lostExports(ast, targets);
+  const callsMain = isCommand && startsWithMain(ast);
+  const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
+  // A module without a function for the outside starts by itself.
+  const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const { joined: page, warnings } = pageUse(ast, options.platform === "web");
-  const lacks = options.ir ? [] : programLacks(ast, lost, page?.globals ?? new Set(), options);
+  const lacks = options.ir ? [] : programLacks(ast, lost, page?.globals ?? new Set(), system, options);
   if (lacks.length > 0) return failed(lacks);
-  const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const plain = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const javaScript = system ? joinSystem(plain, system) : plain;
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   if (page) joinPage(javaScript, page);
-  const entry =
-    page || ts.isExternalModule(ast.entryFile)
-      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "", options)
-      : javaScript.entry;
+  const runsLater = names(ast, RUNS_LATER);
+  // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
+  // await at its top level, and the top-level bindings of a script that another file runs have no storage.
+  const hasBridgeEntry = page !== undefined || (hasFunctions && ts.isExternalModule(ast.entryFile));
+  const entry = hasBridgeEntry
+    ? addBridge(javaScript, targets, ast, { callsMain, more: page ? PAGE_ENTRY : "" }, options)
+    : javaScript.entry;
+  if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
+    javaScript.files[entry] += JOBS_EXPORTS;
   const result = await compileMulti(
     javaScript.files,
     entry,
@@ -290,7 +322,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, program.files, locate),
     errors: [
-      ...checkerErrors(ast, isTypeScriptSource).map(undefine),
+      ...checkerErrors(ast, isTypeScriptSource, system).map(undefine),
       ...lost.map((symbol) => ({
         ...entryRow(
           program.entry,
@@ -304,7 +336,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       ...warnings.map(({ at, message }) => ({ ...entryRow(program.entry, message, "warning"), ...placeOf(at) })),
     ],
     // The bridge adds a statement and exports of its own.
-    hasMain: targets.some(({ exportName }) => exportName === "main"),
+    hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };

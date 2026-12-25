@@ -12,7 +12,7 @@ import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
-import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import { ts } from "../../ts-api.js";
 
 /** An argument as a carrier. */

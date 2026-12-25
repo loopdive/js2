@@ -146,8 +146,8 @@ The imports a module needs depend on the compile target:
   available. A plain call to an export carries numbers (a boolean arrives as 0 or 1).
   Strings, arrays and objects cross through the generated `.imports.js` loader, or
   through `wrapCompiledExports` from `@loopdive/js2/runtime` when you compile from JavaScript.
-- **`--no-ir --target wasi`** emits WasmGC that reads and writes through WASI Preview 1,
-  for runtimes such as Wasmtime. Only the legacy compiler, `--no-ir`, has it for now.
+- **`--target wasi`** emits WasmGC that reads and writes through WASI Preview 1,
+  for runtimes such as Wasmtime.
 - **`--target linear`** emits a linear-memory module without WasmGC.
 
 Useful local commands:

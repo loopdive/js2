@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9177) What a program needs that the IR path lacks, above all things of its host: a module of this path imports nothing.
+ * (#9177) What a program needs that the IR path lacks, above all things of its host: a module of this path imports only clocks,
+ * a wake-up call and the page.
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
@@ -10,8 +11,10 @@ import {
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
+import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { isTypeScriptName } from "./javascript-program.js";
 import { isGuarded, valueSymbol } from "./name-reads.js";
+import { isBareProcess, type SystemUse } from "./system-program.js";
 
 /** What a program asks for, in words, and the first place that does. */
 export interface ProgramNeed {
@@ -49,20 +52,13 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
 }
 
 /** The names Node, Deno and Bun define beyond the ones the checker's library or {@link HOST_ONLY_GLOBAL_NAMES} has. */
-const RUNTIME_NAMES: ReadonlySet<string> = new Set([
-  "Buffer",
-  "setImmediate",
-  "clearImmediate",
-  "__dirname",
-  "__filename",
-  "Deno",
-  "Bun",
-]);
+const RUNTIME_NAMES: ReadonlySet<string> = new Set(["Buffer", "__dirname", "__filename", "Deno", "Bun"]);
 
 const HOST_NAMES = [HOST_ONLY_GLOBAL_NAMES, STANDALONE_ABSENT_GLOBAL_NAMES, RUNTIME_NAMES];
 
 /** Whether the realm lacks the global `name`, which the page's or Node's has. */
 function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
+  if (LIBRARY_GLOBALS.has(name)) return false;
   if (HOST_NAMES.some((names) => names.has(name))) return true;
   if (GLOBAL_VALUE_NAMES.has(name)) return false;
   const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
@@ -103,11 +99,15 @@ function missingModule(specifier: ts.Expression, checker: ts.TypeChecker): Progr
   return inProgram ? [] : [{ what: `the module ${specifier.getText()}`, at: specifier }];
 }
 
-/** The modules that imports, re-exports and `import()` of a text load and the program does not have. */
-function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): ProgramNeed[] {
+/** The modules that imports and re-exports load and neither the program nor the library of `system` has. */
+function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: SystemUse | undefined): ProgramNeed[] {
+  const served = system?.imports.get(file.fileName);
+  const isServed = (statement: ts.Statement): boolean =>
+    ts.isImportDeclaration(statement) && served?.has((statement.moduleSpecifier as ts.StringLiteral).text) === true;
   return file.statements.flatMap((statement) =>
     (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
     statement.moduleSpecifier &&
+    !isServed(statement) &&
     loadsModule(statement, file, checker)
       ? missingModule(statement.moduleSpecifier, checker)
       : [],
@@ -131,8 +131,15 @@ function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | und
   return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
 }
 
-/** The needs, each once. `ofPage` names the globals that the program gets from its page. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST, ofPage: ReadonlySet<string>): ProgramNeed[] {
+/**
+ * The needs, each once. `ofPage` names the globals that the program gets from its page, and `system` what a command
+ * gets of `process` and `node:fs`.
+ */
+export function programNeeds(
+  { sourceFiles, checker }: MultiTypedAST,
+  ofPage: ReadonlySet<string>,
+  system: SystemUse | undefined,
+): ProgramNeed[] {
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
@@ -165,16 +172,19 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, ofPage: Re
       // A property of `globalThis` has no symbol: the page's globals are names only.
       const isOfPage = symbol !== undefined && ofPage.has(node.text);
       const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
-      if (what && symbol !== "none" && !comesFromProgram(symbol) && !isGuarded(node)) add({ what, at: node });
+      const isServed = system !== undefined && isBareProcess(node);
+      if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node))
+        add({ what, at: node });
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
       if (node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
+  system?.missing.forEach(add);
   for (const file of sourceFiles) {
     if (file.isDeclarationFile) continue;
-    [...missingModules(file, checker), ...moduleGenerators(file)].forEach(add);
+    [...missingModules(file, checker, system), ...moduleGenerators(file)].forEach(add);
     visit(file);
   }
   return [...needs.values()];

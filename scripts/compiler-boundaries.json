@@ -3157,6 +3157,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/shared/contracts/agent-entries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/wasm/model/instruction-walk.ts",
       "state": "clean",
       "layer": "wasm-model"
@@ -6761,6 +6766,16 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/embedder-hosts.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
+      "path": "src/runtime/wake-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/value-bridge.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -6816,6 +6831,22 @@
       "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
     },
     {
+      "path": "src/ir-option/system-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
+      "path": "src/ir-option/system-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves with javascript-program.ts, whose programs it joins."
+    },
+    {
       "path": "src/ir-option/javascript-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -6854,6 +6885,14 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Moves with the package option's compile entry; it depends on the public option type only."
+    },
+    {
+      "path": "src/ir-option/command-main.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the analysis it reads."
     },
     {
       "path": "src/ir-option/compile.ts",
@@ -7822,6 +7861,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-console-line.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-console.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -7869,6 +7913,16 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/host-io.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/system-calls.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/host-time.ts",
       "state": "clean",
       "layer": "foundation"
@@ -7904,6 +7958,11 @@
       "layer": "standalone-platform"
     },
     {
+      "path": "src/runtime/platform/wasi/thrown-report.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/wasi/host-time.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -7915,6 +7974,11 @@
     },
     {
       "path": "src/runtime/platform/wasi/stdout-flush.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/system-calls.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -8338,6 +8402,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-io.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-system-calls.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -8471,9 +8545,14 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/test262-agent-entries.ts",
+      "path": "src/ir/program/dynamic-agent-head.ts",
       "state": "clean",
-      "layer": "foundation"
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-command-failures.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-agent-waiters.ts",
@@ -8545,12 +8624,12 @@
       "nextBoundary": "The console library's source (#7172), compiled into a program as its text; no compiler module imports it."
     },
     {
-      "path": "src/compiler/timer-library.ts",
+      "path": "src/compiler/global-libraries.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "8917",
-      "nextBoundary": "The timer library of a program (#8917); moves with realm-library-supply.ts."
+      "nextBoundary": "The libraries of the globals that every host has (#8917, #9339); moves with realm-library-supply.ts."
     },
     {
       "path": "src/stdlib/generated/timers-library.ts",
@@ -8558,7 +8637,47 @@
       "layer": "mixed-needs-split",
       "destination": "compiler",
       "owner": "8917",
-      "nextBoundary": "Generated text of src/stdlib/timers (#8917), written by scripts/build-realm-libraries.mjs; a source join of compiler/timer-library.ts."
+      "nextBoundary": "Generated text of src/stdlib/timers (#8917), written by scripts/build-realm-libraries.mjs; a source join of compiler/global-libraries.ts."
+    },
+    {
+      "path": "src/stdlib/encoding/decoder.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "A part of the libraries of TextDecoder and TextEncoder (#9339), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/encoding/encoder.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "A part of the libraries of TextDecoder and TextEncoder (#9339), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/encoding/utf8.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "A part of the libraries of TextDecoder, TextEncoder and node:fs (#9287, #9339), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/generated/encoding-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9339",
+      "nextBoundary": "Generated text of src/stdlib/encoding (#9339), written by scripts/build-realm-libraries.mjs; a source join of compiler/global-libraries.ts."
+    },
+    {
+      "path": "src/stdlib/generated/system-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "Generated text of src/stdlib/system (#9287), written by scripts/build-realm-libraries.mjs; a source join of ir-option/system-library.ts."
     },
     {
       "path": "src/stdlib/timers/index.ts",
@@ -8567,6 +8686,94 @@
       "destination": "compiler",
       "owner": "8917",
       "nextBoundary": "The timer library's source (#8917), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/timers/microtasks.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9257",
+      "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/timers/performance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9257",
+      "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/timers/time-origin.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9257",
+      "nextBoundary": "A time library's source (#9257), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/ending.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/environment.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/input.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/memory.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/output.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/streams.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
+    },
+    {
+      "path": "src/stdlib/system/text-coding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9287",
+      "nextBoundary": "A part of the library of process and node:fs (#9287), compiled into a program as its text; no compiler module imports it."
     },
     {
       "path": "src/runtime/wasmgc/values/ascii-cursor-checks.ts",

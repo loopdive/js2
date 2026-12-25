@@ -10,8 +10,8 @@
 - **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
   you ask for it.
 - **What the IR path does not support yet is an error** that names it, its place in the
-  source and `--no-ir`: `--target wasi`, source maps, WIT, `--link`, `--utf8-storage`, and
-  programs that use the web page, timers, Node's modules, functions of the host or a
+  source and `--no-ir`: source maps, WIT, `--link`, `--utf8-storage`, and programs that use
+  the web page, Node's modules other than `node:fs` under WASI, functions of the host or a
   generator function at the top of a module. A build that uses one of these needs
   `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
 - **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
@@ -30,6 +30,14 @@
 
 ### Added
 
+- `--target wasi` on the IR path. The command starts with the exported `main`, writes
+  `console.error` to the error stream, waits for timers, and ends with status 1 after an
+  error or a rejected promise that nothing handles.
+- `process` and `node:fs` for `--target wasi` on the IR path: arguments, environment, exit
+  status, `stdin` as a stream, `stdout.write`, and reading and writing files.
+- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
+  path without `--target wasi`: the program returns to its host, which calls it again when
+  the next timer is due.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
@@ -46,7 +54,8 @@
 
 ### Fixed: wrong results
 
-- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
+- On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
+  time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).

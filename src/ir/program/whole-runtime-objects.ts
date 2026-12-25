@@ -18,7 +18,7 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
  * (`Symbol.match`), and the built-in constructors its classes extend. `super(…)` of any other one is a run-time abort.
  * (#9225) So is whether its agent may block, which only the host's text for that says.
  */
-type OwnObjectFacts = "namesSymbol" | "newTargetConstructors" | "cannotBlock";
+type OwnObjectFacts = "namesSymbol" | "newTargetConstructors" | "isCommand" | "yieldsToHost" | "cannotBlock";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {
@@ -62,7 +62,7 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
 
 /**
  * (#8635) What a program has to expect of its objects if a text it cannot read made some of them: everything. What the
- * realm cannot serve is not here (`OwnObjectFacts`): there each text answers for itself.
+ * realm cannot serve is not here (`OwnObjectFacts`), nor whether it is a command: there each text answers for itself.
  */
 export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts>> = {
   present: true,

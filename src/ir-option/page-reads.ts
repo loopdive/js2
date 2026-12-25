@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9298) Finds the globals of its page that a program reads. */
 import { isDomDeclaration } from "../checker/index.js";
+import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
+import { isAmbient } from "./javascript-program.js";
 import { isGuarded, valueSymbol } from "./name-reads.js";
 
 export interface PageWarning {
@@ -20,12 +22,6 @@ interface PageReads {
   readonly library?: ts.SourceFile;
   readonly warnings: readonly PageWarning[];
 }
-
-/** Programs without a page measure time too: this is for the clock to bring (#9257), not for a page. */
-const OF_CLOCK: ReadonlySet<string> = new Set(["performance"]);
-
-const isAmbient = (declaration: ts.Declaration): boolean =>
-  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
 
 /** The names that the scripts among `files` declare. One that the page has too stands for the page's in the checker. */
 function scriptNames(files: readonly ts.SourceFile[]): Set<string> {
@@ -58,11 +54,11 @@ function isAssigned(name: ts.Identifier): boolean {
 export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeChecker, forPage: boolean): PageReads {
   const own = scriptNames(files);
   const symbols = new Map<string, ts.Symbol | undefined>();
-  /** The page's global `name`, unless the realm or the program has one. */
+  /** The page's global `name`, unless the realm, a library of js2 or the program has one. */
   const symbolOf = (name: string): ts.Symbol | undefined => {
     if (!symbols.has(name)) {
       const global =
-        GLOBAL_VALUE_NAMES.has(name) || OF_CLOCK.has(name) || own.has(name)
+        GLOBAL_VALUE_NAMES.has(name) || LIBRARY_GLOBALS.has(name) || own.has(name)
           ? undefined
           : checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
       const isOfPage = global?.declarations?.some(isDomDeclaration) === true;

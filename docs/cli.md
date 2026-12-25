@@ -179,8 +179,8 @@ also for `compileMulti`, `compileFiles` and `compileProject`.
 Where a request needs something the IR path does not support yet, it stops with an
 error that names it, the place in the source and `--no-ir`. That holds for:
 
-- `--target wasi` and the options in the list below;
-- a program that uses timers, `performance` or `process`, unless a `typeof` test guards the use;
+- the options in the list below;
+- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program;
 - an exported function that takes or returns something other than data, such as a
@@ -190,6 +190,18 @@ error that names it, the place in the source and `--no-ir`. That holds for:
 With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
 that code throws when it is reached, and that export is left out. An option the IR path
 lacks stays an error.
+
+Timers, `queueMicrotask` and `performance.now()` work on the IR path. Without `--target
+wasi` a waiting program returns to its host, so the page stays usable, and imports two
+functions of `env`: `__monotonic_now()` answers a time in milliseconds that never goes
+back, and `__wake_after(ms)` asks to call the export `__js2b_resume` once after that
+time, instead of what it asked for before, or never where `ms` is `Infinity`.
+`buildCompiledImports` has both; give it the instance by `imports.setInstance(instance)`.
+An error that no code catches, in a timer or in a rejected promise, is thrown there and not
+to whoever called the program. After an error in its start a program gets no further calls.
+`unref()` is without effect on the host, which cannot tell whether other work is left: a
+timer with it fires only while the program has others that wait. A script with timers is
+compiled as a module.
 
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
@@ -208,8 +220,8 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `--target wasi`, `--wit`, `--link`, `--utf8-storage` and `.cts`
-  files. `--target linear` has no input or output.
+- It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files. `--target linear`
+  has no input or output.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
@@ -228,7 +240,20 @@ What it does not do yet:
 - `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
   direct path.
 - `eval` and `new Function` throw, also with a literal text.
-- `Date.now()` and `new Date()` answer 0, as on the direct path without WASI.
+- `TextDecoder` knows UTF-8, UTF-16LE and windows-1252 (also called Latin-1) and refuses
+  other encodings with a `RangeError`, as the standard does for unknown ones.
+- `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
+- With `--target wasi` it has the part of `process` and `node:fs` that commands use for
+  input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of
+  Node. A program with timers or input is larger there: 300 to 850 KB.
+
+With `--target wasi` both paths make a command. It runs the modules, then the exported
+`main` if that takes no arguments and returns nothing or a promise of nothing. On the IR
+path `console.error` and `console.warn` write to the error stream. An error that nothing
+catches, also one in a timer or in a rejected promise, is printed there and ends the
+command with status 1. An exported function that a host calls first runs the modules and
+`main` before it. A top-level `await` that nothing can end gives status 13, as in
+Node.
 
 ### `--js-string-builtins`
 

@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary } from "../compiler/console-library.js";
-import { TIMER_LIBRARY } from "../compiler/timer-library.js";
+import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   type DemandedLibraries,
   demandedLibraries,
   markLibrarySources,
+  missesLibraryGlobal,
   type RealmLibrarySupply,
   type SourceSupply,
   withLibrarySources,
@@ -593,7 +594,10 @@ function present(
     );
     markLibrarySources(ast.sourceFiles, libraries.sources);
     if (readable) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
-    return withoutDiagnostics(ast, isPrivateChainDiagnostic);
+    return withoutDiagnostics(
+      ast,
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(libraries.sources, diagnostic),
+    );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
   const { files: parserFiles, ast: suppliedAst } = linkedGraph(
@@ -643,7 +647,7 @@ function present(
     );
   };
   // The libraries are JavaScript.
-  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+  const supplies = options.allowJs ? [...GLOBAL_LIBRARIES, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   // (#8759) No source library joins a program on a compiled one.
   if (!options.allowJs || demanded.compiled) return compileWith(demanded);

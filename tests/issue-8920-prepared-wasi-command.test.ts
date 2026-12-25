@@ -38,22 +38,23 @@ async function build(source: string, backend: keyof typeof BACKENDS, fileName?: 
   return new WebAssembly.Module(result.binary as BufferSource);
 }
 
-/** Runs `_start`, then `after`; what the program wrote, and what ended it. */
+/** Runs `_start`, then `after`; what the program wrote, its exit status and what ended it otherwise. */
 async function run(module: WebAssembly.Module, after?: (exports: Record<string, Function>) => void) {
   const file = join(folder, "stdout");
   const stdout = openSync(file, "w");
-  const wasi = new WASI({ version: "preview1", stdout });
+  const wasi = new WASI({ version: "preview1", returnOnExit: true, stdout });
   let thrown: unknown;
+  let status: number | undefined;
   try {
     const instance = await WebAssembly.instantiate(module, wasi.getImportObject() as WebAssembly.Imports);
-    wasi.start(instance);
+    status = wasi.start(instance);
     after?.(instance.exports as Record<string, Function>);
   } catch (error) {
     thrown = error;
   } finally {
     closeSync(stdout);
   }
-  return { bytes: readFileSync(file), thrown };
+  return { bytes: readFileSync(file), thrown, status };
 }
 
 /** Runs `_start` on a host whose `fd_write` answers from `errors` first, then takes `most` bytes; what it took. */
@@ -75,6 +76,7 @@ async function runOnPipe(module: WebAssembly.Module, most: number, errors: numbe
       memory.setUint16(event + 8, 0, true);
       return 0;
     },
+    proc_exit(): void {},
   };
   const { exports } = await WebAssembly.instantiate(module, { wasi_snapshot_preview1 });
   const memory = new DataView((exports.memory as WebAssembly.Memory).buffer);
@@ -99,6 +101,7 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(WebAssembly.Module.imports(module).map(({ module, name }) => `${module}.${name}`)).toEqual([
       "wasi_snapshot_preview1.fd_write",
       "wasi_snapshot_preview1.poll_oneoff",
+      "wasi_snapshot_preview1.proc_exit",
     ]);
     const { bytes, thrown } = await run(module);
     expect(thrown).toBeUndefined();
@@ -107,9 +110,8 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
   });
 
   it("hands over the text before an exception ends the program", async () => {
-    const { bytes, thrown } = await run(await build(`console.log("before"); throw new Error("no");`, backend));
-    expect(bytes.toString()).toBe("before\n");
-    expect(thrown).toBeInstanceOf(WebAssembly.Exception);
+    const { bytes, thrown, status } = await run(await build(`console.log("before"); throw new Error("no");`, backend));
+    expect({ text: bytes.toString(), thrown, status }).toEqual({ text: "before\n", thrown: undefined, status: 1 });
   });
 
   it("hands over only the new text when an exported function ends", async () => {
@@ -184,6 +186,7 @@ describe.each(["wasmgc", "linear"] as const)("#8920 a WASI command on %s", (back
     expect(hostImportInventory?.map(({ name, classification }) => [name, classification])).toEqual([
       ["fd_write", "platform-capability"],
       ["poll_oneoff", "platform-capability"],
+      ["proc_exit", "platform-capability"],
     ]);
   });
 

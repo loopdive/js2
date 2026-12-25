@@ -653,10 +653,21 @@ export interface DynamicSourceInput {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   /** (#7354 U) What the code that cannot be lowered does (`IrProgramSourceInput.unlowerableBodies`). */
   readonly unlowerableBodies?: Pick<AbortBodies, "throwsErrors">;
+  /** (#9157) The program runs as a command of its host. */
+  readonly isCommand?: boolean;
+  /** (#9257) The program returns to its host instead of waiting for a timer. */
+  readonly yieldsToHost?: boolean;
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
   };
 }
+
+/** Whether the program's unsupported code throws errors, and how it ends and waits. */
+const failuresOf = ({ unlowerableBodies, isCommand, yieldsToHost }: DynamicSourceInput) => ({
+  throwsErrors: unlowerableBodies?.throwsErrors,
+  isCommand,
+  yieldsToHost,
+});
 
 /**
  * The units that can own the program's shared functions (`shared-functions.ts`). A re-export-only entry has no
@@ -920,7 +931,7 @@ export function programDynamicContracts(
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
-      throwsErrors: input.unlowerableBodies?.throwsErrors,
+      ...failuresOf(input),
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
     wholeRuntime,

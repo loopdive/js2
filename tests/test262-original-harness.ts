@@ -113,7 +113,7 @@ const PROJECT_ROOT = join(import.meta.dirname ?? ".", "..");
 const HARNESS_ROOT = join(PROJECT_ROOT, "test262", "harness");
 const RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-fyi-runtime.js");
 const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js");
-/** (#9225) The flag `CanBlockIsFalse`, on a host that has the entry (`src/shared/contracts/test262-agent-entries.ts`). */
+/** (#9225) The flag `CanBlockIsFalse`, on a host that has the entry (`src/shared/contracts/agent-entries.ts`). */
 const CANNOT_BLOCK = "try { __js2wasm_agent_cannot_block(); } catch (error) {}\n";
 const sourceCache = new Map<string, string>();
 

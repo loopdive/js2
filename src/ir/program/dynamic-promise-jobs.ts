@@ -18,6 +18,7 @@ import {
 } from "../../shared/contracts/promise-members.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { noteReaction, noteRejection } from "./dynamic-command-failures.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -146,6 +147,7 @@ export function settlePromise(
     numberConst(0, zero),
     argumentCount(reactions, count),
     ...(state === PROMISE_STATE.rejected ? reportUnhandled(b, instr, promise, count) : []),
+    ...(state === PROMISE_STATE.rejected ? noteRejection(b, instr, promise, count) : []),
     ...forEachArgument(b, "promise reaction index", reactions, zero, count, (reaction) =>
       enqueueReactionJob(b, instr, settled, reaction, value),
     ),
@@ -312,6 +314,7 @@ export function reactTo(
         ...reportHandled(b, instr, promise, state),
         realmCall("js.object.promise-result", [promise], settledWith),
         ...enqueueReactionJob(b, instr, state, reaction, settledWith),
+        ...noteReaction(b, promise, state, reaction),
       ],
     ),
   ];

@@ -15,7 +15,6 @@ import {
   WINDOW,
   type Wire,
 } from "../shared/contracts/page-abi.js";
-import type { ImportIntent } from "../index.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
 import { bytesOf, type Holder, isError, isHolder, isList, isRecord, tagOf, textOfBytes } from "./page-values.js";
@@ -34,15 +33,7 @@ export interface PageOptions {
 }
 
 /** The program's exports, once its instance exists. */
-type ProgramExports = () => Record<string, Function> | undefined;
-
-/** What the import of `intent` calls, if that is the page. */
-export const pageBinding = (
-  intent: ImportIntent,
-  options: PageOptions | undefined,
-  exports: ProgramExports,
-): Function | undefined =>
-  intent.type === "page_exchange" ? new PageHost(options ?? {}, exports).exchange : undefined;
+export type ProgramExports = () => Record<string, Function> | undefined;
 
 /** What the page's document makes for a program that lives in an element. A range, say, would reach around that. */
 const MAKERS = new Set([

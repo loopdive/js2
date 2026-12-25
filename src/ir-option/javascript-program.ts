@@ -25,6 +25,11 @@ interface Mapping {
 }
 const { decodeMappings } = ts as unknown as { decodeMappings(mappings: string): Iterable<Mapping> };
 
+/** Whether a declaration only says that something is there. */
+export const isAmbient = (declaration: ts.Declaration): boolean =>
+  declaration.getSourceFile().isDeclarationFile ||
+  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
+
 interface PlacedSource {
   readonly fileName: string;
   readonly locate: NonNullable<EditedText["locate"]>;

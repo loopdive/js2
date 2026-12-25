@@ -26,7 +26,7 @@ import {
 } from "../functions/function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
+import { REALM_DRAIN_JOBS_HELPER, REALM_DRAIN_LAST_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { emitImportMeta } from "./import-meta.js";
@@ -135,17 +135,16 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
  */
 function runningJobs({ builder, resolver }: ModuleInitChunkHost, evaluate: () => IrValueId | undefined): void {
   if (resolver?.realmJobs?.() !== true) return void evaluate();
-  const drain = (): void => void builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
   const run = (): void => {
     const evaluation = evaluate();
-    if (resolver.endsStartup?.() === true) drain();
+    if (resolver.endsStartup?.() === true) builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
     if (evaluation !== undefined) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_OUTCOME), [evaluation], null);
   };
   if (resolver.errorEndsStartup?.() !== true) return void run();
   const body = builder.collectBodyInstrs(run);
   const payloadSlot = builder.declareSlot("__startup_error", { kind: "externref" });
   const caught = builder.collectBodyInstrs(() => {
-    drain();
+    builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_LAST_JOBS_HELPER), [], null);
     builder.emitThrow(builder.emitSlotReadAs(payloadSlot, irDynamic()));
   });
   builder.emitTry({ body, catchClause: { payloadSlot, body: caught } });

@@ -64,7 +64,6 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each<[string, CompileOptions, string]>([
-    ["wasi", { target: "wasi" }, "the target 'wasi'"],
     ["WIT", { wit: true }, "the option 'wit'"],
     ["UTF-8 storage", { utf8Storage: true }, "the option 'utf8Storage'"],
     ["the bridge", { hostBridge: "always" }, `the option 'hostBridge' with the value "always"`],
@@ -92,7 +91,6 @@ describe("#9177 the IR path is the default", () => {
       "'URL.createObjectURL'",
     ],
     ["a shorthand property", "export function f(): object { return { innerWidth }; }", "'innerWidth'"],
-    ["timers", "export function f(): void { setTimeout(() => {}, 1); }", "'setTimeout'"],
     [
       "a module of Node",
       `import { join } from "node:path"; export const f = (): string => join("a", "b");`,
@@ -105,20 +103,19 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of globalThis",
-      "export function f(): number { return globalThis.setTimeout ? 1 : 2; }",
-      "'setTimeout'",
+      "export function f(): number { return globalThis.structuredClone ? 1 : 2; }",
+      "'structuredClone'",
     ],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof queueMicrotask; export function f(): string { queueMicrotask(() => {}); return has; }",
-      "'queueMicrotask'",
+      "const has = typeof structuredClone; export function f(): string { structuredClone(1); return has; }",
+      "'structuredClone'",
     ],
     [
       "a generator of a module",
       "function* g() { yield 1; } export function f(): number { return g().next().value as number; }",
       "the generator 'g' of a module",
     ],
-    ["performance", "export function f(): number { return performance.now(); }", "'performance'"],
     [
       "a declared function",
       "declare function h(a: number): number; export function f(): number { return h(1); }",
@@ -146,8 +143,8 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of a cast globalThis",
-      "export function f(): void { (globalThis as any).setTimeout(() => {}, 1); }",
-      "'setTimeout'",
+      "export function f(): void { (globalThis as any).structuredClone(1); }",
+      "'structuredClone'",
     ],
     [
       "a module of import()",
@@ -181,7 +178,7 @@ describe("#9177 the IR path is the default", () => {
   it("names the place of each need, in its own file and once", async () => {
     const files = {
       "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
-      "./later.ts": "export const later = (): void => {\n  setTimeout(() => {}, 1);\n  setTimeout(() => {}, 2);\n};",
+      "./later.ts": "export const later = (): void => {\n  structuredClone(1);\n  structuredClone(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
@@ -234,6 +231,8 @@ describe("#9177 the IR path is the default", () => {
       "an own Date",
       "class Date { static now(): number { return 3; } } export function f(): number { return Date.now(); }",
     ],
+    ["timers", "export function f(): void { setTimeout(() => {}, 1); queueMicrotask(() => {}); }"],
+    ["performance", "export function f(): number { return performance.now(); }"],
     ["the console", `export function f(): void { console.log("x"); }`],
     ["newer built-ins", "export function f(): number { return new Set([1]).union(new Set([2])).size; }"],
     [
