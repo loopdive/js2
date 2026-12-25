@@ -2,6 +2,7 @@
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import {
+  buildFunctionPrototypeLinkDefinition,
   buildSourceObjectInheritsDefinition,
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
@@ -59,6 +60,10 @@ export function sourceFunctionRows(
     "js.object.source-text": {
       signature: { params: [EXTERNREF], results: [EXTERNREF] },
       body: (d, tx) => sourceTextBody(nativeBuiltinFunctionOperands(tx, d.kernel), sourceBag(d, tx), false),
+    },
+    "js.object.link-function-prototype": {
+      signature: { params: [EXTERNREF], results: [] },
+      body: ({ layouts }) => buildFunctionPrototypeLinkDefinition(layouts.object.typeIndex),
     },
     "js.object.link-constructor-heritage": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },

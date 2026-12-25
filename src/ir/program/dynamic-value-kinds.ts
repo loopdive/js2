@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import { isInstanceViewed } from "../core/frame-forms.js";
 import { DISPOSABLE_STACK_FAMILIES } from "../../shared/contracts/disposable-stacks.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
@@ -223,6 +224,12 @@ export const MEMBER_ACCESS_ARM: Readonly<
   proxy: "proxy",
   object: "object",
 };
+
+/** The kinds of `undefined` and `null`, which RequireObjectCoercible and ToObject refuse. */
+export const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
+/** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
+export const isKernelObject = (kind: CarrierKind): boolean =>
+  MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
 
 /**
  * (#7354 C2) Whether a kind's values are ordinary objects of the realm's layout: the kind whose member access is the
@@ -609,6 +616,12 @@ export function carrierKindOf(
   if (isArrayLiteralCall(definition) || definition?.kind === "dyn.global_object") return "object";
   if (type?.kind === "dynamic") return type.tag === JS_TAG_IDS.Function ? "function" : "dynamic";
   if (type?.kind === "string") return type.kind;
+  // (#8948) A sealed instance is an object. A nullable reference to one, and what its slot holds on the carrier, is any value.
+  if (type?.kind === "class") return "object";
+  if (type && isInstanceViewed(type)) return "dynamic";
+  // (#9151) So is what a vector of carriers holds.
+  const isStored = definition?.kind === "class.get" || definition?.kind === "vec.get";
+  if (isStored && type?.kind === "val" && type.val.kind !== "f64") return "dynamic";
   if (type?.kind === "callable") return "function";
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
   const feature =

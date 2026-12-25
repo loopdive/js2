@@ -48,6 +48,10 @@ Found while checking, wrong on main too: `o.__proto__ = p` did nothing in a prog
 Object.prototype's own properties, because the accessor's walk (#9372) looks for the root's `__proto__`. The use now asks
 the realm for it (`heldFamilies`, `src/ir/program/native-realm-requirements.ts`).
 
+Also wrong since #9265: a Module parsed by a bare language version lost its export as the mark of a Module (`asModule`,
+`src/checker/parse-user-source.ts`), so a TypeScript file's `export default` of an expression read null or threw
+(`tests/issue-8974-export-default-expression.test.ts`).
+
 Three rows of older tests pinned a refusal or an abort of what now runs; they compare with Node.
 
 Tests: `tests/issue-9422-eval-train.test.ts`.

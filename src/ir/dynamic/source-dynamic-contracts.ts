@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
@@ -70,8 +71,8 @@ import {
   mayReadComputedKey,
   programGlobalNames,
   type GlobalNamesByKey,
-  readsGlobalThisObject,
   scriptVarOfRealmGlobal,
+  globalMemberValues,
   unchangedGlobalMember,
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
@@ -90,7 +91,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { boundCodeStrictness, programAbsences, programFacts } from "./source-program-facts.js";
+import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
@@ -108,6 +109,7 @@ import {
   stripParens,
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+import { PREPARED_FOR_IN_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { scriptVarEntries } from "../realm-library/demand.js";
@@ -169,6 +171,9 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
 const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "json"] as const;
+const needsSharedFunctions = ({ sitesOf }: DynamicImports, { held, costs }: ProgramFacts): boolean =>
+  sitesOf.size > 0 ||
+  REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects: held, catches: costs.catches }, family));
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -179,6 +184,8 @@ const FOR_IN_PLAN = Object.freeze({
   get: irIntrinsicFuncRef("js.object.key-list-get"),
   has: irIntrinsicFuncRef("js.object.has"),
 });
+/** (#9343) The object to walk of a receiver typed as a string, for which `programObjects` holds the String object. */
+const STRING_FOR_IN = Object.freeze({ object: irRuntimeFuncRef(PREPARED_FOR_IN_OBJECT) });
 /** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
 const PROXY_FOR_IN_PLAN = Object.freeze({
   ...FOR_IN_PLAN,
@@ -257,6 +264,12 @@ function ofUntypedParameter(checker: ts.TypeChecker, pattern: ts.ArrayBindingPat
   // An optional callback has a union with `undefined` as its type, which has no signatures of its own.
   return !contextual || !checker.getNonNullableType(contextual).getCallSignatures().length;
 }
+
+/** (#7377) The contracts of a for-in over `receiver`. */
+const forInPlanOf = (checker: ts.TypeChecker, proxies: boolean) => (receiver: ts.Expression) => ({
+  ...(proxies ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
+  ...(mayBeString(checker.getTypeAtLocation(receiver)) ? STRING_FOR_IN : {}),
+});
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -587,7 +600,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
-    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN | typeof PROXY_FOR_IN_PLAN;
+    readonly dynamicForInPlan?: ReturnType<typeof forInPlanOf>;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -683,7 +696,8 @@ export function sharedFunctionOwners(
 /**
  * The built-ins a read of the global object may answer: (#8551) all where the program reads it by a key it does not
  * spell (`globalThis[name]`), and that object holds each built-in under its name: every property a Script's declarations
- * give it is known, and none is the realm's; (#8679) else those it spells beside the object.
+ * give it is known, and none is the realm's; (#8679) else those it spells beside the object, (#9345) and those it reads as
+ * a member of it, which the program takes from the realm.
  */
 const readableGlobalNames = (
   startupSources: readonly ts.SourceFile[],
@@ -691,13 +705,13 @@ const readableGlobalNames = (
   sourceGoal: SourceGoalPlan,
   vars: ReturnType<typeof scriptVarProperties> | undefined,
   { isPristineGlobal }: RealmGlobals,
-  { stored }: GlobalNamesByKey,
+  heldNames: ReadonlySet<string>,
 ): "all" | ReadonlySet<string> =>
   sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
   (startupSources.every((file) => sourceGoal(file) === "module") ||
     (vars !== undefined && sourceGoal(vars.source) === "script" && leavesRealmGlobals(vars.source)))
     ? "all"
-    : stored;
+    : heldNames;
 
 /** The global names the program's literal evals publish. */
 const publishedNames = ({ publishingEvalSources }: LiteralDynamicCodeSites): ReadonlySet<string> =>
@@ -799,6 +813,7 @@ export function programDynamicContracts(
     identity,
     propertyReadBase,
     moduleExports,
+    sealedFacts,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -808,6 +823,8 @@ export function programDynamicContracts(
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
+    /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -857,13 +874,23 @@ export function programDynamicContracts(
   const globalNames = programGlobalNames(checker, sourceFiles);
   const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal, undefinedReceiver);
+  const isScriptThis = (node: ts.Node) => topLevelThis(node) === "script";
+  const literalCallees = literalDynamicCodeCallees(literalCode);
+  const unchangedMember = unchangedGlobalMember(
+    checker,
+    sourceFiles,
+    literalCallees,
+    isScriptThis,
+    globals.isPristineGlobal,
+  );
+  const heldNames = new Set([...globalNames.stored, ...globalMemberValues(sourceFiles, unchangedMember)]);
   const evalGlobalNames = publishedNames(literalCode);
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
         startup: ownStartup,
         sources: own,
-        isScriptThis: (node) => topLevelThis(node) === "script",
+        isScriptThis,
         globals,
         scriptReceiverWrites,
         sharesGlobalObject: wholeRuntime,
@@ -872,6 +899,7 @@ export function programDynamicContracts(
         libraryNames: libraryGlobals(sourceFiles),
         // (#9143) The calls of a dynamic function are not followed: any may leave its receiver out, whoever holds it.
         receivesGlobalObject: (fn) => receivesGlobalObject(fn) || literalFunctions.has(fn.getSourceFile()),
+        receivesObject: sealedFacts?.receivesObject ?? (() => false),
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);
@@ -879,7 +907,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      input,
+      { ...input, holdsScalar: sealedFacts?.holdsScalar },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
@@ -917,7 +945,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       ...stringLane(checker),
-      globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
+      globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, heldNames),
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
@@ -934,7 +962,6 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
-  const literalCallees = literalDynamicCodeCallees(literalCode);
   const codeStrictness = boundCodeStrictness(
     input.codeStrictness,
     functionObjects && objects.functions,
@@ -943,11 +970,7 @@ export function programDynamicContracts(
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
-    (builtinCaller ||
-    imports.sitesOf.size > 0 ||
-    REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects, catches: costs.catches }, family))
-      ? sharedFunctionFallback
-      : undefined);
+    (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
     ownStartup,
     sourceGoal,
@@ -1012,14 +1035,9 @@ export function programDynamicContracts(
             staticFunctionValue(checker, policy, partOf(startupSources, declaration), declaration),
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          ...objectFacts(objects),
+          ...objectFacts(objects, checker),
           isPristineBuiltinGlobal: globals.isPristineGlobal,
-          unchangedGlobalMember: unchangedGlobalMember(
-            checker,
-            sourceFiles,
-            literalCallees,
-            (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
-          ),
+          unchangedGlobalMember: unchangedMember,
           isolatedSymbolBinding,
           mayBeBigInt: provenance.mayBeBigInt,
           mayAnswerBigInt: provenance.mayAnswerBigInt,
@@ -1078,8 +1096,8 @@ export function programDynamicContracts(
   };
 }
 
-/** The resolver facts that the program's objects alone decide. */
-const objectFacts = (objects: ProgramObjects) =>
+/** The resolver facts that the program's objects and the types of its receivers decide. */
+const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
   ({
     createsFunctionValues: () => objects.functions,
     changesPrototypes: () => objects.setsPrototypeOf,
@@ -1090,7 +1108,7 @@ const objectFacts = (objects: ProgramObjects) =>
       return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
     },
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
-    dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
+    dynamicForInPlan: forInPlanOf(checker, objects.realmFamilies.has("proxy")),
   }) satisfies ProgramDynamicContracts["resolver"];
 
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */

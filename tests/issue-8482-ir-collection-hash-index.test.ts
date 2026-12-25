@@ -327,8 +327,8 @@ it(
   "a look-up compares the keys with an equal hash only, not every entry",
   async () => {
     const { comparisons } = await work(`var m = new Map(), s = new Set();
-for (var i = 0; i < 1000; i++) { m.set(i, i); s.add("k" + i); }
-for (var i = 0; i < 1000; i++) if (m.get(i) !== i || !s.has("k" + i) || m.has(i + 0.5) || s.has("n" + i)) throw 1;`);
+for (var i = 0; i < 1000; i++) { m.set(i + 0.25, i); s.add("k" + i); }
+for (var i = 0; i < 1000; i++) if (m.get(i + 0.25) !== i || !s.has("k" + i) || m.has(i + 0.5) || s.has("n" + i)) throw 1;`);
     // The 2,000 hits compare one key each. A scan takes about 1,000 comparisons for each of the 6,000 look-ups.
     expect(comparisons).toBeGreaterThanOrEqual(2000);
     expect(comparisons).toBeLessThan(2500);
@@ -336,16 +336,27 @@ for (var i = 0; i < 1000; i++) if (m.get(i) !== i || !s.has("k" + i) || m.has(i 
   SLOW,
 );
 
+it(
+  "(#9273) the same small integer or string is found without a comparison",
+  async () => {
+    const { comparisons } = await work(`var m = new Map(), keys = [];
+for (var i = 0; i < 500; i++) { keys[i] = "k" + i; m.set(i, i).set(keys[i], i); }
+for (var i = 0; i < 500; i++) if (m.get(i) !== i || m.get(keys[i]) !== i) throw 1;`);
+    expect(comparisons).toBeLessThan(50);
+  },
+  SLOW,
+);
+
 it.each([
-  ["Map", "set(i, i)", "set(7, i)"],
-  ["Set", "add(i)", "add(7)"],
+  ["Map", "set(i + 0.25, i)", "set(7.25, i)"],
+  ["Set", "add(i + 0.25)", "add(7.25)"],
 ])(
   "a key of a %s removed and set again in turn stays at one slot of the index",
   async (name, fill, again) => {
     const rounds = 1000;
     const { comparisons } = await work(`var m = new ${name}();
 for (var i = 0; i < 1000; i++) m.${fill};
-for (var i = 0; i < ${rounds}; i++) { m.delete(7); m.${again}; if (!m.has(7)) throw 1; }`);
+for (var i = 0; i < ${rounds}; i++) { m.delete(7.25); m.${again}; if (!m.has(7.25)) throw 1; }`);
     // Three look-ups a round, each past the one slot. With a slot for each round they take hundreds of thousands.
     expect(comparisons).toBeGreaterThanOrEqual(2 * rounds);
     expect(comparisons).toBeLessThanOrEqual(3 * rounds + 100);

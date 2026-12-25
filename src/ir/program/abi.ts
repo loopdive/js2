@@ -74,6 +74,8 @@ export type ProgramAbiIntent =
       readonly kind: "class";
       readonly classId: IrClassId;
       readonly layoutKey: string;
+      /** (#8948) The body that needs a class no declaration made; the inventory lists only declared classes. */
+      readonly ownerUnitId?: IrUnitId;
     }
   | {
       readonly kind: "support";
@@ -791,7 +793,8 @@ export class ProgramAbiMap<TInventory extends ProgramAbiInventory = ProgramAbiIn
     }
 
     if (entry.intent.kind === "class") {
-      const classRecord = this.classes.get(entry.intent.classId);
+      const { classId, ownerUnitId } = entry.intent;
+      const classRecord = ownerUnitId === undefined ? this.classes.get(classId) : this.units.get(ownerUnitId);
       if (!classRecord) {
         throw new ProgramAbiInvariantError(
           "unknown-inventory-class",

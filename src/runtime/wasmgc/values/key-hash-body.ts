@@ -49,7 +49,7 @@ const returnMixed: NeutralInstr[] = [
 ];
 /**
  * `(key, whole) -> hash`, `whole` saying whether a string is read without gaps. `undefined`, `null` and the booleans,
- * four keys, share the hash 0, and so does every NaN.
+ * four keys, share the hash 0, and so does every NaN. An int32 has one hash as a small integer and as a boxed number.
  */
 export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const isA = (typeIdx: number): NeutralInstr[] => [localGet(VALUE), { op: "object.is", type: typeIdx }];
@@ -82,6 +82,11 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
       ...sampleStringLocals(d),
     ],
     body: [
+      localGet(KEY),
+      { op: "value.to_object" },
+      localTee(VALUE),
+      { op: "object.is", type: SMALL_INTEGER },
+      ifEmpty([localGet(VALUE), { op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }, ...returnMixed]),
       ...holderOfObject(d, [localGet(KEY)], VALUE),
       localTee(HOLDER),
       { op: "object.is_null" },
@@ -111,6 +116,13 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
         localGet(NUMBER),
         { op: "f64.ne" },
         ifEmpty([i32Const(0), RETURN]),
+        localGet(NUMBER),
+        { op: "i32.trunc_sat_f64_s" },
+        localTee(HASH),
+        { op: "f64.convert_i32_s" },
+        localGet(NUMBER),
+        { op: "f64.eq" },
+        ifEmpty([localGet(HASH), ...returnMixed]),
         localGet(NUMBER),
         { op: "i64.reinterpret_f64" },
         ...foldWide,

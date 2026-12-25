@@ -68,7 +68,6 @@ import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
-  buildFunctionPrototypeLinkDefinition,
   buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
   buildPrimitiveSetDefinition,
@@ -989,10 +988,6 @@ const ROWS = {
   "js.object.set-prototype-link": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [] },
     body: (dependencies) => buildSourceObjectSetPrototypeLinkDefinition(createOperands(dependencies)),
-  },
-  "js.object.link-function-prototype": {
-    signature: { params: [EXTERNREF], results: [] },
-    body: ({ layouts }) => buildFunctionPrototypeLinkDefinition(layouts.object.typeIndex),
   },
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },

@@ -47,6 +47,8 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { getMethod } from "./dynamic-symbol.js";
+import type { ProxyArms } from "./dynamic-member-access.js";
+import { linkedObject, linksByProxy } from "./prototype-chain-links.js";
 import { inheritsFrom } from "./prototype-chain.js";
 
 /** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
@@ -64,6 +66,7 @@ type Builders = ChainBuilders &
     readonly program: LegalizationProgram;
     readonly objects: readonly CarrierKind[];
     readonly nonConstructors: readonly string[];
+    readonly proxies: ProxyArms | undefined;
   };
 /** (#7979) The builders, for the realm's other algorithms that run `new`'s steps (`ObjectStaticBuilders`). */
 export type FunctionOperationBuilders = Builders;
@@ -271,20 +274,26 @@ export const ordinaryCreate =
   (b: Builders, instr: IrInstr, readPrototype: (result: IrValueId) => IrInstr[]): Arm =>
   (object) => {
     const prototype = b.fresh();
+    const linked: Arm = (s) => {
+      const own = b.fresh();
+      return [realmCall("js.object.create-null", [], own), ...linkedObject(b, own, prototype)(s)];
+    };
     const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
       isOrdinaryObject(kind)
         ? [realmCall("js.object.create-with-prototype", [prototype], s)]
-        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+        : linksByProxy(kind, b.proxies)
+          ? linked(s)
+          : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     return [
       ...readPrototype(prototype),
       // A primitive prototype always allocates with the realm default. Split
       // once, then retain the per-kind object decisions and proxy refusal.
-      ...b.splitKinds(
+      ...b.answeringProxies.splitKinds(
         instr,
         prototype,
         (kind) => !IS_OBJECT[kind],
         (s) => [realmCall("js.object.create-default", [], s)],
-        (objects) => (s) => b.kindChain(instr, prototype, s, link, objects, CARRIER),
+        (objects) => (s) => b.answeringProxies.kindChain(instr, prototype, s, link, objects, CARRIER),
         object,
         CARRIER,
         b.admitted,

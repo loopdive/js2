@@ -5,7 +5,7 @@
 // checked against the target, and without a trap the define forwards (through a chain of proxies) to the target.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -99,25 +99,5 @@ var out = parts.join("|") + "#" + calls.join(",");`,
       true,
       runnerOptions(),
     ),
-  SLOW,
-);
-
-it(
-  "refusals stay named",
-  async () => {
-    // ToPropertyDescriptor would read a proxy as an ordinary object: the realm's define's, and the kind chain's
-    // where the IR tests the attributes' kind.
-    await abortsAtRunTime(
-      `var r = Object.defineProperty({}, "a", new Proxy({ value: 1 }, {}));`,
-      runnerOptions(),
-      "ToPropertyDescriptor of a Proxy",
-    );
-    for (const target of ["{}", "new Proxy({}, {})"])
-      await abortsAtRunTime(
-        `var r = Reflect.defineProperty(${target}, "a", new Proxy({ value: 1 }, {}));`,
-        runnerOptions(),
-        "call of a Proxy",
-      );
-  },
   SLOW,
 );
