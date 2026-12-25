@@ -1,10 +1,11 @@
 ---
 id: 7230
 title: "`\"m\" in x` misses subclass-only methods; enumerators ignore `defineProperty({enumerable:false})` on class instances"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -38,3 +39,7 @@ console.log(Object.keys(c));   // node: [] — runtime enumerators list "a"
 2. Enumerators: honour a per-instance enumerable flag set by
    `defineProperty` on a declared field.
 3. Tests on 3 lanes against node.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7230.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

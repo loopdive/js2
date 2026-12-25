@@ -1,10 +1,11 @@
 ---
 id: 6899
 title: "Linear string-slice bounds normalization"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -775,3 +776,7 @@ updated policy SHA256 is
 Prettier and whitespace checks passed. No heavy tests, typecheck or build were
 run; the previously completed 125-test detector regression was not duplicated.
 Parent retains review/push authority; this bounded commit does not release HOLD.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6a40cf4391` (2026-10-08).

@@ -1,10 +1,11 @@
 ---
 id: 7115
 title: "IR: function-object member reads and string/`this` member closures (harness rows 1 and 3)"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-22
-updated: 2026-10-29
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -175,3 +176,7 @@ merge:
 - On the honest harness, `<module-init>` stays legacy (the two refused lines).
 - With the refused lines stubbed, every unit is IR, the run agrees with node, and a
   wrong expectation still throws.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `3b413a9ce1` (2026-10-29); the test262 file it names passes in the standalone baseline of 2026-12-25.

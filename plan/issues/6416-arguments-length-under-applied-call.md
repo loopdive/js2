@@ -1,10 +1,11 @@
 ---
 id: 6416
 title: "`arguments.length` inside an under-applied `.call`/`.apply` target reports the FORMAL count, not the supplied one"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-12
-updated: 2026-09-12
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -86,3 +87,7 @@ confirm that on the emitted WAT rather than assuming it.
 ## Dispatch
 
 opus — the fix is ~30 lines in two generated dispatchers with a load-bearing local layout and an ordering contract against the `__current_this` restore, plus a suite-wide A/B; the diagnosis and reduction are already done here, so no further investigation is needed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6416.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `d7c22c04fb` (2026-09-13).

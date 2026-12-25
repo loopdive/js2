@@ -1,7 +1,9 @@
 ---
 id: 6471
 title: "JS-host: authenticating the host bridge for a Date instance leaks an internal field into Object.keys/for-in"
-status: ready
+status: wont-fix
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-09-13
 priority: medium
@@ -78,3 +80,7 @@ JS-host caller that reaches struct enumeration through the authenticated
   bug — do not conflate).
 - Not this file's harness quirk: the leak is a real host-bridge metadata gap,
   reproducible via the production `importObject.__setInstance` entry point.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
