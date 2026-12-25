@@ -51,10 +51,28 @@ const PINNED_INPUTS = [
     bytes: 11175,
   },
   {
+    file: "calendarPreferenceData.json",
+    sourcePath: "cldr-json/cldr-core/supplemental/calendarPreferenceData.json",
+    sha256: "62ff01888eaadc48876b3b02fe0305229cfdc1015d308962da7c44e34b6f12fe",
+    bytes: 5369,
+  },
+  {
     file: "likelySubtags.json",
     sourcePath: "cldr-json/cldr-core/supplemental/likelySubtags.json",
     sha256: "38345946ad457213fb39e9645ab50f36b61681bf674b2eef2979a3b58d04afc8",
     bytes: 220093,
+  },
+  {
+    file: "scriptMetadata.json",
+    sourcePath: "cldr-json/cldr-core/scriptMetadata.json",
+    sha256: "9160c07c87f58495f57076c88231f63c1c062672991822671c9e99697b5e5cda",
+    bytes: 62446,
+  },
+  {
+    file: "timeData.json",
+    sourcePath: "cldr-json/cldr-core/supplemental/timeData.json",
+    sha256: "2962960c14e40ffb09526e33832fe60ff932ba1b41a01f4964c601c2274ac61d",
+    bytes: 22206,
   },
   {
     file: "transform-destination.json",
@@ -115,6 +133,12 @@ const PINNED_INPUTS = [
     sourcePath: "cldr-json/cldr-bcp47/bcp47/variant.json",
     sha256: "d7c128971823aabd0f204349175302608f028e360161f74bfddc25d8e2db2497",
     bytes: 1513,
+  },
+  {
+    file: "weekData.json",
+    sourcePath: "cldr-json/cldr-core/supplemental/weekData.json",
+    sha256: "b28ea2cedf6da29e9b93d7492e0f0a8a6852fe49f7990c58f9fc57531bf7c6b3",
+    bytes: 11204,
   },
 ];
 
@@ -474,16 +498,22 @@ function countNestedAliases(value) {
   );
 }
 
-function extractLocaleAliases(source) {
-  assertExactKeys(source, ["supplemental"], "aliases.json");
-  const supplemental = assertRecord(source.supplemental, "aliases.json.supplemental");
-  assertExactKeys(supplemental, ["metadata", "version"], "aliases.json.supplemental");
-  const version = assertRecord(supplemental.version, "aliases.json.supplemental.version");
-  assertExactKeys(version, ["_cldrVersion", "_unicodeVersion"], "aliases.json.supplemental.version");
-  assertEqual(version._cldrVersion, CLDR_VERSION, "aliases.json.supplemental.version._cldrVersion");
-  assertEqual(version._unicodeVersion, UNICODE_VERSION, "aliases.json.supplemental.version._unicodeVersion");
+/** The content `name` of the supplemental file `file`, whose version has to be the pinned one. */
+function supplementalContent(inputs, file, name) {
+  const source = inputs.get(file);
+  const label = `${file}.supplemental`;
+  assertExactKeys(source, ["supplemental"], file);
+  const supplemental = assertRecord(source.supplemental, label);
+  assertExactKeys(supplemental, [name, "version"], label);
+  const version = assertRecord(supplemental.version, `${label}.version`);
+  assertExactKeys(version, ["_cldrVersion", "_unicodeVersion"], `${label}.version`);
+  assertEqual(version._cldrVersion, CLDR_VERSION, `${label}.version._cldrVersion`);
+  assertEqual(version._unicodeVersion, UNICODE_VERSION, `${label}.version._unicodeVersion`);
+  return assertRecord(supplemental[name], `${label}.${name}`);
+}
 
-  const metadata = assertRecord(supplemental.metadata, "aliases.json.supplemental.metadata");
+function extractLocaleAliases(inputs) {
+  const metadata = supplementalContent(inputs, "aliases.json", "metadata");
   assertExactKeys(metadata, ["alias"], "aliases.json.supplemental.metadata");
   const aliases = assertRecord(metadata.alias, "aliases.json.supplemental.metadata.alias");
   assertExactKeys(aliases, ALIAS_KINDS, "aliases.json.supplemental.metadata.alias");
@@ -498,16 +528,8 @@ function extractLocaleAliases(source) {
   return normalized;
 }
 
-function extractLikelySubtags(source) {
-  assertExactKeys(source, ["supplemental"], "likelySubtags.json");
-  const supplemental = assertRecord(source.supplemental, "likelySubtags.json.supplemental");
-  assertExactKeys(supplemental, ["likelySubtags", "version"], "likelySubtags.json.supplemental");
-  const version = assertRecord(supplemental.version, "likelySubtags.json.supplemental.version");
-  assertExactKeys(version, ["_cldrVersion", "_unicodeVersion"], "likelySubtags.json.supplemental.version");
-  assertEqual(version._cldrVersion, CLDR_VERSION, "likelySubtags.json.supplemental.version._cldrVersion");
-  assertEqual(version._unicodeVersion, UNICODE_VERSION, "likelySubtags.json.supplemental.version._unicodeVersion");
-
-  const sourceSubtags = assertRecord(supplemental.likelySubtags, "likelySubtags.json.supplemental.likelySubtags");
+function extractLikelySubtags(inputs) {
+  const sourceSubtags = supplementalContent(inputs, "likelySubtags.json", "likelySubtags");
   const entries = [];
   for (const [from, to] of sortedEntries(sourceSubtags)) {
     assertMatches(from, LOCALE_TOKEN, `likelySubtags key ${JSON.stringify(from)}`);
@@ -532,6 +554,48 @@ function extractAvailableLocales(source) {
   assertUnique(locales, "availableLocales.json.availableLocales.full");
   if (locales.length === 0) fail("availableLocales.json.availableLocales.full must not be empty");
   return locales.sort(compareText);
+}
+
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/** `table` by region, or by language and region, with each value read by `read`. Entries for other uses are left out. */
+function regionTable(table, label, read) {
+  const entries = sortedEntries(assertRecord(table, label)).filter(([key]) => !key.includes("-alt-"));
+  return sortedRecord(entries.map(([key, value]) => [key, read(value, `${label}.${key}`)]));
+}
+
+function weekday(value, label) {
+  if (!WEEKDAYS.includes(value)) fail(`${label} is not a day of the week`);
+  return WEEKDAYS.indexOf(value) + 1;
+}
+
+/** What Intl.Locale tells about a region: its calendars, hours, and the days of its week by their ISO number. */
+function extractRegions(inputs) {
+  const weekData = supplementalContent(inputs, "weekData.json", "weekData");
+  const days = (name) => regionTable(weekData[name], `weekData.json.${name}`, weekday);
+  return {
+    calendars: regionTable(
+      supplementalContent(inputs, "calendarPreferenceData.json", "calendarPreferenceData"),
+      "calendarPreferenceData.json",
+      (calendars, label) =>
+        assertArray(calendars, label).map((calendar) => assertMatches(calendar, UNICODE_TYPE, label)),
+    ),
+    firstDay: days("firstDay"),
+    hourFormats: regionTable(
+      supplementalContent(inputs, "timeData.json", "timeData"),
+      "timeData.json",
+      (hours, label) => assertMatches(assertRecord(hours, label)._preferred, /^[hHkK]$/, `${label}._preferred`),
+    ),
+    weekendEnd: days("weekendEnd"),
+    weekendStart: days("weekendStart"),
+  };
+}
+
+function extractRightToLeftScripts(inputs) {
+  const { scriptMetadata } = inputs.get("scriptMetadata.json");
+  return sortedEntries(assertRecord(scriptMetadata, "scriptMetadata.json.scriptMetadata"))
+    .filter(([, { rtl }]) => rtl === "YES")
+    .map(([script]) => script);
 }
 
 function extractMetadata(record, allowedFields, label, allowNestedValues = false) {
@@ -583,6 +647,8 @@ function normalizeUnicodeKey(source, label) {
       aliases,
       deprecated: typeMetadata._deprecated ?? false,
       preferred: typeMetadata._preferred ?? null,
+      // Of a time zone whose key does not start with its region.
+      ...(typeMetadata._region === undefined ? {} : { region: typeMetadata._region }),
     };
     if (typeKinds.get(type) === "placeholder") {
       if (aliases.some((alias) => canonicalTypes.has(alias))) {
@@ -679,8 +745,8 @@ function sourceMetadata() {
 }
 
 function buildLocaleData(inputs) {
-  const localeAliases = extractLocaleAliases(inputs.get("aliases.json"));
-  const likelySubtags = extractLikelySubtags(inputs.get("likelySubtags.json"));
+  const localeAliases = extractLocaleAliases(inputs);
+  const likelySubtags = extractLikelySubtags(inputs);
   const availableLocales = extractAvailableLocales(inputs.get("availableLocales.json"));
   const unicodeExtension = extractExtensionData(inputs, "unicode-", "u");
   const transformedExtension = extractExtensionData(inputs, "transform", "t");
@@ -707,6 +773,8 @@ function buildLocaleData(inputs) {
     availableLocales,
     likelySubtags,
     localeAliases,
+    regions: extractRegions(inputs),
+    rightToLeftScripts: extractRightToLeftScripts(inputs),
     schemaVersion: 1,
     source: sourceMetadata(),
     transformedExtension,

@@ -56,26 +56,25 @@ export class LiveHeap {
       const type = this.#type(this.#copy, address);
       const size = this.#size(this.#copy, address, type);
       if (this.#types.definition(type).kind === "struct")
-        for (const { offset, isValue } of this.#fields(type)) this.#follow(address + offset, isValue);
-      else this.#followElements(address, size, type);
+        for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
+      else this.#elements(address, size, type);
       at = align(address + size, 8);
     }
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
   }
 
-  #followElements(address: number, size: number, type: number): void {
+  #elements(address: number, size: number, type: number): void {
     const { element } = this.#types.sequence(type);
     if (!this.#types.isReference(element)) return;
     const { elements, elementSize } = this.#layouts.sequence(type);
     const isValue = this.#types.isValue(element);
-    const isCache = this.#types.role(type) === "cache";
-    for (let at = address + elements.offset; at < address + size; at += elementSize)
-      if (isCache) this.#forget(at, isValue);
-      else this.#follow(at, isValue);
+    for (let at = address + elements.offset; at < address + size; at += elementSize) this.#reference(at, type, isValue);
   }
 
-  #forget(at: number, isValue: boolean): void {
-    if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
+  /** An object of `type` holds a reference at `at`. A cache begins without it. */
+  #reference(at: number, type: number, isValue: boolean): void {
+    if (this.#types.role(type) !== "cache") this.#follow(at, isValue);
+    else if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
     else this.#copy.setInt32(at, 0, true);
   }
 
@@ -122,14 +121,9 @@ export class LiveHeap {
   #fields(type: number): readonly Reference[] {
     let references = this.#references.get(type);
     if (!references) {
-      const { fields } = this.#layouts.record(type);
-      references = this.#types
-        .record(type)
-        .fields.flatMap(({ type: field }, index) =>
-          this.#types.isReference(field)
-            ? [{ offset: fields[index]!.offset, isValue: this.#types.isValue(field) }]
-            : [],
-        );
+      references = this.#layouts
+        .references(type)
+        .map(({ type: field, at }) => ({ offset: at.offset, isValue: this.#types.isValue(field) }));
       this.#references.set(type, references);
     }
     return references;
