@@ -50,9 +50,11 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
     const physical = fuseBoundTypeTests(projectMethodSubtypes(singletonReads?.(module) ?? module));
     return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
   };
+  const finish = (module: M) =>
+    replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   const training = profiling && {
     ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(replaceTailFrames(project(baseline))),
+    fingerprint: (baseline: M) => profiling.fingerprint(finish(project(baseline))),
   };
   const projected = applyTruthinessProfile(
     mod,
@@ -76,9 +78,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
       ),
     ),
   );
-  return replaceTailFrames(
-    realm?.functionObjects ? postponeFunctionObjects(projected, realm.functionObjects) : projected,
-  );
+  return finish(projected);
 }
 
 const ANY: ValType = { kind: "anyref" };

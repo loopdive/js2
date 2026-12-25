@@ -3,7 +3,12 @@
 // #9471 — a function's own object (`length`, `name`, `prototype`) is made when something first reads it. Every row
 // reaches a fresh function by another way, and is checked against node.
 import { describe, expect, it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  agreesWithNode,
+  compileDeferredModule,
+  freshRealmOut,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
@@ -96,6 +101,40 @@ describe("#9471 pending function objects", () => {
       for (const name of making)
         expect(watCallTargets(wat!, watFunction(wat!, name.slice(0, -":make".length)))).toEqual([]);
       expect(watCallTargets(wat!, watFunction(wat!, "__function_object"))).toEqual(making);
+    },
+    SLOW,
+  );
+
+  it(
+    "a stack overflow while an object is made leaves none half made",
+    async () => {
+      const { binary } = await compileDeferredModule(`
+const functions: any[] = []; for (let i = 0; i < 400; i++) functions.push(function u(a: any) { return a; });
+let next = 0, start = 0;
+function dive(depth: number): number { if (depth >= start) functions[next++].prototype; return dive(depth + 1) + 1; }
+export function overflow(from: number): number { start = from; return dive(0); }
+export function broken(): number {
+  let count = 0;
+  for (let i = 0; i <= next && i < 400; i++) {
+    const f = functions[i];
+    if (!(f.name === "u" && f.length === 1 && f.prototype && f.prototype.constructor === f)) count++;
+  }
+  return count;
+}`);
+      const module = new WebAssembly.Module(binary);
+      let runs = 0;
+      for (let from = 500; from < 200_000; from = Math.ceil(from * 1.002)) {
+        const exports = new WebAssembly.Instance(module).exports as Record<string, (from?: number) => number>;
+        exports.__module_init!();
+        try {
+          exports.overflow!(from);
+        } catch {
+          // The overflow, or no function left to read.
+        }
+        expect(exports.broken!()).toBe(0);
+        runs++;
+      }
+      expect(runs).toBeGreaterThan(100);
     },
     SLOW,
   );

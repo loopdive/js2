@@ -34,8 +34,11 @@ still stands there. The initializers only create fresh objects, so a program can
 - New: `src/backend/wasmgc/program/pending-function-objects.ts`, a pass at the end of `finalizeInternalGcProgram`, because
   the earlier passes know the initializers by their bodies and the bags by their reads. It gets the closure root and the
   initializers from the realm that `builtin-singleton-reads.ts` registers.
-- Reused: `retypeCode`, `canonicalTypes`. Removed duplicates: four places worked out a type's supertype, and
-  `ascii-dispatch-parent.ts` collected the subtypes of a type by hand; now `supertypeOf` and `subtypesOf` do it.
+- The object gets into the field when it is complete, so that a stack overflow while it is made leaves the arguments for
+  the next read.
+- Reused: `retypeCode`, `canonicalTypes`. Removed duplicates: five passes worked out a type's supertype, and
+  `ascii-dispatch-parent.ts` and `cursor-method-tags.ts` collected the subtypes of a type by hand; now `supertypeOf` and
+  `subtypesOf` do it.
 - Not covered: the WASI target and programs whose values stay `externref` (they do not come through the pass), and the
   marked methods of `js.object.init-ascii-method`.
 
