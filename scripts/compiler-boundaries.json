@@ -190,7 +190,8 @@
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
         "src/ir/analysis/number-loops.ts",
-        "src/ir/analysis/steady-array-reads.ts"
+        "src/ir/analysis/steady-array-reads.ts",
+        "src/ir/analysis/index-variables.ts"
       ],
       "required": true,
       "entries": [
@@ -423,6 +424,7 @@
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
         "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
+        "src/backend/wasmgc/program/forking-map.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -660,6 +662,7 @@
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
+        "src/runtime/wasmgc/values/known-property-table.ts",
         "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
         "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
         "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
@@ -3137,6 +3140,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-state.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -8239,6 +8247,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/known-property-table.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/hash-mixing.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -8537,6 +8550,118 @@
       "path": "src/shared/contracts/native-output.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/classes/sealed-callables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The calls with one known function (#9045), from the object flow; moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/constant-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9099",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9099); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The typed bodies and entries of sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-addends.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Instances as operands of `+` (#9117); moves with sealed-calls.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-constructors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "The constructors with structs, by function object, and what they keep (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-invocations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "The forms of a call that runs one known function (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-places.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9117",
+      "nextBoundary": "Which nodes of a source or a body the sealed facts are asked for (#9117); moves with sealed-facts.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The typed slots of locals in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9045",
+      "nextBoundary": "The two forms of a value in sealed programs (#9045); moves with sealed-instances.ts."
+    },
+    {
+      "path": "src/ir/classes/sealed-facts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8948",
+      "nextBoundary": "The consumer's view of the object flow (#8948): which constructors get a struct; moves with object-flow/ under frontend/ts."
+    },
+    {
+      "path": "src/ir/classes/general-uses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8948",
+      "nextBoundary": "Uses of an object that no struct answers (#8948); moves with object-flow/ under frontend/ts."
+    },
+    {
+      "path": "src/ir/prepared-program/program-sealed-classes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8948",
+      "nextBoundary": "Collection and reservation of the struct types of sealed classes (#8948); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/ir/passes/rewriting.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8964",
+      "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
+    },
+    {
+      "path": "src/ir/passes/convert-indexes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9313",
+      "nextBoundary": "It reads the core node module, pure analyses and rewriting.ts, and becomes an ir-passes root together with that module."
     }
   ]
 }

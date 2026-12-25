@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { SealedFacts } from "../classes/sealed-facts.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
@@ -90,7 +91,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { ValType } from "../../wasm/model/instructions.js";
 import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { boundCodeStrictness, programAbsences, programFacts } from "./source-program-facts.js";
+import { boundCodeStrictness, programAbsences, programFacts, type ProgramFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
@@ -169,6 +170,9 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
 const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "json"] as const;
+const needsSharedFunctions = ({ sitesOf }: DynamicImports, { held, costs }: ProgramFacts): boolean =>
+  sitesOf.size > 0 ||
+  REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects: held, catches: costs.catches }, family));
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -798,6 +802,7 @@ export function programDynamicContracts(
     identity,
     propertyReadBase,
     moduleExports,
+    sealedFacts,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly imports?: DynamicImports;
@@ -807,6 +812,8 @@ export function programDynamicContracts(
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
+    /** (#9045, #9099) What the analysis of a program with sealed constructors knows. */
+    readonly sealedFacts?: Pick<SealedFacts, "receivesObject" | "holdsScalar">;
   },
 ): ProgramDynamicContracts {
   const { checker, libraryRole } = input;
@@ -871,6 +878,7 @@ export function programDynamicContracts(
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
         receivesGlobalObject,
+        receivesObject: sealedFacts?.receivesObject ?? (() => false),
       })
     : undefined;
   const closureIsDynamic = closureContract(policy);
@@ -878,7 +886,7 @@ export function programDynamicContracts(
   let proven: SourceDynamicProvenance | undefined;
   const provenanceOf = (holdsBigInts: boolean): SourceDynamicProvenance =>
     (proven ??= sourceDynamicProvenance(
-      input,
+      { ...input, holdsScalar: sealedFacts?.holdsScalar },
       sourceFiles,
       startupSources,
       { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
@@ -938,11 +946,7 @@ export function programDynamicContracts(
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
-    (builtinCaller ||
-    imports.sitesOf.size > 0 ||
-    REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects, catches: costs.catches }, family))
-      ? sharedFunctionFallback
-      : undefined);
+    (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
     ownStartup,
     sourceGoal,

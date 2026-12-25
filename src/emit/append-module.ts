@@ -5,7 +5,7 @@
 
 import { WasmEncoder } from "./encoder.js";
 import { SECTION } from "./opcodes.js";
-import { MODULE_HEADER_LENGTH, readSections, readU32 } from "./wasm-sections.js";
+import { joinVectors, MODULE_HEADER_LENGTH, readSections } from "./wasm-sections.js";
 
 /** The order of the sections in a module, which is not the order of their ids. */
 const SECTION_ORDER = [
@@ -34,17 +34,6 @@ const LIBRARY_SECTIONS: ReadonlySet<number> = new Set([
   SECTION.element,
   SECTION.code,
 ]);
-
-/** One vector with the entries of both. */
-function joinVectors(first: Uint8Array, second: Uint8Array, enc: WasmEncoder): void {
-  const [a, b] = [first, second].map((vector) => readU32(vector, 0, "vector")) as [
-    ReturnType<typeof readU32>,
-    ReturnType<typeof readU32>,
-  ];
-  enc.u32(a.value + b.value);
-  enc.bytes(first.subarray(a.next));
-  enc.bytes(second.subarray(b.next));
-}
 
 /** `rest` holds what comes after the entries of `library` (`emitBinary` with a start). */
 export function appendModule(library: Uint8Array, rest: Uint8Array): Uint8Array {
