@@ -85,6 +85,10 @@ const PROGRAMS: Record<string, string> = {
     const numbers = Array.from({ length: 1200 }, (_, i) => i * 1.5), sparse = [1, , "three"], bytes = new Uint8Array(11000).fill(7);
     sparse[40] = numbers; bytes[10999] = 9;
     function run() { numbers.push(numbers.length); return sparse[40].length + numbers[1199] + (1 in sparse) + sparse.length * 1e5 + bytes[10999] * bytes[5]; }`,
+  "constant texts and the text of a function": `
+    const long = "${"0123456789\\u00e4".repeat(30)}", again = [long, long + "!"], table = "${"x".repeat(99)}";
+    function described(a, b) { /* ${"a comment that makes the text long ".repeat(5)} */ return a + b; }
+    function run() { again.push(again[1] + table); return described.toString().length * 1e4 + (again[0] === long) + long.charCodeAt(10) + again.at(-1).length + String(described).charCodeAt(150); }`,
   "long strings that are copied often": `
     let sum = 0; const s = "abcdefgh".repeat(1000);
     for (let i = 0; i < 6000; i++) { const t = s + i; sum += t.charCodeAt(8000); }

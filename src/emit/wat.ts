@@ -484,7 +484,8 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "array.new":
       return `array.new ${instr.typeIdx}`;
     case "array.new_data":
-      return `array.new_data ${instr.typeIdx} ${instr.dataIdx}`;
+    case "array.init_data":
+      return `${instr.op} ${instr.typeIdx} ${instr.dataIdx}`;
     case "array.new_fixed":
       return `array.new_fixed ${instr.typeIdx} ${instr.length}`;
     case "array.new_default":

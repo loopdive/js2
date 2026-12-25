@@ -11,12 +11,12 @@ import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { ConstantObjects } from "./constant-objects.js";
 import type { CreationOrder, LateSlot } from "./creation-order.js";
 import { type FreeIndices, LoaderModule } from "./loader-module.js";
-import { OBJECT, repeat, setGlobal } from "./code.js";
+import { getGlobal, OBJECT, repeat, setGlobal } from "./code.js";
 import { call, get, I32, i32, op, set, tee, when } from "../../../wasm/model/instruction-builders.js";
 import { StreamReader } from "./stream-reader.js";
 import { ObjectStream } from "./object-stream.js";
 import { nullOf, type ObjectTypes, slotAt } from "./object-types.js";
-import type { StartedHeap, StartedValue } from "./started-heap.js";
+import type { StartedHeap, StartedObject, StartedValue } from "./started-heap.js";
 
 /** What the loader works on. */
 export interface Loaded {
@@ -67,7 +67,8 @@ export class ObjectLoader {
       return [...this.#reader.read(type), setGlobal(index)];
     });
     const functions = [...this.#functions].flatMap(([funcIdx, number]) => this.#reader.setFunction(number, funcIdx));
-    return [...functions, ...known, ...made, ...filled, ...set];
+    const contents = constants.empty.flatMap(({ object, global }) => this.#fillArray(object, global));
+    return [...contents, ...functions, ...known, ...made, ...filled, ...set];
   }
 
   #number(object: number): number {
@@ -80,6 +81,26 @@ export class ObjectLoader {
   #write(value: StartedValue): void {
     if (value.kind === "number" && typeof value.value === "bigint") this.#stream.long(value.value);
     else this.#stream.int(this.#word(value));
+  }
+
+  /** The offset of the array's numbers in their segment. */
+  #numbersOf({ type, values }: StartedObject): number {
+    const element = slotAt(this.#loaded.types.get(type)!, 0).type;
+    return this.#stream.numbers(
+      element,
+      values.flatMap((value) => (value.kind === "number" ? [value.value] : [])),
+    );
+  }
+
+  #fillArray(object: number, global: number): Instr[] {
+    const array = this.#loaded.heap.objects[object]!;
+    const source = [i32(0), i32(this.#numbersOf(array)), i32(array.values.length)];
+    return [getGlobal(global), ...source, { op: "array.init_data", typeIdx: array.type, dataIdx: this.#arrayData }];
+  }
+
+  /** The segment that holds the numbers of arrays. */
+  get #arrayData(): number {
+    return this.module.free.data + 1;
   }
 
   #word(value: StartedValue): number {
@@ -105,11 +126,12 @@ export class ObjectLoader {
     const { heap } = this.#loaded;
     const makers = new Map<number, { number: number; funcIdx: number }>();
     for (const object of objects) {
-      const { type, values } = heap.objects[object]!;
+      const record = heap.objects[object]!;
+      const { type } = record;
       const maker = makers.get(type) ?? { number: makers.size, funcIdx: this.#maker(type) };
       makers.set(type, maker);
       this.#stream.int(maker.number);
-      this.#writeObject(type, values);
+      this.#writeObject(record);
       this.#number(object);
     }
     const [left, made] = [0, 1];
@@ -146,15 +168,15 @@ export class ObjectLoader {
     );
   }
 
-  #writeObject(type: number, values: readonly StartedValue[]): void {
+  #writeObject(object: StartedObject): void {
+    const { type, values } = object;
     const definition = this.#loaded.types.get(type)!;
-    const element = slotAt(definition, 0)?.type;
-    if (definition.kind === "array" && !nullOf(element)) {
-      const numbers = values.flatMap((value) => (value.kind === "number" ? [value.value] : []));
-      this.#stream.numbers(element, numbers);
-      return;
+    if (definition.kind === "array") {
+      const isNumbers = !nullOf(slotAt(definition, 0).type);
+      if (isNumbers) this.#stream.int(this.#numbersOf(object));
+      this.#stream.int(values.length);
+      if (isNumbers) return;
     }
-    if (definition.kind === "array") this.#stream.int(values.length);
     for (const value of values) this.#write(value);
   }
 
@@ -167,8 +189,11 @@ export class ObjectLoader {
     }
     const next = call(this.#reader.next);
     if (nullOf(slots[0]!.type)) return this.#referencesMaker(name, typeIdx, slots[0]!.type);
-    const dataIdx = this.module.free.data + 1;
-    return this.module.function(name, OBJECT, [next, next, { op: "array.new_data", typeIdx, dataIdx }]);
+    return this.module.function(name, OBJECT, [
+      next,
+      next,
+      { op: "array.new_data", typeIdx, dataIdx: this.#arrayData },
+    ]);
   }
 
   #referencesMaker(name: string, typeIdx: number, element: ValType): number {

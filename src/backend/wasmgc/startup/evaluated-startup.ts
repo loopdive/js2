@@ -69,7 +69,7 @@ function withObjects<M extends PhysicalModuleStorage>(module: M, heap: StartedHe
       ? [{ index: positions.get(index)!, type: module.globals[index]!.type, object: value.object }]
       : [],
   );
-  if (!order.others.length && !order.late.length) return evaluated;
+  if (!order.others.length && !order.late.length && !constants.empty.length) return evaluated;
   const {
     module: added,
     segments,

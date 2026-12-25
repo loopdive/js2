@@ -6,7 +6,7 @@
 import { constant } from "../../../wasm/model/constants.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
-import { converted, isExternal, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
+import { converted, isExternal, isFilledLater, nullOf, type ObjectTypes, slotAt } from "./object-types.js";
 import type { StartedHeap, StartedValue } from "./started-heap.js";
 
 /** An object inside another one inside another one: engines limit how deep this goes. */
@@ -23,6 +23,8 @@ interface Reference {
 
 export class ConstantObjects {
   readonly globals: GlobalDef[] = [];
+  /** The arrays that begin empty, for the start function to fill. */
+  readonly empty: { readonly object: number; readonly global: number }[] = [];
   readonly #heap: StartedHeap;
   readonly #program: readonly GlobalDef[];
   readonly #types: ObjectTypes;
@@ -35,8 +37,8 @@ export class ConstantObjects {
   }
 
   /**
-   * Writes the objects of `order`, each after the ones it refers to. One that `isShared` gets a global of its own.
-   * A reference to an object that is not there yet is null. False when a constant expression cannot make an object.
+   * Writes the objects of `order`, each after the ones it refers to. One that `isShared`, and one that the start
+   * function fills, gets a global of its own. A reference to an object that is not there yet is null. False when a constant expression cannot make an object.
    */
   write(order: readonly number[], isShared: (object: number) => boolean): boolean {
     const names = new Map(
@@ -45,11 +47,22 @@ export class ConstantObjects {
       ),
     );
     return order.every((object) => {
+      const { type, values } = this.#heap.objects[object]!;
+      if (isFilledLater(this.#types.get(type)!, values.length)) {
+        const code: Instr[] = [
+          { op: "i32.const", value: values.length },
+          { op: "array.new_default", typeIdx: type },
+        ];
+        const reference = this.#inGlobal(object, code, names.get(object));
+        this.#references.set(object, reference);
+        this.empty.push({ object, global: reference.global });
+        return true;
+      }
       const made = this.#object(object);
       if (!made) return false;
       this.#references.set(
         object,
-        isShared(object) || made.depth > MAX_DEPTH ? this.#inGlobal(object, made, names.get(object)) : made,
+        isShared(object) || made.depth > MAX_DEPTH ? this.#inGlobal(object, made.code, names.get(object)) : made,
       );
       return true;
     });
@@ -99,7 +112,11 @@ export class ConstantObjects {
     return { code, depth };
   }
 
-  #inGlobal(object: number, { code }: Reference, name = `object ${object}`): Reference {
+  #inGlobal(
+    object: number,
+    code: readonly Instr[],
+    name = `object ${object}`,
+  ): Reference & { readonly global: number } {
     const type = { kind: "ref", typeIdx: this.#heap.objects[object]!.type } as const;
     const global = this.globals.push({ name, type, mutable: false, init: [...code] }) - 1;
     return { code: [{ op: "global.get", index: global }], depth: 0, global };
