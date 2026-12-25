@@ -17,16 +17,19 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
     fail("invalid table population");
   const selectors: number[] = [];
   for (const fn of functions) {
-    const definitions = new Map<IrValueId, IrInstr>();
     const calls: Extract<IrInstr, { kind: "call" }>[] = [];
     forEachBodyInstruction(fn, (instruction) => {
-      if (instruction.result !== null) definitions.set(instruction.result, instruction);
       if (
         instruction.kind === "call" &&
         instruction.target.binding.kind === "intrinsic" &&
         instruction.target.binding.symbol === "js.object.create-regexp"
       )
         calls.push(instruction);
+    });
+    if (!calls.length) continue;
+    const definitions = new Map<IrValueId, IrInstr>();
+    forEachBodyInstruction(fn, (instruction) => {
+      if (instruction.result !== null) definitions.set(instruction.result, instruction);
     });
     for (const call of calls) {
       const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;

@@ -5,6 +5,7 @@
  * `dynamic-function-methods.ts`), the visit of a possibly absent element and its copy, Set / DeletePropertyOrThrow with
  * `true` of an element, which (#8552) its index names, never a text key, and the Set of `length`.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -25,7 +26,7 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
+import { convertingSet, createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { unlessStringObject } from "./own-property-guards.js";
@@ -414,6 +415,7 @@ export function unlessRemovedByRealm(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
+  if (forcesMiss()) return ordinary(result);
   const [removed, missed] = [b.fresh(), b.fresh()];
   return [
     realmCall(remove, [call.receiver], removed),
@@ -427,19 +429,33 @@ function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string)
   return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
 }
 
-/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>. */
+/** The [[Set]] `set` by Array.prototype.<method>, which throws where it answers false. */
+const settingOrThrow = (b: ObjectStaticBuilders, method: string, set: Arm): IrInstr[] => {
+  const ok = b.fresh();
+  return [...set(ok), requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`)];
+};
+
+/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>, of a value read from `object`, which a TypedArray holds as it is
+ * (a proxy's own [[Set]] converts). */
 export const setOrThrow = (
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
   index: IrValueId,
   value: IrValueId,
+): IrInstr[] => settingOrThrow(b, method, (ok) => setIndex(b, object, index, value, ok));
+
+/** (#9207) {@link setOrThrow} of a value the program gives `instr`: a TypedArray converts it to an element first. */
+export const setGivenOrThrow = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
 ): IrInstr[] => {
-  const ok = b.fresh();
-  return [
-    ...setIndex(b, object, index, value, ok),
-    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
-  ];
+  const ordinary: Arm = (ok) => setIndex(b, object, index, value, ok);
+  return settingOrThrow(b, method, convertingSet(b.memberAccess, instr, object, { index }, value, ordinary));
 };
 
 /** DeletePropertyOrThrow(`object`, `index`) by Array.prototype.<method>. */

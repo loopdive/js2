@@ -5,7 +5,9 @@ import type {
   PhysicalModuleReservations,
   TagImportReservation,
   TagReservation,
+  TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { THROWN_SLOT, THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { buildStdoutCharDefinition } from "../../../runtime/wasmgc/values/stdout-bodies.js";
 import { kernelGetInto } from "../../../runtime/wasmgc/values/kernel-get-body.js";
 import {
@@ -15,13 +17,16 @@ import {
 import { nativeStringLiteralInstrs } from "../resources/native-string-literals.js";
 import type { NativeRealmReservations, EmittedNativeRealmSlots } from "./native-realm.js";
 
-const KIND = "__exn_render_kind";
-const CHAR = "__exn_render_char";
-const TAG = "__exn_tag";
+const { kind: KIND, unit: CHAR, tag: TAG } = THROWN_VALUE_EXPORTS;
 const missing: NeutralInstr[] = [{ op: "i32.const", value: -1 }, { op: "return" }];
 const payload: NeutralInstr[] = [{ op: "local.get", index: 0 }, { op: "value.to_object" }];
 
-/** Read the two slots used by readThrownValue. Only objects can report a kind.
+function fieldIndex({ object }: TypeReservation, name: string): number {
+  if (object.kind !== "struct") throw new Error("exception reader: the error layout is no record");
+  return object.fields.findIndex((field) => field.name === name);
+}
+
+/** Read a slot of `THROWN_SLOT`. Only objects can report a kind or a message, and only a string is a text.
  * A thrown function must never identify itself as an instance by its own name.
  * Let failed lookups propagate so the host discards both slots on a throwing getter. */
 function kindBody(
@@ -33,6 +38,12 @@ function kindBody(
   const { strings, number } = realm.strings;
   const { nativeStrTypeIdx, anyStrTypeIdx } = strings.layout;
   const { objectTypeIdx } = nativeBuiltinFunctionOperands(tx, kernel);
+  const slotIs = (slot: number): NeutralInstr[] => [
+    { op: "local.get", index: 1 },
+    { op: "i32.const", value: slot },
+    { op: "i32.eq" },
+  ];
+  const readsMessage = strings.literals.some(({ text }) => text === "message");
   const read = (key: string): NeutralInstr[] =>
     kernelGetInto(
       kernel.functions.get.handle,
@@ -44,17 +55,43 @@ function kindBody(
       ],
       0,
     );
-  return [
+  const errorType = realm.substrate.errors.type;
+  const errorField = (name: string): NeutralInstr[] => [
+    ...payload,
+    { op: "object.as", type: errorType.typeIndex },
+    { op: "record.get", type: errorType.typeIndex, field: fieldIndex(errorType, name) },
+    { op: "local.set", index: 0 },
+  ];
+  const bySlot = (message: NeutralInstr[], others: NeutralInstr[]): NeutralInstr[] => [
+    ...slotIs(THROWN_SLOT.message),
+    { op: "if", blockType: { kind: "empty" }, then: message, else: others },
+  ];
+  const readMember: NeutralInstr[] = [
     ...payload,
     { op: "object.is", type: objectTypeIdx },
-    ...payload,
-    { op: "object.is", type: realm.substrate.errors.type.typeIndex },
-    { op: "i32.or" },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [...missing] },
-    { op: "local.get", index: 1 },
-    { op: "if", blockType: { kind: "empty" }, then: read("constructor") },
-    ...read("name"),
+    ...bySlot(readsMessage ? read("message") : [...missing], [
+      ...slotIs(THROWN_SLOT.constructorName),
+      { op: "if", blockType: { kind: "empty" }, then: read("constructor") },
+      ...read("name"),
+    ]),
+  ];
+  // The runtime's own error, in a program that never looks at one: it has no prototype to read from.
+  const readError: NeutralInstr[] = [
+    ...payload,
+    { op: "object.is", type: errorType.typeIndex },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: bySlot(errorField("message"), errorField("name")),
+      else: readMember,
+    },
+  ];
+  return [
+    ...slotIs(THROWN_SLOT.text),
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: readError },
     ...payload,
     { op: "object.is", type: anyStrTypeIdx },
     { op: "i32.eqz" },
@@ -88,7 +125,7 @@ export function reserveExceptionReader(
   const functions = [kind, chr];
   return {
     functions,
-    /** Answers the exports whose signature holds the thrown value, which only the harness reads (#8773). */
+    /** Answers the exports whose signature holds the thrown value, which only JavaScript reads (#8773). */
     fill(): ReadonlySet<string> {
       const flatGlobalIdx = tx.physicalIndex(buf);
       tx.fillGlobal(buf, [{ op: "object.null", type: flatTypeIdx }]);

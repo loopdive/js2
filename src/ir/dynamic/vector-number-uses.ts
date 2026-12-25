@@ -140,8 +140,10 @@ function numberUsers({
   const storesNumber = (target: ts.Expression): boolean => {
     const node = skipOuterExpressions(target);
     if (ts.isElementAccessExpression(node)) return vectors.holdsNumbers(node.expression);
-    const variable = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
-    return variable !== undefined && holdsNumbers(variable);
+    const declaration = ts.isIdentifier(node) ? oracle.valueDeclarationOf(node) : undefined;
+    if (!declaration) return false;
+    if (ts.isParameter(declaration)) return vectors.isNumber(node);
+    return ts.isVariableDeclaration(declaration) && holdsNumbers(declaration);
   };
   const goesToNumber = (value: ts.Expression): boolean => {
     const user = value.parent;

@@ -7,6 +7,7 @@
 // from the byte-verified published package and Chai/node:assert are represented
 // by a deterministic assertion shim that both lanes share.
 
+import "../../scripts/lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";

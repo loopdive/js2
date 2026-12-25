@@ -7,6 +7,7 @@
 // this probe reports whether that function actually ran and what primitive it
 // returned.
 
+import "../../scripts/lib/direct-path.mjs";
 import { compileProject } from "../../src/index.ts";
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
 

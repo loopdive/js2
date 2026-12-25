@@ -5,6 +5,7 @@
 // (file, profile) it compiles, instantiates, runs the deferred init, drains the
 // native microtask queue, and prints one JSON array of
 // { file, profile, sha256, complete, error }.
+import "../../scripts/lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { compile } from "../../src/index.ts";
