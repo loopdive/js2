@@ -21,6 +21,7 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
 } from "../test262/test262-prepared-entry.js";
+import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -50,6 +51,8 @@ export interface PreparedBenchmarkOptions {
   readonly prefer?: OptimizeOptions["prefer"];
   /** Re-run wasm-opt until the binary stops changing, at most this many times (default 1). */
   readonly optimizePasses?: number;
+  /** The run-time checks that miss, so that a test runs their slow paths. */
+  readonly forcedMisses?: ForcedMisses;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
 }
@@ -172,6 +175,7 @@ async function buildPrepared(
     target,
     prefer,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
+    ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   const base = {
