@@ -122,7 +122,7 @@ import {
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
-import { consoleWrite } from "./dynamic-console.js";
+import { consoleMethod } from "./dynamic-console.js";
 import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
@@ -139,8 +139,9 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   canMakeWrapper,
   holdsFamily,
@@ -248,7 +249,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   [realmMethodId("JSON", "parse"), jsonParse],
   [realmMethodId("JSON", "rawJSON"), rawJson],
   [realmMethodId("JSON", "isRawJSON"), isRawJson],
-  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
+  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleMethod(name)]),
   ...Object.entries({ Reflect: REFLECT_ALGORITHMS, Atomics: ATOMICS_ALGORITHMS }).flatMap(([owner, algorithms]) =>
     Object.entries(algorithms).map(([name, algorithm]): [string, Algorithm] => [realmMethodId(owner, name), algorithm]),
   ),
@@ -750,6 +751,28 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   ];
 }
 
+/** (#9364) `f.apply(x, …)` of `instr` with the arguments an entry took as `vector`, which is null where it has none. */
+const callForwarding = (b: ObjectStaticBuilders, instr: Call, vector: IrValueId): Arm => {
+  const [fn, , thisArg] = instr.args as [IrValueId, IrValueId, IrValueId];
+  const without: Arm = (r) => [
+    {
+      ...instr,
+      target: irClosureMethodReference(0),
+      args: [thisArg, fn],
+      prototypeMethod: undefined,
+      result: r,
+      resultType: CARRIER,
+    },
+  ];
+  return (r) => {
+    const none = b.fresh();
+    return [
+      { kind: "unary", op: "ref.is_null", rand: vector, result: none, resultType: BOOLEAN },
+      b.branch(none, without, callWithList(fn, thisArg)(vector), r, CARRIER),
+    ];
+  };
+};
+
 /**
  * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
@@ -760,10 +783,12 @@ export function dynamicPrototypeMethodCall(
   instr: Call,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
   guardSourceEntries: boolean,
+  ownArguments: ReadonlyMap<IrValueId, Call>,
 ): IrInstr[] | undefined {
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
+  const creation = args.length === 2 ? ownArguments.get(args[1]!) : undefined;
   // The dispatcher reaches the installed built-in caller, which answers what no name selects.
   if (name === undefined && b.program.sharedBuiltinCaller) return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
@@ -801,6 +826,9 @@ export function dynamicPrototypeMethodCall(
       ]),
     );
   }
+  // (#9364) Function.prototype.apply of the function's own arguments, which it takes as the vector they came in.
+  if (creation)
+    tests.push(() => functionMethodTest(b, instr, "apply", callee, callForwarding(b, instr, creation.args[0]!)));
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
   // The same fallback distinguishes that function from a non-callable value.
   if (
@@ -811,6 +839,13 @@ export function dynamicPrototypeMethodCall(
   )
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
+    if (creation) {
+      const list = b.fresh();
+      return [
+        { ...creation, result: list, resultType: CARRIER },
+        { ...instr, args: [receiver, callee, args[0]!, list], result: r, resultType: CARRIER },
+      ];
+    }
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
     const callable = b.callable(instr, callee);
     return [
