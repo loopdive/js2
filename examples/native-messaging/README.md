@@ -16,7 +16,7 @@ examples/native-messaging/
   nm_js2wasm_node_fs.ts       ← host via synchronous node:fs readSync/writeSync
   nm_js2wasm_node_process.ts  ← host via async process.stdin Readable + process.stdout.write
   nm_js2wasm_deno.ts          ← host via the Deno stdio surface (lands separately)
-  nm_js2wasm_wasi_p3.ts       ← host via the WASI Preview 3 spike (lands separately)
+  bench-wasi.mjs              ← the same host on WASI 0.1, 0.2, 0.3 and in Node, timed
   README.md           ← this file
   nm_js2wasm_node_fs.json     ← Native host manifest template
   manifest.json       ← Web extension manifest
@@ -24,11 +24,11 @@ examples/native-messaging/
   background.js       ← MV3 Web extension background `ServiceWorker` script
 ```
 
-## Five hosts, one wire protocol — a comparison
+## Four hosts, one wire protocol — a comparison
 
 The point of this directory is a side-by-side comparison: the **same** echo host
 (read a framed message off stdin, write the framed echo to stdout) written
-against **five different host surfaces**. They all speak the identical Native
+against **four different host surfaces**. They all speak the identical Native
 Messaging wire protocol, so a single framed request comes back **byte-identical**
 from every one (pinned by [`tests/native-messaging-comparison.test.ts`](../../tests/native-messaging-comparison.test.ts)).
 What differs is the API each reaches for to touch stdio — and therefore the wasm
@@ -44,13 +44,10 @@ progressively higher-level (and more Node-shaped) surfaces.
 | [`nm_js2wasm_node_fs.ts`](./nm_js2wasm_node_fs.ts)           | Node synchronous `node:fs` fd IO                | `node:fs` (`readSync`/`writeSync`)                                                         | **sync** — `readSync`/`writeSync` read-until loop              | only `wasi_snapshot_preview1` (inlined); or a `node:fs` interface with `--link node:fs` | `wasmtime` **and** unmodified under real `node`           | standalone WASI P1 command module (or a `node:fs`-linkable module)  |
 | [`nm_js2wasm_node_process.ts`](./nm_js2wasm_node_process.ts) | Node async streaming stdio                      | `process.stdin` (global) Readable + `process.stdout.write`                                 | **async** — event-driven `'data'`/`'end'`, incremental framing | only `wasi_snapshot_preview1`                                                           | `wasmtime` (drives the injected fd0 reactor / event loop) | standalone WASI P1 command module with an event loop                |
 | [`nm_js2wasm_deno.ts`](./nm_js2wasm_deno.ts)                 | Deno stdio surface (`Deno.stdin`/`Deno.stdout`) | _(lands separately)_                                                                       | sync (`readSync`/`writeSync`)                                  | _(WASI-targeted; filled in when it lands)_                                              | Deno / a WASI runtime                                     | standalone WASI module                                              |
-| [`nm_js2wasm_wasi_p3.ts`](./nm_js2wasm_wasi_p3.ts)           | WASI Preview 3 async streams                    | _(lands separately)_                                                                       | **async** — P3 stream reads                                    | WASI Preview 3 component interfaces                                                     | a Preview-3 / component-capable runner                    | WASI Preview 3 component                                            |
 
-The bottom two rows are pre-filled descriptively; the comparison test
-**discovers** variant files on disk and picks them up automatically as they land,
-running each that lowers to a standalone WASI command module and asserting the
-byte-identical echo (the P3 component variant, which needs its own runner, is
-skipped gracefully).
+The comparison test **discovers** variant files on disk, runs each that lowers to
+a standalone WASI command module and asserts the byte-identical echo. Each of them
+also becomes a component of WASI 0.3: see [below](#wasi-03).
 
 > **Why `nm_js2wasm_node_process.ts` writes a `Uint8Array`, not a string.** Its
 > `process.stdin` `'data'` chunks arrive as strings (one char per raw byte), but
@@ -340,6 +337,49 @@ the compiled module's linear memory below a 512 MiB cap.
 > snippet does — `WebAssembly.compile(readFileSync('out/nm_js2wasm_node_fs.wasm'))` — and
 > drive it against js2wasm's own `buildWasiPolyfill()` for a JS-side
 > round-trip.
+
+## WASI 0.3
+
+WASI 0.3 is part of the Component Model: streams, futures and `async func` belong to the
+binary format, and a host runs other work while a program waits. `wasi-p3-component.mjs`
+makes any of the hosts above a component of it, without compiling it again:
+
+```bash
+node scripts/wasi-p3-component.mjs out/nm_js2wasm_node_fs.wasm -o out/nm_js2wasm_node_fs.p3.wasm
+printf '\x0d\x00\x00\x00{"ping":true}' |
+  wasmtime run -W gc=y,function-references=y,tail-call=y,exceptions=y out/nm_js2wasm_node_fs.p3.wasm
+```
+
+The component asks its host for `wasi:cli` 0.3.0 only: no WASI 0.1, no JavaScript engine
+inside. Any host with a 0.3.x release takes it; Wasmtime has had one since version 46. The
+layer between, [`calls.wat`](../../scripts/wasi-p3/calls.wat), adds 11 KB and turns each
+read and write into one on a stream of the host.
+
+Measured on 2026-12-25 with [`bench-wasi.mjs`](./bench-wasi.mjs) (main at `756cc85d98`,
+Wasmtime 52.0.1, Node.js 24.24.0, 4 cores of a 2.3 GHz Xeon; the middle one of three runs).
+"Cold" is the time from the start of the process to the first answer, for a program
+compiled ahead of time and, in brackets, one that Wasmtime compiles at the start. "Warm" is
+the time from sending a message to having the whole answer.
+
+| Host | | cold | warm, 100 bytes | warm, 8 MiB |
+| --- | --- | --- | --- | --- |
+| `node:fs` | WASI 0.1 | 6.9 ms (10.2) | 0.052 ms | 335 ms |
+| | WASI 0.2 | 9.1 ms (11.7) | 0.054 ms | traps |
+| | WASI 0.3 | 9.0 ms (11.8) | 0.082 ms | 324 ms |
+| | Node.js | 64.7 ms | 0.040 ms | 57 ms |
+| raw WASI calls | WASI 0.1 | 9.2 ms (11.2) | 0.046 ms | 30 ms |
+| | WASI 0.2 | 8.6 ms (11.5) | 0.044 ms | 35 ms |
+| | WASI 0.3 | 9.5 ms (11.5) | 0.076 ms | 24 ms |
+
+- A small message costs 0.03 ms more on 0.3, a big one nothing.
+- WASI 0.2 comes from the official adapter, which keeps its state in the memory of the
+  program. The `node:fs` host grows that memory for a big message and overwrites it. The
+  layer for 0.3 has a memory of its own.
+- With 0.3, timers go off while a program waits for standard input. With 0.1 and 0.2,
+  Wasmtime 52 returns from such a wait only when there is input. (So does Wasmtime 46 with
+  0.3.)
+- Against Node the 8 MiB of the `node:fs` host are slow for all versions: the time goes into
+  copying the message byte by byte in WasmGC arrays, not into WASI.
 
 ## Deploy it: turnkey Chrome host recipe (#2812)
 

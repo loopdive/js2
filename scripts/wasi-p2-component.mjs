@@ -17,62 +17,12 @@
 // fail to instantiate a `_start`-driven module).
 //
 // CLI:  node scripts/wasi-p2-component.mjs <core.wasm> [-o out.component.wasm] [--reactor]
-// API:  import { resolveJco, adaptToPreview2Component } from "./wasi-p2-component.mjs";
+// API:  import { adaptToPreview2Component } from "./wasi-p2-component.mjs";
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-
-/**
- * Resolve the installed `@bytecodealliance/jco` package programmatically.
- *
- * jco ships as a *transitive* dependency (via `componentize-js`) with no
- * top-level `node_modules/@bytecodealliance/jco` symlink and an `exports` map
- * that forbids the `./package.json` subpath, so `require.resolve(...)` does not
- * find it. We instead walk up from `startDir` looking for either a hoisted
- * layout or the pnpm virtual store (`node_modules/.pnpm/@bytecodealliance+jco@*`).
- *
- * @param {string} [startDir] directory to begin the upward search (default: this file's dir)
- * @returns {{ cli: string, adapterCommand: string, adapterReactor: string, dir: string } | null}
- */
-export function resolveJco(startDir = dirname(fileURLToPath(import.meta.url))) {
-  let dir = startDir;
-  for (let i = 0; i < 10; i++) {
-    // Hoisted / plain layout.
-    const plain = join(dir, "node_modules", "@bytecodealliance", "jco");
-    if (existsSync(join(plain, "lib", "wasi_snapshot_preview1.command.wasm"))) {
-      return jcoPaths(plain);
-    }
-    // pnpm virtual store.
-    const pnpmDir = join(dir, "node_modules", ".pnpm");
-    if (existsSync(pnpmDir)) {
-      const entries = readdirSync(pnpmDir)
-        .filter((e) => e.startsWith("@bytecodealliance+jco@"))
-        .sort()
-        .reverse(); // prefer the highest version directory
-      for (const e of entries) {
-        const base = join(pnpmDir, e, "node_modules", "@bytecodealliance", "jco");
-        if (existsSync(join(base, "lib", "wasi_snapshot_preview1.command.wasm"))) {
-          return jcoPaths(base);
-        }
-      }
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return null;
-}
-
-function jcoPaths(base) {
-  return {
-    dir: base,
-    cli: join(base, "src", "jco.js"),
-    adapterCommand: join(base, "lib", "wasi_snapshot_preview1.command.wasm"),
-    adapterReactor: join(base, "lib", "wasi_snapshot_preview1.reactor.wasm"),
-  };
-}
+import { resolveJco } from "./lib/jco.mjs";
 
 /**
  * Adapt a Preview-1 core `.wasm` into a Preview-2 component on disk.
