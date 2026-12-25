@@ -13362,29 +13362,19 @@ function mixedPrimitiveConditionalClaim(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  if (!cx.checker) return null;
   // (#7354 W) The checker types a script var by its declaration, but its dynamic home yields the dynamic value
   // (`undefined` before the initializer runs): an arm that may yield it has no single primitive representation.
   if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx)))) return null;
+  return typedMixedPrimitiveArms(expr, cx);
+}
+
+/** The claim by the arms' types alone, where neither arm may yield the dynamic value. */
+function typedMixedPrimitiveArms(expr: ts.ConditionalExpression, cx: LowerCtx): MixedPrimitiveConditionalProof | null {
+  if (!cx.checker) return null;
   const classifyPrimitive = makeIrPrimitiveExpressionClassifier(cx.checker);
   const classifyDeclared = makeIrDeclaredPrimitiveExpressionClassifier(cx.checker);
   const shadowed = (name: string) => cx.scope.has(name);
   return mixedPrimitiveConditionalArms(expr, classifyPrimitive, classifyDeclared, additiveLaneOf(cx), shadowed) ?? null;
-}
-
-/**
- * The PREPARED proof the mixed-conditional lowering consumes. Production
- * returns the claim verbatim; `JS2WASM_TEST_TAMPER_…=proof` models the
- * prepared proof going MISSING between selection and lowering, which is the
- * fault `requireMixedPrimitiveConditionalProof` must fail closed on.
- */
-function proveMixedPrimitiveConditional(
-  expr: ts.ConditionalExpression,
-  cx: LowerCtx,
-): MixedPrimitiveConditionalProof | null {
-  const claim = mixedPrimitiveConditionalClaim(expr, cx);
-  if (claim === null) return null;
-  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof" ? null : claim;
 }
 
 /**
@@ -13398,16 +13388,15 @@ function proveMixedPrimitiveConditional(
  * first cut did) let a claimed function fall back to the legacy compiler with
  * no diagnostic, hiding exactly the drift this route's other guards exist to
  * catch. A conditional whose claim does NOT hold is an ordinary non-#5092
- * expression and returns null for its caller's normal path.
+ * expression and returns null for its caller's normal path. `JS2WASM_TEST_TAMPER_…=proof` models a missing proof.
  */
 function requireMixedPrimitiveConditionalProof(
   expr: ts.ConditionalExpression,
   site: string,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const proof = proveMixedPrimitiveConditional(expr, cx);
-  if (proof !== null) return proof;
-  if (mixedPrimitiveConditionalClaim(expr, cx) === null) return null;
+  const claim = mixedPrimitiveConditionalClaim(expr, cx);
+  if (claim === null || readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") !== "proof") return claim;
   throw new IrInvariantError(
     "selection-preparation-mismatch",
     "build",
@@ -14376,7 +14365,12 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
       return regExpCall ? REGEXP_CARRIER_METHODS[regExpCall.method].result === "dynamic" : undefined;
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
-    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
+    conditional: (conditional, noArmMayYield) => {
+      if (!noArmMayYield) return mixedPrimitiveConditionalClaim(conditional, cx) !== null;
+      const boxed = cx.resolver?.vectorNumberStaysDynamic;
+      if (boxed && [conditional.whenTrue, conditional.whenFalse].some(boxed)) return false;
+      return typedMixedPrimitiveArms(conditional, cx) !== null;
+    },
     addsAsCarrier: (operand) => addsAsObject(operand, cx),
     boxedForItsUser: cx.resolver?.vectorNumberStaysDynamic,
   };

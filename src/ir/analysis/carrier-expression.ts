@@ -27,8 +27,11 @@ export interface CarrierLeaves {
    * receiver's (the carrier's method call answers the carrier).
    */
   readonly call: (call: ts.CallExpression) => boolean | undefined;
-  /** A conditional whose arms are not both carriers but that still lowers to one. */
-  readonly conditional?: (conditional: ts.ConditionalExpression) => boolean;
+  /**
+   * A conditional whose arms are not both carriers but that still lowers to one. `noArmMayYield`: the walk has found
+   * that neither arm may yield the carrier. Asking the arms again would double the work at each nested conditional.
+   */
+  readonly conditional?: (conditional: ts.ConditionalExpression, noArmMayYield: boolean) => boolean;
   /** A `+` operand that adds as the carrier though it is not one (a fresh wrapper's ToPrimitive). */
   readonly addsAsCarrier?: (operand: ts.Expression) => boolean;
   /** (#8369) A typed value that reaches its user boxed. */
@@ -95,14 +98,14 @@ function yieldedValues(
   expression: ts.Expression,
   leaf: (value: ts.Expression) => boolean,
   quantifier: Quantifier,
-  conditional?: (conditional: ts.ConditionalExpression) => boolean,
+  conditional?: CarrierLeaves["conditional"],
 ): boolean {
   let e = expression;
   while (ts.isParenthesizedExpression(e)) e = e.expression;
   const each = (inner: ts.Expression) => yieldedValues(inner, leaf, quantifier, conditional);
   if (ts.isConditionalExpression(e)) {
     const arms = quantifier === "every" ? each(e.whenTrue) && each(e.whenFalse) : each(e.whenTrue) || each(e.whenFalse);
-    return arms || conditional?.(e) === true;
+    return arms || conditional?.(e, quantifier === "some") === true;
   }
   if (yieldsRight(e)) return each(e.right);
   return leaf(e);
