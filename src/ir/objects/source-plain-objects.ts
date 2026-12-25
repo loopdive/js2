@@ -97,10 +97,10 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
-  readsRootMember,
+  rootFamiliesRead,
+  rootFamiliesTaken,
   takenKey,
   takesConstructorValue,
-  takesConversion,
   wrappersRead,
   type MemberAccess,
   type MemberKey,
@@ -831,7 +831,8 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || takesConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
+    if (deletesRootConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
+    for (const family of rootFamiliesTaken(node)) realmFamilies.add(family);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     setsPrototypeOf ||= changesPrototype(node);
     redefinesRootProto ||= redefinesProtoKey(node);
@@ -861,7 +862,7 @@ export function programObjects(
       if (isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember))
         readPrimitives.add("Number");
       if (!isFoldedTagName(memberKey) && !isStoreOnlyTarget(memberRead)) {
-        if (readsRootMember(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add("object");
+        for (const family of rootFamiliesRead(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add(family);
         handsOnConstructor ||= takesConstructorValue(memberRead, memberKey);
         for (const wrapper of wrappersRead(memberRead, member, lane.wrappersOf)) readPrimitives.add(wrapper);
       }

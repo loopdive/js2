@@ -7,6 +7,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
   CONSOLE_BINARIES,
@@ -75,9 +76,13 @@ function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => b
   return sources.some(visit);
 }
 
+/** Whether the program holds Node's library, which makes a compile too long to try it without the console library. */
+export const holdsNodeLibrary = ({ sourceFiles }: MultiTypedAST): boolean =>
+  sourceFiles.some(({ fileName }) => isNodeLibraryFile(fileName));
+
 /** The library for an analysed program; undefined where its text prints no object. */
 export function consoleLibrary(ast: MultiTypedAST): SourceSupply | undefined {
-  const sources = ownSources(ast.sourceFiles);
+  const sources = ownSources(ast.sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
   if (!mayPrintObjects(sources, ast.checker)) return undefined;
   const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
   return {
