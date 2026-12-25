@@ -78,7 +78,7 @@ export function reserveProgramStart(
     ? plan.exports.flatMap((row) => {
         if (row.space !== "function") return [];
         const fn = declared.get(row.canonicalBindingId) ?? emissionFailed(`export ${row.externalName} has no unit`);
-        return [{ unit: slot(fn.unitId), signature: physicalSignature(fn) }];
+        return [{ name: row.externalName, unit: slot(fn.unitId), signature: physicalSignature(fn) }];
       })
     : undefined;
   const invocation = adapter === "none" ? "wasm-start" : adapter;

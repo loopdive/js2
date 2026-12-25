@@ -2,37 +2,13 @@
 //
 // (#9168) `compile(source, { ir: true })`: a program that uses `document` works on the element its embedder gives it,
 // on both backends.
-import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { compile, compileMulti, type CompileResult } from "../src/index.js";
+import { compile, compileMulti } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
+import { build, load, run } from "./helpers/web-page.js";
 
 // A compile keeps the worker busy for seconds; its reports need a turn.
 afterEach(() => new Promise((resolve) => setImmediate(resolve)));
-
-type Target = "standalone" | "linear";
-
-async function build(source: string, target: Target) {
-  const result = await compile(source, { ir: true, target });
-  expect(result.errors).toEqual([]);
-  expect(result.capabilityProviderDiagnostics ?? []).toEqual([]);
-  return result;
-}
-
-/** Runs `source` in the `section` of a page. */
-const load = async (source: string, target: Target) => run(await build(source, target));
-
-function run(result: CompileResult) {
-  const { window } = new JSDOM("<main><p id=outside>out</p><section></section></main>");
-  const root = window.document.querySelector("section")!;
-  const imports = buildCompiledImports(result, {}, { domRoot: root });
-  const instance = new WebAssembly.Instance(
-    new WebAssembly.Module(result.binary as BufferSource),
-    imports as unknown as WebAssembly.Imports,
-  );
-  imports.setInstance!(instance);
-  return { root, window, api: wrapCompiledExports(result, instance) as Record<string, (...args: unknown[]) => any> };
-}
 
 /** One program for all questions, because a compile takes seconds. */
 const PROGRAM = `
@@ -211,10 +187,9 @@ describe.each(["standalone", "linear"] as const)("#9168 a web page on %s", (targ
   });
 
   it("has no `document` where its embedder has no page", async () => {
-    const result = await build(
-      'export function f(): string { return typeof document === "undefined" ? "none" : document.body.tagName; }',
-      target,
-    );
+    const source = 'export const f = (): string => typeof document === "undefined" ? "none" : document.body.tagName;';
+    expect((await build(source, target)).imports).toEqual([]);
+    const result = await build(source, target, { platform: "web" });
     const imports = buildCompiledImports(result);
     const module = new WebAssembly.Module(result.binary as BufferSource);
     const instance = new WebAssembly.Instance(module, imports as unknown as WebAssembly.Imports);

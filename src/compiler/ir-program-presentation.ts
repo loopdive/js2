@@ -714,7 +714,7 @@ function checkAbiExports(
       slot.space !== "function" ||
       exports.length !== 1 ||
       exports[0]!.desc.kind !== "func" ||
-      !exportReaches(mod, guard, exports[0]!.desc.index, slot.index)
+      !exportReaches(mod, guard, exports[0]!, slot.index)
     )
       gap(
         "exports",
@@ -1155,12 +1155,12 @@ function promiseContractMatches(
 function exportReaches(
   mod: WasmModule,
   guard: ModuleBoundaryReceipt["guard"],
-  exported: number,
+  { name, desc }: WasmModule["exports"][number],
   unit: number,
 ): boolean {
-  if (!guard) return exported === unit;
-  const entry = mod.functions[exported - importCount(mod, "func")];
-  return entry !== undefined && boundaryEntryTarget(mod, entry, guard) === unit;
+  if (!guard) return desc.index === unit;
+  const entry = mod.functions[desc.index - importCount(mod, "func")];
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard, name) === unit;
 }
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;

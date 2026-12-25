@@ -27,8 +27,9 @@ export const EMBEDDER_PAGE = {
   name: "__page_exchange",
 } as const;
 
-/** The object of the page that is the program's `document`. */
+/** The objects of the page that are the program's `document` and `window`. */
 export const DOCUMENT = 0;
+export const WINDOW = 1;
 
 /** A value on its way: a primitive or a list as it is, everything else under the letter of its kind. */
 export type Wire =
@@ -41,24 +42,31 @@ export type Wire =
   | { readonly v: string }
   /** An object of the page, or its method `m`. */
   | { readonly o: number; readonly m?: string }
+  /** A promise of the page. */
+  | { readonly p: number }
   /** A function of the program. */
   | { readonly f: number }
-  /** A plain object of the program, copied. */
+  /** An error: its name and message. */
+  | { readonly e: readonly [name: string, message: string] }
+  /** The bytes of a buffer, a character each, and the name of its class. */
+  | { readonly b: string; readonly t: string }
+  /** A plain object, copied. */
   | { readonly r: Readonly<Record<string, Wire>> };
 
 export type PageRequest =
-  /** Whether there is a page. */
-  | readonly [operation: "open"]
   | readonly [operation: "get", object: number, member: string]
   | readonly [operation: "set", object: number, member: string, value: Wire]
-  | readonly [operation: "call", object: number, member: string, args: readonly Wire[]]
+  | readonly [operation: "call" | "new", object: number, member: string, args: readonly Wire[]]
+  /** Whether the value is an instance of the member, a class. */
+  | readonly [operation: "instance", object: number, member: string, value: Wire]
+  /** The functions of the program that a promise calls once it is settled. */
+  | readonly [operation: "settle", promise: number, resolve: Wire, reject: Wire]
   /** `this` and the arguments of the function that the page is calling. */
   | readonly [operation: "arguments"]
   /** What that function answered. */
   | readonly [operation: "answer", value: Wire]
-  /** What it threw: the message of an error and its name, or another value. */
-  | readonly [operation: "throw", value: Wire, name: string | null];
+  /** What it threw. */
+  | readonly [operation: "throw", value: Wire];
 
-export type PageReply =
-  | { readonly value: Wire }
-  | { readonly error: { readonly name: string; readonly message: string } };
+/** What the request answers or throws. */
+export type PageReply = { readonly value: Wire } | { readonly error: Wire };

@@ -156,7 +156,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
 
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
-  const page = pageUse(ast);
+  const page = pageUse(ast, options.platform === "web");
   if (page) joinPage(javaScript, page);
   const entry =
     page || ts.isExternalModule(ast.entryFile)

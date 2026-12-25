@@ -4,6 +4,7 @@
 // when a no-host target exports start-up to the host. It then gets a private state global, `__module_closed`, and one
 // entry per exported unit; only start-up and the entries touch the state, and program code still calls the units. The
 // presentation's readers accept exactly the bodies the writers build.
+import { CALL_BACK } from "../src/shared/contracts/page-abi.js";
 import { describe, expect, it } from "vitest";
 import {
   boundaryEntryTarget,
@@ -115,7 +116,7 @@ describe("#8016 — the module boundary's shape", () => {
     const startup = module.functions[boundary.startup]!;
     const entry = module.functions[exported("read")!]!;
     expect(startupAdapterCalls(module, startup, guard)).toEqual(named("<module-init>"));
-    expect(boundaryEntryTarget(module, entry, guard)).toBe(named("read")[0]);
+    expect(boundaryEntryTarget(module, entry, guard, "read")).toBe(named("read")[0]);
     const accepted = Object.entries({
       "a guarded start-up read as a plain one": startupAdapterCalls(module, startup, undefined),
       "a start-up that runs again once evaluated": startupAdapterCalls(
@@ -128,18 +129,35 @@ describe("#8016 — the module boundary's shape", () => {
         { ...startup, body: startup.body.slice(0, -2) },
         guard,
       ),
-      "an entry without its state test": boundaryEntryTarget(module, { ...entry, body: entry.body.slice(4) }, guard),
-      "an entry that tests another global": boundaryEntryTarget(module, entry, { ...guard, state: guard.state - 1 }),
-      "an entry that calls another closing function": boundaryEntryTarget(module, entry, {
-        ...guard,
-        closed: boundary.startup,
-      }),
+      "an entry without its state test": boundaryEntryTarget(
+        module,
+        { ...entry, body: entry.body.slice(4) },
+        guard,
+        "read",
+      ),
+      "an entry that tests another global": boundaryEntryTarget(
+        module,
+        entry,
+        { ...guard, state: guard.state - 1 },
+        "read",
+      ),
+      "an entry that calls another closing function": boundaryEntryTarget(
+        module,
+        entry,
+        {
+          ...guard,
+          closed: boundary.startup,
+        },
+        "read",
+      ),
       "an entry with a local": boundaryEntryTarget(
         module,
         { ...entry, locals: [{ name: "spare", type: { kind: "i32" } }] },
         guard,
+        "read",
       ),
-      "an entry of another type than its unit": boundaryEntryTarget(module, { ...entry, typeIdx: -1 }, guard),
+      "an entry of another type than its unit": boundaryEntryTarget(module, { ...entry, typeIdx: -1 }, guard, "read"),
+      "an entry read as the one that opens at the start (#9298)": boundaryEntryTarget(module, entry, guard, CALL_BACK),
     }).filter(([, read]) => read !== undefined);
     expect(accepted).toEqual([]);
   });

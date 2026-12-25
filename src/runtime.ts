@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import { PageHost, type PageRoot } from "./runtime/page-host.js";
+import { type PageGlobals, PageHost, type PageRoot } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -4034,6 +4034,8 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  */
 export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
   domRoot?: PageRoot;
+  /** (#9298) Globals of the page, such as `fetch` or `localStorage`, for a program whose `domRoot` is an element. */
+  pageGlobals?: PageGlobals;
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4159,6 +4161,7 @@ export function buildImports(
   const pageHost = (): PageHost =>
     new PageHost({
       root: options?.domRoot,
+      globals: options?.pageGlobals,
       exports: callbackState.getExports,
       afterCall: settleAfterCall,
     });

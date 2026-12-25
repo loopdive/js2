@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9177, #9298) What a name in the source stands for, for names whose value the host may have. */
+import { ts } from "../ts-api.js";
+
+/** What the identifier reads, or nothing where it only names a type, a member or a declaration. */
+export function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | "none" | undefined {
+  const { parent } = name;
+  if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
+  if (ts.isPropertyAccessExpression(parent) && parent.name === name) {
+    const ofGlobalObject = ts.isIdentifier(parent.expression) && parent.expression.text === "globalThis";
+    return ofGlobalObject ? undefined : "none";
+  }
+  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name)) return "none";
+  const symbol = checker.getSymbolAtLocation(name);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+const SHORT_CIRCUITS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+]);
+
+const asksFor = (node: ts.Node, name: string): boolean =>
+  (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) ||
+  ts.forEachChild(node, (child) => asksFor(child, name)) === true;
+
+/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
+export function isGuarded(name: ts.Identifier): boolean {
+  if (ts.isTypeOfExpression(name.parent)) return true;
+  for (let node: ts.Node = name; node.parent; node = node.parent) {
+    const { parent } = node;
+    const question = ts.isIfStatement(parent)
+      ? parent.expression
+      : ts.isConditionalExpression(parent)
+        ? parent.condition
+        : ts.isBinaryExpression(parent) && SHORT_CIRCUITS.has(parent.operatorToken.kind)
+          ? parent.left
+          : node;
+    if (question !== node && asksFor(question, name.text)) return true;
+  }
+  return false;
+}
