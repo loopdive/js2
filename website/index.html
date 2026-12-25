@@ -473,6 +473,9 @@
         gap: 56px 48px;
         margin-top: 48px;
       }
+      .speed-groups article:has(> benchmark-speeds[hidden]) {
+        display: none;
+      }
       .speed-groups article {
         min-width: 0;
       }
@@ -3512,7 +3515,7 @@ match (value) {
             <h3>npm packages</h3>
             <p>Unchanged packages from npm. Listed are those that reach at least a third of V8's speed, warm.</p>
             <benchmark-speeds series="npm" view="near-v8"></benchmark-speeds>
-            <a href="./benchmarks/performance.html#npm">All npm results →</a>
+            <a href="./benchmarks/performance.html#octane">All Octane and npm results →</a>
           </article>
           <article>
             <h3>Micro benchmarks</h3>

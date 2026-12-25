@@ -1,7 +1,8 @@
 // <benchmark-speeds series="octane|npm|small|wasmtime" view="all|near-v8|median" results="./benchmarks/results/">
 //
 // Speed of compiled programs relative to V8, warm beside cold. All figures come from the files CI publishes
-// (benchmark-speed-data.js); a program that does not run is listed with the reason.
+// (benchmark-speed-data.js); a program that does not run is listed with the reason. While no program is near V8, the
+// view "near-v8" has nothing to show and the element is `hidden`, so that the page can leave out its group.
 import { allRows, medians, nearV8, SERIES } from "./benchmark-speed-data.js";
 
 const VIEWS = { all: allRows, "near-v8": nearV8, median: medians };
@@ -80,21 +81,23 @@ class BenchmarkSpeeds extends HTMLElement {
   async connectedCallback() {
     if (this.shadowRoot) return;
     const root = this.attachShadow({ mode: "open" });
-    root.replaceChildren(element("style", "", STYLE), await this._content());
+    const content = await this._content();
+    this.hidden = content === null;
+    if (content) root.replaceChildren(element("style", "", STYLE), content);
   }
 
+  /** The table or a message; null when the view "near-v8" has no program to show. */
   async _content() {
+    const view = this.getAttribute("view") ?? "all";
     const { file, rows: toRows } = SERIES[this.getAttribute("series")];
     try {
       const response = await fetch(`${this.getAttribute("results") ?? "./benchmarks/results/"}${file}`, {
         cache: "no-store",
       });
-      if (response.status === 404) return element("p", "message", "Not measured yet.");
+      if (response.status === 404) return view === "near-v8" ? null : element("p", "message", "Not measured yet.");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const measured = toRows(await response.json());
-      const rows = VIEWS[this.getAttribute("view") ?? "all"](measured);
-      if (rows.length > 0) return table(rows);
-      return element("p", "message", "No program reaches a third of V8's speed yet.");
+      const rows = VIEWS[view](toRows(await response.json()));
+      return rows.length > 0 ? table(rows) : null;
     } catch (error) {
       return element("p", "message", `The results failed to load: ${error.message}`);
     }

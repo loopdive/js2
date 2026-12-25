@@ -52,7 +52,8 @@ Local run on 2026-12-25 on e2e8a41cca, speed relative to V8 (1 = equal), warm / 
 | 24 micro-benchmarks, median, WasmGC | 0.98 | 1.09 |
 | 24 micro-benchmarks, median, linear memory | 0.83 | 1.05 |
 
-- No Octane program reaches a third of V8's speed on main today, and the homepage says so. zlib, code-load, typescript
+- No Octane program reaches a third of V8's speed on main today, so the homepage leaves the group out until one does and links
+  to all Octane and npm results. zlib, code-load, typescript
   and mandreel do not run yet and are listed with their reason.
 - Two cold figures are measured differently, and the page explains them: Wasmtime starts an instance of a module that is
   already compiled, and the "Four programs" chart runs with the optimizing compilers off.
