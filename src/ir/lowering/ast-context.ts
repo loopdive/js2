@@ -158,9 +158,9 @@ export interface AstToIrOptions extends FunctionValueLoweringPlans, IrGeneratorL
   readonly classShapes?: ReadonlyMap<string, IrClassShape>;
   /**
    * Slice 6 part 4 refactor (#1185): the from-ast view of the IR
-   * lowerer's resolver. Replaces the per-feature shortcuts that
-   * #1181 / #1182 / #1183 each added (`nativeStrings`,
-   * `anyStrTypeIdx`, `inferVecElementValTypeFromContext`).
+   * lowerer's resolver. It decides the string for-of strategy
+   * (`nativeStrings()`), the slot types of native strings
+   * (`resolveString()`) and element and data-array types (`resolveVec()`).
    *
    * Optional so existing tests / callers that don't need string or
    * vec type resolution can keep working. The `lowerForOfStatement`
@@ -189,8 +189,8 @@ export interface AstToIrOptions extends FunctionValueLoweringPlans, IrGeneratorL
    */
   readonly numericLocalScalarForDecl?: (decl: ts.VariableDeclaration) => "number" | undefined;
   /**
-   * #1586: module-global allocation-site registry. When supplied, the builder
-   * mints a stable `AllocSiteId` for every value-creating instr (object.new,
+   * #1586: module-global allocation-site registry. When supplied, the builder,
+   * and that of every lifted closure on the same registry, mints a stable `AllocSiteId` for every value-creating instr (object.new,
    * closure.new, string.const, …). Optional — when absent, `alloc` fields stay
    * unset, which is inert at lowering (byte-identical output).
    */
@@ -225,8 +225,7 @@ export interface AstToIrOptions extends FunctionValueLoweringPlans, IrGeneratorL
    * ScopeBinding), so every other function — legacy or IR — observes the
    * initialized value exactly as it does with the legacy `__module_init`
    * body. Capability C admits f64/i32 and branded externref-backed globals;
-   * unsupported storage still demotes. A name without an entry (a for-init's
-   * `let i`, a block's own `let`) keeps the ordinary local/slot lowering.
+   * unsupported storage still demotes.
    */
   readonly moduleBindings?: ReadonlyMap<string, ModuleBindingGlobal>;
   /**
@@ -256,8 +255,8 @@ export interface LoweredFunctionResult {
 export type ObjectEnvironment = ObjectEnvironmentRecord<Map<string, ScopeBinding>>;
 
 /**
- * What the lowering of one function body reads and records. The first group is handed down unchanged from the options;
- * a lifted closure or nested function gets a context of its own.
+ * What the lowering of one function body reads and records. The picked fields come from the options and mean the same
+ * here; a lifted closure or nested function gets a context of its own, which leaves some of them out.
  */
 export interface LowerCtx
   extends
@@ -289,7 +288,6 @@ export interface LowerCtx
       | "numericLocalScalarForDecl"
       | "hostDynamicClassMethodNames"
       | "allocRegistry"
-      | "moduleBindings"
     > {
   readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
@@ -437,7 +435,7 @@ export interface LowerCtx
    * loop must NOT inherit the same id — labels are per-loop unique).
    */
   readonly pendingLoopLabel?: IrLabelId;
-  /** (#8591) The innermost scope that disposes `using` declarations (`dynamic-ts`). */
+  /** (#8591) The innermost scope that disposes `using` declarations (`dynamic-disposal.ts`). */
   readonly resources?: ResourceScope;
   /**
    * (#2856) Early-return barrier. Set `true` for statement buffers where a
@@ -448,4 +446,10 @@ export interface LowerCtx
   readonly noEarlyReturn?: boolean;
   /** (#8386) The body of an async generator, whose `await`s are marked and whose `yield` and `return` await. */
   readonly asyncGenerator?: boolean;
+  /**
+   * (#3142 Slice 2) The options' map, present only when lowering the `<module-init>` unit. A declared name with an
+   * entry binds as a `moduleGlobal`; a name without one (a for-init's `let i`, a block's own `let`) keeps the ordinary
+   * local/slot lowering.
+   */
+  readonly moduleBindings?: ReadonlyMap<string, ModuleBindingGlobal>;
 }

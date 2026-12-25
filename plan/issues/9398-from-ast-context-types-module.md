@@ -21,7 +21,7 @@ origin: "Project lead, 2026-12-25: cleanup steps chosen on a decision card"
 
 # #9398: The lowering's context types leave from-ast.ts
 
-Second slice of #7942 for `src/ir/from-ast.ts` (16,081 lines on main at the start). Nearly every helper in that file
+Second slice of #7942 for `src/ir/from-ast.ts` (16,308 lines on main 552b9ba5a3). Nearly every helper in that file
 takes `LowerCtx`, which the file did not export, so none of them could move to a module of its own. This slice removes
 that obstacle, which makes it the one to do before further topics.
 
@@ -29,10 +29,11 @@ that obstacle, which makes it the one to do before further topics.
 
 1. `src/ir/lowering/ast-context.ts`, next to `source-sites.ts`, gets `AstToIrOptions`, `LoweredFunctionResult`,
    `ObjectEnvironment` and `LowerCtx`. The module holds types only.
-2. `LowerCtx` repeated 24 fields of `AstToIrOptions` with the same type and often a second copy of the comment. It takes
-   them with `Pick<AstToIrOptions, …>`; the comment on the option is the one that stays.
+2. `LowerCtx` repeated 23 fields of `AstToIrOptions` with the same type and often a second copy of the comment. It takes
+   them with `Pick<AstToIrOptions, …>`; the comment on the option is the one that stays. `moduleBindings` stays a field of its own: the context has it
+   only for the module-init unit, and the lowering tests for that.
 3. `ScopeBinding` stays in `from-ast.ts` for now: open pull requests change it. The new module takes it as a type-only
-   import, as 17 other modules do.
+   import, as 19 other modules do.
 4. `from-ast.ts` re-exports `AstToIrOptions` and `LoweredFunctionResult`, because open pull requests change the import
    lines of the files that use them.
 
@@ -44,6 +45,6 @@ that obstacle, which makes it the one to do before further topics.
 
 ## Result
 
-- `from-ast.ts` goes from 16,081 to 15,634 lines; the new module has 451, of which the 24 repeated fields are gone.
+- `from-ast.ts` goes from 16,308 to 15,861 lines; the new module has 455.
 - TypeScript turns the old and the new `from-ast.ts` into the same JavaScript, except for three trailing commas inside
   import lists; the new module becomes an empty file.
