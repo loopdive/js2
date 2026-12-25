@@ -24,6 +24,7 @@ import { createRequire } from "module";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
+import { proposalReason } from "./lib/test262-proposals.mjs";
 import { frontmatterList } from "./test262-frontmatter.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -255,7 +256,6 @@ const FEATURE_EDITION: Record<string, number> = {
   "Array.prototype.toSorted": 2023,
   "Array.prototype.toSpliced": 2023,
   "Array.prototype.with": 2023,
-  ShadowRealm: 2023,
 
   // ES2024
   "ArrayBuffer.prototype.transfer": 2024,
@@ -277,8 +277,6 @@ const FEATURE_EDITION: Record<string, number> = {
   "regexp-duplicate-named-groups": 2025,
   Float16Array: 2025,
   "Math.f16round": 2025,
-  "import-defer": 2025,
-  "source-phase-imports": 2025,
   "import-attributes": 2025,
   "json-modules": 2025,
   "regexp-modifiers": 2025,
@@ -315,7 +313,7 @@ const FEATURE_EDITION: Record<string, number> = {
   "joint-iteration": 2027,
 
   // Still stage-3 proposals. Records whose runner scope is `proposal` are
-  // bucketed to -1 before edition classification ever runs; these entries only
+  // bucketed as proposals before edition classification ever runs; these entries only
   // catch a tagged test that arrives without that scope, and park it in the
   // draft tail rather than inflating a published edition.
   "immutable-arraybuffer": 2027,
@@ -340,6 +338,7 @@ const FEATURE_EDITION: Record<string, number> = {
 // was measured against that edition. They are deliberately named so no reader
 // (or chart) mistakes them for a conformance figure, and they are excluded
 // from the landing page's edition timeline the same way `Proposals` (-1) is.
+const PROPOSAL = -1; // a proposal: in no published edition
 const UNCLASSIFIED_LEGACY = -2; // frontmatter present, no edition marker at all
 const UNCLASSIFIED_UNTAGGED = -3; // modern `esid:`, no edition-specific feature tag
 
@@ -358,7 +357,7 @@ const EDITION_NAMES: Record<number, string> = {
   2025: "ES2025",
   2026: "ES2026",
   2027: "ES2027",
-  [-1]: "Proposals",
+  [PROPOSAL]: "Proposals",
   [UNCLASSIFIED_LEGACY]: "Unclassified (legacy)",
   [UNCLASSIFIED_UNTAGGED]: "Unclassified (untagged)",
 };
@@ -378,7 +377,7 @@ const EDITION_ORDER = [
   2025,
   2026,
   2027,
-  -1,
+  PROPOSAL,
   UNCLASSIFIED_LEGACY,
   UNCLASSIFIED_UNTAGGED,
 ];
@@ -399,7 +398,7 @@ export function editionStringToYear(label: string): number | undefined {
   if (s === "Unclassified (legacy)") return UNCLASSIFIED_LEGACY;
   if (s === "Unclassified (untagged)") return UNCLASSIFIED_UNTAGGED;
   if (s === "ES5") return 5;
-  if (s === "Proposals") return -1;
+  if (s === "Proposals") return PROPOSAL;
   const m = /^ES(\d{4})$/.exec(s);
   if (m) return Number(m[1]);
   return undefined;
@@ -475,7 +474,7 @@ export function parseFrontmatter(filePath: string): Frontmatter {
 
 /**
  * Determine the ES edition year for a test file based on frontmatter.
- * Returns 5 for ES5, 2015..2025 for ES2015+, 0 for unknown.
+ * Returns 5 for ES5, 2015 and later for ES2015+, a sentinel below 0 for a proposal or an unclassified test.
  * `filePath` is the test's path on disk: a harness self-test is read (#8270).
  */
 export function classifyEdition(fm: Frontmatter, filePath: string): number {
@@ -484,6 +483,8 @@ export function classifyEdition(fm: Frontmatter, filePath: string): number {
 
   // Priority 2: explicit es6id → ES2015
   if (fm.es6id) return 2015;
+
+  if (proposalReason(fm.features)) return PROPOSAL;
 
   // Priority 3: features → find highest edition year
   if (fm.features && fm.features.length > 0) {
@@ -636,27 +637,6 @@ type StatusKey = "pass" | "fail" | "ce" | "skip";
  */
 function stripTestPrefix(file: string): string {
   return file.replace(/^test\//, "");
-}
-
-/**
- * (#2871 follow-up) The runner's proposal-scope rules, for files the walk below
- * adds. A record carries the runner's own verdict (`scope_official === false`);
- * a file the lane never reported does not, so without this a staging or
- * import-defer test would be indexed as the draft edition and appear inside the
- * published range. Mirrors `classifyTestScope` / `PROPOSAL_FEATURES` in
- * tests/test262-runner.ts — that module is not importable here (it pulls in the
- * compiler), so keep the two in sync if the runner's list changes.
- */
-// (#5173) `Temporal` removed from both this set and the path rule below, in
-// lockstep with the runner: Temporal is ES2026, so a Temporal file the walk
-// adds must be classified by FEATURE_EDITION (→ 2026), not parked in Proposals.
-// `staging/Temporal/**` is still a proposal — the staging prefix check catches
-// it, exactly as `classifyTestScope`'s staging rule does.
-const PROPOSAL_FEATURE_TAGS = new Set(["import-defer", "source-phase-imports"]);
-
-function isProposalScopeByPath(relPath: string, features: string[] | undefined): boolean {
-  if (relPath.startsWith("staging/")) return true;
-  return (features ?? []).some((feature) => PROPOSAL_FEATURE_TAGS.has(feature));
 }
 
 /**
@@ -985,9 +965,9 @@ async function main() {
 
     if (record.scope_official === false || record.scope === "proposal") {
       const proposalKey = editionBucket(record, hostFree);
-      const proposalBucket = buckets[-1] ?? (buckets[-1] = { pass: 0, fail: 0, ce: 0, skip: 0 });
+      const proposalBucket = buckets[PROPOSAL] ?? (buckets[PROPOSAL] = { pass: 0, fail: 0, ce: 0, skip: 0 });
       proposalBucket[proposalKey]++;
-      fileEditions[stripTestPrefix(file)] = EDITION_NAMES[-1];
+      fileEditions[stripTestPrefix(file)] = EDITION_NAMES[PROPOSAL];
       // Proposal tests are excluded from every EDITION bucket by design, but a
       // landing-page row for a proposal feature (import-defer, source-phase
       // imports; Temporal until #5173 reclassified it as ES2026) is scored by
@@ -1015,7 +995,7 @@ async function main() {
     // (#3639) The unclassified set is now explicit: the two absence-of-evidence
     // sentinels plus Proposals. Edition 0 no longer exists — it was the old
     // "≤ ES3" default and is now UNCLASSIFIED_LEGACY.
-    if (edition === UNCLASSIFIED_LEGACY || edition === UNCLASSIFIED_UNTAGGED || edition === -1) unclassified++;
+    if (edition === UNCLASSIFIED_LEGACY || edition === UNCLASSIFIED_UNTAGGED || edition === PROPOSAL) unclassified++;
     else classified++;
 
     const bucket = buckets[edition] ?? (buckets[edition] = { pass: 0, fail: 0, ce: 0, skip: 0 });
@@ -1050,7 +1030,7 @@ async function main() {
     // top-level path prefix, e.g. "language/expressions"); fall back to
     // deriving from the file path.
     const category = record.category ?? deriveCategoryFromFile(file);
-    if (category && edition !== 0 && edition !== -1) {
+    if (category && edition !== PROPOSAL) {
       const catMap = categoryBuckets[category] ?? (categoryBuckets[category] = {});
       const catBucket = catMap[edition] ?? (catMap[edition] = { pass: 0, fail: 0, ce: 0, skip: 0 });
       catBucket[key]++;
@@ -1204,7 +1184,7 @@ async function main() {
       if (fileEditions[file] !== undefined) continue;
       const path = join(test262Root, "test", file);
       const fm = parseFrontmatter(path);
-      const edition = isProposalScopeByPath(file, fm.features) ? -1 : classifyEdition(fm, path);
+      const edition = file.startsWith("staging/") ? PROPOSAL : classifyEdition(fm, path);
       fileEditions[file] = EDITION_NAMES[edition] ?? `ES${edition}`;
       fromWalk++;
     }
