@@ -242,7 +242,9 @@ if (out !== "0,false,z,w,5,false,0") throw new Error(out);`;
   SLOW,
 );
 
-it.each([["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"]])(
+it.each([
+  ["an auto-accessor that holds a function", "class C { accessor x = () => {}; }\nnew C();", "has an auto-accessor"],
+])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
   SLOW,

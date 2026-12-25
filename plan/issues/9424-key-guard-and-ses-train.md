@@ -74,4 +74,4 @@ What the merges themselves changed, beyond a plain union of both sides:
 ## Test262
 
 150 files (Object, Function, Array, Reflect, Proxy, Error, Map; classes, assignments, members, delete, for-in, super) on
-the IR path, standalone, against the module train (#9420): 148 pass there and here, no verdict differs.
+the IR path, standalone, against the second built-ins train (#9436): all pass there and here.

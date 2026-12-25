@@ -52,12 +52,17 @@ describe("#9505 highlighted source texts", () => {
     expect(textOf(highlighted(text, language))).toBe(text);
   });
 
-  it("keeps the text of the sandbox's files", () => {
-    const folder = new URL("../website/public/demos/module-sandbox/program/", import.meta.url);
-    for (const file of readdirSync(folder)) {
-      const text = readFileSync(new URL(file, folder), "utf8");
-      expect(textOf(highlighted(text, "js"))).toBe(text);
-      expect(marked(text, "js").length).toBeGreaterThan(10);
+  it("keeps the texts of the programs on the pages", () => {
+    const demos = new URL("../website/public/demos/", import.meta.url);
+    const files = readdirSync(demos, { recursive: true, encoding: "utf8" }).filter((path) =>
+      /program\/[^/]+$/.test(path),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = readFileSync(new URL(file, demos), "utf8");
+      const language = file.slice(file.lastIndexOf(".") + 1);
+      expect(textOf(highlighted(text, language))).toBe(text);
+      expect(marked(text, language).length).toBeGreaterThan(10);
     }
   });
 });

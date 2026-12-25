@@ -18,10 +18,10 @@ describe("the files of test262 in node", () => {
     ]);
   });
 
-  it("pass for Intl.Locale, but for the methods of Intl.Locale-info", () => {
+  it("pass for Intl.Locale, but for two", () => {
     const { count, failures } = inDirectory("Locale");
     expect(count).toBeGreaterThan(160);
-    expect(Object.keys(failures).filter((file) => !/^prototype\/get[A-Z]/.test(file))).toEqual([
+    expect(Object.keys(failures)).toEqual([
       // Needs $262.createRealm.
       "proto-from-ctor-realm.js",
       // `aae` is one of the languages whose likely subtags the library leaves out (scripts/generate-intl-stdlib-data.mjs).

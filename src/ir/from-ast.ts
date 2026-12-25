@@ -272,7 +272,7 @@ import {
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
-import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
+import { type AssignmentPattern, isAssignmentPattern } from "./bindings/assignment-patterns.js";
 import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
 import { awaitIn } from "./async/frame-steps.js";
 import * as disposal from "./dynamic/dynamic-disposal.js";
@@ -697,6 +697,7 @@ import {
   withLiteralHome,
   type SuperReferenceHost,
 } from "./objects/super-references.js";
+import { evaluateDecorator } from "./classes/class-decorators.js";
 import { emitClassValue, isMemberClosure, lowerClassDeclaration, type ClassValueHost } from "./classes/class-values.js";
 import type { ClassInitializer } from "./classes/class-initializer-units.js";
 import { emitClassInitializer, emitInitializerClosure, type InitializerCode } from "./classes/class-initializers.js";
@@ -3442,23 +3443,25 @@ function dynamicPatternHost<Leaf>(
   };
 }
 
+const strict = <Cx extends object>(cx: Cx) => ({ ...cx, functionCodeStrict: true });
+
 /**
- * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
- * heritage in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure is a function value's,
- * without a function object of its own (its trampoline's is the member's).
+ * (#8159) The class value's host in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure
+ * is a function value's, without a function object of its own (its trampoline's is the member's).
  */
 const classValueHost = (cx: LowerCtx): ClassValueHost => ({
   ...cx,
-  lowerDynamic: (e) => lowerDynamicStoreOperand(e, { ...cx, functionCodeStrict: true }),
+  lowerDynamic: (e) => lowerDynamicStoreOperand(e, strict(cx)),
+  evaluateDecorator: (e) =>
+    evaluateDecorator(e, boundReferenceHost(strict(cx)), functionObjectLoweringHost(strict(cx))),
   memberClosure: (member, signature) =>
     lowerClosureExpressionWithSignature(member, signature, undefined, cx, dynamicClosureEntry(member, cx)),
   initializerClosure: (initializer) =>
     emitInitializerClosure(cx, initializer, (body) =>
       initializerCode({
-        ...liftedBodyContext(cx, makeUnitSynthetic(body.funcName, [])),
+        ...strict(liftedBodyContext(cx, makeUnitSynthetic(body.funcName, []))),
         ...body,
         returnType: irDynamic(),
-        functionCodeStrict: true,
         mutatedLets: new Set(),
       }),
     ),
@@ -3493,16 +3496,13 @@ const initializerCode = (cx: LowerCtx): InitializerCode => ({
     );
   },
   block: (body) => {
-    const mutatedLets = hoisting.collectMutatedLetNames(body, true);
     // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
     const scope = new Map(cx.scope);
     for (const name of namesBoundInBody(body.parent as ts.ClassStaticBlockDeclaration)) scope.delete(name);
-    const blockCx = { ...cx, scope, mutatedLets };
+    const blockCx = { ...cx, scope, mutatedLets: hoisting.collectMutatedLetNames(body, true) };
     const hoisted = hoistFunctionBody(body, blockCx);
-    lowerBodyStatements(
-      body.statements.filter((statement) => !hoisted.has(statement)),
-      blockCx,
-    );
+    const statements = body.statements.filter((statement) => !hoisted.has(statement));
+    lowerBodyStatements(statements, blockCx);
   },
 });
 
@@ -3744,12 +3744,12 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
     return;
   }
-  if (cx.resolver?.ownsScriptVarProperty?.(d)) {
-    if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
-    return;
-  }
   if (hoisting.writesExistingBinding(d, cx)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
+    return;
+  }
+  if (cx.resolver?.ownsScriptVarProperty?.(d)) {
+    if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
   }
   if (cx.resolver?.numberVectors?.buffers.memoryOf(d.name)?.buffer) {
@@ -14296,10 +14296,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   }
   const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   const host = functionObjectLoweringHost(cx);
-  // (#9045) A sealed field or a direct call's result can be a Boolean that the checker does not know.
-  const addsBoolean =
-    op === ts.SyntaxKind.PlusToken && host.sealedSites && asVal(lt) && asVal(rt) && [lt, rt].some(irTypeIsBoolean);
-  if (additive.carrier || addsBoolean)
+  if (additive.carrier || (op === ts.SyntaxKind.PlusToken && functionObjects.additionTakesCarrier(lt, rt, host)))
     return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
   if (
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||

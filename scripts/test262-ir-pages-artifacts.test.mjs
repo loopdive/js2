@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import vm from "node:vm";
 import test from "node:test";
 import { IR_ARTIFACTS, publishIrMeasurements } from "./test262-ir-site-measurements.mjs";
+import { LINEAR_TITLE } from "./test262-ir-site-refresh.mjs";
 
 // Execute the actual deployment boundary with real temporary input/output files.
 // These synthetic metadata fixtures do not represent compiler execution or scores.
@@ -418,6 +419,25 @@ test("a linear measurement is the whole corpus on few runners, under its own art
   assert.equal(outputs.artifact, IR_ARTIFACTS.linear);
   await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
 });
+test("a queue check measures what the queue does, and nothing else asks for it (#9498)", async () => {
+  const check = {
+    MEASUREMENT: "true",
+    QUEUE_CHECK: "true",
+    COMPILER_PATH: "ir",
+    MEASUREMENT_TARGET: "standalone",
+    QUEUE_RUN: "",
+  };
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, check);
+  const { outputs: queued } = await planMeasurement("merge_group", 1, { RUN_SHARDS: "true" });
+  assert.deepEqual(outputs, queued);
+  // Without the measurement switch a dispatch runs, and promotes, the legacy matrix.
+  for (const wrong of [
+    { MEASUREMENT: "false" },
+    { MEASUREMENT: "false", FULL_RUN: "true" },
+    { MEASUREMENT_TARGET: "linear" },
+  ])
+    await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...check, ...wrong }), /queue_check needs/);
+});
 test("manual measurement is immediate, explicit and never JS Host", async () => {
   assert.equal(
     (
@@ -569,7 +589,12 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"), workflow.indexOf("\n  test262-shard:"));
   const step = merge.slice(
     merge.indexOf("      - name: Classify the IR results by ES edition"),
-    merge.indexOf("      - name: Record separate status and run history"),
+    merge.indexOf("      - name: Build requested IR report including compiler failures"),
+  );
+  // (#9509) The report counts its failures by the editions of this run, so the map is written first.
+  assert.match(
+    merge.slice(merge.indexOf(step) + step.length),
+    /--file-editions ir-editions-raw\/test262-file-editions\.json/,
   );
   assert.match(step, /scripts\/generate-editions\.ts[\s\\]+--results ir-measurement\/results\.jsonl/);
   // The `test262-editions.json` basename is what makes the generator write the two maps beside it.
@@ -724,7 +749,9 @@ function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}
       if (options.editionRunLookupFails && runId.endsWith("-run")) throw new Error("HTTP 404: Not Found");
       return JSON.stringify({
         id: runId,
-        name: "Test262 Sharded",
+        // The API's `name` is the run's title, and a linear measurement has its own.
+        name: options.linearArtifacts ? LINEAR_TITLE : "Test262 Sharded",
+        path: options.workflowPath ?? ".github/workflows/test262-sharded.yml",
         status: "completed",
         conclusion: options.conclusion || "success",
         head_sha: runSha(runId),
@@ -845,9 +872,20 @@ test("Pages publishes the linear measurement under its own directory, apart from
   assert.ok(!files.has("benchmarks/results/test262-standalone-ir-report.json"));
   // A WasmGC report under the linear name is no linear figure, and does not fail the deploy.
   const swapped = retrieveMeasurements([], allCompileErrors, options);
-  assert.equal(swapped.warnings.length, 1);
+  assert.match(swapped.warnings[0], /does not match its actual source run/);
   assert.equal(JSON.parse(swapped.files.get(`${lane}/test262-standalone-ir-status.json`)).state, "unavailable");
   assert.ok(!swapped.files.has(`${lane}/test262-standalone-ir-report.json`));
+});
+test("artifacts of which none is published leave a warning, not only an unmeasured page (#9507)", () => {
+  const { files, warnings } = retrieveMeasurements([], allCompileErrors, {
+    linearArtifacts: [mainArtifact(500), mainArtifact(501)],
+    workflowPath: ".github/workflows/ci.yml",
+  });
+  assert.deepEqual(warnings, [`None of the 2 ${IR_ARTIFACTS.linear} artifacts on main was published`]);
+  assert.equal(
+    JSON.parse(files.get("benchmarks/results/ir/linear/test262-standalone-ir-status.json")).state,
+    "unavailable",
+  );
 });
 test("linear files deploy only under the linear identity (#9211)", () => {
   const linear = { ...standalone, mode: { target: "linear" } };

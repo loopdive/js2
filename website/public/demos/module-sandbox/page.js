@@ -1,5 +1,5 @@
-import { duration, sourcePanes, table } from "../../shared/demo.js";
-import { element, kilobytes } from "../../shared/element.js";
+import { figuresTable, load, pressesOf, sourcePanes, table } from "../../shared/demo.js";
+import { element } from "../../shared/element.js";
 
 const BUILDS = [
   { id: "javascript", title: "JavaScript", about: "no js2, no walls" },
@@ -90,57 +90,6 @@ async function attack(cell, index, build, { call, good, show = String }) {
   }
 }
 
-function showTimes(cells, times) {
-  BUILDS.forEach(({ id }, row) => {
-    const { cold, warm } = times[id];
-    cells[row][2].textContent = duration(cold);
-    const factor = warm / times.javascript.warm;
-    const compared =
-      id === "javascript" ? [] : [`${Number(factor.toPrecision(2)).toLocaleString("en-US")} × JavaScript`];
-    cells[row][3].replaceChildren(
-      duration(warm / 1000),
-      ...compared.map((textContent) => element("span", { textContent })),
-    );
-  });
-}
-
-function figures(index) {
-  const columns = ["Files", "Size, compressed", "Cold", "Warm"].map((title) => ({ title }));
-  const { node, cells } = table("Build", columns, BUILDS);
-  BUILDS.forEach(({ id }, row) => {
-    const { files } = index.builds[id];
-    const size = files.reduce((sum, { gzipBytes }) => sum + gzipBytes, 0);
-    cells[row][0].textContent = files.length;
-    cells[row][1].textContent = size < 10_000 ? `${(size / 1000).toFixed(1)} kB` : kilobytes(size);
-  });
-  const { times, engine, processor, samples, date } = index.measured;
-  showTimes(cells, times);
-  byId("figures").append(node);
-  byId("measure-status").textContent = `${engine}, ${processor}, median of ${samples} runs, ${date}`;
-  return cells;
-}
-
-/** Makes a button run `work`, one at a time over the page: runs side by side would slow each other down. */
-function onPress(button, status, work) {
-  button.addEventListener("click", async () => {
-    const buttons = [byId("attack"), byId("measure")];
-    for (const each of buttons) each.disabled = true;
-    try {
-      status.textContent = await work(status);
-    } catch (error) {
-      status.textContent = `Failed: ${error.message}`;
-    }
-    for (const each of buttons) each.disabled = false;
-  });
-  button.disabled = false;
-}
-
-async function load(file) {
-  const response = await fetch(file);
-  if (!response.ok) throw new Error(`${file} failed to load: HTTP ${response.status}`);
-  return response;
-}
-
 async function main() {
   const index = await (await load("./index.json")).json();
   const texts = await Promise.all(PROGRAM.map(async ({ title }) => (await load(`./program/${title}`)).text()));
@@ -163,6 +112,7 @@ async function main() {
     ]),
   );
 
+  const onPress = pressesOf(byId("attack"), byId("measure"));
   const attacks = table("The package tries to …", BUILDS, ATTACKS);
   for (const cell of attacks.cells.flat()) cell.textContent = "–";
   byId("attacks").append(attacks.node);
@@ -172,14 +122,16 @@ async function main() {
     return "Done.";
   });
 
-  const cells = figures(index);
+  const figures = figuresTable(BUILDS, index);
+  byId("figures").append(figures.node);
+  byId("measure-status").textContent = figures.source;
   onPress(byId("measure"), byId("measure-status"), async (status) => {
     const times = {};
     for (const { id, title } of BUILDS) {
       status.textContent = `Measuring: ${title} …`;
       times[id] = await inWorker({ build: id, index });
     }
-    showTimes(cells, times);
+    figures.show(times);
     return "Measured in this browser, one run each";
   });
 }

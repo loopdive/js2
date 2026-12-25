@@ -16,6 +16,20 @@ section > .actions {
   align-items: center;
   margin-top: 16px;
 }
+section > .actions + pre {
+  margin-top: 16px;
+}
+.actions input {
+  margin-left: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+.actions input[type="number"] {
+  width: 80px;
+}
 .panes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));

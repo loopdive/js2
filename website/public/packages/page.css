@@ -37,6 +37,38 @@ form .actions {
   align-items: center;
   margin-top: 12px;
 }
+h4 {
+  margin: 16px 0 4px;
+  font-size: 13px;
+}
+code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.performance details {
+  border-bottom: 1px solid var(--line);
+}
+.performance summary {
+  display: grid;
+  grid-template-columns: 56px 80px minmax(0, max-content) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.performance summary:hover {
+  background: var(--surface-hover);
+}
+.performance summary > * {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.performance meter {
+  width: 100%;
+}
+.performance ul {
+  padding: 0 0 12px 20px;
+}
 @media (max-width: 800px) {
   main {
     grid-template-columns: minmax(0, 1fr);
@@ -51,5 +83,13 @@ form .actions {
   }
   #packages span {
     display: none;
+  }
+  .performance summary {
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  .performance summary code,
+  .performance summary .facts {
+    grid-column: 1 / -1;
   }
 }

@@ -10,6 +10,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
+import { unlessAbstract } from "./dynamic-abstract-constructors.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import {
   constructOther,
@@ -20,7 +21,7 @@ import {
 } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructInCalleesRealm, constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { constructBoundBuiltin, constructInCalleesRealm, constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
@@ -65,7 +66,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   const beyondSource = constructsBeyondSource(b, callee);
   const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
-    return generalConstruct(b, instr, constructValue(b.functionOperations, instr, callee, args, candidate));
+    return generalConstruct(b, instr, constructSource(b, instr, candidate));
   const symbol = CONSTRUCT_HELPER + args.length;
   // (#8781) Another realm's constructor is that realm's to construct, but `new`'s TypeError is the running realm's.
   const shared = constructInCalleesRealm(b, instr, callee, args, (r) => [
@@ -73,7 +74,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   ]);
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
-  const ofClosure = constructSourceClosure(b.functionOperations, instr, callee, args, candidate);
+  const ofClosure = constructClosure(b, instr, candidate);
   return whereSourceClosure(b.functionOperations, callee, ofClosure, shared)(result);
 }
 
@@ -86,11 +87,22 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call, symbol: s
   const instr: Construct = { kind: "dyn.construct", callee, args, result: call.result, resultType: CARRIER };
   const f = b.functionOperations;
   if (taggedArity(symbol, CONSTRUCT_OTHER_HELPER) !== undefined)
-    return generalConstruct(b, instr, constructOther(f, instr, callee));
-  if (!constructsBeyondSource(b, callee)) return generalConstruct(b, instr, constructValue(f, instr, callee, args));
+    return generalConstruct(b, instr, unlessAbstract(b, instr, callee, constructOther(f, instr, callee)));
+  if (!constructsBeyondSource(b, callee)) return generalConstruct(b, instr, constructSource(b, instr));
   const other: Arm = (r) => [sharedCall(instr, CONSTRUCT_OTHER_HELPER + args.length, call.args, r, CARRIER)];
-  return whereSourceClosure(f, callee, constructSourceClosure(f, instr, callee, args), other)(call.result!);
+  return whereSourceClosure(f, callee, constructClosure(b, instr), other)(call.result!);
 }
+
+/** [[Construct]] of a source function, or of a bound one, which may end at a built-in: of any value, or of a closure. */
+const constructing =
+  (construct: typeof constructValue | typeof constructSourceClosure) =>
+  (b: ObjectStaticBuilders, instr: Construct, prototypeMethod?: string): Arm =>
+    construct(b.functionOperations, instr, instr.callee, instr.args, {
+      ...(prototypeMethod === undefined ? {} : { prototypeMethod }),
+      boundBuiltin: constructBoundBuiltin(b, instr),
+    });
+const constructSource = constructing(constructValue);
+const constructClosure = constructing(constructSourceClosure);
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");

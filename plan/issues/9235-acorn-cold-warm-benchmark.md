@@ -56,3 +56,6 @@ medians in milliseconds. CI replaces the file with its own run.
 
 The report page's checkbox "Standalone-only (not in JS host)" is removed: the JS host is retired, and the project lead
 asked on 2026-12-25 for no JS host toggle on the website. #9212 was already in the merge queue.
+
+The refresh workflow measures Acorn too since the pull request that brought its two lines. They came apart from the rest, because the merge
+queue's app may not enqueue a change of a workflow.

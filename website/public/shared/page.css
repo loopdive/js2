@@ -114,6 +114,9 @@ pre {
 textarea {
   resize: vertical;
 }
+pre[hidden] {
+  display: none;
+}
 pre {
   max-height: 420px;
   overflow: auto;
