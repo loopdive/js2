@@ -50,7 +50,9 @@ bytes; no second search and no second table of names.
 
 ## Result
 
-- test262 on the Prepared path, 2026-12-25: RESULTLINE
+- test262 on the Prepared path, 2026-12-25: 23 of the 24 accessor files pass, and
+  all 87 sampled files of RegExp's and String's matching methods. The last one,
+  `index/this-cross-realm-constructor.js`, computes a name on the RegExp of another realm.
   With PR 9381's libraries, 18 sampled files of `test/intl402` that use `testIntl.js` or its guard pass this point; two of them
   stop later on at `toLocaleString`.
 - A name the program computes (`RegExp["$" + i]`, its descriptor, a member of a class that extends RegExp) holds all of
