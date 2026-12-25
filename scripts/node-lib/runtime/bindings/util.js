@@ -110,15 +110,26 @@ module.exports.previewEntries = function previewEntries(value) {
 // Known difference: a js2 program does not know the file of a caller, so a deprecated function that only a package calls
 // warns too.
 module.exports.isInsideNodeModules = () => false;
+// Known difference: nor does it know its callers, so that every frame is one without a name and a place.
+module.exports.getCallSites = (frameCount) =>
+  Array.from({ length: frameCount }, () => ({
+    functionName: "",
+    scriptId: "0",
+    scriptName: "",
+    lineNumber: 0,
+    columnNumber: 0,
+    column: 0,
+  }));
+/** By a reaction of its own, which nobody hears of. */
+module.exports.markPromiseAsHandled = (promise) =>
+  void Reflect.apply(Promise.prototype.then, promise, [undefined, () => {}]);
+module.exports.constructSharedArrayBuffer = (length) => new SharedArrayBuffer(length);
 absent(module.exports, [
   "arrayBufferViewHasBuffer",
-  "constructSharedArrayBuffer",
-  "getCallSites",
   "getCallerLocation",
   "getExternalValue",
   "getSharedArrayBufferGrowable",
   "guessHandleType",
-  "markPromiseAsHandled",
   "parseEnv",
   "sleep",
 ]);

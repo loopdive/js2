@@ -8,26 +8,30 @@ import {
   libraryFiles,
   libraryText,
   missingParts,
-  PART_PARAMETERS,
+  BINDING_PARAMETERS,
 } from "../../src/node-library/library-text.ts";
 
 /**
  * js2's own functions that its part of Node calls (`private-entries.ts`), for a run of the program in Node, which only
- * loads it: no value has an internal slot, and no job waits.
+ * loads it: no value has an internal slot, no job waits, and nobody hears of a rejection.
  */
 const OWN_FUNCTIONS = {
   __js2wasm_has_slot: (): boolean => false,
   __js2wasm_run_jobs: (): void => {},
   __js2wasm_slot: (): undefined => undefined,
+  __js2wasm_track_rejections: (): void => {},
 };
 
 /** The members of js2's part of Node that `source` makes, from running it here. */
-function membersOf(source: string): Record<string, unknown> {
+function membersOf(library: LibraryFiles, source: string): Record<string, unknown> {
   const module = { exports: {} as Record<string, unknown> };
   const absent = (object: object, members: readonly string[]): void => {
     for (const member of members) Object.defineProperty(object, member, { value: undefined });
   };
-  new Function(...PART_PARAMETERS.split(", "), source)(module, absent, absent);
+  // A binding may ask for another one when it loads.
+  const internalBinding = (name: string): object => membersOf(library, bindingSource(library, name)!);
+  const requireBuiltin = { library: { internalBinding, process: { cwd: () => "/" }, fileMask: 0 } };
+  new Function(...BINDING_PARAMETERS.split(", "), source)(module, absent, absent, requireBuiltin);
   return module.exports;
 }
 
@@ -40,27 +44,32 @@ function answers(object: object, [name, ...rest]: readonly string[]): boolean {
   return value === undefined || answers(Object(value) as object, rest);
 }
 
+/** The members of `process` that `file` reads and js2's neither has nor declares absent. */
+export function unknownOfProcess(library: LibraryFiles, file: Pick<LibraryFile, "process">): string[] {
+  const members = membersOf(library, library.runtime("process")!);
+  // Any name may be missing from the environment.
+  return file.process.filter((member) => !member.startsWith("env.") && !answers(members, member.split(".")));
+}
+
 /**
  * Throws where one of `files` reads a member that js2's binding or `process` neither has nor declares absent, or an
  * option without a default: at run time it would read `undefined` and go on.
  */
 export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[]): void {
   const known = new Map<string, Record<string, unknown>>();
-  const defaults = (membersOf(bindingSource(library, "options")!).getCLIOptionsValues as () => object)();
-  const processMembers = membersOf(library.runtime("process")!);
+  const defaults = (membersOf(library, bindingSource(library, "options")!).getCLIOptionsValues as () => object)();
   const unknown: string[] = [];
-  for (const { id, bindings, options, process } of files) {
+  for (const file of files) {
+    const { id, bindings, options } = file;
     for (const { name, members } of bindings) {
       const source = bindingSource(library, name);
       if (source === undefined) continue;
-      if (!known.has(name)) known.set(name, membersOf(source));
+      if (!known.has(name)) known.set(name, membersOf(library, source));
       for (const member of members)
         if (!answers(known.get(name)!, member.split("."))) unknown.push(`${id}: internalBinding('${name}').${member}`);
     }
-    for (const member of process)
-      // Any name may be missing from the environment.
-      if (!member.startsWith("env.") && !answers(processMembers, member.split(".")))
-        unknown.push(`${id}: process.${member}`);
+    if (file.process.length > 0)
+      unknown.push(...unknownOfProcess(library, file).map((member) => `${id}: process.${member}`));
     for (const option of options) if (!(option in defaults)) unknown.push(`${id}: the option ${option}`);
   }
   if (unknown.length > 0) throw new Error(`js2's bindings say nothing about ${unknown.join(", ")}`);
@@ -85,12 +94,19 @@ export function moduleMembers(library: LibraryFiles, id: string): string[] | und
   }
 }
 
+const provided = new WeakMap<LibraryFiles, Map<string, boolean>>();
+
 /**
  * Whether a program's own files get the module `id` from here: all that it loads is known and there, and it does load.
- * `process` is not among them. The one here is for Node's own modules and has only what those read.
  */
 export function provides(library: LibraryFiles, id: string): boolean {
-  if (id === "process" || missingParts(library, id).length > 0) return false;
-  checkMembers(library, libraryFiles(library, [id]));
-  return moduleMembers(library, id) !== undefined;
+  let known = provided.get(library);
+  if (!known) provided.set(library, (known = new Map()));
+  const before = known.get(id);
+  if (before !== undefined) return before;
+  const isComplete = missingParts(library, id).length === 0;
+  if (isComplete) checkMembers(library, libraryFiles(library, [id]));
+  const answer = isComplete && moduleMembers(library, id) !== undefined;
+  known.set(id, answer);
+  return answer;
 }

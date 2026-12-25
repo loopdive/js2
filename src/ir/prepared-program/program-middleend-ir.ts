@@ -10,6 +10,7 @@ import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { convertIndexes } from "../passes/convert-indexes.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectConversion } from "../passes/project-conversion.js";
@@ -184,7 +185,7 @@ export function optimizePreparedIrProgramIr(
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(batched))));
+      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
       return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
     }),
   };

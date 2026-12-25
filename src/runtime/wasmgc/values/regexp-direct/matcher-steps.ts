@@ -35,6 +35,8 @@ import { disjoint, inSet, isLineTerminator, isWordUnit } from "./unit-set.js";
 export function stepCode(
   steps: readonly PatternStep[],
   entered: readonly number[],
+  /** (#9152) The loop the pattern begins with (`leadingLoop`), and the local for where it ended. */
+  leading: { readonly split: number; readonly end: number } | undefined,
   words: TypeHandle,
   { at, end, unit, state, work, slotLocals, loadUnit, unitIs, nextIsIn, behindStart, beforeEnd, keep }: MatcherFrame,
 ): (here: number) => X {
@@ -70,7 +72,11 @@ export function stepCode(
           : if_(inSet(firstOfB, unit), keepWay(b))
         : keepWay(b);
       // The units count as work: the loop starts from any way back again.
-      const leave = [...set(work, add(get(work), get(at))), ...enter(b, here)];
+      const leave = [
+        ...set(work, add(get(work), get(at))),
+        ...(index === leading?.split ? set(leading.end, get(at)) : []),
+        ...enter(b, here),
+      ];
       return [
         ...set(work, sub(get(work), get(at))),
         ...loop("units", [...if_(eqz(nextIsIn(looped)), leave), ...keepExit, ...inc(at), ...br("units")]),

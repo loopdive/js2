@@ -44,6 +44,10 @@ import {
 } from "./compact-record-storage.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
+// The code of records costs a module 9 KB. One that has only constructors of a single field, such as an error class,
+// has no use for it.
+const MIN_KNOWN_FIELDS = 2;
+
 type RewriteChildren = (op: NeutralInstr, rewrite: (a: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 type Block = Extract<NeutralInstr, { op: "block" }>;
 
@@ -206,6 +210,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     record,
     offset: parent.fields.length,
     emptyShape: mod.globals.length,
+    leftShape: mod.globals.length + (slots.recordsOnly ? 3 : 0),
     transition: mod.functions.length + 2,
     ...(retireParents === undefined ? {} : { appendWitness: true as const }),
     shadows: slots.recordsOnly ? mod.functions.length + 3 : undefined,
@@ -213,8 +218,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const alloc = allocation(mod.functions[source.create]!, mod, d);
   if (!alloc) return old;
   const readers = mapReaders(mod, d);
-  if (!readers || ![slots.findOwn, getter, fused].every((reader) => readers.has(reader))) return old;
-  if (source.fresh !== undefined && !readers.has(source.fresh)) return old;
+  if (!readers || ![slots.findOwn, getter, fused, ...slots.initializers].every((i) => readers.has(i))) return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const functions = [...mod.functions];
   const expand = functions.length,
@@ -271,7 +275,8 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     functions[i] = leaveRecord(fn, sig.params.length, d, missed);
   }
   const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, alloc.creator, children);
-  if (!sites) return old;
+  if (!sites || (source.fresh === undefined && !sites.layouts.some((keys) => keys.length >= MIN_KNOWN_FIELDS)))
+    return old;
   specializeConstructors(mod, d, getter, types, functions, sites, cache, boxNumber);
   for (const i of sites.readers) {
     const fn = functions[i]!;

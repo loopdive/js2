@@ -22,9 +22,9 @@ import {
   stripTypes,
   typedEntryProgram,
 } from "../src/benchmarks/prepared-compile.js";
-import { compilePageBenchmark, type PageBenchmarkBinary } from "../src/benchmarks/page-compile.js";
-import type { PageRoot } from "../src/runtime/page-host.js";
 import { ts } from "../src/ts-api.js";
+import { addColdTimes } from "./cold-times.js";
+import { mockDocument, startOnPage } from "./page.js";
 import { calibrateBenchmarkBatchSize, timeBenchmarkBatch } from "./timing.js";
 
 // ---------------------------------------------------------------------------
@@ -58,6 +58,8 @@ export interface BenchmarkResult {
   avgMs: number;
   medianMs: number;
   p95Ms: number;
+  /** (#9435) A fresh process, from the module bytes or the program text to the first result. */
+  coldMs?: number;
   binarySize?: number;
   /** (#8054) The Prepared compile alone; wasm-opt is `optimizeMs`. Before the switch this was one figure for both. */
   compileMs?: number;
@@ -154,8 +156,8 @@ export interface BenchmarkDef {
    * a `status: "failed"` row instead (#3904).
    */
   skip?: Strategy[];
-  /** (#9449) The page the program works on, for a source that uses `document`. */
-  page?: PageRoot;
+  /** (#9449) The source uses `document`, which is the one of `page.ts`. */
+  usesPage?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -227,21 +229,32 @@ const PREPARED_TARGET: Record<Exclude<Strategy, "js">, PreparedBenchmarkTarget> 
   "linear-memory": "linear",
 };
 
-/** Results, never rejected promises: a compile that throws answers a refusal. */
-const compileCache = new Map<string, Promise<PreparedBenchmarkBuild | PageBenchmarkBinary>>();
+/** Results, never rejected promises: `compilePreparedBenchmark` reports a throw as a refusal. */
+const compileCache = new Map<string, Promise<PreparedBenchmarkBuild>>();
 
-/** The def's workload as JS behind a typed `run(): number` entry, or as a program of its page; once per target. */
-function compileDef({ source, page }: BenchmarkDef, target: PreparedBenchmarkTarget) {
+/** The def's workload as JS behind a typed `run(): number` entry. */
+const defProgram = (source: string) => typedEntryProgram(stripTypes(source), [{ name: "run", arity: 0 }]);
+
+/** The def's program, compiled once per target. */
+function compileDef({ source, usesPage }: BenchmarkDef, target: PreparedBenchmarkTarget) {
   const key = `${target}:${source}`;
   let build = compileCache.get(key);
   if (!build) {
-    const options = { target, optimizeLevel: 4 } as const;
-    build = page
-      ? compilePageBenchmark(source, options)
-      : compilePreparedBenchmark(typedEntryProgram(stripTypes(source), [{ name: "run", arity: 0 }]), options);
+    build = compilePreparedBenchmark(defProgram(source), { target, usesPage, optimizeLevel: 4 });
     compileCache.set(key, build);
   }
   return build;
+}
+
+/** Cold times of the lanes that ran warm: a failed lane has none. */
+async function measureColdRows(def: BenchmarkDef, results: BenchmarkResult[]): Promise<void> {
+  const measured = results.filter(isMeasured);
+  const js = measured.find((row) => row.strategy === "js");
+  const wasm = measured.flatMap((row) =>
+    row.strategy === "js" ? [] : [{ row, target: PREPARED_TARGET[row.strategy] }],
+  );
+  const builds = wasm.map(async ({ row, target }) => ({ row, build: await compileDef(def, target) }));
+  await addColdTimes(defProgram(def.source), def.usesPage, js, await Promise.all(builds));
 }
 
 /** Per source, the verdict of {@link nonNumericSourceResult}: the JS workload runs once, not once per Wasm lane. */
@@ -252,22 +265,22 @@ const sourceCheckCache = new Map<string, string | null>();
  * run once as JS: a number, or nothing for a workload run for its effect, passes; a string or an object would come
  * out of the Wasm lane coerced, and the cross-lane check (#3898) would compare the coerced value.
  */
-function nonNumericSourceResult({ source, page }: BenchmarkDef): string | null {
+function nonNumericSourceResult(source: string): string | null {
   let verdict = sourceCheckCache.get(source);
   if (verdict === undefined) {
-    verdict = checkSourceResult(source, page);
+    verdict = checkSourceResult(source);
     sourceCheckCache.set(source, verdict);
   }
   return verdict;
 }
 
-function checkSourceResult(source: string, page: PageRoot | undefined): string | null {
+function checkSourceResult(source: string): string | null {
   try {
     const commonJs = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText;
     const exports: { run?: () => unknown } = {};
-    new Function("exports", "document", commonJs)(exports, page);
+    new Function("exports", "document", commonJs)(exports, mockDocument);
     const value = exports.run?.();
     if (value === undefined || typeof value === "number") return null;
     return `JS source check: run() returns a ${value === null ? "null" : typeof value}, which the typed entry would coerce with Number(...)`;
@@ -321,11 +334,11 @@ async function startWasm(def: BenchmarkDef, strategy: Exclude<Strategy, "js">): 
   try {
     build = await compileDef(def, PREPARED_TARGET[strategy]);
     if (!build.ok) return failedResult(def.name, strategy, "setup", `${build.stage}: ${build.error}`);
-    const nonNumeric = nonNumericSourceResult(def);
+    const nonNumeric = nonNumericSourceResult(def.source);
     if (nonNumeric) return failedResult(def.name, strategy, "setup", nonNumeric);
     if (build.optimizeWarning) process.stderr.write(`\n    [${strategy} unoptimized: ${build.optimizeWarning}]\n`);
-    if ("start" in build) return { build, ...(build as PageBenchmarkBinary).start(def.page!) };
-    ({ instance } = await WebAssembly.instantiate(build.binary as BufferSource, {}));
+    const module = await WebAssembly.compile(build.binary as BufferSource);
+    instance = def.usesPage ? startOnPage(module) : new WebAssembly.Instance(module, {});
     const exports = instance.exports as Record<string, Function>;
     exports.__module_init?.();
     if (!exports.run) throw new Error(`No "run" export in ${strategy} module for "${def.name}"`);
@@ -371,16 +384,13 @@ async function runStrategy(
     if (mismatch) return failedRow(def.name, strategy, "cross-lane", mismatch);
   }
 
-  // Linear-memory benchmarks may use a bump allocator whose state persists
-  // between calls, so retain their historical single-call samples. Other
-  // strategies are safe to batch: the harness already invokes each function
-  // repeatedly and observes timing rather than individual return values.
-  let batchSize = 1;
+  // Every strategy is safe to batch: the harness already invokes each function
+  // repeatedly and observes timing rather than individual return values, and
+  // linear memory gives back what a call allocated when it ends (#8513).
+  let batchSize: number;
   try {
-    if (strategy !== "linear-memory") {
-      batchSize = calibrateBenchmarkBatchSize(fn);
-      timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
-    }
+    batchSize = calibrateBenchmarkBatchSize(fn);
+    timeBenchmarkBatch(fn, batchSize); // warm the calibrated loop before retaining samples
   } catch (err) {
     return failedResult(def.name, strategy, "calibration", err, wasm);
   }
@@ -464,11 +474,14 @@ export async function runSuite(
   for (const def of defs) {
     process.stdout.write(`  ${def.name} ...`);
     const results = await runBenchmark(def, strategies);
+    await measureColdRows(def, results);
     all.push(...results);
 
     // Inline summary
     const cols = results.map((r) =>
-      isMeasured(r) ? `${r.strategy}: ${r.medianMs.toFixed(3)}ms` : `${r.strategy}: FAILED`,
+      isMeasured(r)
+        ? `${r.strategy}: ${r.medianMs.toFixed(3)}ms, cold ${r.coldMs?.toFixed(2) ?? "-"}ms`
+        : `${r.strategy}: FAILED`,
     );
     console.log(` ${cols.join("  |  ")}`);
   }

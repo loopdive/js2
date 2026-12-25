@@ -16,4 +16,15 @@ module.exports.exitCodes = {
   kStartupSnapshotFailure: 14,
   kAbort: 134,
 };
-absent(module.exports, ["getErrorSourcePositions", "noSideEffectsToString", "triggerUncaughtException"]);
+module.exports.triggerUncaughtException = (error, fromPromise) =>
+  requireBuiltin.library.fail(error, fromPromise ? "unhandledRejection" : "uncaughtException");
+/** V8's `Object::NoSideEffectsToString`: the class of an object without a `toString` of its own, else its kind. */
+module.exports.noSideEffectsToString = (value) => {
+  if (typeof value !== "object" || value === null) return String(value);
+  const { toString } = Object.prototype;
+  if (Error.isError(value)) return Reflect.apply(Error.prototype.toString, value, []);
+  return value.toString === toString
+    ? `#<${requireBuiltin.library.internalBinding("util").getConstructorName(value)}>`
+    : Reflect.apply(toString, value, []);
+};
+absent(module.exports, ["getErrorSourcePositions"]);

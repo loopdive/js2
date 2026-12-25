@@ -660,6 +660,7 @@ function reserveKernelRegExp(
     ? reserveNativeRealmRegExpResources(tx, key + ":regexp", {
         object: layouts.object,
         propMap: layouts.propMap,
+        propEntry: layouts.propEntry,
         literals: regexpLiterals,
         recompiles: features.includes("js.object.regexp-adopt-matcher"),
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
@@ -1120,7 +1121,6 @@ function fillRealmRegExp(
     initialize: k.kernel.functions.initialize,
     lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "value.from_object" }],
     boxNumber: pack.strings.number!.values.functions.boxNumber,
-    defineData: k.descriptors.defineData,
   });
   k.regexpMatch?.fill({
     kernel,

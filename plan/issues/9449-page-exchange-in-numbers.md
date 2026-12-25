@@ -32,18 +32,29 @@ program on the IR path reaches its page, on both backends, so the rows can run. 
    the page and no longer knows how a request arrives.
 3. The program's side is `LINE` in `page-library.ts`. `toPage` reads the program's values first, which may run its
    getters. Only then are numbers sent, so nothing can interrupt a request.
-4. `src/benchmarks/page-compile.ts` compiles a benchmark that uses `document` and starts it on a page. It shares the
-   optimizer step and the checks with `compilePreparedBenchmark`, by way of `buildBenchmark`.
-5. `benchmarks/harness.ts`: a definition may name its `page`. `pausedUntil` goes, since no suite uses it any more. The
-   compile and the start of a Wasm lane move out of `runStrategy` into `startWasm`. Linear memory gets DOM rows too.
+4. `compilePreparedBenchmark` takes `usesPage`: the package's own compile joins the page library to the program, on the
+   same Prepared path, and the module may import the exchange with the page. All other steps are shared.
+5. `benchmarks/page.ts` holds the mock document and starts a module on it. The warm lanes, the JavaScript baselines and
+   the cold child process (#9435) use the same one.
+6. `benchmarks/harness.ts`: `pausedUntil` goes, since no suite uses it any more. The compile and the start of a Wasm
+   lane move out of `runStrategy` into `startWasm`. Linear memory gets DOM rows too.
 
 Quality criterion: one reader and one writer on each side, no JSON, no second build path for benchmarks.
 
 ## Result
 
-2026-12-25, `benchmarks/suites/dom.ts`, milliseconds per run after warm-up, Node 25.7.0, x64 cloud box (head c4fc0c1479
-of PR 9189 -> this change):
+2026-12-25, the programs of `benchmarks/suites/dom.ts`, fastest of the last samples after 60 runs, milliseconds per run,
+Node 25.7.0, x64 cloud box (head c4fc0c1479 of PR 9189 -> this change; the lower of two rounds):
 
 | row | calls of the page | WasmGC | linear memory |
 | --- | --- | --- | --- |
-| `dom/create-elements` | 2,001 | @@
+| `dom/create-elements` | 2,001 | 14.0 -> 3.2 | 21.3 -> 4.7 |
+| `dom/set-attributes` | 6,000 | 48.1 -> 7.5 | 62.6 -> 15.5 |
+| `dom/read-attributes` | 3,000 | 21.6 -> 6.1 | 31.1 -> 6.8 |
+| `dom/modify-text` | 2,000 | 12.8 -> 3.1 | 17.6 -> 4.0 |
+
+A call of the page costs 1.3 to 2.6 microseconds instead of 7 to 11. The JavaScript lane takes 0.05 to 0.13 ms, because
+it calls the mock objects without any boundary, so these rows stay far behind V8. In a profile the rest is spread over
+the program's dynamic calls, the host's object tables and the garbage collector.
+
+`tests/dom-containment.test.ts` fails in four cases with and without this change.

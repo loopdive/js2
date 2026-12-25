@@ -36,7 +36,7 @@ afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 describe("#3904 x #9449 — dom/* benchmarks run on their page", () => {
   it("gives each of them the page and leaves no lane out", () => {
     expect(domBenchmarks).toHaveLength(4);
-    for (const { page, skip } of domBenchmarks) expect([page?.nodeType, skip]).toEqual([9, undefined]);
+    for (const { usesPage, skip } of domBenchmarks) expect([usesPage, skip]).toEqual([true, undefined]);
   });
 
   it("measures every lane", async () => {

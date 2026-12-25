@@ -49,8 +49,8 @@ function cut(text, isEnd) {
 
 /** A part of an IPv4 address, decimal, octal or hexadecimal; NaN for what is no number. */
 function parseIPv4Number(text) {
-  if (/^0x[0-9a-f]*$/i.test(text)) return text.length === 2 ? 0 : parseInt(text, 16);
-  if (/^0[0-7]+$/.test(text)) return parseInt(text, 8);
+  if (/^0x[0-9a-f]*$/i.test(text)) return text.length === 2 ? 0 : Number(text);
+  if (/^0[0-7]+$/.test(text)) return Number(`0o${text}`);
   return /^(?:0|[1-9][0-9]*)$/.test(text) ? Number(text) : NaN;
 }
 
@@ -79,7 +79,7 @@ function parseGroups(text, isEnd) {
       const [a, b, c, d] = bytes.slice(1).map(Number);
       if (Math.max(a, b, c, d) > 255 || bytes.slice(1).some((byte) => /^0./.test(byte))) return null;
       groups.push(a * 256 + b, c * 256 + d);
-    } else if (/^[0-9a-f]{1,4}$/i.test(part)) groups.push(parseInt(part, 16));
+    } else if (/^[0-9a-f]{1,4}$/i.test(part)) groups.push(Number(`0x${part}`));
     else return null;
   }
   return groups;

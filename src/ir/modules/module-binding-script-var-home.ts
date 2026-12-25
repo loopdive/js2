@@ -64,7 +64,7 @@ const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike
  * when the value its site makes is called. Their reads break no proof: the site names `eval` or `Function`, so its
  * file has no typed home (`sourceRunsDynamicCode`).
  * `storesDynamic` (the lane's dynamic provenance, absent without a carrier) says whether a store may be the
- * dynamic value.
+ * dynamic value. (#9099) `holdsScalar`: another proof that no read finds the `undefined` from before the initializer.
  */
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
@@ -72,6 +72,7 @@ export function irOwnedScriptVarHome(
   { initializesBeforeItsReaders, importsItself }: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
+  holdsScalar: (declaration: ts.VariableDeclaration) => boolean = () => false,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   // (#8373) A realm library is the sole source of its own part, and leaves the program's sole source the sole one.
   const soleSources = new Set(programParts(startupSources).flatMap((part) => (part.length === 1 ? part : [])));
@@ -137,7 +138,7 @@ export function irOwnedScriptVarHome(
     // (#8569) A module that imports itself reads its bindings under other spellings, which the reads proof misses.
     if (
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
-      scriptVarReadsFollowInitializer(checker, declaration) &&
+      (scriptVarReadsFollowInitializer(checker, declaration) || holdsScalar(declaration)) &&
       !(storesDynamic && importsItself(declaration.getSourceFile())) &&
       (annotated || !storesDynamic?.(declaration))
     )

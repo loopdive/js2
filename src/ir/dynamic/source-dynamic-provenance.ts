@@ -43,6 +43,7 @@ import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { appliedOperator, isToNumericOperator, isToNumericPrefixOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
+import type { SealedFacts } from "../classes/sealed-facts.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
@@ -139,7 +140,11 @@ type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...inf
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  {
+    checker,
+    oracle,
+    holdsScalar,
+  }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle } & Partial<Pick<SealedFacts, "holdsScalar">>,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -199,6 +204,7 @@ function provenanceWith(
     moduleExports,
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
+    holdsScalar,
   );
   const solved = leastFixpointOfQuestions();
   const locals = sourceDynamicLocals(

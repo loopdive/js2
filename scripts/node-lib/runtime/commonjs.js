@@ -41,7 +41,25 @@ function load(program, filename, parent) {
   return module.exports;
 }
 
-module.exports = function runMain(files, main, requireBuiltin) {
-  load({ files, requireBuiltin, cache: { __proto__: null }, main: undefined }, main, undefined);
-  requireBuiltin.endScript?.();
+/**
+ * Runs the file `main` of `files`. `onEnd` hears of the end of the program (`entry.js`); a program without Node's
+ * modules ends with its script. `parts` holds js2's own that only a program with them has.
+ */
+module.exports = function runMain({ files, main, globals, requireBuiltin, onEnd, parts }) {
+  const script = () => load({ files, requireBuiltin, cache: { __proto__: null }, main: undefined }, main, undefined);
+  if (parts === undefined) {
+    try {
+      script();
+    } catch (error) {
+      onEnd(undefined, error);
+      return;
+    }
+    onEnd();
+    return;
+  }
+  const { library } = requireBuiltin;
+  library.process.argv.push("node", main);
+  parts.createEntry(requireBuiltin, onEnd);
+  parts.defineGlobals(globals, requireBuiltin);
+  library.enter(script);
 };

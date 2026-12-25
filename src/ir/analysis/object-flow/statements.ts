@@ -34,6 +34,14 @@ export class Statements {
     private readonly checker: ts.TypeChecker,
   ) {}
 
+  /** Runs a statement of the file, and then the functions that it calls and that have a context for the call. */
+  readonly atTop = (node: ts.Statement): void => {
+    const { clock, contexts } = this.evaluation.flow;
+    clock.during(node, () => this.statement(node));
+    for (const context of contexts.startedBy(node))
+      contexts.within(context, () => clock.during(node, () => this.evaluation.definitions.body(context.fn)));
+  };
+
   readonly statement = (node: ts.Node): void => {
     if (api.isFunctionDeclaration(node)) {
       if (node.body)
@@ -84,7 +92,7 @@ export class Statements {
     for (const { propertyName, name } of exportClause.elements) {
       const local = propertyName ?? name;
       const symbol = this.checker.getExportSpecifierLocalTargetSymbol(local.parent as ts.ExportSpecifier);
-      this.evaluation.flow.outside.handOut(this.evaluation.names.read(symbol, local as ts.Identifier));
+      this.evaluation.names.export(symbol, local as ts.Identifier);
     }
   }
 

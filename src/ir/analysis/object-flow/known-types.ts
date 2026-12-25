@@ -4,6 +4,7 @@
 // that reach its names, properties, parameters and results. It starts from the types the compiler proves and trusts no
 // annotation, so a binding it gives `number | string` never holds anything else. The file counts as the whole program.
 import type ts from "typescript";
+import { identifierValueSymbol } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
@@ -16,23 +17,49 @@ import { indexSource, isBinding, isFunction, type Solved } from "./source-index.
 
 export interface KnownTypes {
   readonly flow: ProgramFlow;
+  /** What an expression, a name or a function has over all contexts; inside `flow.contexts.within`, in that one. */
   expression(node: ts.Expression): Known;
-  /** What a name is bound to, or what a function returns. */
   declared(node: Solved): Known;
+  /** The initializer that gives the variable the only value it ever gets. A read before it finds undefined. */
+  onlyValue(name: ts.Identifier): ts.Expression | undefined;
+  /** What the file declares the name with. */
+  declarationOf(name: ts.Identifier): ts.Declaration | undefined;
+  /** Whether there is one binding of the declaration, which all code of the file can reach. */
+  isAtTop(declaration: ts.Declaration): boolean;
+}
+
+export interface Assumptions {
+  readonly proven?: (node: ts.Node) => string | undefined;
+  readonly isCompiled?: boolean;
+  readonly isScript?: boolean;
+  readonly audit?: Audit;
 }
 
 /** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
 export const contradicts = (type: string, { types, open }: Known): boolean =>
   !open && types.size > 0 && isPrimitive(type) && !types.has(type) && !(type === "number" && types.has("int32"));
 
-/** `proven`: the type that something else proves for a node, without TypeScript's types and without annotations. */
-export function knownTypes(
+/**
+ * `proven`: the type that something else proves for a node, without TypeScript's types and without annotations.
+ * (#8948) `isCompiled`: the file is compiled as a program of its own, so nobody calls a function that it neither calls
+ * nor exports, as others may in a library, and what it exports as a function can only be called.
+ * (#9045) `isScript`: the file is a script in spite of an `export`.
+ */
+export const knownTypes = (source: ts.SourceFile, checker: ts.TypeChecker, assumptions: Assumptions = {}): KnownTypes =>
+  knownTypesWhile(() => true, source, checker, assumptions)!;
+
+/**
+ * The same, or undefined as soon as `isUseful` denies it: a refusal only ever gets more reasons, so a caller can tell
+ * long before the end that nothing it wants will come of it. It is asked after each round; what only an export reaches
+ * has run after those from outside.
+ */
+export function knownTypesWhile(
+  isUseful: (flow: ProgramFlow, hasRunFromOutside: boolean) => boolean,
   source: ts.SourceFile,
   checker: ts.TypeChecker,
-  proven?: (node: ts.Node) => string | undefined,
-  audit?: Audit,
-): KnownTypes {
-  const index = indexSource(source, checker, audit !== undefined);
+  { proven, isCompiled = false, isScript = !api.isExternalModule(source), audit }: Assumptions = {},
+): KnownTypes | undefined {
+  const index = indexSource(source, checker, isScript, audit !== undefined);
   const refine = (node: ts.Node, value: Known): Known => {
     const type = proven?.(node);
     if (type === undefined) return value;
@@ -41,22 +68,32 @@ export function knownTypes(
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
-  const evaluation = new Evaluation(source, checker, refine, (flow) => new Names(flow, checker, index, refine), audit);
+  const evaluation = new Evaluation(
+    source,
+    checker,
+    refine,
+    (flow) => new Names(flow, checker, index, refine, isCompiled),
+    isScript,
+    audit,
+  );
   const { flow, names } = evaluation;
   const functions = index.nodes.filter(isFunction);
-  const isLibrary = api.isExternalModule(source) && index.hasExports;
-  const settle = (): void => {
+  const isLibrary = !isCompiled && api.isExternalModule(source) && index.hasExports;
+  /** Whether the rounds went on to the end. */
+  const settle = (hasRunFromOutside: boolean): boolean => {
     for (let before = -1; before !== flow.growth.count; ) {
       before = flow.growth.count;
       flow.growth.round++;
       if (audit) flow.outside.gatherShared();
       evaluation.round(functions);
+      if (!isUseful(flow, hasRunFromOutside)) return false;
     }
+    return true;
   };
   // What is handed out here is called by others once the file has run, or by code that can run at any time.
   const since = index.isDynamic ? BEFORE_THE_FILE : AFTER_THE_FILE;
   for (let before = -1; before !== flow.growth.count; ) {
-    settle();
+    if (!settle(before >= 0)) return undefined;
     before = flow.growth.count;
     flow.growth.round++;
     flow.outside.callFromOutside();
@@ -73,13 +110,25 @@ export function knownTypes(
   }
   return {
     flow,
-    expression: (node) => evaluation.valueOf(node),
+    expression: (node) => evaluation.valueHere(node),
     declared: (node) => {
       const declared = (): Known | undefined => {
         if (isFunction(node)) return flow.functions.isReached(node) ? flow.functions.resultOf(node) : undefined;
         return isBinding(node) ? names.declared(node) : undefined;
       };
       return join(...flow.contexts.each(node, declared).map((known) => known ?? NONE));
+    },
+    declarationOf(name) {
+      const symbol = evaluation.symbolOf(name);
+      return symbol && evaluation.isOwn(symbol) ? symbol.valueDeclaration : undefined;
+    },
+    isAtTop: index.isAtTop,
+    onlyValue(name) {
+      const symbol = identifierValueSymbol(checker, name);
+      const declaration = symbol?.valueDeclaration;
+      return declaration && api.isVariableDeclaration(declaration) && names.isWrittenOnce(symbol)
+        ? declaration.initializer
+        : undefined;
     },
   };
 }

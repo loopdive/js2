@@ -1,4 +1,5 @@
 import type { BenchmarkDef } from "../harness.js";
+import { mockDocument, type MockElement } from "../page.js";
 
 /**
  * DOM benchmarks measure the boundary-crossing overhead for DOM operations.
@@ -12,60 +13,20 @@ import type { BenchmarkDef } from "../harness.js";
  */
 
 // ---------------------------------------------------------------------------
-// Mock DOM for Node.js
-// ---------------------------------------------------------------------------
-
-class MockElement {
-  tagName: string;
-  textContent = "";
-  children: MockElement[] = [];
-  attributes: Record<string, string> = {};
-  classList: Set<string> = new Set();
-  style: Record<string, string> = {};
-
-  constructor(tag: string) {
-    this.tagName = tag;
-  }
-  setAttribute(name: string, value: string) {
-    this.attributes[name] = value;
-  }
-  getAttribute(name: string) {
-    return this.attributes[name] ?? null;
-  }
-  appendChild(child: MockElement) {
-    this.children.push(child);
-  }
-}
-
-class MockDocument {
-  /** What the page's end of the exchange knows a document by. */
-  readonly nodeType = 9;
-
-  createElement(tag: string): MockElement {
-    return new MockElement(tag);
-  }
-  querySelector(_sel: string): MockElement | null {
-    return new MockElement("div");
-  }
-}
-
-const mockDoc = new MockDocument() as MockDocument & Document;
-
-// ---------------------------------------------------------------------------
 // JS baselines
 // ---------------------------------------------------------------------------
 
 function createElements(): void {
-  const parent = mockDoc.createElement("div");
+  const parent = mockDocument.createElement("div");
   for (let i = 0; i < 1000; i++) {
-    const el = mockDoc.createElement("span");
+    const el = mockDocument.createElement("span");
     parent.appendChild(el);
   }
 }
 
 function setAttributes(): void {
   const elements: MockElement[] = [];
-  for (let i = 0; i < 1000; i++) elements.push(mockDoc.createElement("div"));
+  for (let i = 0; i < 1000; i++) elements.push(mockDocument.createElement("div"));
   for (const el of elements) {
     el.setAttribute("id", "test");
     el.setAttribute("class", "item");
@@ -78,7 +39,7 @@ function setAttributes(): void {
 function readAttributes(): number {
   const elements: MockElement[] = [];
   for (let i = 0; i < 1000; i++) {
-    const el = mockDoc.createElement("div");
+    const el = mockDocument.createElement("div");
     el.setAttribute("data-value", "test");
     elements.push(el);
   }
@@ -92,7 +53,7 @@ function readAttributes(): number {
 
 function modifyText(): void {
   for (let i = 0; i < 1000; i++) {
-    const el = mockDoc.createElement("span");
+    const el = mockDocument.createElement("span");
     el.textContent = "updated content";
   }
 }
@@ -126,7 +87,7 @@ export function run(): number {
   return 0;
 }`,
     js: createElements,
-    page: mockDoc,
+    usesPage: true,
   },
   {
     name: "dom/set-attributes",
@@ -154,7 +115,7 @@ export function run(): number {
   return 0;
 }`,
     js: setAttributes,
-    page: mockDoc,
+    usesPage: true,
   },
   {
     name: "dom/read-attributes",
@@ -182,7 +143,7 @@ export function run(): number {
   return count;
 }`,
     js: readAttributes,
-    page: mockDoc,
+    usesPage: true,
   },
   {
     name: "dom/modify-text",
@@ -207,6 +168,6 @@ export function run(): number {
   return 0;
 }`,
     js: modifyText,
-    page: mockDoc,
+    usesPage: true,
   },
 ];

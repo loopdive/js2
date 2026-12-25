@@ -65,6 +65,8 @@ const CALLED_AS_NEW = /^(?<global>Array|Object|RegExp|\w*Error)$/;
 
 /** Names that some hosts give the global object. */
 const HOST_NAMES: ReadonlySet<string> = new Set(["global", "window", "self"]);
+export const isGlobalObjectName = (name: string): boolean => name === GLOBAL_OBJECT || HOST_NAMES.has(name);
+export const isGlobalObject = ({ origin }: AbstractObject): boolean => origin.at === GLOBAL_OBJECT;
 
 /** What the iterator of a generator function has besides that of an array. */
 interface Generator {
@@ -193,8 +195,7 @@ export class BuiltIns {
     for (const object of objectsOf(from))
       for (const key of object.names() ?? ([ANY] as const))
         this.machine.store(into, key, this.machine.read(only(object), key, at));
-    if (objectsOf(from).some(({ origin }) => origin.at === GLOBAL_OBJECT))
-      this.machine.store(into, ANY, open("copy of the global names", at));
+    if (objectsOf(from).some(isGlobalObject)) this.machine.store(into, ANY, open("copy of the global names", at));
     if (from.types.has("string")) this.machine.store(into, INDEX, STRING);
     if (from.open) this.machine.store(into, ANY, from);
   }
@@ -343,7 +344,7 @@ export class BuiltIns {
         this.#running.pop();
         return result;
       },
-      clock.isExact && !path.startsWith("Promise."),
+      path.startsWith("Promise.") ? undefined : clock.stores,
     );
   }
 
