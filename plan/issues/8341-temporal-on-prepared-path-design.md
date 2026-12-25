@@ -1,10 +1,11 @@
 ---
 id: 8341
 title: "Temporal on the Prepared whole-program path: design decision and implementation plan"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -582,3 +583,7 @@ changes**. All seven points are taken into the text above; none is rebutted.
 | 7. Estimates marked | B's ceiling, "no walls", 25 ms per line, instantiation; done criterion and run-time cost added |
 
 Order after the review: F0 (#8372), the F2 spike (#8374), F1 (#8373), F3 with T1.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 8647 (`4cd3ae688d`, 2026-12-23); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

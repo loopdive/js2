@@ -4,7 +4,7 @@ title: "main regressed tests/issue-6602 + issue-6603 (standalone): `filter` over
 # Reopened after the completed producer/static-key repair for the separately
 # planned dynamic numeric-string capture-read residual; the prior receipts stay
 # below as completed historical scope, not pending work.
-status: in-progress
+status: ready
 sprint: current
 priority: high
 horizon: s
@@ -12,7 +12,7 @@ goal: standalone
 reasoning_effort: max
 requested_by: ttraenkler/fable-lead
 created: 2026-09-20
-updated: 2026-09-20
+updated: 2026-12-25
 loc-budget-allow:
   # #6648 changes the two existing carrier boundaries in place: fresh Array
   # allocation belongs next to each producer's `struct.new`, and the capture
@@ -679,3 +679,7 @@ This bounded reader slice is ready for the normal commit/publication gates on
 Normal repository gates, commit, push, and PR CI remain separate publication
 steps. Do not summarize this focused evidence as a full Test262 census or a
 resolution of the remaining #6648 umbrella residuals.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-20. The open points above are unchanged.

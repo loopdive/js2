@@ -1,7 +1,9 @@
 ---
 id: 4179
 title: "top-level `with` statements are silently DROPPED from __module_init — the entire body never executes (collection allow-list gap, #2992/#3592/#3615 family)"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 assignee: ttraenkler/W6-dynamic-scope
 sprint: current
 created: 2026-08-06
@@ -99,3 +101,7 @@ planner already includes `with` in its population and demotes to legacy
 - `__extern_set` closed-struct write-through is #4098 G1 stage 2 (ordering
   law from #4010: deletability before visibility before write-through) — not
   touched here.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `21fbc3c970` (2026-08-06).

@@ -1,10 +1,11 @@
 ---
 id: 6874
 title: "A hoisted function declaration taken as a VALUE before a later `const` it closes over is initialized reads that const as `null` forever — axios `toFormData` `indexes`/`dots`"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -79,3 +80,7 @@ READ-ONLY, VALUE-materialization case neither covers.
 ## Acceptance criteria
 
 - axios buildURL "array params with encode" passes; no suite drops.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6874.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

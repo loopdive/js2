@@ -86,7 +86,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { changedPaths, priorityFirst, priorityGate } from "./lib/queue-priority.mjs";
+import { changedPaths, conflictChecker, priorityFirst, priorityGate } from "./lib/queue-priority.mjs";
 
 const REPO = process.env.GH_REPO || "loopdive/js2wasm";
 const MERGEABLE_SETTLE_MS = 2000;
@@ -438,9 +438,10 @@ const [OWNER, NAME] = REPO.split("/");
 // IMPORTANT: invoke gh via execFileSync with an ARG ARRAY — never a shell
 // string. GraphQL queries contain `$id` and the shell would expand it to
 // empty, producing "Expected VAR_SIGN" parse errors. Arrays bypass the shell.
-function gh(args) {
-  return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-}
+const runner = (command) => (args) =>
+  execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const gh = runner("gh");
+const git = runner("git");
 /** The first line of a failed call's message, short enough for the log. */
 const errorLine = (e) =>
   String(e.stderr || e.message || e)
@@ -1259,7 +1260,10 @@ function runSweep() {
   }
 
   const prs = priorityFirst(openPrs());
-  const waitsForPriority = priorityGate(prs, (number) => changedPaths(gh, REPO, number));
+  const waitsForPriority = priorityGate(prs, {
+    pathsOf: (number) => changedPaths(gh, REPO, number),
+    conflicts: conflictChecker({ gh, git, repo: REPO }),
+  });
   // AUTHOR-TRUST GATE (#2549). Fetch authorAssociation for all open PRs once (gh
   // pr list cannot return it). The enqueue loop fails closed: a PR missing from
   // this map, or whose association is not trusted, is never auto-enqueued.

@@ -126,12 +126,17 @@ const realmKeeps = (script: ts.SourceFile, name: string): boolean =>
 /**
  * Whether the function or script `owner` runs `call` once, before all of its code that names `name`: `call` is in a
  * statement of the body itself, outside every operand that may not run, and the name stands only after it, in no
- * hoisted function.
+ * hoisted function. `skips` passes over a node whose code never runs.
  */
-export function namedOnlyAfter(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
+export function namedOnlyAfter(
+  owner: ts.Node,
+  call: ts.CallExpression,
+  name: string,
+  skips?: (node: ts.Node) => boolean,
+): boolean {
   if (!statementRunningOnce(owner, call)) return false;
   const early = (node: ts.Node, hoisted: boolean): boolean => {
-    if (node === call) return false;
+    if (node === call || skips?.(node)) return false;
     if (hoisted || node.pos < call.end) {
       if (ts.isIdentifier(node) && node.text === name) return !bindsBelow(node, owner);
       if (codeMayName(node, name)) return true;

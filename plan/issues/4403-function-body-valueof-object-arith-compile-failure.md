@@ -1,7 +1,9 @@
 ---
 id: 4403
 title: "compile failure: `valueOf` object in arithmetic inside a FUNCTION BODY — `local.set[0] expected (ref null N), found f64.const` — module scope works"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: Backlog
 created: 2026-08-13
 priority: medium
@@ -70,3 +72,7 @@ repro shape.
   native Node, both `-` and `+` (ToPrimitive `"default"` hint) operators.
 - The #4157 fixture's module-scope hoist workaround can be removed (or is
   documented as no longer necessary).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4403.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

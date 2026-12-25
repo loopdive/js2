@@ -15,3 +15,5 @@ benchmarks/results/loadtime/*.wasm        -filter -diff -merge binary
 website/public/acorn/acorn.wasm           -filter -diff -merge binary
 # (#9462) The packages people download from the website: served as they are, so plain blobs too.
 website/public/packages/*.wasm            -filter -diff -merge binary
+# (#9518) What the demo pages run: served as it is too.
+website/public/demos/**/*.wasm             -filter -diff -merge binary
