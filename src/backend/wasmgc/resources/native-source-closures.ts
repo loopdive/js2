@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { IrClosureSignature, IrType } from "../../../ir/core/types.js";
 import type { IrClosureLowering } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { signatureKey } from "../../../ir/program/abi-signatures.js";
@@ -398,6 +399,8 @@ export function requireNativeSourceClosureTypes(
     owner.carriers.strings?.types !== owner.stringTypes
   )
     fail("changed physical carrier identities");
+  // The rest plans the pack again to compare it: a self-check (#7380).
+  if (!preparedValidationEnabled()) return pack;
   authenticateCarriers(tx, owner.carriers, expectedRequirements);
   const fresh = signaturePlan(tx, expectedRequirements, owner.carriers, owner.builtins);
   same(fresh.closurePlan, pack.closurePlan, "changed source signature plan");

@@ -4,6 +4,7 @@
 // ledger keeps about them. A program on top of it reserves and fills the same resources as ever. What the library
 // holds is compared, and its own module carries it.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { fnv1a64 } from "../../shared/contracts/text-digest.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
@@ -91,6 +92,7 @@ export function prefixOf(
 export class HeldResources {
   readonly #byKey = new Map<PhysicalResourceKey, PhysicalReservation>();
   readonly #digests = new Map<PhysicalReservation, string | undefined>();
+  readonly #carried = new Set<unknown>();
 
   add(token: PhysicalReservation, digest: string | undefined): void {
     this.#byKey.set(token.key, token);
@@ -134,6 +136,22 @@ export class HeldResources {
   assertContent(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): void {
     if (this.has(token) && contentDigest(content) !== this.#digests.get(token))
       throw new Error(`image holds another body of ${token.key}`);
+  }
+
+  /**
+   * (#9234) Whether the library carries this content, which was checked when the library was made. Then a program need
+   * not check it again or keep a copy to audit: that is left to the self-checks. Refuses another content.
+   */
+  carries(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): boolean {
+    if (preparedValidationEnabled() || !this.has(token)) return false;
+    this.assertContent(token, content);
+    this.#carried.add(token.object);
+    return true;
+  }
+
+  /** The records whose content {@link carries} answered for. */
+  carried(): ReadonlySet<unknown> {
+    return this.#carried;
   }
 }
 

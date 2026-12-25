@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { PhysicalModulePrefix } from "../src/wasm/physical/module-prefix.js";
+import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
 const F64 = { kind: "f64" } as const satisfies ValType;
@@ -176,6 +177,39 @@ describe("what a library lacks or holds differently", () => {
     expect(() => tx.fillFunction(shared.one, { locals: [{ name: "a", type: F64 }], body })).toThrow(
       "image holds another body of one",
     );
+  });
+
+  // (#9234) Without the self-checks a program keeps no copy of what the library carries. The refusals stay.
+  it("compares and fills once also without the self-checks", () => {
+    setPreparedValidation(false);
+    try {
+      const { module, tx } = program();
+      const shared = reserveShared(tx, "");
+      tx.freezeReservations();
+      fillShared(tx, shared);
+      expect(module.functions[0]!.body).toEqual(constant(1));
+      expect(() => tx.fillGlobal(shared.count, constant(0))).toThrow("duplicate global fill count");
+      const fills = [
+        (tx, s) => tx.fillFunction(s.one, { locals: [{ name: "a", type: F64 }], body: constant(2) }),
+        (tx, s) => tx.fillOwnedFunction(s.one, { locals: [], body: constant(1) }),
+        (tx, s) => tx.fillGlobal(s.count, constant(-0)),
+      ] satisfies ((tx: PhysicalModuleReservations, s: ReturnType<typeof reserveShared>) => void)[];
+      for (const fill of fills) {
+        const other = program().tx;
+        const held = reserveShared(other, "");
+        other.freezeReservations();
+        expect(() => fill(other, held)).toThrow("image holds another body of");
+        expect(other.state).toBe("failed");
+      }
+      const again = program().tx;
+      const { one } = reserveShared(again, "");
+      again.freezeReservations();
+      const once = () => again.fillFunction(one, { locals: [{ name: "a", type: F64 }], body: constant(1) });
+      once();
+      expect(once).toThrow("duplicate function fill one");
+    } finally {
+      setPreparedValidation(true);
+    }
   });
 
   it("reserves and fills each held resource once", () => {
