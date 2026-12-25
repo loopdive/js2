@@ -7,6 +7,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { buildSourceClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
+import { buildSymbolMethodRead } from "../../../runtime/wasmgc/values/symbol-method-read.js";
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
 import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -133,6 +134,7 @@ export function guardedDataRows(
   | "js.object.try-read-string-prototype-data"
   | "js.object.try-cursor-slice-advance"
   | "js.object.try-read-function-prototype-data"
+  | "js.object.try-read-symbol-method"
   | "js.object.try-read-own-data"
   | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
@@ -171,6 +173,10 @@ export function guardedDataRows(
     "js.object.try-read-function-prototype-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: ({ kernel }, tx) => buildSourceClosurePrototypeDataRead(nativeBuiltinFunctionOperands(tx, kernel)),
+    },
+    "js.object.try-read-symbol-method": {
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      body: ({ kernel }, tx) => buildSymbolMethodRead(nativeBuiltinFunctionOperands(tx, kernel)),
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
