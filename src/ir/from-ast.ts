@@ -23,10 +23,10 @@ import { lowerPreparedIn, lowerRuntimeIn } from "./objects/native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { scopeScanClosureHint } from "./analysis/scope-scan-guards.js";
 import {
+  globalPropertyStorage,
+  lowerAmbientIntrinsicValue,
+  putScriptProperty,
   scriptProperty,
-  scriptPropertyReference,
-  throwIfUnresolvable,
-  updatedScriptProperty,
 } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import {
@@ -130,7 +130,6 @@ import {
   type OperandFamily,
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
-import { asksOnlyTruth } from "./analysis/condition-position.js";
 import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import { fixedClosureParameters, lowerSourceClosureInvocation } from "./functions/source-closure-invocation.js";
@@ -152,7 +151,7 @@ import {
 } from "./realm/realm-static-call.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/math-method-table.js";
 import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
-import { lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
+import { callTemplateTag, lowerPreparedTemplate } from "./arrays/prepared-tagged-template.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { readsForHeadTdz, refuseForHeadWrite, forHeadShadowNames } from "./bindings/for-head-lexical.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
@@ -671,7 +670,7 @@ import { readEnv } from "../env.js";
 import {
   classifyIdentifierRead,
   isGlobalUndefinedRead,
-  isTypeofOperand,
+  namesGlobalProperty,
   readsGlobalCarrier,
   unboundIdentifierDetail,
 } from "./bindings/identifier-read.js";
@@ -4465,12 +4464,6 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   return value;
 }
 
-/** (#7106) `<Name>` read as a value: `dyn.member_get(dyn.global_object, "<Name>")`. */
-function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueId {
-  const { target, key } = isTypeofOperand(expr) ? scriptProperty(expr.text, cx) : scriptPropertyReference(expr, cx);
-  return cx.builder.emitDynMemberGet(target, key);
-}
-
 /** (#9115) The array `expr` makes, where the program uses it only as such and no vector stands for it. */
 function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefined {
   if (cx.resolver?.numberVectors?.isVector(expr)) return undefined;
@@ -4480,7 +4473,6 @@ function lowerProvenArray(expr: ts.Expression, cx: LowerCtx): IrValueId | undefi
       cx.builder.emitDynConstruct(lowerExpr((expr as ts.NewExpression).expression, cx, irDynamic()), [length]),
   });
 }
-
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExprUnchecked(expr, cx, hint));
@@ -4518,14 +4510,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     const lit = expr as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
     return cx.builder.emitStringConst(lit.text);
   }
-  if (
-    ts.isTaggedTemplateExpression(expr) &&
-    functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    !cx.objectEnvironment
-  ) {
-    const value = lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
-    if (value !== undefined) return value;
-  }
+  if (ts.isTaggedTemplateExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
+    return lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
   if (ts.isTemplateExpression(expr)) {
     return lowerTemplateExpression(expr, cx);
   }
@@ -4558,9 +4544,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       `ir/from-ast: bare 'null' in non-reference context (${describeIrType(hint)}) is not supported in IR (${cx.funcName})`,
     );
   }
-  // (#8754) Every built-in the realm knows by name is truthy.
-  if (cx.resolver?.unchangedGlobalMember?.(expr) !== undefined && asksOnlyTruth(expr))
-    return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
+  const globalMember = cx.resolver?.unchangedGlobalMember?.(expr);
+  if (globalMember !== undefined) return functionObjects.lowerGlobalMember(expr, globalMember, cx.builder);
   if (ts.isPropertyAccessExpression(expr)) return lowerNamespaceExportRead(expr, cx) ?? lowerPropertyAccess(expr, cx);
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
@@ -10307,21 +10292,20 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
  * #2964 enumeration ABI.
  *
  * Keys are snapshotted once, then each candidate is checked for liveness
- * immediately before the user body. The loop itself reuses `for.loop`, so
- * break/continue and early return keep the structured-control semantics
- * already shipped by the earlier #2952 slices.
+ * immediately before the user body. The loop itself reuses `for.loop`.
  */
 function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerForInStatement(stmt, cx));
     return;
   }
-  const plan = cx.resolver?.dynamicForInPlan?.();
+  const plan = cx.resolver?.dynamicForInPlan?.(stmt.expression);
   if (!plan)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
-  const receiver = forInReceiver(stmt.expression, cx);
+  const value = forInReceiver(stmt.expression, cx);
+  const receiver = plan.object ? cx.builder.emitCall(plan.object, [value], irDynamic()) : value;
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
   const keys = cx.builder.emitCall(plan.keys, [receiver], externref);
@@ -12047,8 +12031,12 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
 const referenceFormHost = (cx: LowerCtx): ReferenceFormHost => ({
   operand: (expr) => lowerDynamicStoreOperand(expr, cx),
   compound: (operand, operator, rhs, reference) => lowerCarrierCompound(operand, operator, rhs, reference, cx),
-  call: (expr, callee, thisValue) =>
-    functionObjects.lowerReceiverCall(expr, callee, thisValue, functionObjectLoweringHost(cx)),
+  call: (expr, callee, thisValue) => {
+    const host = functionObjectLoweringHost(cx);
+    return ts.isCallExpression(expr)
+      ? functionObjects.lowerReceiverCall(expr, callee, thisValue, host)
+      : callTemplateTag(expr, callee, thisValue, cx.resolver?.templateHome?.(expr), host);
+  },
 });
 
 const boundReferenceHost = (cx: LowerCtx): privateElements.PrivateReferenceHost & SuperReferenceHost => ({
@@ -12414,7 +12402,7 @@ function identifierWriteTarget(
   if (reference) return { kind: "immutable", reference };
   const binding = cx.scope.get(id.text);
   if (binding) return { kind: "scope", binding };
-  if (cx.resolver?.readsScriptVarProperty?.(id)) return { kind: "script-property" };
+  if (namesGlobalProperty(id, cx.resolver)) return { kind: "script-property" };
   const readable = cx.resolver?.resolveModuleBinding?.(id);
   if (!readable) return undefined;
   requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
@@ -12471,17 +12459,11 @@ function storeIdentifierWrite(
   const fromSource = (lowered: IrValueId, box: (source: ts.Expression) => IrValueId) =>
     rhs === undefined ? lowered : box(rhs);
   if (target.kind === "script-property") {
-    const { target, key, sloppy } = scriptProperty(id.text, cx);
+    const reference = scriptProperty(id.text, cx);
     const result = lower(irDynamic());
-    // (#7372 slice 3) Strict PutValue of an unresolvable name throws (§6.2.5.6 step 3.a); tested after the right side,
-    // as V8 does, where the spec resolves the reference first.
-    if (!sloppy) throwIfUnresolvable(id, { target, key }, cx);
-    cx.builder.emitDynMemberSet(
-      target,
-      key,
-      fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx)),
-      sloppy,
-    );
+    const stored = fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx));
+    // (#7372 slice 3) Tested after the right side, as V8 does, where the spec resolves the reference first.
+    putScriptProperty(id, reference, stored, cx);
     return result;
   }
   if (target.kind === "immutable") {
@@ -12669,9 +12651,8 @@ function lowerCompoundAssignment(
     refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
-  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
-    return lowerCarrierCompound(id, compoundOp, rhs, updatedScriptProperty(id, cx), cx).updated;
-  }
+  const property = globalPropertyStorage(id, cx);
+  if (property) return lowerCarrierCompound(id, compoundOp, rhs, property, cx).updated;
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
   if (binding.kind === "mappedParameter")
@@ -12822,8 +12803,8 @@ function lowerIncrementDecrement(
   const op = expr.operator;
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
-  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, updatedScriptProperty(id, cx), cx);
+  const property = globalPropertyStorage(id, cx);
+  if (property) return lowerCarrierCompound(id, op, null, property, cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);

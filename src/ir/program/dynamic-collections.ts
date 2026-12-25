@@ -19,15 +19,16 @@ import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   collectionIteratorKind,
+  realmConstructorId,
   realmMethodId,
   type IterationKind,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { entryOf, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
+import { canonicalKey, entryOf, findEntry, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
 import { forEachIterated } from "./dynamic-iterated-values.js";
-import { forEachEntry as forEachIteratedEntry } from "./dynamic-iterated-objects.js";
+import { forEachEntry as forEachIteratedEntry, groupBy, type Groups } from "./dynamic-iterated-objects.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -136,19 +137,26 @@ const has: Algorithm = (b, _collection, operands, result) => {
   return [...entry.instrs, b.intrinsic(operands.instr, "js.boolean.box", [entry.present], result)];
 };
 
-const get: Algorithm = (b, _collection, operands, result) => {
-  const entry = lookup(b, operands);
-  return [
-    ...entry.instrs,
-    b.branch(
-      entry.present,
-      entryPart(b, operands.receiver, entry.index, "value"),
-      (r) => [b.intrinsic(operands.instr, "js.value.undefined", [], r)],
-      result,
-      CARRIER,
-    ),
-  ];
-};
+/** The value of `entry` in `collection`, `undefined` where it has none. */
+const entryValue = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  collection: IrValueId,
+  { instrs, present, index }: FoundEntry,
+  result: IrValueId,
+): IrInstr[] => [
+  ...instrs,
+  b.branch(
+    present,
+    entryPart(b, collection, index, "value"),
+    (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+    result,
+    CARRIER,
+  ),
+];
+
+const get: Algorithm = (b, _collection, operands, result) =>
+  entryValue(b, operands.instr, operands.receiver, lookup(b, operands), result);
 
 /** The removal of `entry` where it is present, answering whether it was. */
 export const removeEntry = (
@@ -276,6 +284,28 @@ const ALGORITHMS: Readonly<Record<CollectionMethod, Algorithm>> = {
   isSupersetOf: algebra("isSupersetOf"),
   symmetricDifference: algebra("symmetricDifference"),
   union: algebra("union"),
+};
+
+/** (#9201) §24.1.2.1 `Map.groupBy(items, callback)`: the groups are the entries of a new Map. */
+export const mapGroupBy = (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
+  const [items, callback] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
+  const map = b.fresh();
+  const groups: Groups = {
+    keyOf: (answer, key) => canonicalKey(b, instr, answer, key),
+    find: (key, group) => {
+      const entry = findEntry(b, map, key);
+      return {
+        instrs: entryValue(b, instr, map, entry, group),
+        add: (made) => [realmCall("js.object.collection-put", [map, entry.index, key, made])],
+      };
+    },
+  };
+  return [
+    ...items.instrs,
+    ...callback.instrs,
+    ...b.selectorCall("js.object.create-collection", [], realmConstructorId("Map")!.selector, map),
+    ...groupBy(b, instr, "Map.groupBy", [items.value, callback.value], groups, map)(result),
+  ];
 };
 
 /** The name of the collection's adder, which its constructor reads (`set` of a keyed one, else `add`). */

@@ -252,6 +252,7 @@ export function npmPerfRows(packages) {
         wasmStdUs: lane.wasmStdUs,
         jsStdUs: lane.nodeStdUs,
         ratioStd: lane.ratioStd ?? 0,
+        ...(lane.coldWasmUs ? { coldWasmUs: lane.coldWasmUs, coldJsUs: lane.coldNodeUs } : {}),
         wasmOptimized: optimizationVerified,
         wasmOptimizeLevel: optimizationVerified ? lane.optimizationLevel : null,
         wasmOmittedPasses: optimizationVerified ? (lane.optimizationOmittedPasses ?? []) : [],

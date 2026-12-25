@@ -229,6 +229,15 @@ function outermostExpression(expr: ts.Identifier): ts.Expression {
   return node;
 }
 
+/**
+ * Whether a reference of `id` goes to a property of the global object: a Script's own name, or (#9307) one that is
+ * unbound where code may have created or replaced the property.
+ */
+export const namesGlobalProperty = (
+  id: ts.Identifier,
+  resolver: Pick<IrFromAstResolver, "readsScriptVarProperty" | "unboundGlobalName"> | undefined,
+): boolean => resolver?.readsScriptVarProperty?.(id) === true || resolver?.unboundGlobalName?.(id) === "global-object";
+
 export const isTypeofOperand = (expr: ts.Identifier): boolean =>
   ts.isTypeOfExpression(outermostExpression(expr).parent);
 
