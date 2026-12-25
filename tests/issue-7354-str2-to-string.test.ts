@@ -151,22 +151,27 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
       (ok: boolean) =>
         `function f(x) { var String = 2; String = 3; return x; }\nvar s = String("a");\nif (s !== ${ok ? '"a"' : '"b"'}) throw 1;`,
     ],
+    // (#8762, #9342) A write replaces the property of the global object.
+    ...['String = function () { return "x"; };', 'globalThis.String = function () { return "x"; };'].map(
+      (write) =>
+        [write, (ok: boolean) => `${write}\nvar s = String("a");\nif (s !== ${ok ? '"x"' : '"a"'}) throw 1;`] as const,
+    ),
+    [
+      "a write in a function beside another's own String",
+      (ok: boolean) =>
+        `function f(String) { return String; }\nfunction g() { String = f; }\nvar s = String("a");\nif (s !== ${ok ? '"a"' : '"b"'}) throw 1;`,
+    ],
     ["typeof String", (ok: boolean) => `if ((typeof String === "function") !== ${ok}) throw 1;`],
   ])("answers %s", async (_label, program) => {
     await expectLikeNode(program);
   });
 
   // The `String` plan holds while the realm's `String` is pristine (it is not invalidated by a value read, which the
-  // harness prelude has). Each way to rebind the global refuses by name; a script's own top-level `function String` does
+  // harness prelude has). A read of `globalThis` refuses by name; a script's own top-level `function String` does
   // so too (the checker reports it as the lib's). (#8806) A local `String` leaves the plan: the answering rows above.
   // (#8117) The listed rows already failed on main before the gc target was removed.
   eachWithKnownFailures(
     [
-      [
-        "an assignment to String",
-        'String = function () { return "x"; };\nvar s = String("a");',
-        'undeclared identifier "String"',
-      ],
       // `g` is read, so the #3418 dead-binding elision (#7354 F0) keeps its statement.
       [
         "a read of globalThis",
@@ -174,18 +179,8 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
         'identifier "globalThis" is not in scope',
       ],
       [
-        "a write through globalThis",
-        'globalThis.String = function () { return "x"; };\nvar s = String("a");',
-        'identifier "globalThis" is not in scope',
-      ],
-      [
         "the script's own function String",
         'function String(v) { return "x"; }\nvar s = String("a");',
-        'direct call to "String" has no exact AST-site plan',
-      ],
-      [
-        "a write in a function beside another's own String",
-        'function f(String) { return String; }\nfunction g() { String = f; }\nvar s = String("a");',
         'direct call to "String" has no exact AST-site plan',
       ],
     ],
