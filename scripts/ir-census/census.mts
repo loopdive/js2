@@ -28,6 +28,7 @@
  * `--jobs` child processes, one file at a time each; a file that exceeds
  * `--timeout-s` is recorded as `timeout` and its child is replaced.
  */
+import "../lib/direct-path.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";

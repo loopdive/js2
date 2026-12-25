@@ -2,6 +2,7 @@
 
 import { asVal, type IrType } from "./types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
+import type { BufferElementLayout } from "./number-buffers.js";
 
 export const IR_VEC_ELEM_SET_PREFIX = "__ir_vec_elem_set_";
 export const IR_VEC_NEW_SIZED_PREFIX = "__ir_vec_new_sized_";
@@ -39,6 +40,11 @@ export function irVecOperationSymbol(operation: IrVectorOperation, elementType: 
 /** Backend-neutral sized-vector provider identity. */
 export function irVecNewSizedSymbol(elementType: IrType): string {
   return `${IR_VEC_NEW_SIZED_PREFIX}${requireRuntimeElementKind(elementType, "sized vector allocation")}`;
+}
+
+/** (#9091) Allocates the zeros of a typed array that is a vector, whose elements lie in memory as `storage`. */
+export function irTypedArrayNewSymbol(storage: BufferElementLayout["storage"]): string {
+  return `__ir_typed_array_new_${storage}`;
 }
 
 /** Decode a backend-neutral vector provider into its final scalar ABI type. */

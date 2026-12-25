@@ -2,7 +2,26 @@
 
 import type { ValType, FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import {
+  i32Const as i32,
+  i32Local,
+  ifEmpty,
+  increment,
+  localGet as get,
+  localSet as set,
+  nullableRef,
+  objectAs,
+  objectIs,
+  recordGet,
+  whileLoopInstrs,
+} from "./emit-idioms.js";
+import {
+  CONS_STR_FIELD_LEFT,
+  CONS_STR_FIELD_RIGHT,
+  NATIVE_STR_FIELD_LEN,
+  type NativeStringLayout,
+} from "./string-layouts.js";
+import { copyFlat } from "./string-unit-copy.js";
 
 function flattenConsBody(
   layout: NativeStringLayout,
@@ -29,8 +48,8 @@ function flattenConsBody(
         // right.len == 0 ?
         { op: "local.get", index: 0 },
         { op: "object.as", type: consTypeIdx },
-        { op: "record.get", type: consTypeIdx, field: 2 },
-        { op: "record.get", type: anyStrTypeIdx, field: 0 },
+        { op: "record.get", type: consTypeIdx, field: CONS_STR_FIELD_RIGHT },
+        { op: "record.get", type: anyStrTypeIdx, field: NATIVE_STR_FIELD_LEN },
         { op: "i32.eqz" },
         {
           op: "if",
@@ -39,7 +58,7 @@ function flattenConsBody(
             // left is flat ?
             { op: "local.get", index: 0 },
             { op: "object.as", type: consTypeIdx },
-            { op: "record.get", type: consTypeIdx, field: 1 },
+            { op: "record.get", type: consTypeIdx, field: CONS_STR_FIELD_LEFT },
             { op: "object.is", type: strTypeIdx },
             {
               op: "if",
@@ -47,7 +66,7 @@ function flattenConsBody(
               then: [
                 { op: "local.get", index: 0 },
                 { op: "object.as", type: consTypeIdx },
-                { op: "record.get", type: consTypeIdx, field: 1 },
+                { op: "record.get", type: consTypeIdx, field: CONS_STR_FIELD_LEFT },
                 { op: "object.as", type: strTypeIdx },
                 { op: "return" },
               ],
@@ -58,7 +77,7 @@ function flattenConsBody(
     },
     // len = s.len (field 0 of AnyString)
     { op: "local.get", index: 0 },
-    { op: "record.get", type: anyStrTypeIdx, field: 0 },
+    { op: "record.get", type: anyStrTypeIdx, field: NATIVE_STR_FIELD_LEN },
     { op: "local.set", index: 1 },
     // buf = sequence.new_default(len)
     { op: "local.get", index: 1 },
@@ -102,11 +121,11 @@ function flattenConsBody(
         { op: "object.as", type: consTypeIdx },
         { op: "local.get", index: 3 },
         { op: "object.non_null" },
-        { op: "record.set", type: consTypeIdx, field: 1 },
+        { op: "record.set", type: consTypeIdx, field: CONS_STR_FIELD_LEFT },
         { op: "local.get", index: 0 },
         { op: "object.as", type: consTypeIdx },
         ...emptyInstrs,
-        { op: "record.set", type: consTypeIdx, field: 2 },
+        { op: "record.set", type: consTypeIdx, field: CONS_STR_FIELD_RIGHT },
       ],
     },
     // return flat
@@ -114,6 +133,14 @@ function flattenConsBody(
     { op: "object.non_null" },
   ];
 }
+/**
+ * Writes the text of `node` to `buf` from `pos` on and answers the position after it.
+ *
+ * It goes from the end to the front, since a text built piece by piece is a chain of ropes down their left parts: each
+ * right part is copied and the chain followed without remembering anything. A right part gives as many code units as
+ * the rope's length leaves after its left part, which is less than a growing tail holds (`createTailStringShape`).
+ * Where the right part is a rope itself, its left sibling waits on a worklist that doubles when it is full (#1184).
+ */
 export function buildStringCopyTreeDefinition(
   layout: NativeStringLayout,
   worklistTypeIndex: number,
@@ -123,295 +150,142 @@ export function buildStringCopyTreeDefinition(
   for (const index of utf8Indices)
     if (!Number.isSafeInteger(index) || index < 0)
       throw new Error("native string copy tree: decoder requires UTF8 layout");
-  const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
-  const wlArrTypeIdx = worklistTypeIndex;
-  const wlArrRefNull: ValType = { kind: "ref_null", typeIdx: wlArrTypeIdx };
-  const FLAT = 3;
-  const FLAT_OFF = 4;
-  const FLAT_LEN = 5;
-  const CUR = 6;
-  const WL = 7;
-  const WL_TOP = 8;
-  const NEW_WL = 9;
-  const body: NeutralInstr[] = [
-    // Fast path: if node is already a FlatString, copy directly and return.
-    { op: "local.get", index: 0 },
-    { op: "object.is", type: strTypeIdx },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "object.as", type: strTypeIdx },
-        { op: "local.set", index: FLAT },
-
-        { op: "local.get", index: FLAT },
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 1 }, // off
-        { op: "local.set", index: FLAT_OFF },
-
-        { op: "local.get", index: FLAT },
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 0 }, // len
-        { op: "local.set", index: FLAT_LEN },
-
-        // sequence.copy(buf, pos, flat.data, flatOff, flatLen)
-        { op: "local.get", index: 1 },
-        { op: "local.get", index: 2 },
-        { op: "local.get", index: FLAT },
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 2 }, // data
-        { op: "local.get", index: FLAT_OFF },
-        { op: "local.get", index: FLAT_LEN },
-        {
-          op: "sequence.copy",
-          to: strDataTypeIdx,
-          from: strDataTypeIdx,
-        },
-
-        // return pos + flatLen
-        { op: "local.get", index: 2 },
-        { op: "local.get", index: FLAT_LEN },
-        { op: "i32.add" },
-        { op: "return" },
+  const { nativeStrTypeIdx: flatType, nativeStrDataTypeIdx: dataType, anyStrTypeIdx, consStrTypeIdx } = layout;
+  const [NODE, BUF, POS] = [0, 1, 2];
+  const [CUR, LEFT, RIGHT, END, LEN, FLAT] = [3, 4, 5, 6, 7, 8];
+  const [SOURCE, FROM, CURSOR, WAITING, WAITING_COUNT, GROWN] = [9, 10, 11, 12, 13, 14];
+  const length = (node: number): NeutralInstr[] => [get(node), recordGet(anyStrTypeIdx, NATIVE_STR_FIELD_LEN)];
+  // A flat form of a UTF-8 string takes its place.
+  const decoded = (node: number): NeutralInstr[] =>
+    utf8Decoder.kind === "present"
+      ? [
+          get(node),
+          objectIs(layout.utf8StrTypeIdx),
+          ifEmpty<NeutralInstr>([
+            get(node),
+            objectAs(layout.utf8StrTypeIdx),
+            { op: "call", funcIdx: utf8Decoder.handle },
+            set(node),
+          ]),
+        ]
+      : [];
+  /** The first `LEN` code units of the flat string `node`, copied to `END`. */
+  const copyUnits = (node: number): NeutralInstr[] => [
+    get(node),
+    objectAs(flatType),
+    set(FLAT),
+    ...copyFlat({ strTypeIdx: flatType, strDataTypeIdx: dataType }, FLAT, LEN, {
+      data: BUF,
+      at: END,
+      source: SOURCE,
+      from: FROM,
+      cursor: CURSOR,
+    }),
+  ];
+  const waitForLeft: NeutralInstr[] = [
+    get(WAITING),
+    { op: "object.is_null" },
+    ifEmpty<NeutralInstr>([i32(16), { op: "sequence.new_default", type: worklistTypeIndex }, set(WAITING)]),
+    get(WAITING_COUNT),
+    get(WAITING),
+    { op: "sequence.length" },
+    { op: "i32.ge_u" },
+    ifEmpty<NeutralInstr>([
+      get(WAITING_COUNT),
+      i32(1),
+      { op: "i32.shl" },
+      { op: "sequence.new_default", type: worklistTypeIndex },
+      set(GROWN),
+      get(GROWN),
+      i32(0),
+      get(WAITING),
+      i32(0),
+      get(WAITING_COUNT),
+      { op: "sequence.copy", to: worklistTypeIndex, from: worklistTypeIndex },
+      get(GROWN),
+      set(WAITING),
+    ]),
+    get(WAITING),
+    get(WAITING_COUNT),
+    get(LEFT),
+    { op: "sequence.set", type: worklistTypeIndex },
+    ...increment(WAITING_COUNT),
+  ];
+  const side = (field: number, local: number): NeutralInstr[] => [
+    get(CUR),
+    objectAs(consStrTypeIdx),
+    recordGet(consStrTypeIdx, field),
+    set(local),
+  ];
+  // The text of CUR ends at END, and so does that of its right part. The branch repeats the loop around this arm.
+  const rope: NeutralInstr[] = [
+    ...side(CONS_STR_FIELD_LEFT, LEFT),
+    ...side(CONS_STR_FIELD_RIGHT, RIGHT),
+    ...decoded(RIGHT),
+    get(RIGHT),
+    objectIs(flatType),
+    ifEmpty<NeutralInstr>(
+      [
+        ...length(CUR),
+        ...length(LEFT),
+        { op: "i32.sub" },
+        set(LEN),
+        get(END),
+        get(LEN),
+        { op: "i32.sub" },
+        set(END),
+        ...copyUnits(RIGHT),
+        get(LEFT),
+        set(CUR),
       ],
-    },
-
-    // Slow path: rope traversal with an explicit worklist of right-children.
-    //
-    // #1184: pre-#1184, this allocated a worklist sized at `node.len` (a generous
-    // upper bound on rope depth — depth ≤ leaves ≤ chars). For balanced ropes
-    // (depth ~log N) on a long string, that's a huge over-allocation: a 1MB
-    // ConsString with a balanced rope has depth ~20 but allocates 1M ref slots
-    // (≈8MB on 64-bit WasmGC). Each `String.prototype.charAt` / `charCodeAt` /
-    // `substring` etc. on a ConsString triggers a fresh flatten → copy_tree →
-    // huge allocation, producing severe GC pressure on string-heavy workloads.
-    //
-    // Strategy: dynamic growth. Start with a small fixed initial capacity (16
-    // slots — enough for any rope of depth ≤ 16, which covers virtually all
-    // balanced ropes up to ~1MB). When the worklist would overflow on push,
-    // double its capacity via sequence.copy. Final capacity is at most the rope
-    // depth; geometric reallocation gives O(depth) total allocation.
-    //
-    // Worst-case (left-leaning rope of depth N): log2(N/16) reallocations,
-    // total slots allocated = 2N (geometric series). Same order as the
-    // pre-#1184 N-slot single-allocation, but spread across log N small
-    // allocations. The common case (depth ≤ 16) does ONE 16-slot allocation
-    // — orders of magnitude smaller than `node.len`.
-    //
-    // worklist = sequence.new_default<ref_null $AnyString>(16)
-    { op: "i32.const", value: 16 },
-    { op: "sequence.new_default", type: wlArrTypeIdx },
-    { op: "local.set", index: WL },
-
-    // wlTop = 0
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: WL_TOP },
-
-    // cur = node
-    { op: "local.get", index: 0 },
-    { op: "local.set", index: CUR },
-
-    // Outer loop: descend left, copy a flat segment, pop next right-child.
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            // Inner loop: walk left while cur is a ConsString, pushing
-            // right-children onto the worklist. Exits when cur is FlatString.
-            {
-              op: "block",
-              blockType: { kind: "empty" },
-              body: [
-                {
-                  op: "loop",
-                  blockType: { kind: "empty" },
-                  body: [
-                    // Normalize UTF8 at every descent, including popped right children.
-                    ...(utf8Decoder.kind === "present"
-                      ? ([
-                          { op: "local.get", index: CUR },
-                          { op: "object.non_null" },
-                          { op: "object.is", type: layout.utf8StrTypeIdx },
-                          {
-                            op: "if",
-                            blockType: { kind: "empty" },
-                            then: [
-                              { op: "local.get", index: CUR },
-                              { op: "object.non_null" },
-                              { op: "object.as", type: layout.utf8StrTypeIdx },
-                              { op: "call", funcIdx: utf8Decoder.handle },
-                              { op: "local.set", index: CUR },
-                            ],
-                          },
-                        ] satisfies NeutralInstr[])
-                      : []),
-                    // if cur is FlatString: br to end of inner block (depth 1)
-                    { op: "local.get", index: CUR },
-                    { op: "object.non_null" },
-                    { op: "object.is", type: strTypeIdx },
-                    { op: "br_if", depth: 1 },
-
-                    // #1184: grow worklist if full (wlTop >= worklist.len).
-                    // Doubling-grow: sequence.new_default(len * 2), sequence.copy old → new.
-                    { op: "local.get", index: WL_TOP },
-                    { op: "local.get", index: WL },
-                    { op: "object.non_null" },
-                    { op: "sequence.length" },
-                    { op: "i32.ge_s" },
-                    {
-                      op: "if",
-                      blockType: { kind: "empty" },
-                      then: [
-                        // newWl = sequence.new_default(worklist.len << 1)
-                        { op: "local.get", index: WL },
-                        { op: "object.non_null" },
-                        { op: "sequence.length" },
-                        { op: "i32.const", value: 1 },
-                        { op: "i32.shl" },
-                        {
-                          op: "sequence.new_default",
-                          type: wlArrTypeIdx,
-                        },
-                        { op: "local.set", index: NEW_WL },
-
-                        // sequence.copy(newWl, 0, worklist, 0, wlTop)
-                        { op: "local.get", index: NEW_WL },
-                        { op: "object.non_null" },
-                        { op: "i32.const", value: 0 },
-                        { op: "local.get", index: WL },
-                        { op: "object.non_null" },
-                        { op: "i32.const", value: 0 },
-                        { op: "local.get", index: WL_TOP },
-                        {
-                          op: "sequence.copy",
-                          to: wlArrTypeIdx,
-                          from: wlArrTypeIdx,
-                        },
-
-                        // worklist = newWl
-                        { op: "local.get", index: NEW_WL },
-                        { op: "local.set", index: WL },
-                      ],
-                    },
-
-                    // worklist[wlTop] = (cur as ConsString).right
-                    { op: "local.get", index: WL },
-                    { op: "object.non_null" },
-                    { op: "local.get", index: WL_TOP },
-                    { op: "local.get", index: CUR },
-                    { op: "object.non_null" },
-                    { op: "object.as", type: consStrTypeIdx },
-                    {
-                      op: "record.get",
-                      type: consStrTypeIdx,
-                      field: 2,
-                    },
-                    { op: "sequence.set", type: wlArrTypeIdx },
-
-                    // wlTop++
-                    { op: "local.get", index: WL_TOP },
-                    { op: "i32.const", value: 1 },
-                    { op: "i32.add" },
-                    { op: "local.set", index: WL_TOP },
-
-                    // cur = (cur as ConsString).left
-                    { op: "local.get", index: CUR },
-                    { op: "object.non_null" },
-                    { op: "object.as", type: consStrTypeIdx },
-                    {
-                      op: "record.get",
-                      type: consStrTypeIdx,
-                      field: 1,
-                    },
-                    { op: "local.set", index: CUR },
-
-                    // continue inner loop
-                    { op: "br", depth: 0 },
-                  ],
-                },
-              ],
-            },
-
-            // cur is a FlatString — copy its contents into buf at pos.
-            { op: "local.get", index: CUR },
-            { op: "object.non_null" },
-            { op: "object.as", type: strTypeIdx },
-            { op: "local.set", index: FLAT },
-
-            { op: "local.get", index: FLAT },
-            { op: "object.non_null" },
-            { op: "record.get", type: strTypeIdx, field: 1 }, // off
-            { op: "local.set", index: FLAT_OFF },
-
-            { op: "local.get", index: FLAT },
-            { op: "object.non_null" },
-            { op: "record.get", type: strTypeIdx, field: 0 }, // len
-            { op: "local.set", index: FLAT_LEN },
-
-            // sequence.copy(buf, pos, flat.data, flatOff, flatLen)
-            { op: "local.get", index: 1 },
-            { op: "local.get", index: 2 },
-            { op: "local.get", index: FLAT },
-            { op: "object.non_null" },
-            { op: "record.get", type: strTypeIdx, field: 2 }, // data
-            { op: "local.get", index: FLAT_OFF },
-            { op: "local.get", index: FLAT_LEN },
-            {
-              op: "sequence.copy",
-              to: strDataTypeIdx,
-              from: strDataTypeIdx,
-            },
-
-            // pos += flatLen
-            { op: "local.get", index: 2 },
-            { op: "local.get", index: FLAT_LEN },
-            { op: "i32.add" },
-            { op: "local.set", index: 2 },
-
-            // if wlTop == 0: br to end of outer block (depth 1) — done
-            { op: "local.get", index: WL_TOP },
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-
-            // wlTop--
-            { op: "local.get", index: WL_TOP },
-            { op: "i32.const", value: 1 },
-            { op: "i32.sub" },
-            { op: "local.set", index: WL_TOP },
-
-            // cur = worklist[wlTop]
-            { op: "local.get", index: WL },
-            { op: "object.non_null" },
-            { op: "local.get", index: WL_TOP },
-            { op: "sequence.get", type: wlArrTypeIdx },
-            { op: "local.set", index: CUR },
-
-            // continue outer loop
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-
-    // return pos
-    { op: "local.get", index: 2 },
+      [...waitForLeft, get(RIGHT), set(CUR)],
+    ),
+    { op: "br", depth: 1 },
   ];
   return {
     locals: [
-      { name: "flat", type: { kind: "ref_null", typeIdx: strTypeIdx } },
-      { name: "flatOff", type: { kind: "i32" } },
-      { name: "flatLen", type: { kind: "i32" } },
-      { name: "cur", type: { kind: "ref_null", typeIdx: anyStrTypeIdx } },
-      { name: "worklist", type: wlArrRefNull },
-      { name: "wlTop", type: { kind: "i32" } },
-      { name: "newWl", type: wlArrRefNull },
+      ...["cur", "left", "right"].map((name) => ({ name, type: { kind: "ref" as const, typeIdx: anyStrTypeIdx } })),
+      ...["end", "len"].map(i32Local),
+      { name: "flat", type: nullableRef(flatType) },
+      { name: "source", type: { kind: "ref" as const, typeIdx: dataType } },
+      ...["from", "cursor"].map(i32Local),
+      { name: "waiting", type: nullableRef(worklistTypeIndex) },
+      i32Local("waitingCount"),
+      { name: "grown", type: nullableRef(worklistTypeIndex) },
     ],
-    body,
+    body: [
+      get(NODE),
+      set(CUR),
+      get(POS),
+      ...length(NODE),
+      { op: "i32.add" },
+      set(END),
+      ...whileLoopInstrs<NeutralInstr>([
+        get(CUR),
+        objectIs(consStrTypeIdx),
+        ifEmpty<NeutralInstr>(rope),
+        ...decoded(CUR),
+        ...length(CUR),
+        set(LEN),
+        get(END),
+        get(LEN),
+        { op: "i32.sub" },
+        set(END),
+        ...copyUnits(CUR),
+        get(WAITING_COUNT),
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 1 },
+        ...increment(WAITING_COUNT, -1),
+        get(WAITING),
+        get(WAITING_COUNT),
+        { op: "sequence.get", type: worklistTypeIndex },
+        { op: "object.non_null" },
+        set(CUR),
+      ]),
+      get(POS),
+      ...length(NODE),
+      { op: "i32.add" },
+    ],
   };
 }
 /** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */

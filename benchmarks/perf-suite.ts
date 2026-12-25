@@ -18,6 +18,7 @@
  *   npx tsx benchmarks/perf-suite.ts --filter fibonacci
  */
 
+import "../scripts/lib/direct-path.mjs";
 import { compile, buildImports, instantiateWasm } from "../src/index.js";
 
 // ---------------------------------------------------------------------------

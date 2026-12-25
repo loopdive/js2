@@ -1,7 +1,9 @@
 ---
 id: 7117
 title: "IR: dynamic method calls answer `undefined` off the host lane — keep them legacy until brand dispatch exists"
-status: in-review
+status: done
+completed: 2026-10-25
+pr: 6845
 sprint: current
 created: 2026-10-22
 updated: 2026-10-25

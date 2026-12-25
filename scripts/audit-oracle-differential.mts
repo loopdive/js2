@@ -30,6 +30,7 @@
  * Usage:
  *   npx tsx scripts/audit-oracle-differential.mts [--json <out.json>] [--samples N]
  */
+import "./lib/direct-path.mjs";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";

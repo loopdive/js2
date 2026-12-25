@@ -4,6 +4,7 @@
 // ledger keeps about them. A program on top of it reserves and fills the same resources as ever. What the library
 // holds is compared, and its own module carries it.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { fnv1a64 } from "../../shared/contracts/text-digest.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
@@ -91,6 +92,7 @@ export function prefixOf(
 export class HeldResources {
   readonly #byKey = new Map<PhysicalResourceKey, PhysicalReservation>();
   readonly #digests = new Map<PhysicalReservation, string | undefined>();
+  readonly #settled = new Set<unknown>();
 
   add(token: PhysicalReservation, digest: string | undefined): void {
     this.#byKey.set(token.key, token);
@@ -130,10 +132,23 @@ export class HeldResources {
     throw new Error(`image lacks ${key}`);
   }
 
-  /** The content of a held resource has to be the library's, whose module is the one that carries it. */
-  assertContent(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): void {
-    if (this.has(token) && contentDigest(content) !== this.#digests.get(token))
+  /**
+   * The content of a held resource has to be the library's, whose module is the one that carries it. (#9234) Answers
+   * whether that settles the fill: the content was checked when the library was made, so to check it again, and to keep a
+   * copy to audit, is left to the self-checks.
+   */
+  settles(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): boolean {
+    if (!this.has(token)) return false;
+    if (contentDigest(content) !== this.#digests.get(token))
       throw new Error(`image holds another body of ${token.key}`);
+    if (preparedValidationEnabled()) return false;
+    this.#settled.add(token.object);
+    return true;
+  }
+
+  /** The records whose content {@link settles} settled. */
+  settled(): ReadonlySet<unknown> {
+    return this.#settled;
   }
 }
 

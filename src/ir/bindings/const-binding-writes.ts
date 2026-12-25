@@ -93,8 +93,8 @@ function isGlobalConstantIn(source: ts.SourceFile, id: ts.Identifier): boolean {
  */
 function keepsUndefined(source: ts.SourceFile, name: string): boolean {
   if (name !== "undefined" || blockDeclarations(source).has(name)) return false;
-  const { targets, declarators } = scopeWrites(source);
-  return !targets.has(name) && !declarators.has(name);
+  const { targets, declarations } = scopeWrites(source);
+  return !targets.has(name) && !declarations.get(name)?.some((use) => use.writes);
 }
 
 /**
@@ -108,7 +108,9 @@ function keepsUndefined(source: ts.SourceFile, name: string): boolean {
 export function declarationBindingWritten(declaration: ts.VariableDeclaration): boolean {
   const writes = scopeWrites(bindingScopeOf(declaration));
   return [...collectPatternBindingNames(declaration.name)].some(
-    (name) => writes.targets.has(name) || writes.declarators.get(name)?.some((other) => other !== declaration),
+    (name) =>
+      writes.targets.has(name) ||
+      writes.declarations.get(name)?.some((other) => other.writes && other.declaration !== declaration),
   );
 }
 
@@ -152,10 +154,16 @@ interface ScopeTables {
   writes?: ScopeWrites;
 }
 
-/** The writes in a scope, nested functions included: plain targets, and each `var` declarator's own. */
+/** A declaration of a variable, and whether it writes it: a `var` with an initializer. */
+interface VariableUse {
+  readonly declaration: ts.VariableDeclaration;
+  readonly writes: boolean;
+}
+
+/** The writes in a scope by name, nested functions included, each list in source order. */
 interface ScopeWrites {
-  readonly targets: ReadonlySet<string>;
-  readonly declarators: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
+  readonly targets: ReadonlyMap<string, readonly ts.Identifier[]>;
+  readonly declarations: ReadonlyMap<string, readonly VariableUse[]>;
 }
 
 const tablesByScope = new WeakMap<ts.Node, ScopeTables>();
@@ -206,20 +214,42 @@ function scopeWrites(scope: ts.Node): ScopeWrites {
   return (tablesOf(scope).writes ??= collectScopeWrites(scope));
 }
 
+function append<T>(lists: Map<string, T[]>, name: string, item: T): void {
+  const list = lists.get(name);
+  if (list) list.push(item);
+  else lists.set(name, [item]);
+}
+
 function collectScopeWrites(scope: ts.Node): ScopeWrites {
-  const targets = new Set<string>();
-  const declarators = new Map<string, ts.VariableDeclaration[]>();
+  const targets = new Map<string, ts.Identifier[]>();
+  const declarations = new Map<string, VariableUse[]>();
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) targets.add(node.text);
+    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) append(targets, node.text, node);
     if (ts.isVariableDeclaration(node)) {
-      for (const id of varDeclaratorWrittenNames(node)) {
-        const writers = declarators.get(id.text);
-        if (writers) writers.push(node);
-        else declarators.set(id.text, [node]);
-      }
+      const written = new Set(varDeclaratorWrittenNames(node).map((id) => id.text));
+      for (const name of new Set(collectPatternBindingNames(node.name)))
+        append(declarations, name, { declaration: node, writes: written.has(name) });
     }
     forEachChild(node, visit);
   };
   visit(scope);
-  return { targets, declarators };
+  return { targets, declarations };
+}
+
+/**
+ * (#9260) Whether `code`, a function or its body, writes `name` outside of `inner`: a store that `counts`, or (#6992) a
+ * `var` with an initializer for a name that `code` has declared before, as its `parameters` are.
+ */
+export function writtenOutside(
+  inner: ts.Node,
+  name: string,
+  code: ts.Node,
+  parameters: ReadonlySet<string>,
+  counts: (store: ts.Identifier) => boolean,
+): boolean {
+  const { targets, declarations } = scopeWrites(code);
+  const outside = (node: ts.Node): boolean => !ts.findAncestor(node, (around) => around === inner);
+  if (targets.get(name)?.some((store) => outside(store) && storesBinding(store) && counts(store))) return true;
+  const declared = declarations.get(name)?.filter((use) => outside(use.declaration)) ?? [];
+  return declared.slice(parameters.has(name) ? 0 : 1).some((use) => use.writes);
 }

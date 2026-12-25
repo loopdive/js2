@@ -26,7 +26,8 @@ export interface NewObject {
 /** Fields that are stored: all of them where no code arrives. */
 export type Fields = ReadonlySet<string> | "all";
 
-const both = (a: Fields, b: Fields): Fields =>
+/** The fields that are stored whichever of two ways the code went. */
+export const bothFields = (a: Fields, b: Fields): Fields =>
   a === "all" ? b : b === "all" ? a : new Set([...a].filter((name) => b.has(name)));
 
 interface Called {
@@ -137,7 +138,7 @@ class Walk {
     for (const way of ways) {
       this.#stored = before;
       way();
-      after = both(after, this.#stored);
+      after = bothFields(after, this.#stored);
     }
     this.#stored = after;
   }

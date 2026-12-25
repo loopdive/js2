@@ -1,10 +1,11 @@
 ---
 id: 9146
 title: "test262: `Atomics.waitAsync` inside `$262.agent` agents on the Prepared path"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -39,11 +40,30 @@ queue per agent, or a way to run the realm's jobs that belong to one agent.
 
 ## Implementation Plan
 
-To be written before code, with a fresh measurement on main. It must name:
+Every agent text of the corpus uses `waitAsync` in one of three ways, so no agent needs a job queue:
 
-- which module owns the agent's jobs (the runtime, or `src/ir/program/dynamic-agent-waiters.ts` next to the waiter
-  list), and that it reuses `drainJobs` instead of a second job loop;
-- the order of an agent's jobs against the main program's (the main program's run only after its initializer);
-- acceptance: the 50 files measured, every pass agreeing with Node (`tests/helpers/test262-node-agents.cjs`), no
-  pass→not-pass in the ES5 sample, the 805 `prepared-byte-identity` programs unchanged, and no file over its size
-  budget.
+- `await Atomics.waitAsync(…).value` directly in an `async` broadcast callback, or in an async function that the text
+  ends by calling (`(async () => { … })();`);
+- `Atomics.waitAsync(…)` whose result is read without an `await`, or that throws.
+
+What such an `await` waits for is a string or a waiter's promise, which only a notify or its timeout fulfils. The
+generator that runs the agent can therefore poll it, as it polls `Atomics.wait` since #4365.
+
+- `tests/test262-agent-programs.ts`: the callback may be an arrow or async function (`isAgentFunction`,
+  `generatorEdits`); the last async call of a text becomes `yield*` of a generator (`lastCallee`); `awaitEdits` writes
+  the poll. An `await` of anything else, `for await`, and an async call that is not the last statement still get no
+  program, because they could need a job.
+- `tests/test262-agent-runtime.js`: one poll, `outcome(value)`, for `Atomics.wait` and the `await`.
+- `src/` does not change.
+
+Acceptance: the 50 files pass; the unit tests compare files with node on real worker threads, and a changed file that
+must fail fails on both; the refused forms are pinned; no second waiter list, clock or job loop.
+
+## Result
+
+Measured 2026-12-25 on main 28c6ba0ef8 with this change, IR path, standalone:
+
+- All 50 files under `built-ins/Atomics/waitAsync` that start agents pass (before: 0).
+- 75 of the 77 files of `built-ins/Atomics/notify` and of `wait/bigint` and `notify/bigint` pass, as before. The other
+  two are `wait/bigint/cannot-suspend-throws.js` (an agent that may not block) and
+  `notify/immutable-buffer-returns-0.js` (a proposal).

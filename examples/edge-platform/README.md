@@ -73,7 +73,7 @@ Runs on any WASI host — Node.js is not required at deploy time.
 ```bash
 mkdir -p examples/edge-platform/out
 npx tsx src/cli.ts examples/edge-platform/generate-artifacts.ts \
-  --target wasi -o examples/edge-platform/out
+  --no-ir --target wasi -o examples/edge-platform/out
 
 cd examples/edge-platform/out
 wasmtime run \

@@ -1,7 +1,9 @@
 ---
 id: 8734
 title: "Prepared IR path: DataView's BigInt accessors (getBigInt64, getBigUint64, setBigInt64, setBigUint64)"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8707
 assignee: ttraenkler/claude-lead
 created: 2026-12-22
 updated: 2026-12-23

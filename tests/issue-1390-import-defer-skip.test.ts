@@ -71,6 +71,12 @@ assert.sameValue(typeof ns, "object", "Deferred namespaces are objects");
     expect(result.reason).toContain("import defer");
   });
 
+  it("runs them on the IR path, which measures all of test262 (#9306)", () => {
+    vi.stubEnv("TEST262_INCLUDE_PROPOSALS", "1");
+    vi.stubEnv("TEST262_COMPILER_PATH", "ir");
+    expect(shouldSkip(RUNTIME_TEST, parseMeta(RUNTIME_TEST), FILE_PATH_RUNTIME).skip).toBe(false);
+  });
+
   it("does NOT skip unrelated import tests when proposals are INCLUDED", () => {
     vi.stubEnv("TEST262_INCLUDE_PROPOSALS", "1");
     const source = `/*---

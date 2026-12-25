@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * What a host reads out of a finished host-free module: the text it printed, and the text and the error kinds of a value
+ * it threw. The module's strings are WasmGC arrays, which a host cannot index, so it hands them out by code unit.
+ *
+ * This file imports nothing, so the test262 scripts load it as it stands.
+ */
+type Exports = Readonly<Record<string, unknown>>;
+type NumberFunction = (...operands: unknown[]) => number;
+
+const LONGEST_THROWN_TEXT = 65536;
+
+function numberFunction(exports: Exports | undefined, name: string): NumberFunction | undefined {
+  const value = exports?.[name];
+  return typeof value === "function" ? (value as NumberFunction) : undefined;
+}
+
+function textOf(unitAt: NumberFunction, length: number): string {
+  let text = "";
+  for (let index = 0; index < length; index++) text += String.fromCharCode(unitAt(index) & 0xffff);
+  return text;
+}
+
+/** Everything the module printed. A module without a text sink of its own printed nothing here. */
+export function printedText(exports: Exports | undefined): string {
+  const prepare = numberFunction(exports, "__stdout_prepare");
+  const unitAt = numberFunction(exports, "__stdout_char");
+  if (!prepare || !unitAt) return "";
+  let length = 0;
+  try {
+    length = prepare() | 0;
+  } catch {
+    return "";
+  }
+  return textOf(unitAt, length);
+}
+
+/** The thrown value as the module's own `String(x)` spells it; null: the module cannot, or the text is empty. */
+export function thrownText(exports: Exports | undefined, payload: unknown): string | null {
+  const prepare = numberFunction(exports, "__exn_render_prepare");
+  const unitAt = numberFunction(exports, "__exn_render_char");
+  if (!prepare || !unitAt) return null;
+  try {
+    const length = prepare(payload);
+    return length > 0 && length <= LONGEST_THROWN_TEXT ? textOf(unitAt, length) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The texts of these slots of `__exn_render_kind`; `undefined` without that export or where reading one threw. */
+function thrownSlots(
+  exports: Exports | undefined,
+  payload: unknown,
+  slots: readonly number[],
+): readonly (string | undefined)[] | undefined {
+  const kindLength = numberFunction(exports, "__exn_render_kind");
+  const unitAt = numberFunction(exports, "__exn_render_char");
+  if (!kindLength || !unitAt) return undefined;
+  try {
+    return slots.map((slot) => {
+      const length = kindLength(payload, slot);
+      return length >= 0 && length <= LONGEST_THROWN_TEXT ? textOf(unitAt, length) : undefined;
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/** The thrown value's `name` and its constructor's, those that are strings; none where a getter throws. */
+export const thrownKinds = (exports: Exports | undefined, payload: unknown): string[] =>
+  thrownSlots(exports, payload, [0, 1])?.filter((text) => text !== undefined) ?? [];
+
+/** (#9346) `Name: message`, or the thrown string, from a module of the IR path, which has no `__exn_render_prepare`. */
+export function irThrownText(exports: Exports | undefined, payload: unknown): string | null {
+  if (exports?.__exn_render_prepare) return null;
+  const [text, name, message] = thrownSlots(exports, payload, [3, 0, 2]) ?? [];
+  return text ?? (name === undefined && message === undefined ? null : `${name ?? "Error"}: ${message ?? ""}`);
+}

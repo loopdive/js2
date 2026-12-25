@@ -14,6 +14,7 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -209,7 +210,8 @@ export function planReceiverWrites(
             if (
               key !== undefined &&
               slot !== undefined &&
-              literalPropertyKey(complete.globals[key], slots.hashedString)
+              literalPropertyKey(complete.globals[key], slots.hashedString) &&
+              !forcesMiss()
             ) {
               out.push({ op: "global.get", index: key }, { op: "object.as", type: slots.hashedString }, n(slot), {
                 ...op,

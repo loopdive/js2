@@ -5,6 +5,7 @@
 // `result`. The callback must capture the array and mutate it through the
 // host callback bridge.
 
+import "../../scripts/lib/direct-path.mjs";
 import assert from "node:assert/strict";
 
 import { compile } from "../../src/index.ts";

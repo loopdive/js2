@@ -8,7 +8,7 @@ import {
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
 import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-helpers.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
+import { atPosition, SOURCE_POS, type SourcePos, type ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -56,7 +56,7 @@ function candidate(
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!,
         next = ops[i + 1];
-      if (++size > 192 || op.sourcePos !== undefined) return;
+      if (++size > 192) return;
       switch (op.op) {
         case "if": {
           if (op.blockType.kind === "type") return;
@@ -71,7 +71,6 @@ function candidate(
           if (
             next?.op !== "local.get" ||
             next.index !== op.index ||
-            next.sourcePos !== undefined ||
             uses.get(op.index) !== 2 ||
             type(op.index)?.kind !== "anyref"
           )
@@ -222,6 +221,16 @@ export function outlineFailureArms<M extends PhysicalModuleStorage<NeutralInstr>
   return outlineGroups(mod, collect(mod, entries), entries.length, "__cold_write_", { kind: "anyref" });
 }
 
+/** Code that several places share comes from none of them; the call at each place keeps the place. */
+const shared = (ops: readonly NeutralInstr[]): NeutralInstr[] =>
+  ops.map((op) => rewriteChildren({ ...op, [SOURCE_POS]: undefined }, shared));
+
+function firstPosition(ops: readonly NeutralInstr[]): SourcePos | undefined {
+  let position: SourcePos | undefined;
+  walkInstructionDag(ops, (op) => void (position ??= op[SOURCE_POS]));
+  return position;
+}
+
 function outlineGroups<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   groups: ReturnType<typeof collect>,
@@ -244,11 +253,12 @@ function outlineGroups<M extends PhysicalModuleStorage<NeutralInstr>>(
       locals: arm.locals ?? [],
       typeIdx: nextType++,
       exported: false,
-      body: arm.body,
+      body: shared(arm.body),
     });
     for (const { index, branch, args } of sites) {
       const changes = edits.get(index) ?? new Map<Choice, NeutralInstr[]>();
-      changes.set(branch, [...args, { op: "call", funcIdx }]);
+      const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, firstPosition(branch[side]!));
+      changes.set(branch, [...args, call]);
       edits.set(index, changes);
     }
   }
@@ -306,7 +316,7 @@ function closedArm(
   function verify(ops: NeutralInstr[], initialized: Set<number>, depth: number): boolean {
     if (depth > 32 || parents.get(ops) !== 1) return false;
     for (const op of ops) {
-      if (++size > 1600 || op.sourcePos !== undefined) return false;
+      if (++size > 1600) return false;
       if (isLocalAccess(op)) {
         counts.set(op.index, (counts.get(op.index) ?? 0) + 1);
         if (op.op === "local.get") {
@@ -471,7 +481,7 @@ const immutableMessage = (
   mod: PhysicalModuleStorage<NeutralInstr>,
   op: NeutralInstr | undefined,
 ): op is Extract<NeutralInstr, { op: "global.get" }> =>
-  op?.sourcePos === undefined && op?.op === "global.get" && mod.globals[op.index]?.mutable === false;
+  op?.op === "global.get" && mod.globals[op.index]?.mutable === false;
 
 function branchMessage(
   mod: PhysicalModuleStorage<NeutralInstr>,
@@ -483,15 +493,11 @@ function branchMessage(
   const [message, call, raise, padding] = ops;
   if (
     immutableMessage(mod, message) &&
-    call?.sourcePos === undefined &&
     construct(call) &&
     raise?.op === "throw" &&
     raise.tagIdx === tag &&
-    raise.sourcePos === undefined &&
     (ops.length === 3 ||
-      (ops.length === 4 &&
-        padding?.sourcePos === undefined &&
-        (padding?.op === "unreachable" || padding?.op === "call" || padding?.op === "object.null")))
+      (ops.length === 4 && (padding?.op === "unreachable" || padding?.op === "call" || padding?.op === "object.null")))
   )
     return message;
 }
@@ -505,14 +511,11 @@ function throwMessage(
 ) {
   const immutable = (op: NeutralInstr | undefined) => immutableMessage(mod, op);
   const flag = (op: NeutralInstr | undefined): op is Extract<NeutralInstr, { op: "local.get" }> =>
-    op?.sourcePos === undefined &&
-    op?.op === "local.get" &&
-    (sig.params[op.index] ?? fn.locals[op.index - sig.params.length]?.type)?.kind === "i32";
+    op?.op === "local.get" && (sig.params[op.index] ?? fn.locals[op.index - sig.params.length]?.type)?.kind === "i32";
   const message = ops[end - 1];
   if (immutable(message)) {
     return { from: end - 1, args: [], params: [], expression: [message], bytes: 1 + indexBytes(message.index) };
   }
-  if (message?.sourcePos !== undefined) return;
   // Before Binaryen, reference selection is still commonly a typed if.
   const read = ops[end - 2];
   if (
@@ -583,7 +586,7 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
         // Binaryen typically combines these sibling throws into a single
         // reference select. Share them before that rewrite, passing only
         // immutable messages after the caller has evaluated the condition.
-        if (op.op === "if" && op.blockType.kind !== "type" && op.sourcePos === undefined) {
+        if (op.op === "if" && op.blockType.kind !== "type") {
           const yes = branchMessage(mod, op.then, constructs, resource.tag);
           const no = branchMessage(mod, op.else, constructs, resource.tag);
           if (yes && no) {
@@ -600,14 +603,7 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
         }
         walkChildren(op, (child) => lists.add(child));
         const construct = ops[end - 1];
-        if (
-          op.op !== "throw" ||
-          op.tagIdx !== resource.tag ||
-          op.sourcePos !== undefined ||
-          construct?.sourcePos !== undefined ||
-          !match(construct, ctor)
-        )
-          continue;
+        if (op.op !== "throw" || op.tagIdx !== resource.tag || !match(construct, ctor)) continue;
         const message = throwMessage(mod, sig, fn, ops, end - 1);
         const expression = message?.expression ?? [get(0)];
         const params = message?.params ?? ctorType.params;
@@ -644,12 +640,13 @@ export function outlineTypeErrorThrows<M extends PhysicalModuleStorage<NeutralIn
       typeIdx,
       exported: false,
       locals: [],
-      body: [...expression, { op: "call", funcIdx: ctor }, { op: "throw", tagIdx: resource.tag }],
+      body: [...shared(expression), { op: "call", funcIdx: ctor }, { op: "throw", tagIdx: resource.tag }],
     });
     for (const { functionIndex, ops, from, end, args } of sites) {
       const lists = edits.get(functionIndex) ?? new Map();
       const offsets = lists.get(ops) ?? new Map();
-      offsets.set(from, { end, body: [...args, { op: "call", funcIdx }, { op: "unreachable" }] });
+      const call = atPosition<NeutralInstr>({ op: "call", funcIdx }, ops[end - 1]![SOURCE_POS]);
+      offsets.set(from, { end, body: [...args, call, { op: "unreachable" }] });
       lists.set(ops, offsets);
       edits.set(functionIndex, lists);
     }

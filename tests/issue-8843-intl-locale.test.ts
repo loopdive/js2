@@ -15,7 +15,7 @@ import { builtInPlaces, ruledFiles } from "./helpers/temporal-built-in-scan.js";
 import { REPLACEMENT } from "./helpers/temporal-replaced-built-ins.js";
 
 const SLOW = 480_000;
-const LIBRARY = linkedIntlLibrary();
+const LIBRARY = linkedIntlLibrary(["Locale", "supportedValuesOf"]);
 const isCldr48 = process.versions.cldr?.startsWith("48.") ?? false;
 
 /** What the Intl of node 25 answers in another way. */
@@ -141,8 +141,13 @@ describe("on the standalone Prepared path", () => {
   it(
     "compiles every body and has the same answers",
     async () => {
-      // A program gets `Intl` from a library with #8373. Until then the binding of the library stands in for the global.
-      const program = `${LIBRARY.replace(/defineMember\(globalThis.*\n$/, "")}${ANSWERS_SCRIPT}\nconsole.log(answers(intl).join("\\n"));`;
+      // Only the two types that the cases need: `Intl` as a value or a text would bring them all (./issue-8873-intl-objects.test.ts).
+      const program = `${ANSWERS_SCRIPT}\nconst { getCanonicalLocales, Locale, supportedValuesOf } = Intl;
+const intl = Object.defineProperty({}, Symbol.toStringTag, { value: ["In", "tl"].join("") });
+Object.defineProperty(intl, "getCanonicalLocales", { value: getCanonicalLocales });
+Object.defineProperty(intl, "Locale", { value: Locale });
+Object.defineProperty(intl, "supportedValuesOf", { value: supportedValuesOf });
+console.log(answers(intl).join("\\n"));`;
       expect(namedAnswers(await printedWithoutAborts(program, runnerOptions()))).toEqual(EXPECTED);
     },
     SLOW,

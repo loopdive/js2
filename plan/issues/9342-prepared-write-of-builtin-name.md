@@ -8,7 +8,7 @@ updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
-task_type: implementation
+task_type: test
 area: ir
 goal: ir-full-coverage
 sprint: current
@@ -24,13 +24,9 @@ did not.
 
 ## Implementation Plan
 
-- `src/ir/realm/builtin-global-binding.ts`: a built-in that a write replaces is read from the global object when the read
-  runs, as one that a key of the global object replaces.
-- `src/ir/functions/function-object-lowering.ts`: `namesGlobalProperty` answers for a read, as before, and now
-  for the assignment, the compound assignment and `++`, which each asked for a script's variable alone. The write throws where the property is gone, as in strict code.
+#9307 landed the same change first (`namesGlobalProperty`, `globalPropertyStorage`). What stays here are the programs of
+`tests/issue-9342-write-of-builtin-name.test.ts`, which cover more forms of the write than its own test: patterns,
+`for (Map of …)`, `||=`, `++`, a strict write of a name that does not exist, and scripts.
 
-Not covered, refused as before: a name the realm does not hold as a constructor or namespace (`isNaN = f`), a write in
-the body of a `with`, and a name another module of the program declares for itself.
-
-Acceptance: `tests/issue-9342-write-of-builtin-name.test.ts` agrees with Node.
-Code quality: one predicate in place of the conditions of a read and three writes.
+Acceptance: those programs agree with Node.
+Code quality: no second mechanism beside #9307's.

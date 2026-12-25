@@ -1,7 +1,7 @@
 // Native Messaging host, compiled to standalone WASI by js2wasm — the **Deno**
 // synchronous-stdio variant.
 //
-//   npx js2wasm examples/native-messaging/nm_js2wasm_deno.ts --target wasi -o out
+//   npx js2wasm examples/native-messaging/nm_js2wasm_deno.ts --no-ir --target wasi -o out
 //
 // `--target wasi` emits a SELF-CONTAINED WASI Preview-1 command module: it
 // imports ONLY `wasi_snapshot_preview1` (fd_read / fd_write), owns + exports its

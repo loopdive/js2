@@ -289,6 +289,7 @@ describe("native Wasm foundation", () => {
     const path = resolve("src/wasm/model/__n1_compatibility_fixture__.ts");
     const text = `
       import type * as Canonical from "./instructions.js";
+      import { SOURCE_POS } from "./instructions.js";
       import type * as Compatibility from "../../ir/types.js";
       import type * as Native from "../../runtime/wasmgc/async/microtask-queue-bodies.js";
       import type * as Adapter from "../../codegen/prepared-native-async-runtime.js";
@@ -321,7 +322,7 @@ describe("native Wasm foundation", () => {
       ];
       const instruction: Canonical.Instr = {
         op: "try", blockType: { kind: "val", type: values[0] },
-        sourcePos: { file: "queue.ts", line: 3, column: 4 },
+        [SOURCE_POS]: { file: "queue.ts", line: 3, column: 4 },
         body: [{
           op: "try_table", blockType: { kind: "type", typeIdx: 1 },
           body: [{ op: "call", funcIdx: 2097152 }, { op: "global.get", index: 2 }],
