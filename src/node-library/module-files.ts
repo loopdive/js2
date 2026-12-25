@@ -52,6 +52,11 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
+export interface NodeImportOptions {
+  /** Whether the program's environment has a module of its own for the specifier, as a WASI command has for `process`. */
+  readonly isProvided?: (specifier: string) => boolean;
+}
+
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
 function takenNames(statement: ModuleStatement, members: NodeImport["members"]): readonly string[] {
   if (takesNamespace(statement)) return members === "all" ? [] : [...members];
@@ -69,11 +74,12 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 }
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers. */
-function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeImport[] {
+function nodeImports(name: string, { files, resolutions }: ProgramFiles, options?: NodeImportOptions): NodeImport[] {
   const answered = (specifier: string): boolean =>
-    resolutions
+    options?.isProvided?.(specifier) ||
+    (resolutions
       ? specifier in (resolutions[name] ?? {})
-      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
+      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier));
   const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
   let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {
@@ -126,13 +132,13 @@ function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string
 const withoutScheme = (specifier: string): string => specifier.replace(/^node:/, "node|");
 
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
-export function joinNodeModules(program: ProgramFiles): ProgramFiles {
+export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptions): ProgramFiles {
   const taken = new Map<string, TakenModule>();
   const uses: ModuleUses = new Map();
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
   for (const [name, text] of Object.entries(program.files))
-    for (const { specifier, id, members, names, whole, typeOnly } of nodeImports(name, program)) {
+    for (const { specifier, id, members, names, whole, typeOnly } of nodeImports(name, program, options)) {
       if (!typeOnly) addUse(uses, id, members);
       const known = taken.get(id);
       taken.set(id, {

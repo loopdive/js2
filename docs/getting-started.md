@@ -14,13 +14,15 @@ a runtime.
 You need Node.js 22 or newer to follow this guide.
 
 ```bash
-npm install -g @loopdive/js2 binaryen
+npm install -g @loopdive/js2
 js2wasm --version
 ```
 
-`js2wasm` is the command; `@loopdive/js2` is the npm package. `binaryen` is
-optional. With it the compiler shrinks its output: the module in the next step
-goes from more than 10 kB to 41 bytes.
+`js2wasm` is the command; `@loopdive/js2` is the npm package. On Node.js
+older than 24.14 and on Macs with an Intel processor, npm leaves out the
+[native optimizer](cli.md#optimization-flags). There, also run
+`npm install -g binaryen`: it shrinks the module in the next step from more than
+10 kB to 41 bytes.
 
 ## 2. Compile your first module
 
@@ -119,11 +121,11 @@ for (const name of names) {
 }
 ```
 
-With `--no-ir --target wasi` the program prints through WASI, the system interface that
+With `--target wasi` the program prints through WASI, the system interface that
 WebAssembly runtimes such as Wasmtime provide:
 
 ```bash
-js2wasm hello.ts --no-ir --target wasi
+js2wasm hello.ts --target wasi
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 
@@ -163,9 +165,9 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 |------|--------------|
 | `-o, --out <dir>` | Output directory. It must exist; the default is the current directory. |
 | `--target standalone` | Pure WebAssembly GC with no imports from JavaScript. |
-| `--target wasi` | A program for WASI runtimes such as Wasmtime. Needs `--no-ir` for now. |
+| `--target wasi` | A program for WASI runtimes such as Wasmtime. |
 | `--target linear` | Linear memory instead of WebAssembly GC. |
-| `-O1` .. `-O4` | Optimizer level. The default is `-O3`; it needs `binaryen`. |
+| `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See the note on `binaryen` in step 1. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
 | `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |

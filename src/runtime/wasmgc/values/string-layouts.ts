@@ -186,6 +186,27 @@ export function createConsStringShape<R extends object, P>(anyString: R, parent:
   };
 }
 
+/** `$ConsString` field indices after the length, in `createConsStringShape`'s order. */
+export const CONS_STR_FIELD_LEFT = 1;
+export const CONS_STR_FIELD_RIGHT = 2;
+
+/** How many code units of a tail are text. Its length is its room. */
+export const TAIL_STRING_USED_FIELD = 3;
+
+/**
+ * The growing right part of ropes, never a string of its own: a program reaches it only through a rope, which takes as
+ * many code units of it as its length leaves after its left part.
+ */
+export function createTailStringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
+  const flat = createNativeStringShape(data, parent);
+  return {
+    kind: "struct",
+    name: "TailString",
+    fields: [...flat.fields, { name: "used", type: { kind: "i32" }, mutable: true }],
+    parent,
+  };
+}
+
 /** Zero until computed, then the low 31 hash bits with the high bit set. */
 export const HASHED_STRING_HASH_FIELD = 3;
 

@@ -2,7 +2,11 @@
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import { CALL_BACK } from "../../shared/contracts/page-abi.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
+
+/** (#9298) The export the page calls answers from the start on: `button.click()` in start-up code runs its handler. */
+export const opensAtStart = (exportName: string): boolean => exportName === CALL_BACK;
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
 /** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */
@@ -15,8 +19,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-/** A block-function home is initialized when its block starts, (#8955) a template home when its site first runs. */
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function" | "template";
+/** (#8955) A template home is initialized when its site first runs. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "template";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -118,9 +122,9 @@ export interface IrModuleInitPlan {
     readonly unseeded: readonly string[];
     readonly pinned: readonly string[];
   };
-  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  /** (#8862) The source owns a global of the dynamic value, which a module-init sets to `undefined` first (`instantiatingUnit`). */
   readonly storesUndefined?: true;
-  /** (#8894) An `import()` may answer the module's namespace object, which its init makes. */
+  /** (#8894) An `import()` may answer the module's namespace object, so its init runs, if only to say that it has. */
   readonly importable?: true;
 }
 
