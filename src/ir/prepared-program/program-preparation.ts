@@ -18,8 +18,6 @@ import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
-  /** (#9174) Runs once every source is lowered: `unlowerableBodies` is complete. It may throw to end the compile here. */
-  readonly onSourcesLowered?: () => void;
   readonly inlineProfile?: {
     readonly profile: CallTargetProfile;
     readonly hashesByFile: ReadonlyMap<string, string>;
@@ -67,7 +65,6 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
     );
   const source = prepareIrProgramSources(input);
   if (source.kind !== "prepared") return source;
-  input.onSourcesLowered?.();
   const regexp =
     input.policy.target === "standalone" && input.policy.stringConst?.storage === "native"
       ? realizeRegExpLiteralCalls(source.ir.functions, source.allocations)

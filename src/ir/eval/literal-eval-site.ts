@@ -10,13 +10,28 @@ import {
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
 import { isCommaExpression } from "../../shared/binding-writes.js";
-import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
+import {
+  foldedEvalDeclarationNames,
+  type FoldedEvalDeclarationNames,
+  scriptGlobalDeclarations,
+} from "../../shared/eval-declaration-names.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
-import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { namesBeforeScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
+
+/** Whether a scope around `node`, other than a `with`, or its script binds `name`, which no identifier there spells. */
+export function bindsNameAt(node: ts.Node, name: string): boolean {
+  const script = node.getSourceFile();
+  return (
+    namesBeforeScript(node).has(name) ||
+    scriptGlobalDeclarations(script).names.includes(name) ||
+    scriptGlobalLexicalNames(script).some(({ text }) => text === name)
+  );
+}
 
 /** The site calls (or constructs) the global `name`, unshadowed: no scope of its source and no `with` binds it. */
 export function calleeIsUnshadowedGlobal(
@@ -47,16 +62,12 @@ export interface LiteralEvalSite {
 /**
  * The call as a literal eval site: it calls the unshadowed global `eval` with one constant text that holds no
  * HTML-like comment (its TypeScript parse is not the Script the spec parses). A direct eval inherits its caller's
- * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it. `named`
- * answers the string a name holds, as in `constantStringValue`.
+ * strictness, an indirect one never does (§19.2.1.1 PerformEval step 2). Every eval site kind starts from it.
  */
-export function literalEvalSite(
-  call: ts.CallExpression,
-  named?: (name: ts.Identifier) => string | undefined,
-): LiteralEvalSite | undefined {
+export function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | undefined {
   const shape = exactGlobalEvalCall(call);
   if (!shape || !calleeIsUnshadowedGlobal(call, "eval", shape.evalIdentifier)) return undefined;
-  const text = constantStringValue(shape.source, named);
+  const text = constantStringValue(shape.source);
   const site = text === undefined ? undefined : evalTextSite(call, shape.direct, text);
   return site && { ...site, callee: shape.evalIdentifier, source: shape.source };
 }
@@ -100,20 +111,11 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   return !!site && rejectsEvalSite(call, site);
 }
 
-export function rejectsEvalSite(call: ts.CallExpression, site: EvalTextSite): boolean {
-  // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
-  // This is a Script syntax error even when declaration instantiation would fail.
-  return (
-    site.callerRejects ||
-    evalTextCertainlyThrows(call, site.direct, site.script) ||
-    site.script.sourceFile.statements.some(
-      (statement) =>
-        ts.isVariableStatement(statement) &&
-        (statement.declarationList.declarations.length === 0 ||
-          !!statement.declarationList.declarations.hasTrailingComma),
-    )
-  );
-}
+/** A call that throws the realm's SyntaxError. */
+export const INVALID_TEXT = `(0, eval)("(")`;
+
+export const rejectsEvalSite = (call: ts.CallExpression, site: EvalTextSite): boolean =>
+  site.callerRejects || evalTextCertainlyThrows(call, site.direct, site.script);
 
 /**
  * The expression's value is discarded: through parentheses, it is the expression of an expression statement, the
