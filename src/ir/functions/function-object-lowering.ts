@@ -110,7 +110,8 @@ export interface FunctionObjectLoweringHost {
   /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
-  readonly lowerExpression: (source: ts.Expression) => IrValueId;
+  /** `expected` is a hint, by default the dynamic value. */
+  readonly lowerExpression: (source: ts.Expression, expected?: IrType) => IrValueId;
   /** A non-throwing read of a plain local or a literal string, safe to speculate. */
   readonly lowerPureStringCandidate?: (source: ts.Expression) => IrValueId | undefined;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
