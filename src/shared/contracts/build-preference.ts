@@ -20,7 +20,7 @@ export interface BuildLimits {
   readonly shrinks: boolean;
   /** Instructions of the greatest function without loops or calls that Binaryen copies to every caller. */
   readonly copiedCallee: number;
-  /** Whether a module on linear memory tells the engine which side of a branch is the usual one (#8977). */
+  /** Whether a module tells the engine which side of a branch is the usual one (#8977, #9460). */
   readonly hintsBranches: boolean;
   /** Whether functions that nobody calls make V8 inline as much as it can (#9403). */
   readonly fillsInliningBudget: boolean;

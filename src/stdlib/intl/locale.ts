@@ -19,6 +19,15 @@ import {
 import { likelySubtags, minimalSubtags } from "./likely-subtags.js";
 import { toTag } from "./locale-list.js";
 import { type LocaleId, canonicalKeywordValue, localeIdToString, parseLocaleId } from "./locale-id.js";
+import {
+  calendarsOf,
+  collationsOf,
+  hourCyclesOf,
+  numberingSystemsOf,
+  textDirectionOf,
+  timeZonesOf,
+  weekInfoOf,
+} from "./locale-info.js";
 import { type LocaleSlots, localeSlots } from "./slots.js";
 import {
   type Field,
@@ -224,5 +233,33 @@ export class Locale {
 
   get variants(): string | undefined {
     return toSubtag(withoutHyphen(withFields("", requireLocale(this).id.languageId.variants)));
+  }
+
+  getCalendars(): string[] {
+    return calendarsOf(requireLocale(this).id);
+  }
+
+  getCollations(): string[] {
+    return collationsOf(requireLocale(this).id);
+  }
+
+  getHourCycles(): string[] {
+    return hourCyclesOf(requireLocale(this).id);
+  }
+
+  getNumberingSystems(): string[] {
+    return numberingSystemsOf(requireLocale(this).id);
+  }
+
+  getTextInfo(): { direction: string } {
+    return { direction: textDirectionOf(requireLocale(this).id) };
+  }
+
+  getTimeZones(): string[] | undefined {
+    return timeZonesOf(requireLocale(this).id);
+  }
+
+  getWeekInfo(): { firstDay: number; weekend: number[] } {
+    return weekInfoOf(requireLocale(this).id);
   }
 }
