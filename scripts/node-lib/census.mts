@@ -20,7 +20,7 @@ import { type Entry, loadToolchain, PREPARED_JS_OPTIONS } from "../ir-census/pre
 import { CHECKOUT, checkoutProblem, PIN } from "../node-tests/fetch.mjs";
 import { type Blocker, type CensusRow, renderCensus } from "./census-report.mts";
 import { NodeLibrary } from "./lib-source.mts";
-import { LIBRARY_PARAMETERS, libraryFiles, wrapLibraryFile } from "./program.mts";
+import { LIBRARY_PARAMETERS, libraryFiles, wrapLibraryFile } from "../../src/node-library/library-text.ts";
 import { TOP_LEVEL, type Variant, variantsOf, WHOLE } from "./variants.mts";
 
 const SELF = fileURLToPath(import.meta.url);

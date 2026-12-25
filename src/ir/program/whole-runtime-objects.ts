@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { HELD_OBJECT_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  HELD_OBJECT_STATICS,
+  NATIVE_STRING_STATICS,
+  NUMBER_DECIMAL_FORMAT_METHODS,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
+import { ERROR_CAPTURE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
+  isNamedConstructor,
   LAZY_ITERATOR_NAMES,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -15,10 +21,9 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
 
 /**
  * What a text answers for itself: a RegExp literal with match indices, a protocol of RegExp that the source may replace
- * (`Symbol.match`), and the built-in constructors its classes extend. `super(…)` of any other one is a run-time abort.
- * (#9225) So is whether its agent may block, which only the host's text for that says.
+ * (`Symbol.match`), and (#9225) whether its agent may block, which only the host's text for that says.
  */
-type OwnObjectFacts = "namesSymbol" | "newTargetConstructors" | "cannotBlock";
+type OwnObjectFacts = "namesSymbol" | "cannotBlock";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {
@@ -90,8 +95,15 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
   mayHoldStringObjects: true,
   staticValues: new Set(HELD_OBJECT_STATICS),
-  prototypeMethodNames: PROTOTYPE_METHOD_NAMES,
-  methodValues: new Set([...VALUE_BUILTIN_NAMES, ...VALUE_CONSTRUCTORS.map(({ name }) => name)]),
+  prototypeMethodNames: new Set([...PROTOTYPE_METHOD_NAMES, ...NUMBER_DECIMAL_FORMAT_METHODS]),
+  methodValues: new Set([
+    ...VALUE_BUILTIN_NAMES,
+    ...VALUE_CONSTRUCTORS.map(({ name }) => name),
+    ...NATIVE_STRING_STATICS,
+    ERROR_STACK,
+    ERROR_CAPTURE_STACK_TRACE,
+  ]),
+  newTargetConstructors: new Set(VALUE_CONSTRUCTORS.filter(isNamedConstructor)),
   lazyIteratorNames: LAZY_ITERATOR_NAMES,
   deletes: true,
   createsFromPrototype: true,
