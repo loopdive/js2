@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -103,18 +103,14 @@ var out = String(cyclic && json({ a: [1] }) === '{"a":[1]}');
   );
 }, 360000);
 
-it("aborts at run time by name for a Date, whose built-in toJSON the realm has no body for, at the root and nested", async () => {
-  // A program with function values: the dispatcher would otherwise call the realm's bodiless `Date.prototype.toJSON`.
-  const closures = "var f = function () { return 1; }; f();\n";
-  await abortsAtRunTime(
-    `${JSON_OF}${closures}json(new Date(0));`,
+it("(#8903) calls Date.prototype.toJSON of a Date, at the root and nested", async () => {
+  await agreesWithNode(
+    `${JSON_OF}var f = function () { return 1; }; f();
+var out = [json(new Date(0)), json({ when: [new Date(0), new Date(NaN)] })].join();
+`,
+    true,
     runnerOptions(),
-    "JSON.stringify of a Date needs Date.prototype.toJSON",
-  );
-  await abortsAtRunTime(
-    `${JSON_OF}${closures}json({ when: [new Date(0)] });`,
-    runnerOptions(),
-    "JSON.stringify of a Date needs Date.prototype.toJSON",
+    freshRealmOut,
   );
 }, 360000);
 
