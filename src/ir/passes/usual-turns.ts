@@ -31,7 +31,6 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
-import { asVal } from "../core/types.js";
 import { NewValues } from "./new-values.js";
 
 /** Instructions that a loop may have to be copied. */
@@ -157,8 +156,7 @@ class TurnCopy {
     this.copy(instrs, out);
     if (value === undefined) return;
     const answer = this.valueOf(value);
-    const isWord = asVal(branch.resultType!)?.kind === "f64" && this.turns.endsInWord(branch.result!);
-    this.values.set(branch.result!, isWord ? this.wordOrLeave(answer, branch, out) : answer);
+    this.values.set(branch.result!, this.turns.testsAnswer(branch) ? this.wordOrLeave(answer, branch, out) : answer);
   }
 
   /** `number` as an int32. It may be `-0`, which has the same low bits, and so has all that is computed from it. */

@@ -17,7 +17,7 @@ import {
   type IrInstrIfStmt,
   type IrValueId,
 } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { asVal, type IrType } from "../core/types.js";
 import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
@@ -27,6 +27,8 @@ import { definitionsOf } from "./value-ranges.js";
 import { irValueTypes } from "./value-types.js";
 import { WIDE_ARITHMETIC } from "./word-values.js";
 
+type IrBranch = IrInstrIf | IrInstrIfStmt;
+
 export interface UsualTurns {
   /** The instructions of a turn, with the condition of the loop in front. */
   readonly condition: readonly IrInstr[];
@@ -35,18 +37,18 @@ export interface UsualTurns {
   readonly kept: ReadonlyMap<number, IrType>;
   /** Those of `kept` that have to begin with an int32. */
   readonly integers: ReadonlySet<number>;
-  /** The number is only read as the low 32 bits of what is computed from it. */
-  readonly endsInWord: (number: IrValueId) => boolean;
+  /** The copy asks, behind the usual arm of `branch`, whether its answer is an int32: only the low bits of it count. */
+  readonly testsAnswer: (branch: IrBranch) => boolean;
 }
 
 /** The arm of `branch` that it usually takes. */
-export function usualArm(branch: IrInstrIf | IrInstrIfStmt) {
+export function usualArm(branch: IrBranch) {
   const holds = branch.rare !== "then";
   const value = branch.kind === "if" ? (holds ? branch.thenValue : branch.elseValue) : undefined;
   return { holds, instrs: holds ? branch.then : branch.else, value };
 }
 
-export const hasRareArm = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
+export const hasRareArm = (instr: IrInstr): instr is IrBranch =>
   (instr.kind === "if" || instr.kind === "if.stmt") && instr.rare !== undefined;
 
 const isArithmetic = (instr: IrInstr): boolean => instr.kind === "binary" && WIDE_ARITHMETIC.has(instr.op);
@@ -63,6 +65,8 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
   /** A value that comes into the turn is added up, and only the low bits of the sum count. */
   const isCarry = (read: IrValueId): boolean =>
     usersOf(uses, read).some((user) => isArithmetic(user) && endsInWord(user.result!));
+  const testsAnswer = (branch: IrBranch): boolean =>
+    branch.kind === "if" && asVal(branch.resultType!)?.kind === "f64" && endsInWord(branch.result!);
   const isKey = (read: IrValueId): boolean =>
     usersOf(uses, read).some((user) => user.kind === "unary" && user.op === "i32.trunc_sat_f64_s");
 
@@ -84,7 +88,7 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     const body = loop.kind === "for.loop" ? [...loop.body, ...loop.update] : loop.body;
     const turn = [...loop.cond, ...body];
     // Without a rare arm the ranges of the loop itself say as much.
-    if (!turn.some(hasRareArm) || !canStartOver(turn, effects)) return undefined;
+    if (!turn.some(hasRareArm) || !canStartOver(loop.cond, body, testsAnswer, effects)) return undefined;
     const { written, entering, reads } = slotsOfTurn(turn);
     const kept = new Map<number, IrType>();
     for (const slot of written) {
@@ -97,7 +101,7 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     const carries = numbers.filter((slot) => entering.get(slot)!.some(isCarry) && !growsIn(slot));
     if (carries.length === 0) return undefined;
     const keys = numbers.filter((slot) => entering.get(slot)!.some(isKey));
-    return { condition: loop.cond, body, kept, integers: new Set([...carries, ...keys]), endsInWord };
+    return { condition: loop.cond, body, kept, integers: new Set([...carries, ...keys]), testsAnswer };
   };
 }
 
@@ -130,13 +134,20 @@ function wordEnds(uses: FunctionUses): (number: IrValueId) => boolean {
 
 /**
  * Whether a turn of its usual arms can be given up at each test, as if it had not begun: up to the last test it only
- * reads and writes slots.
+ * reads and writes slots. The tests are those in front of a usual arm, those of its answer behind it, and the condition of
+ * the loop.
  */
-function canStartOver(turn: readonly IrInstr[], effects: Map<IrInstr, IrEffects>): boolean {
+function canStartOver(
+  cond: readonly IrInstr[],
+  body: readonly IrInstr[],
+  testsAnswer: UsualTurns["testsAnswer"],
+  effects: Map<IrInstr, IrEffects>,
+): boolean {
   let hasStored = false;
+  const canLeave = (): boolean => !hasStored;
   const visit = (buffer: readonly IrInstr[]): boolean =>
     buffer.every((instr) => {
-      if (hasRareArm(instr)) return !hasStored && visit(usualArm(instr).instrs);
+      if (hasRareArm(instr)) return canLeave() && visit(usualArm(instr).instrs) && (canLeave() || !testsAnswer(instr));
       if (instr.kind === "slot.write") return true;
       const own = effectsOf(instr, effects);
       if (own.control || own.throws || own.creates || own.allSlots || own.writeSlots.size > 0) return false;
@@ -145,7 +156,7 @@ function canStartOver(turn: readonly IrInstr[], effects: Map<IrInstr, IrEffects>
       hasStored ||= writesMemory(own);
       return !allocates && own.writes !== "any";
     });
-  return visit(turn);
+  return visit(cond) && canLeave() && visit(body);
 }
 
 /** The slots that a turn writes, and the reads that see what they held before it. */

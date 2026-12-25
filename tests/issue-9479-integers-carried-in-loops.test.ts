@@ -68,6 +68,7 @@ const LOOPS: Readonly<Record<string, string>> = {
   "a store of the carry": "for (let i = 0; i < 8; i++) { const s = a[i] + h; h = (s >> 2) * 5; a[i] = h; }",
   "a store before the next element is read": "for (let i = 0; i < 8; i++) { a[i + 1] = i; h = (h + a[i]) | 0; }",
   "a condition with a step": "let i = 9; while (i-- > 0) h = (h + a[i] * 3) & 0xffff; h = h * 100 + i;",
+  "a store in the condition": "let n = 8, s = 0; while (s = a[n] + h, h = (s >> 2) * 5, a[n] = s & 255, n-- > 0) {}",
   "a loop inside of one": "for (let k = 0; k < 3; k++) for (let i = 0; i < 9; i++) h = (h ^ (a[i] + k + h)) >>> 0;",
 };
 const ELEMENTS = [
