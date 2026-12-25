@@ -126,6 +126,7 @@ jobs:
           IS_DRAFT: ${{ github.event.pull_request.draft }}
           AUTHOR_ASSOC: ${{ github.event.pull_request.author_association }}
           # Label CURRENTLY on the PR (post-event snapshot), comma-joined.
+          GH_REPO: ${{ github.repository }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           # The label this event added/removed (empty for non-label events).
           EVENT_LABEL: ${{ github.event.label.name }}
@@ -154,7 +155,17 @@ jobs:
             return 0
           }
 
+          # (#9498) GitHub would queue an armed PR without asking which files a `priority` PR changes; the sweep asks.
+          priority_elsewhere() {
+            case ",$LABELS," in *,priority,*) return 1 ;; esac
+            [ "$(gh api "repos/$GH_REPO/issues?state=open&labels=priority&per_page=1" --jq length)" != 0 ]
+          }
+
           arm() {
+            if priority_elsewhere; then
+              echo "a PR labelled priority is open — leaving #$PR to the auto-enqueue sweep"
+              return 0
+            fi
             out=$(gh api graphql \
               -f query='mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE}) { clientMutationId } }' \
               -f id="$PR_NODE" 2>&1) && { echo "armed merge-when-ready on #$PR"; return 0; }

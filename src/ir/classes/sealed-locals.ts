@@ -11,7 +11,7 @@ import type { IrValueId } from "../core/nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { SealedView } from "./sealed-facts.js";
 import type { SealedShapes, SlotStorage } from "./sealed-shapes.js";
-import { emptyContent, fromContent, intoContent, valueType } from "./sealed-values.js";
+import { emptyContent, fromContent, intoContent, undefinedTest, valueType } from "./sealed-values.js";
 
 /** What the slot of `local` holds, or undefined where it holds what the lowering gives it. */
 export function localStorage(
@@ -65,6 +65,29 @@ export function bindParameter(
   if (isWritten) return declareSealedLocal(builder, name, content, value);
   const read = fromContent(builder, intoContent(builder, value, content), content);
   return { kind: "local", value: read, type: builder.typeOf(read) } as const;
+}
+
+/** A value, and what a slot for it holds. */
+interface StoredValue {
+  readonly value: IrValueId;
+  readonly storage: SlotStorage;
+}
+
+/**
+ * (#9547) A parameter that arrives as `given`, once its default is taken; `storage` holds it then. `lowerDynamicDefault`
+ * does this for a dynamic value, where neither the test nor the slot depends on a proven type.
+ */
+export function orDefault(
+  builder: IrFunctionBuilder,
+  given: StoredValue,
+  storage: SlotStorage,
+  makeDefault: () => IrValueId,
+): StoredValue {
+  const isMissing = undefinedTest(builder, given.value, given.storage);
+  const passed = (): IrValueId => intoContent(builder, given.value, storage);
+  const taken = (): IrValueId => intoContent(builder, makeDefault(), storage);
+  const content = isMissing === undefined ? passed() : builder.emitIfElseValue(isMissing, taken, passed, storage.type);
+  return { value: fromContent(builder, content, storage), storage };
 }
 
 /** The slot of a `var` without an initializer: empty, which is `undefined` where the program can see it. */

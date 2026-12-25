@@ -49,3 +49,6 @@ should make the first one true.
 
 A review with fresh context found advice that was wrong for a loop walking a linked list, and advice without effect for
 module variables, changed parameters and exported functions. All of these now show no fix, and tests hold them.
+
+**2026-12-25 ([#9476](9476-performance-report.md)):** `annotate:ir --slow` is now `js2wasm explain <file>`, and every compile
+writes the same findings as `<name>.performance.json`.

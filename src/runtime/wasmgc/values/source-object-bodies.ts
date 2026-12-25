@@ -39,6 +39,8 @@ import {
   buildBuiltinFunctionParentStep,
   entryLink,
   linksEntries,
+  ordinaryObject,
+  unresolvedLink,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -230,6 +232,59 @@ export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionProt
   };
 }
 
+/**
+ * Answers 0 without looking up the key where only ordinary objects lie between `start` and a known end, and all of them
+ * know their keys. Falls through otherwise, also where `prototype` is an ordinary object: the walk could meet it.
+ */
+function answerForOrdinaryPath(
+  d: Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx">,
+  { start, prototype, link }: Readonly<Record<"start" | "prototype" | "link", number>>,
+): NeutralInstr[] {
+  const empty = { kind: "empty" } as const;
+  const isOrdinary = (local: number): NeutralInstr[] => [
+    { op: "local.get", index: local },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
+  ];
+  const nextObject: NeutralInstr[] = [
+    ...ordinaryObject(d, link),
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
+  ];
+  return [
+    { op: "local.get", index: start },
+    { op: "local.set", index: link },
+    {
+      op: "block",
+      blockType: empty,
+      body: [
+        ...isOrdinary(prototype),
+        { op: "br_if", depth: 0 },
+        {
+          op: "loop",
+          blockType: empty,
+          body: [
+            ...isOrdinary(link),
+            { op: "i32.eqz" },
+            { op: "br_if", depth: 1 },
+            ...abortWhereMarked(d.objectTypeIdx, ordinaryObject(d, link), BUILTIN_IDENTITY_ONLY_FLAG, [
+              { op: "br", depth: 2 },
+            ]),
+            ...unresolvedLink(d, link),
+            { op: "br_if", depth: 1 },
+            ...nextObject,
+            { op: "object.is_null" },
+            { op: "if", blockType: empty, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+            ...nextObject,
+            { op: "value.from_object" },
+            { op: "local.set", index: link },
+            { op: "br", depth: 0 },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
  * (#8108) An identity-only object's own key is its real property (a constructor's `@@species`): only a miss there is
@@ -257,6 +312,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
     body: [
       { op: "local.get", index: write },
       { op: "if", blockType: { kind: "empty" }, then: marked(BUILTIN_FIXED_FLAG) },
+      ...answerForOrdinaryPath(d, { start: cursor, prototype, link: next }),
       {
         op: "loop",
         blockType: { kind: "empty" },
