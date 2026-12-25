@@ -119,6 +119,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL],
   ),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
+  "js.object.try-write-own-data": declaration(
+    "js.object.try-write-own-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",

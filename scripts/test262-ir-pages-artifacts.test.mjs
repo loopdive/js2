@@ -164,7 +164,7 @@ test("compiler errors cannot be counted as verified runtime executions", () =>
   check({ "test262-ir-report.json": { ...measured, compileErrorCases: 1 } }, true));
 
 const viewSource = fs.readFileSync(resolve(import.meta.dirname, "../website/components/t262-view-state.js"), "utf8");
-function view(search = "?ir=1", payload) {
+function view(search = "", payload) {
   const window = {
     location: {
       href: `https://example.test/${search}`,
@@ -179,20 +179,21 @@ function view(search = "?ir=1", payload) {
   return window.t262ViewState;
 }
 test("IR view displays an all-compile-error measurement without claiming execution", async () => {
-  const state = view("?ir=1", allCompileErrors);
+  const state = view("", allCompileErrors);
   assert.equal(await state.fetchData("./benchmarks/results/test262-standalone-report.json"), allCompileErrors);
-  assert.match(
-    state.irMeasurementLabel(allCompileErrors, "standalone"),
-    /verified IR executions 0.*unverified cases 3/,
-  );
+  assert.match(state.measurementLabel(allCompileErrors), /verified IR executions 0.*unverified cases 3/);
 });
-test("IR view rejects a swapped runtime even when query parameters mention standalone", async () => {
-  await assert.rejects(view("?ir=1", standalone).fetchData("./benchmarks/results/test262-report.json?note=standalone"));
+test("a backend's view rejects the other backend's measurement", async () => {
+  const report = "./benchmarks/results/test262-standalone-report.json";
+  await assert.rejects(view("?backend=linear", allCompileErrors).fetchData(report));
+  const linear = { ...allCompileErrors, mode: { target: "linear" } };
+  await assert.rejects(view("", linear).fetchData(report));
+  assert.equal(await view("?backend=linear", linear).fetchData(report), linear);
 });
 test("IR view reads standalone editions and the lane-neutral edition maps from the standalone measurement", async () => {
   const editions = [{ edition: "ES5", pass: 1, total: 3 }];
   assert.equal(
-    await view("?ir=1", { ...allCompileErrors, editions }).fetchData(
+    await view("", { ...allCompileErrors, editions }).fetchData(
       "./benchmarks/results/test262-standalone-editions.json",
       "editions",
     ),
@@ -200,13 +201,10 @@ test("IR view reads standalone editions and the lane-neutral edition maps from t
   );
   const data = { editions: ["ES5"], files: {} };
   for (const map of ["test262-category-editions.json", "test262-file-editions.json"])
-    assert.equal(
-      await view("?ir=1", { ...allCompileErrors, data }).fetchData(`./benchmarks/results/${map}`, "data"),
-      data,
-    );
+    assert.equal(await view("", { ...allCompileErrors, data }).fetchData(`./benchmarks/results/${map}`, "data"), data);
   // A bare regular-lane array at the IR URL is refused, not rendered.
   await assert.rejects(
-    view("?ir=1", editions).fetchData("./benchmarks/results/test262-standalone-editions.json", "editions"),
+    view("", editions).fetchData("./benchmarks/results/test262-standalone-editions.json", "editions"),
   );
 });
 test("IR view never fetches remote legacy fallbacks", () => {
@@ -214,29 +212,22 @@ test("IR view never fetches remote legacy fallbacks", () => {
     view().dataUrl("https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test262-current.json"),
   );
 });
-test("historical JS Host data stays untouched in the ordinary view", async () => {
-  const historical = { timestamp: "2026-09-01T00:00:00Z", baseline_sha: "frozen", summary: { pass: 10, total: 20 } };
-  assert.equal(await view("?mode=host", historical).fetchData("./benchmarks/results/test262-report.json"), historical);
-});
 test("IR provenance separates request, measurement, proof, source and date", () => {
-  const label = view().irMeasurementLabel(
-    {
-      ...allCompileErrors,
-      attemptedCases: 6,
-      completedCases: 3,
-      timestamp: "2026-10-19T00:00:00Z",
-      baseline_sha: "source-revision",
-    },
-    "standalone",
-  );
-  assert.match(label, /IR requested.*measured 3 cases.*6 compiler attempts.*unverified cases 3/);
+  const label = view().measurementLabel({
+    ...allCompileErrors,
+    attemptedCases: 6,
+    completedCases: 3,
+    timestamp: "2026-10-19T00:00:00Z",
+    baseline_sha: "source-revision",
+  });
+  assert.match(label, /WasmGC.*measured 3 cases.*6 compiler attempts.*unverified cases 3/);
   assert.match(label, /source-revision.*2026-10-19/);
 });
 
 test("IR provenance adds a newer current-edition measurement with its own commit and date, and nothing else", async () => {
   const provenance = async (envelope) => {
     const node = { textContent: "" };
-    view("?ir=1", envelope).showIrProvenance(node, "full run", "./benchmarks/results/test262-standalone-editions.json");
+    view("", envelope).showProvenance(node, "full run", "./benchmarks/results/test262-standalone-editions.json");
     await new Promise((resolve) => setTimeout(resolve, 0));
     return node.textContent;
   };
@@ -255,13 +246,6 @@ test("IR provenance adds a newer current-edition measurement with its own commit
   assert.equal(await provenance({ ...allCompileErrors, editions: rawEditions }), "full run");
   // An editions file that is not a measured IR envelope adds nothing.
   assert.equal(await provenance({ editions: rawEditions, currentEdition }), "full run");
-});
-
-test("historical Host caption keeps the actual frozen date and revision", () => {
-  assert.equal(
-    view("?mode=host").historicalHostLabel({ baseline_sha: "old-revision", baseline_generated_at: "2026-09-01" }),
-    "Historical JS Host · retired 2026-10-12 · frozen results · source old-revision · 2026-09-01",
-  );
 });
 
 // Execute the actual workflow metadata programs without a compiler, shell, Git or network.
@@ -540,7 +524,11 @@ test("actual artifact program labels the regular generators' edition output as t
     ],
     "ir-editions-raw/test262-category-editions.json": { language: { ES5: { pass: 0, fail: 0, ce: 2, skip: 0 } } },
     "ir-editions-raw/test262-file-editions.json": { editions: ["ES5"], files: { "language/x.js": 0 } },
+    "ir-editions-raw/feature-examples-standalone.json": { features: [{ name: "eval()", passCount: 1 }] },
   });
+  const features = artifact("ir-measurement/ir/feature-examples-standalone.json");
+  assert.equal(features.features[0].name, "eval()");
+  assert.equal(features.mode.target, "standalone");
   const editions = artifact("ir-measurement/ir/test262-standalone-editions.json");
   assert.deepEqual(editions.editions, rawEditions);
   assert.equal(editions.compilerPath, "ir");
@@ -572,6 +560,7 @@ test("actual artifact program leaves editions unmeasured when the generator prod
       "runs/standalone-editions-index.json",
       "test262-category-editions.json",
       "test262-file-editions.json",
+      "feature-examples-standalone.json",
     ])
       assert.equal(artifact(`ir-measurement/ir/${file}`), undefined);
   }
@@ -584,7 +573,7 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   );
   assert.match(step, /scripts\/generate-editions\.ts[\s\\]+--results ir-measurement\/results\.jsonl/);
   // The `test262-editions.json` basename is what makes the generator write the two maps beside it.
-  assert.match(step, /--output ir-editions-raw\/test262-editions\.json[\s\\]+--host-free --no-feature-examples/);
+  assert.match(step, /--output ir-editions-raw\/test262-editions\.json[\s\\]+--host-free --feature-examples-out/);
   assert.match(step, /scripts\/append-run-history\.mjs --runs-dir ir-editions-raw\/runs/);
   assert.match(step, /--standalone-editions ir-editions-raw\/test262-editions\.json/);
   assert.match(step, /if: env\.SCOPE == 'full'/);
@@ -813,6 +802,7 @@ const publishedEditionFiles = [
   "test262-standalone-editions.json",
   "test262-category-editions.json",
   "test262-file-editions.json",
+  "feature-examples-standalone.json",
   "runs/standalone-editions-index.json",
 ];
 test("Pages publishes the latest IR editions and rebuilds their history across retained runs", () => {
@@ -821,6 +811,7 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
       "test262-standalone-editions.json": { editions: rawEditions },
       "test262-category-editions.json": { data: {} },
       "test262-file-editions.json": { data: { editions: [], files: {} } },
+      "feature-examples-standalone.json": { features: [{ name: "eval()" }] },
       "runs/standalone-editions-index.json": { runs: [{ timestamp: dir, editions: [] }] },
     }),
   });
@@ -829,6 +820,7 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
   assert.equal(published("test262-standalone-editions.json").mode.target, "standalone");
   assert.ok(published("test262-category-editions.json").data);
   assert.ok(published("test262-file-editions.json").data.files);
+  assert.equal(published("feature-examples-standalone.json").features[0].name, "eval()");
   const history = published("runs/standalone-editions-index.json");
   assert.equal(history.compilerPath, "ir");
   assert.deepEqual(

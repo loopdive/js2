@@ -17,8 +17,6 @@
  *     (which keeps serving the hand-written Ryu/toFixed/… siblings) but
  *     returning the struct ref so the self-hosted body can type it as
  *     `string`; the legacy thunk adds the `extern.convert_any`.
- *   - `__num_fmt_trap()` — `unreachable`; preserves the hand body's
- *     MAX_SAFE_INTEGER trap parity (#1335 Phase 2 pending).
  *
  * Emitted from `emitNativeNumberFormat` (native/standalone only), inside the
  * same append-only stable-regime window as the hand siblings — all functions
@@ -37,7 +35,6 @@ import {
   buildNumberFormatGetBody,
   buildNumberFormatSetBody,
   buildNumberFormatFinBody,
-  buildNumberFormatTrapBody,
   buildNumberFormatRadixThunkBody,
 } from "../runtime/wasmgc/values/number-format-radix-bodies.js";
 import { type NativeNumberFormatBody, numberFormatSignatures } from "../runtime/wasmgc/values/number-format-bodies.js";
@@ -84,8 +81,6 @@ function ensureNumFmtBufKernels(ctx: CodegenContext): void {
   emit("__nfd_get", signatures.get, buildNumberFormatGetBody(types));
   // __nfd_set(buf, i, v)
   emit("__nfd_set", signatures.set, buildNumberFormatSetBody(types));
-  // __num_fmt_trap() — unreachable (hand-parity for the unsafe-integer arm)
-  emit("__num_fmt_trap", signatures.trap, buildNumberFormatTrapBody());
 
   // __nfd_fin(buf, len) -> (ref $AnyString): copy buf[0..len) into a tight
   // $NativeString — the same copy loop as __num_fmt_finalize, f64-ABI, struct

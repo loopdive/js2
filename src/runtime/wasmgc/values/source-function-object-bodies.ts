@@ -13,6 +13,7 @@ import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contrac
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   buildFunctionLengthNameSeed,
+  builtinUndefined,
   isConstructorBit,
   markNotConstructor,
   readBuiltinRealmGlobal,
@@ -138,7 +139,7 @@ const defineData = (
  * `js.object.init-function(closure, name, length, constructor, ownsCaller)`: the bag, an ordinary object with a null
  * [[Prototype]] (the closure's own [[Prototype]] is %Function.prototype%, which the kernel answers); then
  * OrdinaryFunctionCreate's `length` and SetFunctionName's `name` (the builtin seeding); then (#7489), for a sloppy
- * constructor, V8's own `caller` (`null`, read only); then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
+ * constructor, V8's own `caller` (`undefined`, read only); then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
  * a function declaration or expression, or (#7840) a class), MakeConstructor's `prototype`, a fresh ordinary object
  * whose `constructor` is the closure. Own keys are therefore in the specification's order, with `caller` where V8 puts
  * it. (#7354 O2) A function without [[Construct]] gets the bag's not-a-constructor bit instead, which `new` asks.
@@ -188,7 +189,7 @@ export function buildSourceFunctionInitDefinition(d: {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: defineData(kernel, bag, d.callerKey, [{ op: "value.null" }], word(CALLER_DESCRIPTOR)),
+        then: defineData(kernel, bag, d.callerKey, builtinUndefined(kernel), word(CALLER_DESCRIPTOR)),
       },
       ...generatorOr(d, bag, prototype, [
         get(3),

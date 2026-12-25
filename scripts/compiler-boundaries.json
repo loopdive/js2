@@ -309,7 +309,6 @@
         "src/ir/program/native-getter-invocation-requirements.ts",
         "src/ir/program/native-object-result-requirements.ts",
         "src/ir/program/native-object-result-values.ts",
-        "src/ir/program/native-prototype-requirements.ts",
         "src/ir/program/native-realm-requirements.ts",
         "src/ir/program/allocations.ts",
         "src/ir/program/class-layouts.ts",
@@ -462,6 +461,7 @@
         "src/backend/wasmgc/resources/native-object-layouts.ts",
         "src/backend/wasmgc/resources/native-string-equality.ts",
         "src/backend/wasmgc/resources/native-regexp-vm.ts",
+        "src/backend/wasmgc/resources/native-regexp-direct.ts",
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
@@ -480,8 +480,6 @@
         "src/backend/wasmgc/resources/native-bigint.ts",
         "src/backend/wasmgc/resources/native-object-same-value.ts",
         "src/backend/wasmgc/resources/native-object-descriptors.ts",
-        "src/backend/wasmgc/resources/native-prototype-layouts.ts",
-        "src/backend/wasmgc/resources/native-prototype-seeder-bindings.ts",
         "src/backend/wasmgc/resources/native-object-get.ts",
         "src/backend/wasmgc/resources/native-source-function-rows.ts",
         "src/backend/wasmgc/resources/native-string-unit-rows.ts",
@@ -497,10 +495,6 @@
         "src/backend/wasmgc/program/native-realm.ts",
         "src/backend/wasmgc/resources/native-realm-object-layouts.ts",
         "src/backend/wasmgc/resources/native-object-realm.ts",
-        "src/backend/wasmgc/resources/native-mixed-object-access.ts",
-        "src/backend/wasmgc/resources/native-well-known-symbols.ts",
-        "src/backend/wasmgc/resources/native-bigint-number.ts",
-        "src/backend/wasmgc/resources/native-number-primitive-classifier.ts",
         "src/backend/wasmgc/lowering/dynamic-scratch.ts",
         "src/backend/wasmgc/lowering/wasm-int32-coercion.ts",
         "src/backend/wasmgc/lowering/wasm-math-minmax.ts"
@@ -662,10 +656,6 @@
         "src/runtime/wasmgc/values/prototype-chain-bodies.ts",
         "src/runtime/wasmgc/values/primitive-wrapper-layouts.ts",
         "src/runtime/wasmgc/values/primitive-wrapper-bodies.ts",
-        "src/runtime/wasmgc/values/to-object-body.ts",
-        "src/runtime/wasmgc/values/object-prototype-method-bodies.ts",
-        "src/runtime/wasmgc/values/object-prototype-accessor-bodies.ts",
-        "src/runtime/wasmgc/values/object-constructor-body.ts",
         "src/runtime/wasmgc/values/builtin-function-layouts.ts",
         "src/runtime/wasmgc/values/builtin-function-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
@@ -673,13 +663,14 @@
         "src/runtime/wasmgc/values/hinted-data-get.ts",
         "src/runtime/wasmgc/values/hashed-own-absence.ts",
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
-        "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
-        "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
-        "src/runtime/wasmgc/values/mixed-object-access-bodies.ts",
-        "src/runtime/wasmgc/values/bigint-to-number-body.ts",
-        "src/runtime/wasmgc/values/number-from-value-body.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
+        "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
+        "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
+        "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
+        "src/runtime/wasmgc/values/regexp-direct/matcher-frame.ts",
+        "src/runtime/wasmgc/values/regexp-direct/matcher-steps.ts",
+        "src/runtime/wasmgc/values/regexp-direct/dispatch-body.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
@@ -2238,6 +2229,24 @@
       "reason": "Linear string runtime body documentation; not implementation or type code."
     }
   ],
+  "removals": [
+    { "path": "src/backend/wasmgc/resources/native-bigint-number.ts", "issue": 9284 },
+    { "path": "src/backend/wasmgc/resources/native-mixed-object-access.ts", "issue": 9284 },
+    { "path": "src/backend/wasmgc/resources/native-number-primitive-classifier.ts", "issue": 9284 },
+    { "path": "src/backend/wasmgc/resources/native-prototype-layouts.ts", "issue": 9284 },
+    { "path": "src/backend/wasmgc/resources/native-prototype-seeder-bindings.ts", "issue": 9284 },
+    { "path": "src/backend/wasmgc/resources/native-well-known-symbols.ts", "issue": 9284 },
+    { "path": "src/ir/program/native-prototype-requirements.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/bigint-to-number-body.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/create-list-from-array-like-body.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/mixed-object-access-bodies.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/number-from-value-body.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/object-constructor-body.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/object-prototype-accessor-bodies.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/object-prototype-method-bodies.ts", "issue": 9284 },
+    { "path": "src/runtime/wasmgc/values/to-object-body.ts", "issue": 9284 }
+  ],
   "moves": [
     {
       "from": "src/backend/wasmgc/resources/native-json-reviver.ts",
@@ -2440,6 +2449,14 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "The arity plan of a direct call whose argument count differs from its callee's formals (#7106 S1i, #7354 L0b); the TypeScript half moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/lowering/source-sites.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Source positions of the AST lowering, split out of src/ir/from-ast.ts (#9286); moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/control-flow/switch-dispatch.ts",
@@ -2831,11 +2848,6 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-string-case.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-string-own-keys.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -19607,6 +19619,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-regexp-direct.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-regexp-linear-search.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -21090,11 +21107,6 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/ir/program/native-prototype-requirements.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
       "path": "src/runtime/wasmgc/values/prototype-layouts.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -21105,34 +21117,9 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/object-prototype-method-bodies.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/object-prototype-accessor-bodies.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/object-constructor-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
       "path": "src/runtime/wasmgc/values/own-property-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-prototype-layouts.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-prototype-seeder-bindings.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
     },
     {
       "path": "src/runtime/wasmgc/values/prototype-seeder-bodies.ts",
@@ -21616,11 +21603,6 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/to-object-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
       "path": "src/backend/wasmgc/resources/native-string-descriptor-selection.ts",
       "state": "clean",
       "layer": "backend-wasmgc",
@@ -21696,16 +21678,6 @@
       "layer": "backend-wasmgc"
     },
     {
-      "path": "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
       "path": "src/runtime/contracts/native-realm-catalog.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -21777,16 +21749,6 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-object-realm.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/mixed-object-access-bodies.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-mixed-object-access.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -21964,31 +21926,6 @@
       "path": "src/runtime/contracts/regexp-symbol-methods.ts",
       "state": "clean",
       "layer": "runtime-contracts"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-well-known-symbols.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/bigint-to-number-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/number-from-value-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-bigint-number.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
-    },
-    {
-      "path": "src/backend/wasmgc/resources/native-number-primitive-classifier.ts",
-      "state": "clean",
-      "layer": "backend-wasmgc"
     },
     {
       "path": "src/ir/runtime/intrinsic-preparation.ts",
@@ -23628,6 +23565,14 @@
       "nextBoundary": "Source scan of the built-in method names a program spells behind a prefix (#8805); moves with its one caller, source-plain-objects.ts, under frontend/ts."
     },
     {
+      "path": "src/ir/objects/inherited-member-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The syntax questions which reads of `constructor` and the conversion methods hand on what the realm holds (#9147); moves with source-plain-objects.ts, its only user, under frontend/ts."
+    },
+    {
       "path": "src/ir/objects/new-target-survey.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -24263,6 +24208,36 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-search-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/matcher-frame.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/matcher-steps.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-direct/dispatch-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -25283,6 +25258,27 @@
       "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/run/run-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
+    },
+    {
+      "path": "src/run/program-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
+    },
+    {
+      "path": "src/shared/contracts/native-output.ts",
+      "state": "clean",
+      "layer": "foundation"
     }
   ]
 }

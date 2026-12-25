@@ -707,15 +707,15 @@
       <div class="metrics-row" id="metrics-row">
         <div class="metric-card">
           <span class="value" id="m-passrate">—</span>
-          <span class="label">pass</span>
+          <span class="label">Test262</span>
         </div>
         <div class="metric-card">
           <span class="value" id="m-duration">—</span>
           <span class="label">duration</span>
         </div>
         <div class="metric-card">
-          <span class="value" id="m-sprint">—</span>
-          <span class="label">sprint</span>
+          <span class="value" id="m-done-week">—</span>
+          <span class="label">done in 7 days</span>
         </div>
         <div class="metric-card">
           <span class="value" id="m-done">—</span>
@@ -727,7 +727,7 @@
         </div>
         <div class="metric-card" id="baseline-age-card" style="display: none">
           <span class="value" id="m-baseline-age">—</span>
-          <span class="label">baseline age</span>
+          <span class="label">since measurement</span>
         </div>
       </div>
       <div
@@ -817,52 +817,6 @@
         } catch {
           return null;
         }
-      }
-
-      async function loadText(path) {
-        try {
-          const res = await fetch(path);
-          if (!res.ok) throw new Error(res.status);
-          return await res.text();
-        } catch {
-          return null;
-        }
-      }
-
-      // ── Frontmatter parser ───────────────────────────────────────
-      function parseFrontmatter(text) {
-        const m = text.match(/^---\n([\s\S]*?)\n---/);
-        if (!m) return {};
-        const obj = {};
-        for (const line of m[1].split("\n")) {
-          const idx = line.indexOf(":");
-          if (idx < 0) continue;
-          const key = line.slice(0, idx).trim();
-          let val = line.slice(idx + 1).trim();
-          // Strip quotes
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
-            val = val.slice(1, -1);
-          // Parse arrays like [481, 482]
-          if (val.startsWith("[") && val.endsWith("]")) {
-            val = val
-              .slice(1, -1)
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean);
-          }
-          obj[key] = val;
-        }
-        return obj;
-      }
-
-      function extractTitle(text) {
-        const m = text.match(/^#\s+.*?—\s*(.+)$/m) || text.match(/^#\s+(.+)$/m);
-        return m ? m[1].trim() : "Untitled";
-      }
-
-      function extractStatus(text) {
-        const m = text.match(/status:\s*(\S+)/i);
-        return m ? m[1] : null;
       }
 
       // ── Kanban card ──────────────────────────────────────────────
@@ -1027,7 +981,8 @@
             list = list.filter((iss) => String(iss.id).includes(q) || (iss.title || "").toLowerCase().includes(q));
           }
           col.count.textContent = list.length;
-          const display = status === "done" ? [...list].reverse() : [...list].sort(prioritySort);
+          // build-data.js delivers the done issues with the newest completion first.
+          const display = status === "done" ? list : [...list].sort(prioritySort);
           col.el.innerHTML = display.map((iss) => makeCard(iss.id, iss.title || `Issue #${iss.id}`, iss)).join("");
         }
       }
@@ -1043,7 +998,7 @@
         renderIssueBoard(scopedIssues);
         if (sprintLabel)
           sprintLabel.textContent = currentSelectedSprint
-            ? `Board: Sprint ${currentSelectedSprint.sprintNumber}`
+            ? `Board: ${currentSelectedSprint.isCurrent ? "current work" : `Sprint ${currentSelectedSprint.sprintNumber}`}`
             : "Board: All issues";
         syncSprintControls();
         resizeKanban();
@@ -1081,15 +1036,36 @@
         });
       }
 
+      // ── Metrics ──────────────────────────────────────────────────
+      // The daily measurement the homepage shows (WasmGC, IR compiler path). There is no fallback:
+      // an older lane's figure under the same label would look current.
+      const MEASUREMENT_URL = "../benchmarks/results/test262-standalone-ir-report.json";
+
+      function formatAge(hours) {
+        if (hours < 1) return Math.round(hours * 60) + "m";
+        return hours < 48 ? hours.toFixed(1) + "h" : (hours / 24).toFixed(1) + "d";
+      }
+
+      function showMeasurement(report) {
+        const { pass, total } = report?.summary ?? {};
+        if (!(total > 0)) return;
+        document.getElementById("m-passrate").textContent = ((pass / total) * 100).toFixed(1) + "%";
+        const hours = (Date.now() - new Date(report.timestamp).getTime()) / 3_600_000;
+        if (!Number.isFinite(hours)) return;
+        const ageEl = document.getElementById("m-baseline-age");
+        ageEl.textContent = formatAge(hours);
+        // One run a day plus its duration; anything older means that a run was missed.
+        ageEl.style.color = hours > 48 ? "var(--red)" : hours > 30 ? "var(--orange)" : "";
+        document.getElementById("baseline-age-card").style.display = "";
+      }
+
+      function countDoneSince(done, days) {
+        const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+        return done.filter((iss) => iss.status === "done" && iss.completed > since).length;
+      }
+
       // ── Main ─────────────────────────────────────────────────────
       async function main() {
-        // Load test262 run data
-        let runs = null;
-        runs = await loadJSON("../benchmarks/results/runs/index.json");
-        if (!runs) runs = await loadJSON("data/runs.json");
-        if (!runs && EMBEDDED_DATA) runs = EMBEDDED_DATA.runs;
-        if (!runs) runs = [];
-
         // Load issue lists from embedded data or show static counts
         // Since file:// can't list directories, we embed issue data via build script
         // For now, we parse from what we can fetch or use embedded data
@@ -1117,66 +1093,14 @@
         if (updEl) updEl.textContent = "Updated: " + new Date().toLocaleString();
 
         // ── Metrics ──
-        // Use test262-report.json as the authoritative pass rate (same source as landing page).
-        // runs/index.json may contain PR runs that differ from the merged baseline.
-        try {
-          const reportData = await loadJSON(
-            "https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test262-current.json",
-          );
-          if (reportData?.summary?.pass && reportData?.summary?.total) {
-            const passRate = ((reportData.summary.pass / reportData.summary.total) * 100).toFixed(1);
-            document.getElementById("m-passrate").textContent = passRate + "%";
-          } else if (runs.length > 0) {
-            const latest = runs[runs.length - 1];
-            document.getElementById("m-passrate").textContent = ((latest.pass / latest.total) * 100).toFixed(1) + "%";
-          }
-          // ── Build meta (top-right commit hash + date) ──
-          updateBuildMeta(reportData);
-        } catch {
-          if (runs.length > 0) {
-            const latest = runs[runs.length - 1];
-            document.getElementById("m-passrate").textContent = ((latest.pass / latest.total) * 100).toFixed(1) + "%";
-          }
-        }
-
-        // ── Baseline age badge ──
-        try {
-          const reportData = await loadJSON(
-            "https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test262-current.json",
-          );
-          if (reportData && reportData.baseline_generated_at) {
-            const genTime = new Date(reportData.baseline_generated_at).getTime();
-            const ageMs = Date.now() - genTime;
-            const ageHours = ageMs / (1000 * 60 * 60);
-            const card = document.getElementById("baseline-age-card");
-            const ageEl = document.getElementById("m-baseline-age");
-            if (card && ageEl) {
-              let ageText;
-              if (ageHours < 1) ageText = Math.round(ageHours * 60) + "m";
-              else if (ageHours < 48) ageText = ageHours.toFixed(1) + "h";
-              else ageText = (ageHours / 24).toFixed(1) + "d";
-              ageEl.textContent = ageText;
-              if (ageHours > 24) ageEl.style.color = "var(--red)";
-              else if (ageHours > 6) ageEl.style.color = "var(--orange)";
-              card.style.display = "";
-            }
-          }
-        } catch {}
-
-        // Current sprint number (latest tag)
-        try {
-          const tagResp = await fetch("data/sprint-stats.json");
-          if (tagResp.ok) {
-            const stats = await tagResp.json();
-            const arr = stats.sprints || stats;
-            const last = arr[arr.length - 1];
-            if (last) document.getElementById("m-sprint").textContent = last.sprint;
-          }
-        } catch {}
+        const measurement = await loadJSON(MEASUREMENT_URL);
+        showMeasurement(measurement);
+        updateBuildMeta(measurement);
 
         // Issue counts
         document.getElementById("m-done").textContent = issues.done.length.toLocaleString();
         document.getElementById("m-ready").textContent = issues.ready.length.toLocaleString();
+        document.getElementById("m-done-week").textContent = countDoneSince(issues.done, 7).toLocaleString();
         // Project duration in weeks from sprint-stats repoStart
         try {
           const statsResp = await fetch("data/sprint-stats.json");
@@ -1387,7 +1311,8 @@
       }
 
       // Push updates via SSE — no polling needed, no WebSocket upgrade dance
-      if (location.protocol !== "file:") {
+      // (the dev server's own endpoint, which the published site doesn't have)
+      if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
         const es = new EventSource("/dashboard-sse");
         es.onopen = () => {
           isLocal = true;

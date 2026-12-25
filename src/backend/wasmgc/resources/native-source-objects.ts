@@ -75,6 +75,7 @@ import {
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
   buildSourceObjectUnheldDefinition,
+  unheldKeyHashes,
   buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
@@ -1186,8 +1187,7 @@ const ROWS = {
     body: (dependencies, tx) => {
       const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
-      const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
-      return buildSourceObjectUnheldDefinition(operands, {
+      return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, kernel), unheldKeyHashes(unheld), {
         error: unheld.error.map(key),
         boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
