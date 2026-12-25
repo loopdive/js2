@@ -46,6 +46,11 @@ const LOCALE_METHODS = {
   "TypedArray.toLocaleString": ["typed-array"],
 };
 
+/** The module for a type of `src/stdlib/intl`. */
+const ownModule = (name) => `import {defineType} from './src/stdlib/intl/index.js'
+import {${name}} from './src/stdlib/intl/${name.toLowerCase()}.js'
+defineType('${name}', ${name})`;
+
 /** The module of each part that only some programs need: Intl itself, a member of it or a method outside it. */
 const MEMBERS = {
   Intl: `import {defineMember} from './src/stdlib/shared/define-member.js'
@@ -55,9 +60,8 @@ defineMember(globalThis, 'Intl', intl)`,
 import {intl} from './src/stdlib/intl/index.js'
 import {supportedValuesOf} from './src/stdlib/intl/supported-values.js'
 defineMember(intl, 'supportedValuesOf', supportedValuesOf)`,
-  Locale: `import {defineType} from './src/stdlib/intl/index.js'
-import {Locale} from './src/stdlib/intl/locale.js'
-defineType('Locale', Locale)`,
+  Locale: ownModule("Locale"),
+  Segmenter: ownModule("Segmenter"),
   ...Object.fromEntries(Object.keys(FORMATJS).map((name) => [name, formatjsModule(name)])),
   ...Object.fromEntries(
     Object.entries(LOCALE_METHODS).map(([name, [module, ...data]]) => [

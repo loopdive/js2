@@ -61,16 +61,20 @@ export function requireISODaysInRange(date: ISODate): void {
   if (abs(isoDateToEpochDays(date)) > 1e8) throw rangeError("date is out of range");
 }
 
-/** ISODateTimeWithinLimits: less than a day outside the 10^8 days on each side of the epoch. */
+/** The days of ISODateTimeWithinLimits: less than a day outside the 10^8 days on each side of the epoch. */
+export const EARLIEST_EPOCH_DAY = -100000001;
+export const LATEST_EPOCH_DAY = 100000000;
+
+/** ISODateTimeWithinLimits. */
 export function isoDateTimeWithinLimits(date: ISODate, time: TimeRecord): boolean {
-  const days = isoDateToEpochDays(date);
-  return days >= -100000001 && days <= 100000000 && (days > -100000001 || nanosecondsSinceMidnight(time) > 0);
+  if (!isoDateWithinLimits(date)) return false;
+  return isoDateToEpochDays(date) > EARLIEST_EPOCH_DAY || nanosecondsSinceMidnight(time) > 0;
 }
 
 /** ISODateWithinLimits. */
 export function isoDateWithinLimits(date: ISODate): boolean {
   const days = isoDateToEpochDays(date);
-  return days >= -100000001 && days <= 100000000;
+  return days >= EARLIEST_EPOCH_DAY && days <= LATEST_EPOCH_DAY;
 }
 
 export function requireISODateWithinLimits(date: ISODate): ISODate {

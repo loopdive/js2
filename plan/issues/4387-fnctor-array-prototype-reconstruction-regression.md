@@ -1,12 +1,13 @@
 ---
 id: 4387
 title: "ES5: retain Array-valued live fnctor prototypes across `$Object` reconstruction"
-status: ready
+status: done
+completed: 2026-12-25
 pr: 4423
 assignee: ttraenkler/codex-es5-array-cluster
 sprint: current
 created: 2026-08-12
-updated: 2026-08-12
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -102,3 +103,7 @@ same retained carrier, with no legacy-only duplicate implementation.
 - Focused Vitest: 26 passed, 1 host-only assertion intentionally skipped.
 - The two already-red standalone #3014 local-function assertions remain red on
   both exact base and candidate; this slice introduces no transition there.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4423 (`e561cf206b`, 2026-08-12); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

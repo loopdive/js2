@@ -69,6 +69,14 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
   return { entries, recordRanges, explicitGroups };
 }
 
+/** The type index `definition` extends, where it extends one; also a negative one, which names no type. */
+export const supertypeOf = (definition: PhysicalTypeEntry["definition"] | undefined): number | null | undefined =>
+  definition?.kind === "sub"
+    ? definition.superType
+    : definition?.kind === "struct"
+      ? definition.superTypeIdx
+      : undefined;
+
 /** The function type at a flattened index of `entries`; a type that is no function throws `refusal`. */
 export function physicalFunctionSignatures(entries: readonly PhysicalTypeEntry[], refusal: string) {
   return (typeIndex: number): Extract<TypeDef, { kind: "func" }> => {

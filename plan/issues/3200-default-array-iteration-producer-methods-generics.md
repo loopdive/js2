@@ -1,9 +1,10 @@
 ---
 id: 3200
 title: "default lane: Array.prototype iteration/producer generics (forEach/map/filter/flatMap) over real + array-like receivers (~204 fails)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-07-12
-updated: 2026-07-24
+updated: 2026-12-25
 loc-budget-allow:
   - src/runtime.ts
   - src/codegen/array-methods.ts
@@ -172,3 +173,7 @@ flatMap array-like-objects-nested (null-deref). Most are species/Proxy-rooted
   ARRAY_LIKE_METHOD_SET; `.call(arraylike,fn)` needs the shared array-like path
   + full FlattenIntoArray HasProperty-skip semantics. Shared with #3201, deferred.
 - **this-value-ctor-*** — ArraySpeciesCreate @@species; species mechanism, hard.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
