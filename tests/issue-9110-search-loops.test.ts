@@ -2,6 +2,8 @@
 /** #9110: on linear memory, a loop that looks for the place of a key in an `Int32Array` compares 16 elements at once. */
 import { describe, expect, it } from "vitest";
 import { annotateIr } from "../scripts/annotate-ir.mts";
+import { searchLoopOf } from "../src/ir/analysis/search-loops.js";
+import { asValueId, irVal, type IrInstr, type IrInstrWhileLoop, type IrValueId } from "../src/ir/nodes.js";
 import type { OrderRelation } from "../src/shared/contracts/number-comparisons.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -98,7 +100,10 @@ const ONE_BY_ONE: Record<string, string> = {
   "a start that each step adds one to":
     "const first = i; while (i < n && i < first + 1 && DATA[i] < key) i = first + 1;",
   "a test without a sign, of another length": "while ((i >>> 0) < 60 && i < n && DATA[i] < key) i++;",
-  "a condition that counts": "while (i < n && DATA[i] < key && (limit = limit + 1) > 0) i++; i = i + limit;",
+  "an index of 64 bits, where a sum that needs its sign starts again at the other end of int32":
+    "while (i < n && DATA[((i + 2147483640) | 0) - 2147483600] < key) i = (i + 1) | 0;",
+  "a condition that counts": "while (i < n && DATA[i] < key && (limit = limit + 1) > 0) i++; i = (i + limit) | 0;",
+  "a comparison that has to fail": "i = i & 31; while (i < n && i < 90 && !(DATA[i] < key)) i++;",
   "a test behind the body": "do i++; while (i < n && DATA[i] < key);",
   "an element that is stored": "while (i < n && DATA[i] < key) { DATA[i + 1] = i; i++; }",
   "a variable that changes": "let last = 0; while (i < n && DATA[i] < key) { last = i; i++; } i = i + last;",
@@ -123,6 +128,39 @@ describe("#9110 compares many elements at once", () => {
   it("nor on WasmGC, whose vectors hold no elements of an array", () => {
     expect(irOf(UP["<"]!, "wasmgc")).not.toContain("buffer.matches");
   });
+});
+
+it("#9110 leaves an index alone that has to lie in a shorter buffer too", () => {
+  const buffer = { id: "data", name: "DATA", element: "int32", length: 100 } as const;
+  /** `while (c < lengths[0] && … && DATA[c] < key) c++`, where each part reads the one `c`. */
+  const searches = (...lengths: readonly number[]): boolean => {
+    const defs = new Map<IrValueId, IrInstr>();
+    const define = (instr: object): IrValueId => {
+      const result = asValueId(defs.size);
+      defs.set(result, { ...instr, result, resultType: irVal(I32) } as IrInstr);
+      return result;
+    };
+    const constantOf = (value: number) => define({ kind: "const", value: { kind: "i32", value } });
+    const compare = (op: string, lhs: IrValueId, rhs: IrValueId) => define({ kind: "binary", op, lhs, rhs });
+    const read = () => define({ kind: "slot.read", slotIndex: 0 });
+    const next = define({ kind: "binary", op: "i32.add", lhs: read(), rhs: constantOf(1) });
+    const body = [...defs.values(), { kind: "slot.write", slotIndex: 0, value: next, result: null, resultType: null }];
+    const before = defs.size;
+    const index = read();
+    const element = define({ kind: "buffer.get", buffer, index });
+    const condValue = lengths.reduce(
+      (thenValue, length) => {
+        const cond = compare("i32.lt_u", index, constantOf(length));
+        return define({ kind: "if", cond, then: [], thenValue, else: [], elseValue: cond });
+      },
+      compare("i32.lt_s", element, asValueId(1000)),
+    );
+    const cond = [...defs.values()].slice(before);
+    const loop = { kind: "while.loop", cond, condValue, body, result: null, resultType: null } as IrInstrWhileLoop;
+    return searchLoopOf(loop, defs) !== undefined;
+  };
+  expect(searches(100)).toBe(true);
+  expect(searches(100, 16)).toBe(false);
 });
 
 /** Every start and end, with the elements that fail at many places. */
