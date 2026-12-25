@@ -81,21 +81,28 @@ describe("#9027 the options", () => {
     expect(requestedOptimization({ optimize: 3, prefer: "quick-build" })).toBeUndefined();
   });
 
+  const ENLARGED_CALLER = "--inline-max-combined-binary-size=200000";
+
   it("without a preference the command line stays as it was", () => {
     expect(requestedOptimization({})).toBeUndefined();
     expect(requestedOptimization({ optimize: false, prefer: "fast" })).toBeUndefined();
-    expect(optimizerArgs({})).toEqual(["-O3"]);
-    expect(optimizerArgs({ level: 2 })).toEqual(["-O2"]);
+    expect(optimizerArgs({})).toEqual(["-O3", ENLARGED_CALLER]);
+    expect(optimizerArgs({ level: 2 })).toEqual(["-O2", ENLARGED_CALLER]);
   });
 
   it("a compact build replaces the level, a fast one keeps it", () => {
-    expect(optimizerArgs({ level: 4, prefer: "compact" })).toEqual(["-Oz"]);
-    expect(optimizerArgs({ level: 2, prefer: "fast" })).toEqual(["-O2", "--flexible-inline-max-function-size=50"]);
+    expect(optimizerArgs({ level: 4, prefer: "compact" })).toEqual(["-Oz", ENLARGED_CALLER]);
+    expect(optimizerArgs({ level: 2, prefer: "fast" })).toEqual([
+      "-O2",
+      "--flexible-inline-max-function-size=50",
+      ENLARGED_CALLER,
+    ]);
   });
 
   it("gives Binaryen no option twice", () => {
     const hints = ["--flexible-inline-max-function-size=64"];
-    expect(optimizerArgs({ prefer: "fast" }, hints)).toEqual(["-O3"]);
+    expect(optimizerArgs({ prefer: "fast" }, hints)).toEqual(["-O3", ENLARGED_CALLER]);
+    expect(optimizerArgs({}, ["--inline-max-combined-binary-size=400000"])).toEqual(["-O3"]);
   });
 
   it("names a preference it does not know", async () => {
