@@ -23,7 +23,7 @@ function systemModule(specifier: string): SystemModule | undefined {
 }
 
 /** The name that `node` takes out of the object it reads, or undefined where it does something else with it. */
-function membersRead(node: ts.Identifier): string[] | undefined {
+export function membersRead(node: ts.Identifier): string[] | undefined {
   const { parent } = node;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return [parent.name.text];
   if (ts.isElementAccessExpression(parent) && parent.expression === node)
@@ -37,6 +37,16 @@ function membersRead(node: ts.Identifier): string[] | undefined {
   });
   return names.includes(undefined) ? undefined : (names as string[]);
 }
+
+/** Whether `node` names what it declares, or a type. */
+const isDeclaredName = (node: ts.Identifier): boolean =>
+  ts.isPartOfTypeNode(node) ||
+  (!ts.isShorthandPropertyAssignment(node.parent) && (node.parent as Partial<ts.NamedDeclaration>).name === node);
+
+const symbolRead = (node: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined =>
+  ts.isShorthandPropertyAssignment(node.parent)
+    ? checker.getShorthandAssignmentValueSymbol(node.parent)
+    : checker.getSymbolAtLocation(node);
 
 class UseFinder {
   readonly used: Record<SystemModule, Set<string>> = { process: new Set(), fs: new Set() };
@@ -75,12 +85,10 @@ class UseFinder {
   }
 
   private identifier(node: ts.Identifier, { fileName }: ts.SourceFile): void {
-    const isName = (node.parent as Partial<ts.NamedDeclaration>).name === node;
-    if (isName || ts.isPartOfTypeNode(node)) return;
-    const symbol = ts.isShorthandPropertyAssignment(node.parent)
-      ? this.checker.getShorthandAssignmentValueSymbol(node.parent)
-      : this.checker.getSymbolAtLocation(node);
-    const module = (symbol && this.wholes.get(symbol)) ?? (isGlobalProcess(node, symbol) ? "process" : undefined);
+    if (isDeclaredName(node)) return;
+    const symbol = symbolRead(node, this.checker);
+    const module =
+      (symbol && this.wholes.get(symbol)) ?? (isBareProcess(node) && isGlobalSymbol(symbol) ? "process" : undefined);
     if (module === undefined) return;
     if (!symbol || !this.wholes.has(symbol)) this.readers.add(fileName);
     for (const name of membersRead(node) ?? SYSTEM_MODULES[module]) this.member(module, name, node);
@@ -92,19 +100,24 @@ class UseFinder {
   }
 }
 
-/** Whether `name` reads the variable `process`, not a member of that name. */
-export function isBareProcess(name: ts.Identifier): boolean {
+/** Whether `name` reads a variable, not a member of that name. */
+export function isBareName(name: ts.Identifier): boolean {
   const { parent } = name;
-  if (ts.isPropertyAccessExpression(parent)) return name.text === "process" && parent.name !== name;
-  return name.text === "process" && !(ts.isBindingElement(parent) && parent.propertyName === name);
+  if (ts.isPropertyAccessExpression(parent)) return parent.name !== name;
+  return !(ts.isBindingElement(parent) && parent.propertyName === name);
 }
+export const isBareProcess = (name: ts.Identifier): boolean => name.text === "process" && isBareName(name);
 
 /**
- * Whether `process` is no name of the program's own. Without Node's types the checker knows none, or takes the
+ * Whether a name such as `process` is not the program's own. Without Node's types the checker knows none, or takes the
  * `process` of `process.exitCode = 1` in JavaScript for its declaration.
  */
-const isGlobalProcess = (node: ts.Identifier, symbol: ts.Symbol | undefined): boolean =>
-  isBareProcess(node) && (symbol?.declarations ?? []).every((it) => ts.isIdentifier(it) || isAmbient(it));
+const isGlobalSymbol = (symbol: ts.Symbol | undefined): boolean =>
+  (symbol?.declarations ?? []).every((it) => ts.isIdentifier(it) || isAmbient(it));
+
+/** Whether `node` reads a variable that the program does not declare. */
+export const isGlobalName = (node: ts.Identifier, checker: ts.TypeChecker): boolean =>
+  !isDeclaredName(node) && isGlobalSymbol(symbolRead(node, checker));
 
 /** TypeScript's "Cannot find name", "namespace" and "module", also with the advice to install node's types. */
 const MISSING_TYPES: readonly number[] = [2304, 2307, 2503, 2580, 2591];

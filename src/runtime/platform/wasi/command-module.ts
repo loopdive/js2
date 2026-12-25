@@ -14,7 +14,12 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
-import { SYSTEM_CONTRACTS, systemContract, type SystemHostCall } from "../../../shared/contracts/system-calls.js";
+import {
+  SYSTEM_CONTRACTS,
+  hostModule,
+  systemContract,
+  type SystemHostCall,
+} from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
@@ -33,7 +38,6 @@ import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies } from "./system-cal
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 
-const WASI = "wasi_snapshot_preview1";
 /** What a closed program exports for whoever runs it, besides its start-up: the text it keeps. */
 const PREPARE = "__stdout_prepare";
 const CHAR = "__stdout_char";
@@ -197,7 +201,7 @@ class CommandModule {
     const calls = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name] || asked.has(name));
     importHostFunctions(
       this.#module,
-      calls.map((name) => ({ module: WASI, name, ...HOST_CALLS[name] })),
+      calls.map((name) => ({ module: hostModule(name), name, ...HOST_CALLS[name] })),
     );
     return (name) => calls.indexOf(name);
   }

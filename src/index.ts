@@ -505,6 +505,11 @@ export type { WasmBranchProfile } from "./emit/branch-hints.js";
 export interface CompileOptions extends PreparedProfileOptions {
   /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
   environment?: "wasi";
+  /**
+   * (#9380) The host of an IR command answers the calls of `navigator.gpu`, as a native program does that was built with
+   * wgpu-native. Without it `navigator.gpu` is something the program asks for and the host does not have.
+   */
+  webgpu?: boolean;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**

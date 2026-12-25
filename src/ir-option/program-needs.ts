@@ -15,6 +15,7 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
 import { isTypeScriptName } from "./javascript-program.js";
 import { isBareProcess, type SystemUse } from "./system-program.js";
+import { isWebgpuName, type WebgpuUse } from "./webgpu-program.js";
 
 /** What a program asks for, in words, and the first place that does. */
 export interface ProgramNeed {
@@ -177,8 +178,17 @@ const moduleGenerators = (file: ts.SourceFile): ProgramNeed[] =>
     .filter(({ asteriskToken }) => asteriskToken !== undefined)
     .map((at) => ({ what: `the generator '${at.name?.text ?? "default"}' of a module`, at }));
 
-/** The needs, each once, but for those that the library of a command's `system` serves. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST, system?: SystemUse): ProgramNeed[] {
+/** The libraries that a command has, each where the program uses it. */
+export interface CommandLibraries {
+  readonly system?: SystemUse;
+  readonly webgpu?: WebgpuUse;
+}
+
+/** The needs, each once, but for those that a library of a command serves. */
+export function programNeeds(
+  { sourceFiles, checker }: MultiTypedAST,
+  { system, webgpu }: CommandLibraries = {},
+): ProgramNeed[] {
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
@@ -208,7 +218,7 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, system?: S
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
-      const isServed = system !== undefined && isBareProcess(node);
+      const isServed = (system && isBareProcess(node)) || (webgpu && isWebgpuName(node));
       if (symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node))
         add({ what: `'${node.text}'`, at: node });
     }
@@ -217,7 +227,7 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, system?: S
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  system?.missing.forEach(add);
+  for (const library of [system, webgpu]) library?.missing.forEach(add);
   for (const file of sourceFiles) {
     if (file.isDeclarationFile) continue;
     [...missingModules(file, checker, system), ...moduleGenerators(file)].forEach(add);

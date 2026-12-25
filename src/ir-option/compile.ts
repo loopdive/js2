@@ -22,10 +22,11 @@ import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStar
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { startsWithMain } from "./command-main.js";
-import { programNeeds } from "./program-needs.js";
+import { type CommandLibraries, programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
-import { joinSystem, missesSystem, systemUse, type SystemUse } from "./system-program.js";
+import { joinSystem, missesSystem, systemUse } from "./system-program.js";
+import { joinWebgpu, missesWebgpu, webgpuUse } from "./webgpu-program.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -59,10 +60,15 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
 }
 
 /** The checker's errors in the TypeScript sources, as the legacy compiler grades them; `setImmediate` is Node's, but here. */
-function typeErrors(ast: MultiTypedAST, files: IrPathProgram["files"], system: SystemUse | undefined): CompileError[] {
+function typeErrors(ast: MultiTypedAST, files: IrPathProgram["files"], libraries: CommandLibraries): CompileError[] {
+  const { system, webgpu } = libraries;
+  const isServed = (diagnostic: ts.Diagnostic): boolean =>
+    missesLibraryGlobal(GLOBAL_LIBRARIES, diagnostic) ||
+    (system !== undefined && missesSystem(diagnostic)) ||
+    (webgpu !== undefined && missesWebgpu(diagnostic));
   return ast.diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
-    .filter((diagnostic) => !missesLibraryGlobal(GLOBAL_LIBRARIES, diagnostic) && !(system && missesSystem(diagnostic)))
+    .filter((diagnostic) => !isServed(diagnostic))
     .map((diagnostic) => ({
       ...placeIn(files, diagnostic.file!, diagnostic.start ?? 0),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
@@ -110,14 +116,14 @@ function programLacks(
   ast: MultiTypedAST,
   lost: readonly ts.Symbol[],
   options: CompileOptions,
-  system: SystemUse | undefined,
+  libraries: CommandLibraries,
 ): Lack[] {
   const functions = hasBridge(options) ? lost.filter((symbol) => isFunction(symbol, ast)) : [];
   const exports = functions.map((symbol) => ({
     what: `the export '${symbol.name}', which takes or returns more than data,`,
     at: declarationOf(symbol, ast),
   }));
-  return [...programNeeds(ast, system), ...exports];
+  return [...programNeeds(ast, libraries), ...exports];
 }
 
 /** Whether the program's own code has the word. */
@@ -198,8 +204,12 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     program.resolutions,
   );
   const isCommand = isWasiCommand(options);
-  const system = isCommand ? systemUse(ast) : undefined;
-  const errors = typeErrors(ast, files, system);
+  const libraries: CommandLibraries = {
+    system: isCommand ? systemUse(ast) : undefined,
+    webgpu: isCommand && options.webgpu ? webgpuUse(ast) : undefined,
+  };
+  const { system, webgpu } = libraries;
+  const errors = typeErrors(ast, files, libraries);
   const fails = (source: ts.SourceFile): boolean =>
     isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
   if (ast.sourceFiles.some(fails)) return failResult(errors);
@@ -211,10 +221,11 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   const hasFunctions = targets.length > 0 || callsMain || lost.some((symbol) => isFunction(symbol, ast));
   const isModule = ts.isExternalModule(ast.entryFile);
   const bridged = isModule && hasFunctions;
-  const lacks = options.ir ? [] : programLacks(ast, lost, options, system);
+  const lacks = options.ir ? [] : programLacks(ast, lost, options, libraries);
   if (lacks.length > 0) return failed(lacks);
   const plain = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const javaScript = system ? joinSystem(plain, system) : plain;
+  if (webgpu) joinWebgpu(javaScript, webgpu);
   const page = pageUse(ast);
   if (page) joinPage(javaScript, page);
   const runsLater = names(ast, RUNS_LATER);

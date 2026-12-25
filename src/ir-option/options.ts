@@ -34,6 +34,7 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   ir: "read",
   target: "forwarded",
   environment: "forwarded",
+  webgpu: "read",
   fileName: "read",
   define: "read",
   platform: "forwarded",
