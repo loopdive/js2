@@ -10,7 +10,8 @@
  *
  * Each program becomes a generator function: its own `$262` and the agent's operations as parameters, then the holes.
  * Every Atomics call in it yields first, so other agents and the main program run between atomic operations, and
- * `Atomics.wait` and `$262.agent.sleep` become polls the runtime resumes. The program runs in the main program's realm
+ * `Atomics.wait`, `$262.agent.sleep` and (#9146) the await of what `Atomics.waitAsync` answers become polls the runtime
+ * resumes, so that no agent queues a job in the main program's realm. The program runs in the main program's realm
  * and scope, so a read of a name the text does not declare and a fresh realm does not hold throws, as in a real agent
  * ({@link Names}). A text this cannot write as such a program gets none: its start throws there by name.
  */
@@ -73,22 +74,25 @@ interface Edit {
 }
 const insert = (pos: number, text: string): Edit => ({ pos, end: pos, text });
 
-/** The broadcast callbacks of an agent text, which become generators, so that their calls may suspend. */
-type Callbacks = Set<ts.Node>;
+/** The {@link AgentFunction}s of an agent text, which become generators, so that their calls may suspend. */
+type AgentFunctions = Set<ts.Node>;
+
+/** A function that only the agent itself runs: its broadcast callback, or the async function its text ends by calling. */
+type AgentFunction = ts.FunctionExpression | (ts.ArrowFunction & { readonly body: ts.Block });
 
 /**
  * The agent text with its holes and suspensions written for a generator, or undefined where a hole is not one
- * {@link admitsValue} admits, a suspension or an Atomics call stands outside the agent's top level and its broadcast
- * callback, or the text depends on being a script of its own (`this`, `arguments`, `return` and `yield` at its top).
+ * {@link admitsValue} admits, a suspension or an Atomics call stands outside the agent's top level and its
+ * {@link AgentFunction}s, or the text depends on being a script of its own (`this`, `arguments`, `return` and `yield` at its top).
  */
 function rewritten(text: string, holes: readonly string[]): string | undefined {
   const source = parse(text);
   if (source.parseDiagnostics.length > 0) return undefined;
-  const callbacks: Callbacks = new Set();
+  const functions: AgentFunctions = new Set();
   const names: Names = { holes, seen: new Set(), known: knownNames(source) };
   const edits: Edit[] = [];
   const visit = (node: ts.Node): boolean => {
-    const own = nodeEdits(node, source, callbacks, names);
+    const own = nodeEdits(node, source, functions, names);
     if (own === undefined) return false;
     edits.push(...own);
     return ts.forEachChild(node, (child) => (visit(child) ? undefined : true)) !== true;
@@ -107,10 +111,12 @@ const scriptOwner = (node: ts.Node) =>
 function nodeEdits(
   node: ts.Node,
   source: ts.SourceFile,
-  callbacks: Callbacks,
+  functions: AgentFunctions,
   names: Names,
 ): readonly Edit[] | undefined {
-  if (ts.isCallExpression(node)) return callEdits(node, source, callbacks);
+  if (ts.isCallExpression(node)) return callEdits(node, source, functions);
+  if (ts.isAwaitExpression(node)) return awaitEdits(node, source, functions);
+  if (ts.isForOfStatement(node) && node.awaitModifier !== undefined) return undefined;
   if (ts.isIdentifier(node)) return identifierEdits(node, source, names);
   if (node.kind === ts.SyntaxKind.ThisKeyword || ts.isReturnStatement(node))
     return scriptOwner(node) === undefined ? undefined : [];
@@ -118,43 +124,105 @@ function nodeEdits(
 }
 
 /**
- * A broadcast callback becomes a generator; an Atomics call yields first; `Atomics.wait` and `$262.agent.sleep` become
- * the agent's polls of the same name. Each of those calls stands at the top level or directly in a callback.
+ * An {@link AgentFunction} becomes a generator; an Atomics call yields first; `Atomics.wait` and `$262.agent.sleep`
+ * become the agent's polls of the same name. Each of those calls stands at the top level or directly in such a function.
  */
-function callEdits(node: ts.CallExpression, source: ts.SourceFile, callbacks: Callbacks): readonly Edit[] | undefined {
+function callEdits(
+  node: ts.CallExpression,
+  source: ts.SourceFile,
+  functions: AgentFunctions,
+): readonly Edit[] | undefined {
   const member = agentMember(node.expression);
   if (member === "receiveBroadcast") {
     const [callback] = node.arguments;
-    if (
-      node.arguments.length !== 1 ||
-      !ts.isFunctionExpression(callback!) ||
-      callback.asteriskToken ||
-      callback.modifiers?.length ||
-      ts.findAncestor(node.parent, ts.isFunctionLike)
-    )
+    if (node.arguments.length !== 1 || !isAgentFunction(callback!) || ts.findAncestor(node.parent, ts.isFunctionLike))
       return undefined;
-    callbacks.add(callback);
-    return [insert(callback.getStart(source) + "function".length, "*")];
+    functions.add(callback);
+    return generatorEdits(callback, source);
+  }
+  const last = lastCallee(node, source);
+  if (last !== undefined) {
+    functions.add(last);
+    return [insert(node.getStart(source), "yield* "), ...generatorEdits(last, source)];
   }
   const operation = member === "sleep" ? member : atomicsMember(node.expression);
   if (operation === undefined) return [];
-  const owner = ts.findAncestor(node.parent, ts.isFunctionLike);
-  if (owner !== undefined && !callbacks.has(owner)) return undefined;
-  const start = node.getStart(source);
-  if (operation !== "wait" && operation !== "sleep") return [insert(start, "(yield, "), insert(node.end, ")")];
+  if (!suspends(node, functions)) return undefined;
+  if (operation !== "wait" && operation !== "sleep") return wrapped(node, source, "(yield, ");
   return [
-    insert(start, "(yield* "),
-    { pos: start, end: node.expression.end, text: `${OPERATIONS}.${operation}` },
-    insert(node.end, ")"),
+    ...wrapped(node, source, "(yield* "),
+    { pos: node.getStart(source), end: node.expression.end, text: `${OPERATIONS}.${operation}` },
   ];
 }
 
-/** `name` where `callee` is `Atomics.name` and not `waitAsync`, whose jobs no agent runs yet. */
+const wrapped = (node: ts.Node, source: ts.SourceFile, open: string): readonly Edit[] => [
+  insert(node.getStart(source), open),
+  insert(node.end, ")"),
+];
+
+/** Whether `node` stands at the agent's top level or directly in one of its `functions`, all of them generators. */
+function suspends(node: ts.Node, functions: AgentFunctions): boolean {
+  const owner = ts.findAncestor(node.parent, ts.isFunctionLike);
+  return owner === undefined || functions.has(owner);
+}
+
+function isAgentFunction(node: ts.Expression): node is AgentFunction {
+  if (ts.isArrowFunction(node)) return ts.isBlock(node.body);
+  return ts.isFunctionExpression(node) && node.asteriskToken === undefined;
+}
+
+/**
+ * The async function `node` calls where that call is the last statement of the text: nothing of the agent runs beside
+ * it, so the agent may run it to its end.
+ */
+function lastCallee(node: ts.CallExpression, source: ts.SourceFile): AgentFunction | undefined {
+  const callee = ts.skipParentheses(node.expression);
+  const last = source.statements.at(-1);
+  const ends = last !== undefined && ts.isExpressionStatement(last) && last.expression === node;
+  return ends && isAgentFunction(callee) && isAsync(callee) ? callee : undefined;
+}
+
+const isAsync = (fn: AgentFunction) => fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
+
+/** `fn` written as a generator. An arrow's own `this` and `arguments` are the script's, which {@link nodeEdits} bars. */
+function generatorEdits(fn: AgentFunction, source: ts.SourceFile): readonly Edit[] {
+  const start = fn.getStart(source);
+  if (ts.isFunctionExpression(fn)) {
+    const keyword = fn.getChildren(source).find((child) => child.kind === ts.SyntaxKind.FunctionKeyword)!;
+    return [{ pos: start, end: keyword.end, text: "function*" }];
+  }
+  const parameters = fn.parameters.map((parameter) => parameter.getText(source)).join(", ");
+  return [{ pos: start, end: fn.equalsGreaterThanToken.end, text: `function* (${parameters})` }];
+}
+
+/**
+ * (#9146) `await Atomics.waitAsync(…).value` directly in an async {@link AgentFunction}: the agent's poll of that wait.
+ * Its operand is a string or a waiter's promise, which only a notify or its timeout fulfils. Another operand could need
+ * a job, and no agent runs jobs.
+ */
+function awaitEdits(
+  node: ts.AwaitExpression,
+  source: ts.SourceFile,
+  functions: AgentFunctions,
+): readonly Edit[] | undefined {
+  const operand = ts.skipParentheses(node.expression);
+  const waits =
+    ts.isPropertyAccessExpression(operand) &&
+    operand.name.text === "value" &&
+    ts.isCallExpression(operand.expression) &&
+    atomicsMember(operand.expression.expression) === "waitAsync";
+  if (!waits || !suspends(node, functions)) return undefined;
+  return [
+    { pos: node.getStart(source), end: node.expression.getStart(source), text: `(yield* ${OPERATIONS}.outcome(` },
+    insert(node.end, "))"),
+  ];
+}
+
+/** `name` where `callee` is `Atomics.name`. */
 function atomicsMember(callee: ts.Expression): string | undefined {
   return ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
-    callee.expression.text === "Atomics" &&
-    callee.name.text !== "waitAsync"
+    callee.expression.text === "Atomics"
     ? callee.name.text
     : undefined;
 }

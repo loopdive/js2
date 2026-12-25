@@ -2,7 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { occurrenceIsWriteTarget } from "../../shared/binding-writes.js";
-import { moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
+import { moduleBesideScript, moduleFile, typedModuleName } from "../../shared/contracts/typed-module.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { callReadsBinding } from "./module-binding-script-var.js";
@@ -99,7 +99,8 @@ export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly t
     // A project's loader supplies a `.json` file under its own name, with the source of its value.
     if (type === "other" || (type === "json" && isJsonFile(module.fileName))) return module;
     const file = moduleFile(module.fileName);
-    return programSources.get(type === "javascript" ? file : typedModuleName(file, type));
+    if (type !== "javascript") return programSources.get(typedModuleName(file, type));
+    return programSources.get(moduleBesideScript(file)) ?? programSources.get(file);
   };
 }
 
