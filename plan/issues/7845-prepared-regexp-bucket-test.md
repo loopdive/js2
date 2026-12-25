@@ -1,9 +1,10 @@
 ---
 id: 7845
 title: "Bucket indexed Prepared RegExp words and elide Boolean test captures"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -107,3 +108,7 @@ The permanent fixture checks captured text by exact equality plus match index
 and capture-array length. The earlier synthetic `m[0].length` expression
 trapped on the exact parent as well; this optimization does not repair that
 separate dynamic projection defect.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7897 (`0b1f84cc95`, 2026-12-08).

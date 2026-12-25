@@ -43,7 +43,7 @@ export function inlinedText(
   if (!hasMeaningInCaller(site)) return undefined;
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
-  if (!argumentsStores || (isSloppy && !isEval)) return undefined;
+  if (!argumentsStores) return undefined;
   const atScript = isSloppy || (!direct && !(isEval && bindsTheSameAtCall(call, site, fresh)));
   if (atScript && !facts.isOnlyScript) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;

@@ -15,6 +15,8 @@ language_feature: cuda
 goal: ir-full-coverage
 sprint: current
 related: [9535, 9561, 8599]
+import-cycles-allow:
+  - frontend->ir: 54 # 2026-12-25 (#9581): with the C and Rust frontends below it; a frontend builds IR, and nothing in src/ir imports it, so no cycle of files grows
 loc-budget-allow:
   # 2026-12-25: +2, the memory space of memory.load/store; the kind gate reads all instructions from this file.
   - src/ir/core/nodes.ts

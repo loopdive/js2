@@ -1,0 +1,12 @@
+var o = { a: 1 };
+Object.defineProperty(o, "a", { value: 9 });
+var a = [7];
+Object.defineProperty(a, "length", { value: 2147483647 });
+var b = [];
+Object.defineProperty(b, "length", { value: 4294967295 });
+var c = [7];
+Object.defineProperty(c, "length", { value: 3 });
+var d = [1, 2, 3];
+Object.defineProperty(d, "1", { value: 5, enumerable: false, writable: false, configurable: false });
+var k = Object.keys(d).join("");
+var out = [o.a, a.length, b.length, c.length, c[0], d[1], k].join("|");

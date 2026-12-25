@@ -1,10 +1,11 @@
 ---
 id: 7065
 title: "codegen (legacy lane): a getter read on a base-typed receiver is statically bound to the declared class's accessor, skipping the subclass override — `a.g` with `a: A` holding a `B` returns A's value (100 instead of 200); the IR half was refused by #7000, the direct path still miscompiles"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-18
-updated: 2026-10-18
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -39,3 +40,7 @@ The direct-path accessor read (`src/codegen/property-access*.ts`, accessor arms)
 
 
 > Filed from the 2026-10-15 compiler audit follow-ups (surfaced by the #6991–#7001 implementation PRs). Under `plan/method/ir-only-development-freeze.md` a direct-AST semantic fix needs a specific user disposition; IR/shared-runtime work does not.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7065.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

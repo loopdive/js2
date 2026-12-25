@@ -1,10 +1,11 @@
 ---
 id: 6806
 title: "codegen: `String(boolArr)` → the array itself / `boolArr + \"\"` → \"1,0\"; `[1, undefined, 3]` joins as \"1,NaN,3\"; tuples pass through `String()` and templates untouched"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-01
-updated: 2026-10-01
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -62,3 +63,7 @@ all three — the defect is confined to the value-level host path.
 - The probe matches JS on the JS-host lane; standalone lane asserted
   unchanged.
 - Rows added to `tests/issue-6788-array-carrier-toprimitive.test.ts`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6806.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

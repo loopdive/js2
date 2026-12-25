@@ -1,10 +1,11 @@
 ---
 id: 7006
 title: "standalone: array ToPrimitive through `+`/`==` renders nested array elements as `[object Object]` — `[[1,2],[3]] + ""` gives `"[object Object],[object Object]"` (node `"1,2,3"`), `[[]] == 0` is false; `String(a)` and `a.join()` are correct because two different join engines exist (`array-to-primitive.ts` vs `array-join-element.ts`)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-15
-updated: 2026-10-15
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -46,3 +47,7 @@ export function test(): string { const a: any = [[1, 2], [3]]; return a + ""; } 
 - Scoped checks before pushing: the new test file, the nearest existing equivalence files for the touched area, `npx tsc --noEmit -p .` if it is fast enough, and the chained gates from CLAUDE.md (`check-loc-budget`, `check-func-budget`, `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`).
 - Keep gc output byte-identical where the change is standalone-only; if a shared path changes, say so in the PR body and name the equivalence files that cover it.
 - Do not widen scope: one root cause per PR. Record anything adjacent you notice as a note in this file, not as code.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7006.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

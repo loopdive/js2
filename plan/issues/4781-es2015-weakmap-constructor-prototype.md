@@ -1,9 +1,10 @@
 ---
 id: 4781
 title: "ES2015 standalone WeakMap constructor prototype identity"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -142,3 +143,7 @@ the QuickJS focused suite passes 14/14.
 
 Do not claim the ES2015 edition complete from this one-row result; the
 umbrella's final 11,704/11,704 authoritative run remains required.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5074 (`9886b03dc3`, 2026-08-27); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

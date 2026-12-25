@@ -111,7 +111,7 @@ export class LlvmProgram extends CModule {
     const rows = list.items.map(({ operand }) => {
       const [priority, begins] = operand.kind === "aggregate" ? operand.items : [];
       if (!priority || !begins || !isGlobal(begins.operand))
-        throw new UnsupportedLlvmError("a begins of variables that is not a function");
+        throw new UnsupportedLlvmError("a constructor of variables that is not a function");
       return { priority: knownInteger(priority)!, name: begins.operand.name };
     });
     return rows.sort((a, b) => a.priority - b.priority).map(({ name }) => name);
