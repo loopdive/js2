@@ -106,8 +106,10 @@ export class Names {
     return value && this.#readBefore.has(symbol) ? join(value, UNDEFINED) : value;
   }
 
-  isWrittenOnce(symbol: ts.Symbol): boolean {
-    return this.index.stores.get(symbol)?.length === 1;
+  /** What stores in the name, where one place does. The initializer of a `let` or `const` is no store. */
+  onlyTarget(symbol: ts.Symbol): ts.Node | undefined {
+    const stores = this.index.stores.get(symbol);
+    return stores?.length === 1 ? stores[0]!.target : undefined;
   }
 
   /** Nothing in the loop around `step`, or in another function, stores in the name. */
