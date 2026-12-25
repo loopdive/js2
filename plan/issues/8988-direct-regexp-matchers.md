@@ -59,6 +59,10 @@ Node 22.24, 2026-12-24, shared cloud machine with four cores.
 - A repeated group name (`(?<y>a)|(?<y>b)`) has a group of its own behind the pattern's, so the function hands back every
   slot. The rows of `tests/issue-8847.test.ts` that show it need Node 24.
 
+- Issue 9140 landed first: a search that exhausts its step budget goes on with a linear search. The function of a pattern
+  that may need it answers `REGEXP_RUN_BUDGET_EXHAUSTED` there, the literal keeps the program behind the marker and
+  number, and `__regex_resume_linear` starts the linear search with it. Other literals store the two words only.
+
 ## Known gap, older than this change
 
 Both engines accept an empty pass of `?` and `{n,m}` whose body can be empty, where §22.2.2.3.1 step 2.b refuses it:

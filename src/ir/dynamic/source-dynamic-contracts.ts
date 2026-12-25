@@ -33,7 +33,7 @@ import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modu
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
-import { isPassedAsNumber } from "../../shared/passed-as-number.js";
+import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
@@ -51,6 +51,7 @@ import {
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
@@ -59,6 +60,7 @@ import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
+  refuseReplacedGlobal,
   unboundProgramGlobal,
   type UnboundGlobalName,
   mayReadComputedKey,
@@ -67,6 +69,7 @@ import {
   readsGlobalThisObject,
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
+  isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
@@ -587,6 +590,7 @@ export interface DynamicSourceInput {
   /** The oracle binding resolution asks; absent: the checker's. */
   readonly oracle?: TypeOracle;
   readonly policy: SourcePolicy;
+  readonly libraryRole?: LibraryRole;
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
@@ -753,7 +757,7 @@ export function programDynamicContracts(
     readonly moduleExports: ModuleExports;
   },
 ): ProgramDynamicContracts {
-  const { checker } = input;
+  const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
@@ -788,9 +792,14 @@ export function programDynamicContracts(
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
     !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
   const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
+  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
+  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
   const ownsGlobalObject =
-    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
+    nativeDynamicLane(policy) &&
+    (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
+  const wholeRuntime = libraryRole !== undefined;
+  if (libraryRole === "library") refuseReplacedGlobal(sourceFiles);
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
   const globalNames = programGlobalNames(checker, sourceFiles);
@@ -800,11 +809,12 @@ export function programDynamicContracts(
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
-        script: entry!,
+        startup: ownStartup,
         sources: own,
         isScriptThis: (node) => topLevelThis(node) === "script",
         globals,
         scriptReceiverWrites,
+        sharesGlobalObject: wholeRuntime,
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
@@ -855,12 +865,13 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
-      inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts).numberVectors.isInPlace,
+      inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
       throwsErrors: input.unlowerableBodies?.throwsErrors,
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
+    wholeRuntime,
   });
   const { held: objects, costs } = facts;
   // (#8720) The realm's caller exists only where module-init installs it.
@@ -932,7 +943,7 @@ export function programDynamicContracts(
               excludedGlobalKey(id.text)
             )
               return false;
-            return declaredOnlyByThisWrites(checker, id.text, outer);
+            return declaredOnlyByPropertyWrites(checker, id.text, outer);
           },
           unboundGlobalName: unboundProgramGlobal(
             checker,
@@ -969,7 +980,8 @@ export function programDynamicContracts(
           mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () => builtinCaller,
+          // (#8635) A library's initialization has installed one that knows every built-in.
+          realmBuiltinCaller: () => builtinCaller && libraryRole !== "on-library",
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -1021,21 +1033,10 @@ export function programDynamicContracts(
   };
 }
 
-/** Whether no declaration but writes of `this.name = …` binds `name` in the scope of `outer`. */
-function declaredOnlyByThisWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
+/** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
+function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
   const symbol = checker.resolveName(name, outer, ts.SymbolFlags.Value, false);
-  return (
-    !symbol ||
-    (!!symbol.declarations?.length &&
-      symbol.declarations.every(
-        (d) =>
-          ts.isBinaryExpression(d) &&
-          d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isPropertyAccessExpression(d.left) &&
-          d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          d.left.name.text === name,
-      ))
-  );
+  return !symbol || (!!symbol.declarations?.length && symbol.declarations.every((d) => isGlobalPropertyWrite(d, name)));
 }
 
 /** {@link ProgramDynamicContracts.propagatedResult} */
@@ -1118,7 +1119,8 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isStoredIntoBuffer(e) ||
-      isPassedAsNumber(e, oracle) ||
+      isPassedAsProven(e, oracle) ||
+      isReturnedAsProven(e) ||
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");

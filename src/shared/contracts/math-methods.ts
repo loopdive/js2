@@ -58,14 +58,17 @@ export const REALM_MATH_ALGORITHMS: readonly RealmMathAlgorithm[] = [
 /** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
 export const MATH_SUM_PRECISE = "sumPrecise";
 
+/** (#9126) §21.3.2.18: it takes any number of Numbers, and no numeric intrinsic adds their squares. */
+export const MATH_HYPOT = "hypot";
+
 /** The Math functions a call through their function value runs. */
-export const MATH_METHODS_CALLED_AS_VALUES = [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE] as const;
+export const MATH_METHODS_CALLED_AS_VALUES = [...REALM_MATH_ALGORITHMS, MATH_HYPOT, MATH_SUM_PRECISE] as const;
 
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
   f16round: 1,
-  hypot: 2,
+  [MATH_HYPOT]: 2,
   [MATH_RANDOM]: 0,
   [MATH_SUM_PRECISE]: 1,
 });
@@ -81,8 +84,9 @@ export function mathParameters<T>(plan: { readonly arity: number }, values: read
 /**
  * The Math functions whose direct call the Prepared front end does not refuse when the realm's numeric plan gives no
  * value, each for its own reason: `pow` has a second arm in the front end (the exponentiation operator's, which takes
- * the operands the plan declines), and (#8359) `sumPrecise` has no numeric plan at all, because its argument is an
- * iterable: its call goes through the realm's function object. A name joins only with such a reason, not because it
- * is a Math function.
+ * the operands the plan declines), and (#8359) `sumPrecise`, whose argument is an iterable, and (#9126) `hypot`, which
+ * is a loop over its arguments, have no numeric plan at all: their call goes through the realm's function object. A
+ * name joins only with such a reason, not because it is a Math function.
  */
-export const realmAnswersMathCall = (method: string): boolean => method === "pow" || method === MATH_SUM_PRECISE;
+export const realmAnswersMathCall = (method: string): boolean =>
+  method === "pow" || method === MATH_HYPOT || method === MATH_SUM_PRECISE;

@@ -46,7 +46,7 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
-import { isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
+import { EQUALITY_OPERATORS, isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 import {
   bindingIsUniqueAndNeverWritten,
   isBindingSiteName,
@@ -74,6 +74,8 @@ interface PrototypeUse {
   reflective: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
   globalObjectEscapes: boolean;
+  /** The same names have a use other than as the operand of `typeof`. */
+  namesGlobalObject: boolean;
   /**
    * Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may
    * run.
@@ -139,12 +141,17 @@ export function mayReadGlobalBindingWriter(name: string): boolean {
 
 const cache = new WeakMap<ts.SourceFile, PrototypeUse>();
 
+const afterUnseenCode = new WeakSet<ts.SourceFile>();
+/** (#8635) Code the program does not hold, a stored library's, has run in its realm: any prototype may be patched. */
+export const markRunsAfterUnseenCode = (sourceFile: ts.SourceFile): void => void afterUnseenCode.add(sourceFile);
+export const runsAfterUnseenCode = (sourceFile: ts.SourceFile): boolean => afterUnseenCode.has(sourceFile);
+
 export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
   return prototypeUse(sourceFile).writes.has(intrinsic);
 }
 
 export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
-  return prototypeUse(sourceFile).mayPatch.has(intrinsic);
+  return runsAfterUnseenCode(sourceFile) || prototypeUse(sourceFile).mayPatch.has(intrinsic);
 }
 
 /**
@@ -173,10 +180,22 @@ export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).globalObjectEscapes;
 }
 
+/**
+ * (#9090) Whether the source has the global object at hand at all. {@link sourceMayWriteGlobalObject} asks for writes
+ * under a name the source does not spell and lets `globalThis["k"] = v` or `this.valueOf()` pass; this does not.
+ */
+export function sourceNamesGlobalObject(sourceFile: ts.SourceFile): boolean {
+  return prototypeUse(sourceFile).namesGlobalObject;
+}
+
 /** Whether the source may run code it does not spell: `eval` (direct or indirect) or `Function`, by any name route. */
 export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).dynamicCodeReferences.length > 0;
 }
+
+/** Whether the source may run code no source of the program holds: dynamic code other than that of `closedSites`. */
+export const sourceRunsUnseenCode = (sourceFile: ts.SourceFile, closedSites?: ReadonlySet<ts.Node>): boolean =>
+  prototypeUse(sourceFile).dynamicCodeReferences.some((reference) => !closedSites?.has(reference));
 
 /** The {@link PrototypeUse.dynamicCodeReferences} that are the callee of a direct `eval(…)` call (§19.2.1.1). */
 export function sourceDirectEvalCallees(sourceFile: ts.SourceFile): readonly ts.Expression[] {
@@ -203,11 +222,7 @@ export function sourceMayWriteBindingUnseen(
 ): boolean {
   const use = prototypeUse(sourceFile);
   const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
-  return (
-    use.dynamicCodeReferences.some((reference) => !options?.closedSites?.has(reference)) ||
-    use.reflective ||
-    writes.has(name)
-  );
+  return sourceRunsUnseenCode(sourceFile, options?.closedSites) || use.reflective || writes.has(name);
 }
 
 /**
@@ -233,7 +248,7 @@ export function sourceMayWriteUnspelledMember(
   isNumber: (key: ts.Expression) => boolean = () => false,
 ): boolean {
   const { unspelledWrite, computedStoreKeys } = prototypeUse(sourceFile);
-  return unspelledWrite || !computedStoreKeys.every(isNumber);
+  return runsAfterUnseenCode(sourceFile) || unspelledWrite || !computedStoreKeys.every(isNumber);
 }
 
 /**
@@ -312,7 +327,9 @@ export function sourceMayReplaceArrayIterator(
     (use.objectIterationStatic && use.writtenNames.has("Object")) ||
     readsByKey(ARRAY_ITERATOR_METHODS);
   return (
-    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) || (next && use.reflective && reachesIterator())
+    runsAfterUnseenCode(sourceFile) ||
+    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) ||
+    (next && use.reflective && reachesIterator())
   );
 }
 
@@ -328,6 +345,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       writtenMemberNames: new Set(),
       reflective: false,
       globalObjectEscapes: false,
+      namesGlobalObject: false,
       dynamicCodeReferences: [],
       computedGlobalReads: [],
       unspelledWrite: false,
@@ -362,12 +380,6 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
           found.constructorMembers.set(intrinsic, members);
           constructorUse(reference).forEach((member) => members.add(member));
         }
-        if (
-          GLOBAL_OBJECT_NAMES.has(name) &&
-          !(ts.isIdentifier(node) && ownNames.has(name)) &&
-          !isInertIntrinsicUse(reference)
-        )
-          found.globalObjectEscapes = true;
         if (isComputedGlobalRead(reference)) {
           found.computedGlobalReads.push(reference);
           for (const intrinsic of PATCHABLE as ReadonlySet<PatchableIntrinsic>) {
@@ -378,8 +390,13 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         if (DYNAMIC_CODE_NAMES.has(name) && !isPrototypeReadOrOperand(reference))
           found.dynamicCodeReferences.push(reference);
       }
-      if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertIntrinsicUse(node as ts.Expression))
-        found.globalObjectEscapes = true;
+      const namesGlobalObject =
+        name !== undefined && GLOBAL_OBJECT_NAMES.has(name) && !(ts.isIdentifier(node) && ownNames.has(name));
+      if (node.kind === ts.SyntaxKind.ThisKeyword || namesGlobalObject) {
+        const reference = node as ts.Expression;
+        found.globalObjectEscapes ||= !isInertIntrinsicUse(reference);
+        found.namesGlobalObject ||= !ts.isTypeOfExpression(outermost(reference).parent);
+      }
       const written = writtenName(node);
       if (written !== undefined) {
         found.writtenNames.add(written);
@@ -782,13 +799,6 @@ export function isObservedConstructor(name: ts.Node): boolean {
     !ts.isDeleteExpression(outermost(user).parent)
   );
 }
-
-const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-]);
 
 /** `node` with the parentheses and type wrappers around it. */
 function outermost(node: ts.Expression): ts.Expression {

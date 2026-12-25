@@ -18,6 +18,7 @@ import type {
 } from "./native-source-objects.js";
 import { DESCRIPTOR_RECORD_LITERALS } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
 import {
+  buildDefineElementDataDefinition,
   buildDescriptorDefineDefinition,
   buildReflectArrayLength,
   buildDescriptorsDefineDefinition,
@@ -27,8 +28,9 @@ import {
 
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
+const F64 = { kind: "f64" } as const;
 
-/** These adapters share the realm's ToPropertyDescriptor helper. */
+/** The defines of `Object`'s statics and of class elements. Most share the realm's ToPropertyDescriptor helper. */
 export function descriptorReaders(
   objectStaticOperands: (
     dependencies: NativeSourceObjectDependencies,
@@ -37,6 +39,7 @@ export function descriptorReaders(
 ): Record<
   | "js.object.reflect-array-length"
   | "js.object.descriptor-define"
+  | "js.object.define-element-data"
   | "js.object.descriptors-define"
   | "js.object.descriptor-fields",
   NativeSourceObjectRow
@@ -57,6 +60,10 @@ export function descriptorReaders(
       literals: DESCRIPTOR_RECORD_LITERALS,
       body: (dependencies, tx, helpers) =>
         buildDescriptorDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+    },
+    "js.object.define-element-data": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, F64], results: [] },
+      body: (dependencies, tx) => buildDefineElementDataDefinition(objectStaticOperands(dependencies, tx)),
     },
     "js.object.descriptors-define": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },
@@ -147,7 +154,7 @@ export function guardedDataRows(
         if (!unheld) return { locals: [], body: [{ op: "value.null" }] };
         const literal = literalKey(tx, dependencies);
         const excluded = new Map<number, (readonly NeutralInstr[])[]>();
-        for (const name of unheld.anyReceiver) {
+        for (const name of unheld.error) {
           const keys = excluded.get(name.length) ?? [];
           keys.push(literal(name));
           excluded.set(name.length, keys);

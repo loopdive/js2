@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { absentSymbolIds } from "../../../runtime/contracts/absent-symbols.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
@@ -74,6 +75,7 @@ import {
   type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
+  nativeClosureBindings,
   nativeClosureReservationInventory,
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
@@ -375,9 +377,10 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     fail("different closure root or string owner");
   const suffix = d.closurePlan.requirements.requests.slice(-d.requests.requests.length);
   same(suffix, d.requests.requests, "builtin requests are not the exact suffix of the shared closure pack");
+  const bindings = nativeClosureBindings(d.closures);
   for (const row of d.requests.requirements.intrinsics) {
-    const signature = d.closures.signatures.find((entry) => entry.id === row.signatureId)?.binding;
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)?.binding;
+    const signature = bindings.signatures.get(row.signatureId);
+    const metadata = bindings.metadata.get(row.metadataId);
     if (
       !signature ||
       !metadata ||
@@ -490,8 +493,9 @@ export function reserveNativeBuiltinFunctionResources(
   const state = tx.reserveGlobal(key + ":global:state", key + ":state", i32, true);
   // Intentionally never raised by kernel completion. The actual standard realm graph is still missing.
   const realmReady = tx.reserveGlobal(key + ":global:realm-ready", key + ":realm-ready", i32, false);
+  const bindings = nativeClosureBindings(d.closures).metadata;
   const entries = d.requests.requirements.intrinsics.map((row) => {
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)!.binding;
+    const metadata = bindings.get(row.metadataId)!;
     const prefix = key + ":" + row.id;
     const type = tx.reserveType(
       prefix + ":type",
@@ -649,6 +653,8 @@ export function reserveNativeBuiltinFunctionResources(
 function current(tx: PhysicalModuleReservations, pack: NativeBuiltinFunctionReservations): Owner {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied builtin owner");
+  // Every body of the realm asks here. What follows re-proves what the reservation has checked.
+  if (!preparedValidationEnabled()) return owner;
   assertBuiltinFunctionDataRecord(owner.dependencies);
   for (const key of Object.keys(owner.identities) as (keyof NativeBuiltinFunctionDependencies)[])
     if (owner.dependencies[key] !== owner.identities[key]) fail("substituted dependency identity");
@@ -931,7 +937,7 @@ function fillGlobalKeys(
   const { globalKeys } = requests.requirements;
   const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillGlobal(
+  tx.fillProgramGlobal(
     table,
     globalKeyTable(layout, { ...globalKeys!, realm }, heldGlobalNames(requests.requirements), d.text),
   );

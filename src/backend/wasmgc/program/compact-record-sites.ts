@@ -1,93 +1,171 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { callOperands, type CallOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import { receiverPrologue } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { constructorsPassedTo } from "./shared-constructions.js";
+import { localOrigins, resolve, type LocalOrigins, type Site } from "./local-origins.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-type Site = readonly [NeutralInstr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
 export type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
 // Unless most objects are records, a smaller one costs more to search than it saves.
 const MIN_FIELDS = 3;
 
-// This pass only predicts the allocation cost. None of these observations can
-// discharge a JS guard, even for a binding with one syntactic assignment.
-function inspect(body: NeutralInstr[], visit: (op: NeutralInstr, ops: NeutralInstr[], i: number) => void) {
-  const definitions = new Map<number, Site | null>();
-  const seen = new WeakSet<NeutralInstr[]>();
-  function scan(ops: NeutralInstr[]): void {
-    if (seen.has(ops)) return;
-    seen.add(ops);
-    for (const [i, op] of ops.entries()) {
-      if (op.op === "local.set" || op.op === "local.tee")
-        definitions.set(op.index, definitions.has(op.index) ? null : [ops, i - 1]);
-      visit(op, ops, i);
-      walkChildren(op, scan);
-    }
-  }
-  scan(body);
-  return (op: NeutralInstr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
-}
-
-function resolve(site: Site | null | undefined) {
-  return site && site[0][site[1]];
-}
-
 function target(mod: PhysicalModuleStorage<NeutralInstr>, op?: NeutralInstr) {
   return op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
 }
 
-function smallConstructor(
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  slots: NativeReceiverSlots,
-  source: RecordSlots,
-  prologue: ReturnType<typeof receiverPrologue>,
-  index: number,
-  everywhere: boolean,
-) {
-  let fn = mod.functions[index]!;
-  let receiver = prologue?.(fn);
-  if (!receiver) {
-    // A constructor used as a value can have a forwarding entry before its receiver prologue.
-    const call = fn.body.findIndex((op) => op.op === "call");
-    if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return;
-    const forwarded = target(mod, fn.body[call]);
-    if (forwarded === undefined || !mod.functions[forwarded]) return;
-    index = forwarded;
-    fn = mod.functions[index]!;
-    receiver = prologue?.(fn);
-  }
-  if (!receiver || (receiver.sloppy && !everywhere)) return;
-  const saved = receiver.index;
-  const keys: NeutralInstr[] = [];
-  const definition = inspect(fn.body, (op, ops, i) => {
-    if (target(mod, op) !== source.set) return;
-    const base = ops[i - 4],
-      owner = ops[i - 1];
-    if (base?.op === "local.get" && base.index === saved && owner?.op === "local.get" && owner.index === saved)
-      keys.push(ops[i - 3]!);
-  });
-  const distinct = new Set<number>();
-  for (const input of keys) {
-    const key = input.op === "global.get" ? input : resolve(definition(input));
-    if (key?.op !== "global.get") return;
-    if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return;
-    distinct.add(key.index);
-  }
-  if (distinct.size >= (everywhere ? 0 : MIN_FIELDS) && distinct.size <= RECORD_WIDTH)
-    return { body: index, keys: [...distinct] };
+// What stands between the calls of an entry: arguments, and what its closure captured.
+const PASSES_OPERANDS: ReadonlySet<string> = new Set(["local.get", "local.set", "record.get", "object.as"]);
+
+/** Code that `new` runs on the object it made: a function, the write it uses, and how the function names the object. */
+interface ConstructorPart {
+  readonly index: number;
+  readonly write: number;
+  readonly isReceiver: (origin: NeutralInstr | undefined) => boolean;
+  readonly sloppy?: boolean;
 }
 
-type Allocation = { readonly site: Site; readonly binding: number | undefined };
+/** How the parts of a constructor are found and what they write. */
+interface ConstructorReader {
+  readonly mod: PhysicalModuleStorage<NeutralInstr>;
+  readonly calls: CallOperands;
+  readonly source: RecordSlots;
+  readonly prologue: ReturnType<typeof receiverPrologue>;
+  readonly slots: NativeReceiverSlots;
+  /** The entry of the constructor that the closure of `entry` holds in a field. */
+  readonly captured: (entry: number, field: number) => number | null | undefined;
+}
+
+/** What `new` runs on its object in this class: after the construction of the parent, where the class has one. */
+interface Construction {
+  readonly parts: ConstructorPart[];
+  readonly parent?: number;
+}
 
 /**
- * Whether at least half of the `new` sites name a constructor whose code is known. A record costs every access of an
+ * Reads the entry of a derived class: the field of its closure that holds the parent which the call at `body[at]`
+ * constructs. Such a call takes the parent and then the object.
+ */
+function constructedParents({ mod, calls, slots }: ConstructorReader, entry: number) {
+  const fn = mod.functions[entry]!;
+  const { origin } = localOrigins(fn, () => {});
+  return (at: number): number | undefined => {
+    const count = calls.signature(calls.target(fn.body[at]))!.params.length;
+    if (count < 2) return undefined;
+    const [parent, object] = [count, count - 1].map((fromEnd) => origin(fn.body, calls.operand(fn.body, at, fromEnd)));
+    return parent?.op === "record.get" && calls.target(object) === slots.receiver ? parent.field : undefined;
+  };
+}
+
+/**
+ * What `new` runs on the object after it entered the function `entry`: a class's field initializer, then the
+ * constructor's body, either of which can be missing. A constructor used as a value can have a forwarding entry before
+ * the body. That of a class first tests for `new`, with calls of its own, and refuses in the only `if` before it
+ * forwards. (#9145) That of a derived class forwards to its constructor or, without one, to the parent's construction,
+ * and then runs the initializer. Undefined where the entry takes no object, or the parent is not known.
+ */
+function constructorParts(reader: ConstructorReader, entry: number): Construction | undefined {
+  const { mod, calls, source, slots, prologue, captured } = reader;
+  const bodyAt = (index: number): ConstructorPart | undefined => {
+    const fn = mod.functions[index]!;
+    const receiver = prologue?.(fn);
+    if (!receiver) return undefined;
+    const saved = fn.body[receiver.end - 2];
+    return { index, write: source.set, isReceiver: (origin) => origin === saved, sloppy: receiver.sloppy };
+  };
+  const direct = bodyAt(entry);
+  if (direct) return { parts: [direct] };
+  const { define } = source;
+  const { body } = mod.functions[entry]!;
+  const parentAt = constructedParents(reader, entry);
+  const parts: ConstructorPart[] = [];
+  let takesObject = false;
+  let parent: number | undefined;
+  for (let at = body.findIndex(({ op }) => op === "if") + 1; at < body.length; at++) {
+    if (PASSES_OPERANDS.has(body[at]!.op)) continue;
+    const index = calls.target(body[at]);
+    if (index === undefined || !mod.functions[index]) break;
+    const forwarded = bodyAt(index);
+    if (forwarded) return { parts: [...parts, forwarded] };
+    takesObject ||= index === slots.receiver;
+    const held = parentAt(at);
+    if (held !== undefined) {
+      const known = captured(entry, held);
+      if (known == null) return undefined;
+      parent = known;
+      // The constructor's `this` is what `super(…)` answers, after a test of the parent. Any other `if` counts as well.
+      parts.push({ index, write: source.set, isReceiver: (origin) => origin?.op === "if" });
+    }
+    // An initializer takes the object as its first parameter.
+    if (define !== undefined && mod.functions[index]!.body.some((inner) => calls.target(inner) === define))
+      parts.push({ index, write: define, isReceiver: (origin) => origin?.op === "local.get" && origin.index === 0 });
+  }
+  return takesObject ? { parts, parent } : undefined;
+}
+
+/** The globals of the literal keys that `part` writes on the new object, `undefined` where one is not known. */
+function writtenKeys({ mod, calls, slots }: ConstructorReader, part: ConstructorPart): number[] | undefined {
+  const writes: Site[] = [];
+  const { origin } = localOrigins(mod.functions[part.index]!, (ops, i, op) => {
+    if (calls.target(op) === part.write) writes.push([ops, i]);
+  });
+  const keys: number[] = [];
+  for (const [ops, at] of writes) {
+    const object = calls.operand(ops, at, 4);
+    if (object !== undefined && !part.isReceiver(origin(ops, object))) continue;
+    const key = origin(ops, calls.operand(ops, at, 3));
+    if (key?.op !== "global.get" || !literalPropertyKey(mod.globals[key.index], slots.hashedString)) return undefined;
+    keys.push(key.index);
+  }
+  return keys;
+}
+
+/**
+ * The keys of the objects that the constructor `entry` makes, unless they are too few, too many or not known, and the
+ * body that writes them, unless a parent's constructor writes the first of them.
+ */
+function smallConstructor(
+  reader: ConstructorReader,
+  entry: number,
+  everywhere: boolean,
+  keysOf: (entry: number) => readonly number[] | undefined,
+) {
+  const construction = constructorParts(reader, entry);
+  if (!construction) return;
+  const { parts, parent } = construction;
+  if (parts.some(({ sloppy }) => sloppy) && !everywhere) return;
+  const written = [parent === undefined ? [] : keysOf(parent), ...parts.map((part) => writtenKeys(reader, part))];
+  if (written.includes(undefined)) return;
+  const keys = [...new Set(written.flatMap((each) => each!))];
+  if (keys.length >= (everywhere ? 0 : MIN_FIELDS) && keys.length <= RECORD_WIDTH)
+    return { body: parent === undefined ? parts.at(-1)?.index : undefined, keys };
+}
+
+/** The global whose value each field of the record made at `site` holds. */
+function heldGlobals(calls: CallOperands, [ops, at]: Site, origin: LocalOrigins["origin"]) {
+  const made = ops[at]!;
+  const type = made.op === "record.new" ? calls.types[made.type]?.definition : undefined;
+  return (field: number): number | undefined => {
+    const held = type?.kind === "struct" && origin(ops, calls.operand(ops, at, type.fields.length - field));
+    return held && held.op === "global.get" ? held.index : undefined;
+  };
+}
+
+/** An allocation and the global of each constructor that a call names for it, `undefined` for one no global names. */
+interface Allocation {
+  readonly site: Site;
+  bindings: readonly (number | undefined)[];
+}
+
+/**
+ * Whether at least half of the `new` sites and of the calls of shared construct functions name a constructor whose code is known. A record costs every access of an
  * ordinary object a test, and its fields are predicted from the known constructors. Octane's raytrace makes nearly all
  * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
  * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
@@ -96,7 +174,10 @@ type Allocation = { readonly site: Site; readonly binding: number | undefined };
 const mostlyKnown = (
   allocations: readonly Allocation[],
   entryOf: (binding: number | undefined) => number | null | undefined,
-): boolean => 2 * allocations.filter(({ binding }) => entryOf(binding) != null).length >= allocations.length;
+): boolean => {
+  const constructed = allocations.flatMap(({ bindings }) => bindings);
+  return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length;
+};
 
 // Collect the source closure registrations and allocations together. A closure
 // global can have an undefined placeholder before its single initialization.
@@ -110,16 +191,22 @@ export function specializeRecordAllocations(
   creator: WasmFunction<NeutralInstr>,
   children: Children,
 ) {
+  const calls = callOperands(mod);
   const readers = new Set<number>();
   const replacements = new Set<number>();
   const constructors = new Map<number, number | null>();
+  const captures = new Map<number, (field: number) => number | undefined>();
   const candidates = new Map<number, Allocation[]>();
+  /** The allocations of a function that takes their constructor as its first parameter, by function. */
+  const shared = new Map<number, Allocation[]>();
   for (const [index, fn] of mod.functions.entries()) {
     const writes: Site[] = [],
+      initializations: Site[] = [],
       allocations: Site[] = [];
-    const definition = inspect(fn.body, (op, ops, i) => {
+    const { definition, origin, originSite } = localOrigins(fn, (ops, i, op) => {
       if (op.op === "global.set") writes.push([ops, i]);
       const callee = target(mod, op);
+      if (callee !== undefined && source.initFunctions.includes(callee)) initializations.push([ops, i]);
       if (callee === source.create) allocations.push([ops, i]);
       if (source.replace !== undefined && callee === source.replace) replacements.add(index);
       if (op.op === "call" && op.funcIdx === fused) {
@@ -127,28 +214,23 @@ export function specializeRecordAllocations(
         if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
       }
     });
+    const initialized = new Set(initializations.map(([ops, i]) => origin(ops, calls.firstOperand(ops, i))));
     for (const [ops, i] of writes) {
-      const write = ops[i]!,
-        value = ops[i - 1];
+      const write = ops[i]!;
       if (write.op !== "global.set") continue;
-      const origin = resolve(definition(value));
-      if (origin?.op === "call") {
-        const body = mod.functions[target(mod, origin)!]!.body,
+      const made = originSite(ops, i - 1);
+      const value = resolve(made);
+      if (value?.op === "call") {
+        const body = mod.functions[target(mod, value)!]!.body,
           first = body[0];
         if (body.length === 1 && first?.op === "global.get" && first.index === source.undefinedGlobal) continue;
       }
       // The allocation knows its lifted entry regardless of capture count,
       // receiver storage or an extra private tag emitted for direct calls.
-      const closure = origin?.op === "record.new" && origin.sourceClosure;
-      const initializer = target(mod, ops[i - 2]);
-      const entry =
-        closure &&
-        !constructors.has(write.index) &&
-        initializer !== undefined &&
-        source.initFunctions.includes(initializer)
-          ? physicalFunctionIndex(mod, closure.target)
-          : null;
+      const closure = value?.op === "record.new" && initialized.has(value) && value.sourceClosure;
+      const entry = closure && !constructors.has(write.index) ? physicalFunctionIndex(mod, closure.target) : null;
       constructors.set(write.index, entry);
+      if (entry != null) captures.set(entry, heldGlobals(calls, made!, origin));
     }
     for (const [ops, i] of allocations) {
       const site = definition(ops[i - 1]);
@@ -166,38 +248,56 @@ export function specializeRecordAllocations(
         base.index !== owner.index
       )
         continue;
-      const callee = resolve(definition(base));
+      const named = definition(base),
+        callee = resolve(named);
       if (callee?.op !== "global.get" && !slots.recordsOnly) continue;
       const sites = candidates.get(index) ?? [];
-      sites.push({ site: [ops, i], binding: callee?.op === "global.get" ? callee.index : undefined });
+      const allocation: Allocation = {
+        site: [ops, i],
+        bindings: [callee?.op === "global.get" ? callee.index : undefined],
+      };
+      sites.push(allocation);
       candidates.set(index, sites);
+      if (named === undefined && base.index === 0) shared.set(index, [...(shared.get(index) ?? []), allocation]);
     }
+  }
+  for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()), calls)) {
+    for (const allocation of shared.get(index)!) allocation.bindings = bindings;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
   const everywhere = slots.recordsOnly === true && mostlyKnown([...candidates.values()].flat(), entryOf);
-  const prologue = receiverPrologue(mod, slots);
+  const reader: ConstructorReader = {
+    mod,
+    calls,
+    source,
+    prologue: receiverPrologue(mod, slots),
+    slots,
+    captured: (entry, field) => entryOf(captures.get(entry)?.(field)),
+  };
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
   const constructorLayouts = new Map<number, readonly number[]>();
+  const keysOf = (entry: number): readonly number[] | undefined => {
+    if (!eligible.has(entry)) {
+      eligible.set(entry, undefined);
+      const layout = smallConstructor(reader, entry, everywhere, keysOf);
+      eligible.set(entry, layout?.keys);
+      if (layout?.body !== undefined) constructorLayouts.set(layout.body, layout.keys);
+    }
+    return eligible.get(entry);
+  };
   const callers = new Set<number>();
   for (const [index, sites] of candidates) {
     const selected = new WeakMap<NeutralInstr[], Set<number>>();
     let matched = false;
     for (const {
       site: [ops, i],
-      binding,
+      bindings,
     } of sites) {
       // Without a known constructor nothing speaks against a record: a wide object leaves it at the first key too many.
-      const entry = entryOf(binding);
-      if (entry == null && !everywhere) continue;
-      if (entry != null) {
-        if (!eligible.has(entry)) {
-          const layout = smallConstructor(mod, slots, source, prologue, entry, everywhere);
-          eligible.set(entry, layout?.keys);
-          if (layout) constructorLayouts.set(layout.body, layout.keys);
-        }
-        if (!eligible.get(entry)) continue;
-      }
+      const entries = bindings.map(entryOf).filter((entry) => entry != null);
+      if (entries.length < bindings.length && !everywhere) continue;
+      if (2 * entries.filter(keysOf).length < entries.length) continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
       matched = true;
