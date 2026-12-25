@@ -760,6 +760,7 @@ export function programObjects(
   let readsObjectValue = readsGlobal("Object");
   let withEnvironment = false;
   const [memberNames, lazyIteratorNames] = [new Set<string>(), new Set<string>()];
+  let storesAccessor = false;
   let namesArrayIterationKind = false;
   const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
@@ -872,6 +873,7 @@ export function programObjects(
     }
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
+    storesAccessor ||= memberRead !== undefined && storesIteratorAccessor(memberRead, memberKey?.text);
     if (isSuperProperty(node))
       retainSuperMethods(memberKey?.text, realmFamilies, methodNames.ofPrototypes, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
@@ -965,7 +967,7 @@ export function programObjects(
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues, borrowsForString);
   const holdsIterator = iteratorKey || namesArrayIterationKind || syncGenerators;
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
-  const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
+  const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor, storesAccessor);
   const mayHoldStringObjects = wrappers.has("String");
   holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects);
   holdReadWrappers(wrappers, realmFamilies, callsStringMethods || iteratesString, readPrimitives);
@@ -1107,7 +1109,7 @@ function reserveImplicitFamilies(
 function holdLazyIterators(
   realmFamilies: Set<RealmFamily>,
   names: Set<string>,
-  { holdsIterators, reachesIterator }: IteratorReach,
+  { holdsIterators, reachesIterator }: Pick<IteratorReach, "holdsIterators" | "reachesIterator">,
   stringObjects: boolean,
 ): void {
   if (!holdsIterators) return;
@@ -1135,26 +1137,38 @@ function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
   return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
 }
 
-/** What of the iterators the source may reach (`ProgramObjects`): an iterator object, and %Iterator%. */
+/** (#9436) Whether `member`, spelled `key`, is stored into under a key of %IteratorPrototype%'s accessors. */
+const storesIteratorAccessor = (
+  member: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  key: string | undefined,
+): boolean =>
+  (key === "constructor" ||
+    (ts.isElementAccessExpression(member) && wellKnownSymbolRead(member.argumentExpression) === "toStringTag")) &&
+  isStoreTarget(member);
+
+/** What of the iterators the source may reach (`ProgramObjects`): an iterator object, %Iterator%, and its setters. */
 type IteratorReach = {
-  readonly [reach in "holdsIterators" | "reachesIterator"]: boolean;
+  readonly [reach in "holdsIterators" | "reachesIterator" | "storesIntoIterators"]: boolean;
 };
 /**
  * (#8358) An iterator object: `holds` where the source shows one, else what `keys`, `values` or `entries` read as a
  * value answers. (#8361) An async function's frame, of the generator family too, is none the source can reach. (#8397)
- * %Iterator%: that object's `constructor`, or (#8961) the global `Iterator`.
+ * %Iterator%: that object's `constructor`, or (#8961) the global `Iterator`. (#9436) The setters of its prototype: that
+ * global, or a store under a key of theirs.
  */
 function iteratorReach(
   realmFamilies: ReadonlySet<RealmFamily>,
   methodValues: ReadonlySet<string>,
   holds: boolean,
   readsConstructor: boolean,
+  storesAccessor: boolean,
 ): IteratorReach {
   const named = realmFamilies.has("iterator");
   const holdsIterators = named || holds || ITERATION_KINDS.some((kind) => methodValues.has(kind));
   return {
     holdsIterators,
     reachesIterator: named || (holdsIterators && readsConstructor),
+    storesIntoIterators: named || (holdsIterators && storesAccessor),
   };
 }
 

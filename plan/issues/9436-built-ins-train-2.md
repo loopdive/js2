@@ -46,7 +46,9 @@ two sides had solved the same problem:
 - **The texts of a Date**: main's library function (#9406) stays; the second one of #8903 is gone. Its `toJSON` and
   `Date.prototype[Symbol.toPrimitive]` are kept.
 - **The setters of `Iterator.prototype`** (#9249) have a module of their own (`dynamic-iterator-setters.ts`), as main
-  dropped the module they stood in.
+  dropped the module they stood in. A program holds them only where it names `Iterator`, or holds an iterator and stores
+  under `constructor` or `Symbol.toStringTag`: held by every program with an iterator, they and the built-in caller they
+  need took such a program from 19.9 KB to 47.6 KB. Elsewhere a store that reaches them by a computed key aborts, as on main.
 - **Accessors that run in the program** (`program-accessors.ts`): one table for Error's `stack`, `__proto__`, the legacy
   statics of RegExp (#9215) and the setters of `Iterator.prototype`.
 - **Names on the global object** (`builtin-global-binding.ts`): a name that a script declares is the declaration's

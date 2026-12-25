@@ -76,6 +76,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   iteratorKey: true,
   holdsIterators: true,
   reachesIterator: true,
+  storesIntoIterators: true,
   symbolKeys: new Set(Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]),
   delegatesYield: true,
   derivedClasses: true,

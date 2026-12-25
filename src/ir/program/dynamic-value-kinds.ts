@@ -271,6 +271,8 @@ export interface ProgramObjects {
   readonly holdsIterators?: true;
   /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
+  /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
+  readonly storesIntoIterators?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -538,6 +540,9 @@ export const reachesIteratorPrototype = (program: LegalizationProgram): boolean 
 /** (#8397) Whether a call of the program may reach %Iterator%, which the realm holds with %IteratorPrototype%. */
 export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
   program.objects.reachesIterator === true && holdsIteratorPrototype(program);
+/** (#9249) Whether a store of the program may run a setter of %IteratorPrototype%. */
+export const reachesIteratorSetters = (program: LegalizationProgram): boolean =>
+  program.objects.storesIntoIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's: the name is a binding of its own. Such a
  * program holds no Symbol value, so its objects convert as in any program without Symbols (#8880). What still asks this

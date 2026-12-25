@@ -154,6 +154,7 @@ import {
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   reachesIteratorPrototype,
+  reachesIteratorSetters,
   namesUnheldSymbol,
   readsSymbolKey,
   type LegalizationProgram,
@@ -567,8 +568,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...heldConstructorRungs(program),
     ...abstractConstructorRungs(program),
     // (#9249) A setter stores into any object, and a program that asks an iterator for its `constructor` hardly writes one:
-    // only a program that names `Iterator` holds them (19 KB instead of 47), elsewhere such a write aborts.
-    ...(holdsFamily(program, "iterator")
+    // the setters of every program with an iterator would more than double it (19 KB to 47).
+    ...(reachesIteratorSetters(program)
       ? ITERATOR_PROTOTYPE_ACCESSORS.filter(([name]) => name === "constructor" || holdsFamily(program, "symbol")).map(
           ([name]) => identityRung(iteratorAccessorId("set", name), iteratorSetter(name), {}),
         )
