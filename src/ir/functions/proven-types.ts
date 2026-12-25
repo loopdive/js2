@@ -58,7 +58,7 @@ export interface ProgramGoal {
   readonly isScript?: boolean;
   /** (#8635) A library or a program on one: the other may replace the built-ins that the object flow reads. */
   readonly sharesRealm?: boolean;
-  /** (#9190) A guarded key misses a built-in, which the object flow does not know. */
+  /** (#9190) A guarded key misses a built-in: only the numbers are proven then, without the object flow. */
   readonly guardsKeys?: boolean;
 }
 

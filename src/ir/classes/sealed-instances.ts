@@ -156,7 +156,7 @@ export function sealedSites(
     addend: sealedAddendLowering(facts.addends, shapes, bodies),
     member(node) {
       const access = accesses.get(node);
-      if (access) return new SealedMember(access, shapes, homes);
+      if (access) return new SealedMember(access, shapes, homes, bodies);
       const array = arrays.accesses.get(node);
       return array && new ProvenArrayMember(node, array, shapes);
     },

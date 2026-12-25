@@ -89,7 +89,9 @@ export function sealedInvocations(
     key,
     receivers,
     hasOtherReceivers,
-  }: SealedAccess): Pick<SealedCall, "targets" | "mayLackMethod"> | undefined => {
+  }: Pick<SealedAccess, "key" | "receivers" | "hasOtherReceivers">):
+    | Pick<SealedCall, "targets" | "mayLackMethod">
+    | undefined => {
     if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return undefined;
     const byFunction = new Map<AbstractObject | "none" | undefined, SealedConstructor[]>();
     for (const maker of receivers) {
@@ -157,7 +159,7 @@ export function sealedInvocations(
     const instances = objectsOf(known.expression(operand)).filter((object) => constructors.of(object));
     for (const instance of instances) constructors.reach(instance, "toString");
     const receivers = instances.map((instance) => constructors.of(instance)!);
-    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false, mayBeNullish: false })?.targets;
+    return targetsOf({ key: "toString", receivers, hasOtherReceivers: false })?.targets;
   };
   return { call: callAt, addend };
 }

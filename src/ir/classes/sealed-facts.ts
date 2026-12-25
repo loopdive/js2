@@ -31,6 +31,8 @@ export interface SealedAccess {
   /** Whether a value that is no instance of `receivers`, null and undefined aside, can reach it too. */
   readonly hasOtherReceivers: boolean;
   readonly mayBeNullish: boolean;
+  /** (#9512) The getters that the read runs, by the receivers that have one. */
+  readonly getters: ReadonlyMap<SealedConstructor, SealedCallable>;
 }
 
 /** A `new` that makes an instance of a sealed constructor. */
@@ -83,7 +85,7 @@ export interface SealedView {
 
 export interface SealedFacts extends SealedView {
   readonly constructors: readonly SealedConstructor[];
-  /** The functions that a direct call or `new` runs, each with what holds in its body. */
+  /** The functions that a direct call, `new` or the read of a getter runs, each with what holds in its body. */
   readonly bodies: ReadonlyMap<SealedCallable, SealedView>;
   /** Whether every read of the local, one before its first store too, finds a number, or every one a Boolean. */
   holdsScalar(local: ts.VariableDeclaration): boolean;
@@ -150,9 +152,15 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
     ) as AbstractObject[];
     if (instances.length === 0 || key === undefined) return undefined;
     for (const instance of instances) constructors.reach(instance, key);
+    const receivers = instances.map((instance) => constructors.of(instance)!);
+    const running = receivers.flatMap((maker) => {
+      const getter = maker.getters.get(key);
+      return getter ? [[maker, callableOf(getter)!] as const] : [];
+    });
     return {
       key,
-      receivers: instances.map((instance) => constructors.of(instance)!),
+      receivers,
+      getters: new Map(running),
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     };
@@ -225,11 +233,12 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
   };
   const all = viewIn(undefined, places);
   const bodies = new Map<SealedCallable, SealedView>();
-  const addBodies = ({ calls, constructions, addends }: SealedView): void => {
+  const addBodies = ({ accesses, calls, constructions, addends }: SealedView): void => {
     const run = [...[...calls.values()].map(({ targets }) => targets), ...addends.values()].flat();
     const called = run.map(({ callable }) => callable);
     const constructing = [...constructions.values()].flatMap(({ callable }) => callable ?? []);
-    for (const callable of [...called, ...constructing]) {
+    const reading = [...accesses.values()].flatMap(({ getters }) => [...getters.values()]);
+    for (const callable of [...called, ...constructing, ...reading]) {
       if (bodies.has(callable)) continue;
       const { context, fn } = callable;
       const view = context ? viewIn(context, placesIn(fn.body)) : all;

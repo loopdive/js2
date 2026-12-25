@@ -73,21 +73,22 @@ async function compiledWith(claims: Claims, compiling: () => Promise<Compiled>):
   return result;
 }
 
-const compiled = (source: string, claims: Claims, emitWat = false): Promise<Compiled> =>
-  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, emitWat } as never));
+const compiled = (source: string, claims: Claims, options: object = {}): Promise<Compiled> =>
+  compiledWith(claims, () => compile(source + READER, { ...OPTIONS, ...options } as never));
 
-export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
-  (await compiled(source, claims)).binary;
+export const binaryOf = async (source: string, claims: Claims, options?: object): Promise<Uint8Array> =>
+  (await compiled(source, claims, options)).binary;
 
 /** The text of the program's function `name`. */
 export async function textOf(source: string, name: string): Promise<string> {
-  const { wat } = await compiled(source, "real", true);
+  const { wat } = await compiled(source, "real", { emitWat: true });
   const start = wat.indexOf(`(func $${name} `);
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
 /** What the compiled `test()` gives. */
-const answerOf = async (source: string, claims: Claims): Promise<string> => answerIn(await binaryOf(source, claims));
+const answerOf = async (source: string, claims: Claims, options?: object): Promise<string> =>
+  answerIn(await binaryOf(source, claims, options));
 
 async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
@@ -101,8 +102,12 @@ async function answerIn(binary: Uint8Array): Promise<string> {
 export const hadArrays = (): boolean => structs.hasArrays;
 
 /** What the compiled `test()` gives, and the constructors that the compiler made structs for. */
-export async function run(source: string, claims: Claims = "real"): Promise<{ answer: string; sealed: string[] }> {
-  return { answer: await answerOf(source, claims), sealed: structs.names };
+export async function run(
+  source: string,
+  claims: Claims = "real",
+  options?: object,
+): Promise<{ answer: string; sealed: string[] }> {
+  return { answer: await answerOf(source, claims, options), sealed: structs.names };
 }
 
 export const engineAnswerOf = (source: string): string => String(runInContext(`${source}\ntest()`, createContext({})));

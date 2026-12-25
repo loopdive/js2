@@ -9,7 +9,7 @@ import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
-import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
+import type { ClassCode, SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
@@ -66,12 +66,10 @@ const isStoreOnly = (node: ts.Node): boolean =>
   node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
 /** (#9150) The code of a class too, where `this` is there from the start or after a leading `super(…)`. */
-const isChecked = (
-  node: ts.Node,
-): node is ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration | ts.ConstructorDeclaration =>
+const isChecked = (node: ts.Node): node is ts.FunctionDeclaration | ts.FunctionExpression | ClassCode =>
   (ts.isFunctionDeclaration(node) ||
     ts.isFunctionExpression(node) ||
-    (ts.isMethodDeclaration(node) && ts.isClassLike(node.parent)) ||
+    ((ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && ts.isClassLike(node.parent)) ||
     (ts.isConstructorDeclaration(node) && (!isDerivedConstructor(node) || startsWithSuper(node)))) &&
   node.body !== undefined;
 

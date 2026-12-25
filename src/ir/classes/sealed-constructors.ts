@@ -24,6 +24,8 @@ export interface SealedConstructor {
   readonly hasOnePrototype: boolean;
   /** Keys of its accesses that every instance finds on its prototypes, always with the same value. */
   readonly keptKeys: ReadonlySet<string>;
+  /** (#9512) What reading a key runs, for each key under which the instances find a getter: a function with a body. */
+  readonly getters: ReadonlyMap<string, AbstractObject>;
 }
 
 /** The constructors by what stands for their instances in the analysis. */
@@ -42,11 +44,13 @@ export class SealedConstructors {
     for (const [instance, layout] of layouts.ofInstance) {
       if (!("fields" in layout) || !canBeStruct(instance) || !isPlainConstructor(instance, known, receivesObject))
         continue;
+      const getters = gettersOf(instance, known, receivesObject);
+      if (!getters) continue;
       const ordinal = ordinals.get(layout.declaration) ?? 0;
       ordinals.set(layout.declaration, ordinal + 1);
       const { context } = flow.madeWith(instance, "function")!.origin;
       const hasOne = hasOnePrototype(instance, known);
-      const maker = { layout, context, ordinal, hasOnePrototype: hasOne, keptKeys: new Set<string>() };
+      const maker = { layout, context, ordinal, hasOnePrototype: hasOne, keptKeys: new Set<string>(), getters };
       this.#byInstance.set(instance, maker);
       this.#instances.set(maker, instance);
     }
@@ -79,7 +83,7 @@ export const valueWhenBorn = (instance: AbstractObject, key: string, { flow }: K
 export const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
   !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
-/** A function or a class that only `new` runs as a constructor, and whose prototypes hold data. */
+/** A function or a class that only `new` runs as a constructor. */
 function isPlainConstructor(
   instance: AbstractObject,
   known: KnownTypes,
@@ -93,13 +97,35 @@ function isPlainConstructor(
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;
   const given = flow.read(only(maker), "prototype", at);
-  const isObject = !given.open && [...given.types].every((type) => typeof type !== "string");
-  const runsCode = (above: AbstractObject): boolean =>
-    (["get", "set"] as const).some((accessor) => {
-      const { types, open } = above.accessors(accessor);
-      return types.size > 0 || open !== undefined;
-    });
-  return isObject && ![...instance.chain()].some(runsCode);
+  return !given.open && [...given.types].every((type) => typeof type !== "string");
+}
+
+/**
+ * (#9512) The getters that the instances find, or undefined where one of the accessors on their prototypes is no getter
+ * of a class that stays and has a body for direct calls.
+ */
+function gettersOf(
+  instance: AbstractObject,
+  known: KnownTypes,
+  receivesObject: (fn: ts.Node) => boolean,
+): ReadonlyMap<string, AbstractObject> | undefined {
+  const names = new Set([...instance.chain()].flatMap((above) => [...above.accessorNames()]));
+  const getters = new Map<string, AbstractObject>();
+  for (const name of names) {
+    if (instance.names()!.includes(name)) return undefined;
+    const holder = settledPrototypes(instance)?.find((above) => above.offers(name));
+    const getter = holder?.onlyGetter(name);
+    if (!getter || !isMemberOf(holder, getter, known) || !hasPlainBody(getter, known, receivesObject)) return undefined;
+    getters.set(name, getter);
+  }
+  return getters;
+}
+
+/** Whether the prototype has had the getter from the definition of its class on. */
+function isMemberOf(prototype: AbstractObject, { origin: { at } }: AbstractObject, { flow }: KnownTypes): boolean {
+  return (
+    typeof at !== "string" && api.isGetAccessorDeclaration(at) && flow.madeAt(at.parent, "prototype") === prototype
+  );
 }
 
 const isFunction = (at: ts.Node): boolean => api.isFunctionDeclaration(at) || api.isFunctionExpression(at);
@@ -138,10 +164,15 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
 export function keepsInherited(instance: AbstractObject, key: string): boolean {
-  if (instance.names()!.includes(key)) return false;
+  if (instance.names()!.includes(key) || instance.runsCode(key)) return false;
+  const isThere = (above: AbstractObject): boolean => !above.offers(key) || above.lastStore(key) < instance.born;
+  return settledPrototypes(instance)?.every(isThere) === true;
+}
+
+/** What every instance inherits from, the closest first, where it is the same for all and only the file's code changes it. */
+function settledPrototypes(instance: AbstractObject): readonly AbstractObject[] | undefined {
   const chain = [...instance.chain()];
   const isOneChain = chain.every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
-  const isSettled = (above: AbstractObject): boolean =>
-    !above.isHandedOut && !above.listed && (!above.offers(key) || above.lastStore(key) < instance.born);
-  return isOneChain && chain.every((object) => object === instance || isSettled(object));
+  const above = chain.filter((object) => object !== instance);
+  return isOneChain && above.every(({ isHandedOut, listed }) => !isHandedOut && !listed) ? above : undefined;
 }

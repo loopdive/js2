@@ -142,11 +142,12 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       [],
     ],
     [
-      "an accessor",
-      `class A { constructor(a) { this.a = a; } get two() { return this.a * 2; } }`,
-      "[new A(3).two]",
-      [],
+      "getters",
+      `class A { constructor(a) { this.a = a; } get two() { return this.a * 2; } get own() { return this; } } class B extends A { constructor() { super(1); this.b = 2; } get two() { return "b" + this.b; } }`,
+      "[new A(3).two, new B().two, new B().own.a]",
+      ["A", "B"],
     ],
+    ["a setter", `class A { constructor(a) { this.a = a; } set two(b) { this.a = b / 2; } }`, "[new A(3).two]", []],
   ] as const)("%s", async (_name, code, answer, sealed) => {
     const found = await agrees(
       `function caught(f) { try { return String(f()); } catch (e) { return e instanceof Error ? e.name : "caught " + e; } }

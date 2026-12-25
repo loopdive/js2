@@ -93,6 +93,8 @@ export class Evaluation {
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
     private readonly isScript: boolean,
+    /** A key counts as known only where the source spells it. */
+    readonly guardsKeys: boolean,
     audit?: Audit,
   ) {
     const keysAt = (at: ts.Node | undefined, index: number, value: Known) =>

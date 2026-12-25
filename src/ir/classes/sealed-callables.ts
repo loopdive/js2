@@ -18,9 +18,9 @@ import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-la
 import { isSuperCall } from "../objects/super-syntax.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
-/** (#9150) A constructor or method of a class too: `codeOf` a class is its constructor. */
+/** (#9150) A constructor, method or (#9512) getter of a class too: `codeOf` a class is its constructor. */
 export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration | ClassCode) & { readonly body: ts.Block };
-type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration;
+export type ClassCode = ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
 
 /** The code that a call or `new` of the function or class runs, or undefined for a class without a constructor. */
 export const codeOf = (maker: ts.Node): ts.Node | undefined =>
@@ -158,7 +158,7 @@ const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
   api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
 
 const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block } =>
-  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
+  (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn) || api.isGetAccessorDeclaration(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
   nodesOf(fn.body, api.isPrivateIdentifier).length === 0 &&

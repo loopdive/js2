@@ -56,7 +56,7 @@ export interface SealedBody {
 
 export type SealedBodies = ReadonlyMap<SealedCallable, SealedBody>;
 
-/** The body of each function that a direct call or `new` of the program runs. */
+/** The body of each function that a direct call, `new` or the read of a getter of the program runs. */
 export function sealedBodies(
   facts: SealedFacts,
   { storageOf }: SealedShapes,

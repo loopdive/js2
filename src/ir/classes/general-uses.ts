@@ -2,7 +2,7 @@
 /**
  * (#8948) The objects that a program uses in a way the struct of a sealed instance does not answer. The analysis
  * (`analysis/object-flow/sealed-layouts.ts`) follows these uses, so its layouts hold for them too; but they look a
- * property up without an access that spells it (`then`, `Symbol.iterator`, `toString`), or run a getter.
+ * property up without an access that spells it (`then`, `Symbol.iterator`, `toString`).
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
