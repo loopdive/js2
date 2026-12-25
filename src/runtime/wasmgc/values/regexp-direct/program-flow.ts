@@ -4,7 +4,7 @@
  * units can come first behind an instruction, and which instructions a jump or a backtrack enters.
  */
 import { INSTR_WIDTH, ReOp, type NativeRegExpLiteralProgram } from "../../../contracts/regexp-bytecode.js";
-import { consumedUnits, testCost, union, type UnitSet } from "./unit-set.js";
+import { consumedUnits, disjoint, sameUnits, shareOfText, testCost, union, type UnitSet } from "./unit-set.js";
 
 /** Above either bound the interpreter's shared loop is the better trade for the module's size. */
 const MAX_INSTRUCTIONS = 400;
@@ -54,25 +54,31 @@ export function directPatternSteps(program: Program): readonly PatternStep[] | u
     : undefined;
 }
 
-/**
- * The units of which one must come next for a match from step `from`, or undefined where a match may end without one.
- * Assertions count as holding, so the set may be too large.
- */
-export function firstUnits(steps: readonly PatternStep[], from: number): UnitSet | undefined {
+/** The steps that can consume the next unit from `entries` on, or undefined where a match may end without one. */
+function consumingSteps(steps: readonly PatternStep[], entries: readonly number[]): readonly number[] | undefined {
   const seen = new Set<number>();
-  let first: UnitSet = [];
-  const pending = [from];
+  const consuming: number[] = [];
+  const pending = [...entries];
   while (pending.length) {
     const at = pending.pop()!;
     if (seen.has(at)) continue;
     seen.add(at);
     const { op, a, b, units } = steps[at]!;
     if (op === ReOp.MATCH) return undefined;
-    if (units) first = union(first, units);
+    if (units) consuming.push(at);
     else if (op === ReOp.SPLIT) pending.push(a, b);
     else pending.push(op === ReOp.JMP ? a : at + 1);
   }
-  return testCost(first) <= MAX_TEST_COST ? first : undefined;
+  return consuming;
+}
+
+/**
+ * The units of which one must come next for a match from step `from`, or undefined where a match may end without one.
+ * Assertions count as holding, so the set may be too large.
+ */
+export function firstUnits(steps: readonly PatternStep[], from: number): UnitSet | undefined {
+  const first = consumingSteps(steps, [from])?.reduce<UnitSet>((all, at) => union(all, steps[at]!.units!), []);
+  return first && testCost(first) <= MAX_TEST_COST ? first : undefined;
 }
 
 /**
@@ -106,4 +112,57 @@ export function enteredSteps(steps: readonly PatternStep[]): readonly number[] {
 export function matchesOnlyAtStart(steps: readonly PatternStep[]): boolean {
   const first = steps.find(({ op }) => op !== ReOp.SAVE)!;
   return first.op === ReOp.BOL && first.a === 0;
+}
+
+/**
+ * (#9152) The split of the greedy loop over one set that a pattern begins with (`x+`, `x*`), where nothing behind the
+ * loop can start with a unit of the set. Every attempt from a place in one run of such units leaves the loop at the
+ * run's end and does the same from there, so where the first fails, the next place to try is that end. A jump back would
+ * enter the loop at a later place: none may exist.
+ */
+export function leadingLoop(steps: readonly PatternStep[]): number | undefined {
+  const split = steps.findIndex(({ op, units }) => op !== ReOp.SAVE && !units);
+  const looped = unitLoop(steps, split);
+  if (!looped || !steps.slice(0, split).every(({ units }) => !units || sameUnits(units, looped))) return undefined;
+  const { a: body, b: behind } = steps[split]!;
+  const first = firstUnits(steps, behind);
+  const jumps = steps.slice(Math.max(split, body + 1) + 1);
+  const comesBack = jumps.some(
+    ({ op, a, b }) => (op === ReOp.JMP && a <= split) || (op === ReOp.SPLIT && Math.min(a, b) <= split),
+  );
+  return first && disjoint(looped, first) && !comesBack ? split : undefined;
+}
+
+/** A shorter window costs a text full of its units more than it saves others. */
+const MIN_WINDOW = 4;
+/** A longer window skips little more: long patterns accept most units somewhere. */
+const MAX_WINDOW = 16;
+/** Where more of a text than this is in the window's set, the test would seldom skip anything. */
+const MAX_WINDOW_SHARE = 0.3;
+
+export interface SearchWindow {
+  readonly size: number;
+  readonly units: UnitSet;
+}
+
+/**
+ * (#9152) A window of `size` units and the `units` a match can have in it: every match is at least that long, so where
+ * the window's last unit is none of them, no match begins in the window. The size that skips most is taken; undefined
+ * where none skips enough. Assertions count as holding, as in {@link firstUnits}.
+ */
+export function searchWindow(steps: readonly PatternStep[]): SearchWindow | undefined {
+  let best: (SearchWindow & { readonly skipped: number }) | undefined;
+  let units: UnitSet = [];
+  let entries: readonly number[] = [0];
+  for (let size = 1; size <= MAX_WINDOW; size++) {
+    const consuming = consumingSteps(steps, entries);
+    if (!consuming) break;
+    for (const at of consuming) units = union(units, steps[at]!.units!);
+    const share = shareOfText(units);
+    if (share > MAX_WINDOW_SHARE || testCost(units) > MAX_TEST_COST) break;
+    const skipped = size * (1 - share);
+    if (size >= MIN_WINDOW && skipped > (best?.skipped ?? 0)) best = { size, units, skipped };
+    entries = consuming.map((at) => at + 1);
+  }
+  return best;
 }

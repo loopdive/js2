@@ -423,6 +423,7 @@
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
         "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
+        "src/backend/wasmgc/program/forking-map.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -660,6 +661,7 @@
         "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
+        "src/runtime/wasmgc/values/known-property-table.ts",
         "src/runtime/wasmgc/values/regexp-direct/unit-set.ts",
         "src/runtime/wasmgc/values/regexp-direct/program-flow.ts",
         "src/runtime/wasmgc/values/regexp-direct/matcher-body.ts",
@@ -3137,6 +3139,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-state.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -8323,6 +8330,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/key-hash-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/known-property-table.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
