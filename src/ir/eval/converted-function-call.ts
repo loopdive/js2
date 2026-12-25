@@ -29,14 +29,16 @@ export function convertedFunctionCall(
   const passed = site.arguments ?? [];
   if (!isBuiltInFunction(site.expression, rewrite.facts.isBuiltin) || passed.some(ts.isSpreadElement)) return undefined;
   const constants = constantTexts(passed) ?? argumentTexts(site, true);
-  if (constants) return functionOfTexts(constants, rewrite);
+  const isRejected = (made: readonly string[]) => rejectsFunctionTexts(made, rewrite.facts.isValidScript);
+  const throws = () => thrownSyntaxError(rewrite);
+  if (constants) return (isRejected(constants) ? throws() : undefined) ?? functionOfTexts(constants, rewrite);
   const numbered = (name: string) => passed.map((_, index) => `${name}_${index}`);
   const [values, texts] = [numbered(WRITTEN_VALUE), numbered(TEXT)];
   const expected = whereExpected(guessedTexts(passed, site), {
     is: (guess) => texts.map((text, index) => `${text} === ${JSON.stringify(guess[index])}`).join(" && "),
     run: (guess) => functionOfGuess(guess, rewrite),
-    isRejected: rejectsFunctionTexts,
-    throws: () => thrownSyntaxError(rewrite),
+    isRejected,
+    throws,
   });
   const otherwise = `((${CALLEE}) => ${CALLEE}(${texts.join(", ")}))(Function)`;
   const convert = `((${texts.join(", ")}) => ${expected}${otherwise})`;

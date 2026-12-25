@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What TypeScript says of a JavaScript text only once a program holds it, of which a parse alone reports nothing. */
-import { ts } from "../typescript.js";
+import { ts } from "../ts-api.js";
 
 /** No library and no other file: the program is there for the text's syntax. */
 const OPTIONS: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true, target: ts.ScriptTarget.ESNext };

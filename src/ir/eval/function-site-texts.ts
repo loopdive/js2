@@ -6,6 +6,7 @@
  * `Function` text shares with an `eval` text, on its callee and on what a separate script may hold, stand here too.
  */
 import {
+  breaksScriptRules,
   hasScriptOnlyEarlyError,
   htmlCommentsAsLineComments,
   parseEvalSource,
@@ -113,11 +114,15 @@ export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDe
 }
 
 /** The declaration of the function that `texts` certainly make. */
-export function certainDeclaration(texts: readonly string[]): ts.FunctionDeclaration | undefined {
+export function certainDeclaration(
+  texts: readonly string[],
+  isValidScript: (text: string) => boolean,
+): ts.FunctionDeclaration | undefined {
   const pieces = functionPieces(texts);
   const sourceFile = pieces && parsedPieces(pieces, "function");
   return sourceFile &&
     sloppyScriptCertainlyParses(sourceFile) &&
+    isValidScript(sourceFile.text) &&
     spansOneFunction(sourceFile, "anonymous", pieces.parameters)
     ? literalFunctionDeclaration(sourceFile)
     : undefined;
@@ -219,10 +224,11 @@ export function rejectsLiteralFunctionText(site: FunctionSite, allowStringBindin
   return pieces !== undefined && rejectsFunctionPieces(pieces);
 }
 
-/** The same of a site whose arguments are `texts`. */
-export function rejectsFunctionTexts(texts: readonly string[]): boolean {
+/** The same of a site whose arguments are `texts`, by the early errors too that `isValidScript` knows. */
+export function rejectsFunctionTexts(texts: readonly string[], isValidScript: (text: string) => boolean): boolean {
   const pieces = functionPieces(texts);
-  return pieces !== undefined && rejectsFunctionPieces(pieces);
+  if (!pieces) return false;
+  return rejectsFunctionPieces(pieces) || breaksScriptRules(parsedPieces(pieces, "function"), isValidScript);
 }
 
 /** Whether a `Function` site with the constant arguments `texts` is one the program can hold. */

@@ -3,7 +3,9 @@
 // (#9378) `eval` and `Function` with texts that reach them through parameters, lists, loops and templates, and with
 // texts that are no program, on the strict Prepared entry against Node.
 import { describe, expect, it } from "vitest";
+import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
 import {
+  breaksScriptRules,
   parseEvalSource,
   sloppyScriptCertainlyParses,
   sloppyScriptCertainlyThrows,
@@ -69,8 +71,14 @@ describe("#9378 texts that reach Function through the program", () => {
 });
 
 describe("#9378 the proofs about a Script", () => {
-  const throws = (text: string) => sloppyScriptCertainlyThrows(parseEvalSource(text, false, false).sourceFile);
-  const parses = (text: string) => sloppyScriptCertainlyParses(parseEvalSource(text, false, false).sourceFile);
+  const scriptOf = (text: string) => parseEvalSource(text, false, false).sourceFile;
+  const isValidScript = (text: string) =>
+    detectEarlyErrors(scriptOf(text), { scriptGoal: true, scriptTopLevel: true }).every(
+      (e) => e.severity === "warning",
+    );
+  const throws = (text: string) =>
+    sloppyScriptCertainlyThrows(scriptOf(text)) || breaksScriptRules(scriptOf(text), isValidScript);
+  const parses = (text: string) => sloppyScriptCertainlyParses(scriptOf(text)) && isValidScript(text);
 
   it("reject what is no Script", () => {
     for (const text of [

@@ -28,7 +28,9 @@ export const functionOfTexts = (texts: readonly string[], rewrite: EvalRewrite):
 export const functionOfGuess = (texts: readonly string[], rewrite: EvalRewrite): string | undefined =>
   fitsProgram(sourceTextOfTexts(texts, "function"))
     ? (placedFunction(texts, rewrite) ??
-      (hasFunctionText(texts, propertiesBeside(rewrite.file)) ? callOfFunction(texts) : uncallableFunction(texts)))
+      (hasFunctionText(texts, propertiesBeside(rewrite.file))
+        ? callOfFunction(texts)
+        : uncallableFunction(texts, rewrite)))
     : undefined;
 
 /**
@@ -54,8 +56,8 @@ const callOfFunction = (texts: readonly string[]): string =>
  * A function with the length and the text of the one that `texts` make, which has no place in the program: it exists,
  * and a call of it aborts, as one of dynamic code without a source does. Undefined where the texts may make none.
  */
-function uncallableFunction(texts: readonly string[]): string | undefined {
-  const declaration = certainDeclaration(texts);
+function uncallableFunction(texts: readonly string[], { facts }: EvalRewrite): string | undefined {
+  const declaration = certainDeclaration(texts, facts.isValidScript);
   if (!declaration) return undefined;
   const { parameters } = declaration;
   const optional = parameters.findIndex(({ initializer, dotDotDotToken }) => initializer ?? dotDotDotToken);

@@ -39,9 +39,9 @@ diagnostics of TypeScript were trusted by a short list of codes.
    a wrong guess never runs, and there is no interpreter in the program. A guess that no program can hold, one with
    TypeScript's own syntax, is left out.
 3. **SyntaxErrors** (`src/frontend/eval/script.ts`): every parse error of TypeScript is one, but for the seven codes it
-   reports in valid JavaScript too, and the early-error rules of the compiler count. `parsesAsScript` names more of the texts
+   reports in valid JavaScript too, and for a guess the early-error rules of the compiler count, which the rewrite gets as `isValidScript`. `parsesAsScript` names more of the texts
    that TypeScript reads as another program; those stay unproven. That a text is valid (`sloppyScriptCertainlyParses`)
-   needs TypeScript's checker as well (`checker-errors.ts`): its parser accepts type annotations in JavaScript.
+   needs TypeScript's checker as well (`src/shared/typescript-syntax.ts`): its parser accepts type annotations in JavaScript.
 4. **Functions**: a text that reads `eval` or `arguments` in a way the program has no place for makes a function with
    the right `length`, `name` and text whose call aborts (`uncallableFunction`).
 5. **Literals only sloppy code has** (`octal-literals.ts`): `010` and `"\01"` run with the spelling all code has, in sloppy texts alone.
@@ -54,7 +54,7 @@ rejected.
 
 ## Result
 
-Prepared census against main 552b9ba5a3, 2026-12-25: 71 more files of `staging/` pass and none stops passing. Of the
+Prepared census against main 552b9ba5a3, 2026-12-25: 72 more files of `staging/` pass and none stops passing. Of the
 2,608 files of test262 that call `eval` or `Function`, the rewrite writes other code in 150; those and the 190 open
 staging files were measured in both trees. The rules for a SyntaxError were run over every Script of test262: no valid
 one is rejected.

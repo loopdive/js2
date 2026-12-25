@@ -3,13 +3,12 @@
  * The static half of a literal eval: parsing its Script and the SyntaxErrors PerformEval raises before running it.
  * Pure syntax over a foreign SourceFile; the legacy fold, the runtime-eval provider and the IR read it.
  */
-import { detectEarlyErrors } from "../../compiler/early-errors/index.js";
 import { ts } from "../typescript.js";
 import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
-import { checkerAccepts } from "./checker-errors.js";
+import { checkerAccepts } from "../../shared/typescript-syntax.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import {
   evalCallerCapabilities,
@@ -221,19 +220,21 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
     );
   // A legacy octal literal in strict code (§12.9.3.1); the rules find one in a strict function of a sloppy text.
   if (diagnostics.length > 0 && goal.strict) return true;
-  return staticEarlyError(sourceFile, goal) !== undefined || breaksScriptRules(sourceFile);
+  return hasUnfinishedVarList(sourceFile) || staticEarlyError(sourceFile, goal) !== undefined;
 }
 
 /** (#9378) What the caller of an eval may allow in its text, and what only some hosts have. */
 const DEPENDS_ON_CALLER = /\bsuper\b|\bnew\s*\.|#|\bimport\s*\./;
 
-/** (#9378) An early error of the text as a sloppy Script. */
-const breaksScriptRules = (sourceFile: ts.SourceFile): boolean =>
-  hasUnfinishedVarList(sourceFile) ||
-  (!DEPENDS_ON_CALLER.test(sourceFile.text) &&
-    detectEarlyErrors(sourceFile, { scriptGoal: true, scriptTopLevel: true }).some(
-      ({ severity }) => severity !== "warning",
-    ));
+/** (#9378) The parse says what the text is, wherever it runs. */
+const isReadAsScript = (sourceFile: ts.SourceFile): boolean =>
+  parsesAsScript(sourceFile) &&
+  !DEPENDS_ON_CALLER.test(sourceFile.text) &&
+  parseDiagnostics(sourceFile).every(({ code }) => OCTAL_CODES.has(code));
+
+/** (#9378) The Script has one of the early errors that a compile reports, which `isValidScript` knows. */
+export const breaksScriptRules = (sourceFile: ts.SourceFile, isValidScript: (text: string) => boolean): boolean =>
+  isReadAsScript(sourceFile) && !isValidScript(sourceFile.text);
 
 /** `var`, `var a,` or `var {a}`: TypeScript recovers a missing declarator or initializer without a parse diagnostic. */
 const hasUnfinishedVarList = (node: ts.Node): boolean =>
@@ -245,14 +246,15 @@ const hasUnfinishedVarList = (node: ts.Node): boolean =>
         node.declarations.some(({ name, initializer }) => !ts.isIdentifier(name) && !initializer)))) ||
   ts.forEachChild(node, hasUnfinishedVarList) === true;
 
-/** (#9378) No check finds a SyntaxError in the text of a sloppy global Script: not the negation, some texts prove neither. */
+/**
+ * (#9378) No check here finds a SyntaxError in the text of a sloppy global Script. Not the negation of
+ * {@link sloppyScriptCertainlyThrows}: some texts prove neither.
+ */
 export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean =>
-  parsesAsScript(sourceFile) &&
-  !DEPENDS_ON_CALLER.test(sourceFile.text) &&
-  parseDiagnostics(sourceFile).every(({ code }) => OCTAL_CODES.has(code)) &&
+  isReadAsScript(sourceFile) &&
   !hasScriptOnlyEarlyError(sourceFile) &&
   staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) === undefined &&
-  !breaksScriptRules(sourceFile) &&
+  !hasUnfinishedVarList(sourceFile) &&
   // No check here compares a `var` with the names that the pattern of a `catch` around it binds.
   !/\bcatch\s*\(\s*[[{]/.test(sourceFile.text) &&
   checkerAccepts(sourceFile);

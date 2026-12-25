@@ -27,6 +27,7 @@ import {
   evalTextSite,
   isValidEvalSite,
   rejectsEvalSite,
+  rejectsScript,
 } from "./literal-eval-site.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { withoutOctalLiterals } from "./octal-literals.js";
@@ -99,7 +100,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   if (call.questionDotToken && (facts.mayReplaceEval || inFieldInitializer(call))) return undefined;
   const [source, ...ignored] = call.arguments;
   if (!source) return "void 0";
-  const { isRejected, run } = textsAt(call, callee?.direct === true, isHeld, rewrite);
+  const { isRejected, run, throws } = textsAt(call, callee?.direct === true, isHeld, rewrite);
   const checked = (argument: string, guesses: readonly string[]): string =>
     checkedArgument(
       argument,
@@ -107,7 +108,7 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
         is: isValue,
         run: (text) => (fitsProgram(text) ? run(text, "guess") : undefined),
         isRejected,
-        throws: () => (facts.isOnlyScript ? thrownSyntaxError(rewrite) : undefined),
+        throws,
       }),
     );
   if (ts.isSpreadElement(source) || !constantTexts(ignored)) {
@@ -120,25 +121,29 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   return partly ?? checked(source.getText(), guessedTexts([source], call).flat());
 }
 
-/** What a constant text does at `call`: whether it certainly throws a SyntaxError, and what runs it. */
+/** What a constant text does at `call`: whether it certainly throws a SyntaxError, what runs it, and what throws. */
 function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, rewrite: EvalRewrite) {
+  const { facts } = rewrite;
   const siteOf = (text: string) => evalTextSite(call, isDirect, text);
+  const throws = () => (facts.isOnlyScript ? thrownSyntaxError(rewrite) : undefined);
   const isRejected = (text: string): boolean => {
     const site = siteOf(text);
-    return site !== undefined && rejectsEvalSite(call, site);
+    return site !== undefined && rejectsScript(call, site, facts.isValidScript);
   };
   const run = (constant: string, kind: TextKind): string | undefined => {
     const isSloppy = siteOf(constant)?.script.evalIsStrict === false;
     const text = withOwnEvals(isSloppy ? withoutOctalLiterals(constant) : constant, rewrite, false);
     const site = siteOf(text);
     if (!site) return undefined;
-    if ((isHeld || call.questionDotToken) && rejectsEvalSite(call, site)) return INVALID_TEXT;
+    // The later stages know this error of a plain call.
+    if (rejectsEvalSite(call, site)) return isHeld || call.questionDotToken ? INVALID_TEXT : undefined;
+    if (isRejected(text)) return throws();
     const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
       ? runInParameters(call, textWithOwnNames(site, vars), vars, rewrite)
       : inlinedText(call, site, rewrite, kind);
   };
-  return { isRejected, run };
+  return { isRejected, run, throws };
 }
 
 /** `text`, whose `var`s have the names that `vars` gives the parameters around the call. */
