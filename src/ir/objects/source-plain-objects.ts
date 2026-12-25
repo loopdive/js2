@@ -730,7 +730,7 @@ export function programObjects(
   const memberNames = new Set<string>();
   const lazyIteratorNames = new Set<string>();
   let namesArrayIterationKind = false;
-  let namesIterableCollection = COLLECTION_ITERATOR_KINDS.some(readsGlobal);
+  const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
   const newTargets = newTargetSurvey(globalConstructors);
   let iterates = globalConstructors.some(iteratesArgument);
@@ -764,7 +764,7 @@ export function programObjects(
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     newTargets.note(node, ctor, use === "value");
-    namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
+    for (const name of COLLECTION_ITERATOR_KINDS) if (name === ctor?.name) iterableCollections.add(name);
     withEnvironment ||= ts.isWithStatement(node);
     if (ts.isWithStatement(node)) symbolKeys.add("unscopables");
     iterates ||= iteratesValue(node);
@@ -889,8 +889,9 @@ export function programObjects(
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
   reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
-    held: namesIterableCollection,
-    iterated: iterates || memberNames.has("from") || memberNames.has("fromAsync"),
+    held: iterableCollections.size > 0,
+    iterated: iterates || Object.values(ITERATING_STATICS).some((names) => names.some((name) => memberNames.has(name))),
+    yieldsEntries: iterableCollections.has("Map") || memberNames.has("entries"),
   });
   if (parsesJson) reserveParsedJson(realmFamilies, methodValues);
   present ||= parsesJson;
@@ -937,7 +938,7 @@ export function programObjects(
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype, (#9167) and
   // `toString` / `valueOf` / `constructor` on the prototype of each primitive the receiver may be.
   for (const wrapper of readPrimitives) holdWrapper(wrappers, realmFamilies, wrapper);
-  if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
+  if (iterableCollections.size > 0) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   present ||= functionValues.some(mayOwnPrototype);
   copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
@@ -1297,15 +1298,18 @@ function reserveIterators(
   methodValues: Set<string>,
   iteratorKey: boolean,
   namesKind: boolean,
-  collections: { readonly held: boolean; readonly iterated: boolean },
+  /** `yieldsEntries`: the default iterator of a Map is its `entries`. */
+  collections: { readonly held: boolean; readonly iterated: boolean; readonly yieldsEntries: boolean },
 ): void {
+  if (collections.held && (namesKind || collections.iterated)) {
+    realmFamilies.add("collectionIterator");
+    // An entry is an Array, which the program may iterate in its turn.
+    if (collections.yieldsEntries) realmFamilies.add("array");
+    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
+  }
   if (namesKind && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
     realmFamilies.add("arrayIterator");
     if (iteratorKey) methodValues.add("values");
-  }
-  if (collections.held && (namesKind || collections.iterated)) {
-    realmFamilies.add("collectionIterator");
-    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
 }
 
