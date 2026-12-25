@@ -2232,6 +2232,10 @@
   ],
   "nonModules": [
     {
+      "path": "src/frontend/c/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/frontend/python/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2529,6 +2533,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Python source to typed IR (#9491) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
+    },
+    {
+      "path": "src/frontend/c",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "C source to typed IR (#9535) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
@@ -8783,6 +8795,11 @@
       "layer": "standalone-platform"
     },
     {
+      "path": "src/runtime/platform/wasi/addressed-command.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/wasi/host-area.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -9911,6 +9928,14 @@
       "destination": "backend-wasmgc",
       "owner": "8948",
       "nextBoundary": "Collection and reservation of the struct types of sealed classes (#8948); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/frontend/program-input.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The program input of every source that is not TypeScript (#9535); it follows src/ir/abi-bindings.ts."
     },
     {
       "path": "src/ir/passes/rewriting.ts",

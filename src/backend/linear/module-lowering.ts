@@ -29,7 +29,7 @@ import { HostRegions } from "./host-regions.js";
 import { keepsObjects } from "./kept-objects.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
-import { pagesOf } from "./memory-image.js";
+import { PAGE_SIZE, pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -49,15 +49,19 @@ interface LinearStart {
   readonly nestedCalls?: boolean;
 }
 
-/** A program without objects has nothing to lower and is returned as it is. */
+/**
+ * A program without objects has nothing to lower and is returned as it is. One that addresses memory itself can have
+ * constant objects: they lie behind the pages that it says are its own.
+ */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
   { start, reserved, nestedCalls = false }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
-  if (program.imports.length || program.tables.length || program.memories.length)
-    throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program, nestedCalls, reserved);
+  if (program.imports.length || program.tables.length)
+    throw new Error("linear backend: a program with objects cannot have an import or a table");
+  const [own] = program.memories;
+  const lowering = new ModuleLowering(program, nestedCalls, own ? own.min * PAGE_SIZE : reserved);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -174,6 +178,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
+    if (this.#program.memories.length && this.#allocator.used)
+      throw new Error("linear backend: a program that addresses memory itself cannot make objects");
     const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     return {
       ...this.#output,

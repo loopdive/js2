@@ -15,6 +15,8 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9423]
 related: [9110, 9133, 9150, 9165, 9173, 9178, 9205, 9224, 9277, 9305, 9309, 9320, 9373, 9383]
+import-cycles-allow:
+  - frontend->ir: 52 # 2026-12-25 (#9445): 45 on main with the Python import (#9504), 7 more by the C frontend (#9535), whose own grant counts from before
 ---
 
 # #9445: speed trains 2 and 3
@@ -107,3 +109,8 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
 - **#9478, #9414 and #9476**: `keyPathReaches` of #9478 is in `unmodelled-keys.ts` now. #9414 and #9469 both added the role `cache`; it is
   one role with both rules. #9414 knew arrays only: of a record it empties the references and leaves the numbers.
 - **#9504 with #9424**: Python modules are read after `ses` is provided, and both rules for the types of a JavaScript form apply.
+- **#9535 with #9373**: the operators of numbers with a width are rows of `NUMBER_OPERATORS` too, made from
+  `machine-operators.ts`; `runtime/operator-kinds.ts` said the same a second time and is gone. An operator that both had stands
+  in `machine-operators.ts` alone, with its folding in `fold-machine-operators.ts`.
+- **#9205 with #9471**: a function object is made at the first read and stays, and with it the memory of the first call from the
+  host, once. The memory test starts with a small call.
