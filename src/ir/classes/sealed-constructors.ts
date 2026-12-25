@@ -10,8 +10,9 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { isPlainClass } from "./sealed-classes.js";
 
-/** A constructor function whose instances are structs. */
+/** A constructor function or (#9425) a class whose instances are structs. */
 export interface SealedConstructor {
   readonly layout: SealedLayout;
   /** The call of a helper that made the function, where it is told apart from the others with its text. */
@@ -75,10 +76,11 @@ export const valueWhenBorn = (instance: AbstractObject, key: string, { flow }: K
 export const isOnly = ({ types, open }: Known, object: AbstractObject | undefined): boolean =>
   !open && object !== undefined && types.has(object) && [...types].every((type) => type === object || isNullish(type));
 
-/** A function, not a class, that only `new` runs as a constructor, and whose prototypes hold data. */
+/** A function or a plain class that only `new` runs as a constructor, and whose prototypes hold data. */
 function isPlainConstructor(instance: AbstractObject, { flow }: KnownTypes): boolean {
   const { at } = instance.origin;
-  if (typeof at === "string" || !(api.isFunctionDeclaration(at) || api.isFunctionExpression(at))) return false;
+  if (typeof at === "string") return false;
+  if (!api.isFunctionDeclaration(at) && !api.isFunctionExpression(at) && !isPlainClass(at)) return false;
   const maker = flow.madeWith(instance, "function")!;
   // `Reflect.construct` and others that get the function can make objects with it.
   if (maker.listed) return false;

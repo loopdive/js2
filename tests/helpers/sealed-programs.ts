@@ -7,6 +7,7 @@ import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile } from "../../src/test262/test262-prepared-entry.js";
+import { ts } from "../../src/ts-api.js";
 
 /** `no-calls`: no call is known to run one function. `wrong`: the claim that nothing but instances of sealed constructors reaches any access of one. */
 type Claims = "real" | "none" | "no-calls" | "wrong";
@@ -18,11 +19,18 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   if (structs.claims === "none") return { ...real, constructors: [] };
   structs.names = real.constructors.map(({ layout }) => layout.name).sort();
   if (structs.claims === "no-calls") {
-    const constructions = new Map(
-      [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
+    const [ofClasses, ofFunctions] = [true, false].map((isClass) =>
+      [...real.constructions].filter(([, { maker }]) => ts.isClassLike(maker.layout.declaration) === isClass),
     );
-    // `+` on a struct has no other way than its direct call.
-    const needed = new Set([...real.addends.values()].flat().map(({ callable }) => callable));
+    const constructions = new Map([
+      ...ofClasses!,
+      ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
+    ]);
+    // `+` on a struct and `new` of a class have no other way than their direct calls.
+    const needed = new Set([
+      ...[...real.addends.values()].flat().map(({ callable }) => callable),
+      ...ofClasses!.map(([, { callable }]) => callable!),
+    ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
   }

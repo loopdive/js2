@@ -14,9 +14,15 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
+import { constructorCode, isPlainClass } from "./sealed-classes.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
-export type SealedFunction = (ts.FunctionExpression | ts.FunctionDeclaration) & { readonly body: ts.Block };
+export type SealedFunction = (
+  | ts.FunctionExpression
+  | ts.FunctionDeclaration
+  | ts.MethodDeclaration
+  | ts.ConstructorDeclaration
+) & { readonly body: ts.Block };
 
 /** What a function gets and gives, over all its calls. */
 export interface SealedCallable {
@@ -36,6 +42,7 @@ export interface SealedCallable {
   readonly result: FieldType | undefined;
 }
 
+/** What a function object runs, a class for `new`. */
 export type Callables = (made: AbstractObject) => SealedCallable | undefined;
 
 /** `callAt`: the direct call that `call` is in the current context. */
@@ -87,8 +94,8 @@ export function sealedCallables(
     if (found.has(made)) return found.get(made);
     found.set(made, undefined); // for a function that hands its arguments on to itself
     const { context } = made.origin;
-    const fn = made.origin.at as ts.Node;
-    if (isTypable(fn, known))
+    const fn = constructorCode(made.origin.at as ts.Node);
+    if (fn && isTypable(fn, known))
       found.set(
         made,
         contexts.within(context, () => describe(fn, context)),
@@ -97,15 +104,14 @@ export function sealedCallables(
   };
 }
 
-/** Whether the function has a body for direct calls whatever other functions have: it does not use its `arguments`. */
+/** Whether the code of `made` has a body for direct calls whatever other functions have: it does not use its `arguments`. */
 export function hasPlainBody(
-  made: AbstractObject,
+  { origin: { at, context } }: AbstractObject,
   known: KnownTypes,
   receivesObject: (fn: ts.Node) => boolean,
 ): boolean {
-  const { context } = made.origin;
-  const fn = made.origin.at as ts.Node;
-  if (!isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
+  const fn = constructorCode(at as ts.Node);
+  if (!fn || !isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
   return (
     !(context && makesFunctions(fn)) && known.flow.contexts.within(context, () => hasProperThis(fn, receivesObject))
   );
@@ -141,8 +147,11 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
 }
 
 /** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
-const hasNoOwnScope = (fn: ts.Node): fn is SealedFunction =>
-  api.isFunctionExpression(fn) ? !fn.name : api.isFunctionDeclaration(fn) && !!fn.body && api.isSourceFile(fn.parent);
+function hasNoOwnScope(fn: ts.Node): fn is SealedFunction {
+  if (api.isFunctionExpression(fn)) return !fn.name;
+  if (api.isFunctionDeclaration(fn)) return !!fn.body && api.isSourceFile(fn.parent);
+  return (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) && !!fn.body && isPlainClass(fn.parent);
+}
 
 /** Whether the name is bound outside the function by code that can run more than once, or only for a part of the file. */
 function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): boolean {
