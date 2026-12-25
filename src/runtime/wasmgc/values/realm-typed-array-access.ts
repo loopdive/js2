@@ -10,9 +10,8 @@
  * [[Set]] of a value that is no Number, or (#8653) not of the TypedArray's [[ContentType]], refuses by name: its
  * conversion may call the program, which the kernel does not (the IR converts first, `typedArrayElementWrite`). What the
  * realm does not model of a TypedArray refuses by name instead of answering as an ordinary object would: a definition
- * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value), one of a map of
- * properties, and a TypedArray as another object's [[Prototype]] (whose [[Get]] would read elements the ordinary walk
- * cannot see).
+ * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value), and a TypedArray as
+ * another object's [[Prototype]] (whose [[Get]] would read elements the ordinary walk cannot see).
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -21,14 +20,7 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { isOfContentType } from "./realm-bigint-array-bodies.js";
-import {
-  carrierOf,
-  isBranded,
-  resizable,
-  viewedBuffer,
-  type CarrierOperands,
-  type Definition,
-} from "./realm-buffer-bodies.js";
+import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
 import {
   ELEMENT_INDEX,
   INTEGRITY,
@@ -37,7 +29,7 @@ import {
   type RealmTypedArrayOperands,
 } from "./realm-typed-array-bodies.js";
 
-/** The entries that refuse a TypedArray outright, by the parameter it is: the object, or the prototype linked to it. */
+/** The entries that refuse a TypedArray as the prototype they link, by the parameter it is. */
 const UNMODELLED = { "object-unmodelled": 0, "prototype-unmodelled": 1 } as const;
 
 /** How a TypedArray changes a kernel entry `(object, key, …)` or `(object, …)`. */
@@ -221,13 +213,10 @@ export const buildOwnElementCountDefinition = (d: CarrierOperands): Definition =
 
 /**
  * (#8902) `(object, frozen)`: SetIntegrityLevel (§7.3.15) of a TypedArray up to its elements: [[PreventExtensions]], then
- * the TypeError where it has one, as an element's `configurable` cannot be false. Nothing for any other object. A view
- * on a resizable buffer is the named abort.
+ * the TypeError where it has one, as an element's `configurable` cannot be false. Nothing for any other object. The
+ * caller has refused a view that is not of a fixed length (`preventExtensionsOf`).
  */
-export function buildElementIntegrityDefinition(
-  d: RealmTypedArrayOperands,
-  { preventExtensions, unmodelled }: Record<"preventExtensions" | "unmodelled", FuncHandle>,
-): Definition {
+export function buildElementIntegrityDefinition(d: RealmTypedArrayOperands, preventExtensions: FuncHandle): Definition {
   const frozen = 1;
   const view = carrierOf(d, OBJECT);
   return {
@@ -236,7 +225,6 @@ export function buildElementIntegrityDefinition(
       ...isBranded(d, OBJECT, REALM_BRAND.typedArray),
       { op: "i32.eqz" },
       ifEmpty([{ op: "return" }]),
-      ...(d.viewByteLength === undefined ? [] : [...resizable(d, viewedBuffer(d, view)), ifEmpty(abort(unmodelled))]),
       get(OBJECT),
       { op: "call", funcIdx: preventExtensions },
       { op: "drop" },

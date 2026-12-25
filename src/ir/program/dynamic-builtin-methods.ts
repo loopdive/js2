@@ -157,6 +157,28 @@ export const branded =
     return [...hasBrand(b, value, brand, test), b.branch(test, then, otherwise, r, type)];
   };
 
+/** {@link branded} of a `value` that may hold a kind without brands (a function): `otherwise` there. */
+export const whereBranded =
+  (
+    b: ChainBuilders,
+    instr: IrInstr,
+    value: IrValueId,
+    brand: RealmBrand,
+    then: Arm,
+    otherwise: Arm,
+    type: IrType = CARRIER,
+  ): Arm =>
+  (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      value,
+      isOrdinaryObject,
+      branded(b, value, brand, then, otherwise, type),
+      () => otherwise,
+      r,
+      type,
+    );
+
 /**
  * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
  * (§10.1.15), into `result`.

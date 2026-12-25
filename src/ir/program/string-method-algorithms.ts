@@ -15,7 +15,7 @@ import {
   type StringHtmlMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { codePointAt, stringAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
@@ -31,7 +31,7 @@ import { stringMatchAll } from "./regexp-match-all.js";
 import { mayBeRegExp, unlessIsRegExp } from "./is-regexp.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { isUncoercible, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 import { argumentString } from "./string-operands.js";
