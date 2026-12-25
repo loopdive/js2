@@ -15,7 +15,12 @@ import { pathToFileURL } from "node:url";
 import { inlineHotCalls, MAX_HOT_BODY_BYTES, type HotCall } from "../../src/emit/hot-calls.js";
 import { specializeTypedBranches, typedBranchSites, type TypedBranch } from "../../src/emit/typed-branches.js";
 import { Reader } from "../../src/wasm/code-immediates.js";
-import { applyWasmBranchProfile, inspectWasmCode, type WasmBranchProfile } from "../../src/emit/branch-hints.js";
+import {
+  applyWasmBranchProfile,
+  inspectWasmCode,
+  type WasmBranchProfile,
+  withoutBranchHints,
+} from "../../src/emit/branch-hints.js";
 import { loadRuntimeInput } from "./acorn-runtime-input.mjs";
 
 const sha = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
@@ -285,6 +290,8 @@ export function recordBranchProfile(
   trainTypes = false,
 ): WasmBranchProfile {
   assert.equal(workloads.length, 2, "expected two training cases");
+  // An optimized module carries static hints. Training counts the directions itself.
+  training = withoutBranchHints(training);
   const hotCalls = inlineHot ? trainCalls(training, workloads, initialize) : undefined;
   if (hotCalls?.length) training = inlineHotCalls(training, inspectWasmCode(training), hotCalls);
   const typedBranches = trainTypes ? trainBranches(training, workloads, initialize) : undefined;
@@ -321,7 +328,7 @@ export function withBranchHints(
   initialize?: Run,
 ) {
   const { binary, hints, functions } = applyWasmBranchProfile(
-    evaluation,
+    withoutBranchHints(evaluation),
     recordBranchProfile(training, workloads, initialize),
   );
   return { bytes: Buffer.from(binary), hints, functions };
@@ -354,7 +361,7 @@ export function externalAcornWorkloads(
 const initialize = (exports: WebAssembly.Exports) => (exports.__module_init as CallableFunction)();
 
 /** Build a cold profile for the exact raw module, before field ordering.
- * Branch training instead uses the named, optimized module with no hints. */
+ * Branch training instead uses the named, optimized module. */
 export function recordExternalAcornProfile(
   training: Uint8Array,
   kind: "cold" | "branch",

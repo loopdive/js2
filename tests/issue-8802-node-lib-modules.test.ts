@@ -14,9 +14,10 @@ import { types as nodeTypes } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
+import { checkMembers } from "../scripts/node-lib/program.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { libraryFiles, libraryText, missingParts } from "../scripts/node-lib/program.mts";
-import { primordialsText } from "../scripts/node-lib/primordials.mts";
+import { libraryFiles, libraryText, missingParts } from "../src/node-library/library-text.js";
+import { primordialsText } from "../src/node-library/primordials.js";
 import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
 
 const roots: string[] = [];
@@ -176,7 +177,7 @@ describe("#8802 generated primordials", () => {
 
   it("names what nothing defines, and the program is then not built", () => {
     expect(define(["StringPrototypeNope"]).unknown).toEqual(["StringPrototypeNope"]);
-    const lib = library({ a: "const { StringPrototypeNope } = primordials;" });
+    const lib = library({ a: "const { StringPrototypeNope } = primordials; StringPrototypeNope();" });
     expect(() => libraryText(lib, ["a"])).toThrow("no definition for the primordials StringPrototypeNope");
   });
 });
@@ -297,14 +298,18 @@ defineLazyProperties(module.exports, 'internal/blob', ['Blob']);`,
   });
 
   it("does not build a module that would read an undefined member or option", () => {
-    expect(() => libraryText(library({ a: "const { gone } = internalBinding('util');" }), ["a"])).toThrow(
+    const check = (files: Record<string, string>) => {
+      const lib = library(files);
+      checkMembers(lib, libraryFiles(lib, ["a"]));
+    };
+    expect(() => check({ a: "const { gone } = internalBinding('util');" })).toThrow(
       "say nothing about a: internalBinding('util').gone",
     );
     const nested = "const { privateSymbols: { gone } } = internalBinding('util');";
-    expect(() => libraryText(library({ a: nested }), ["a"])).toThrow("internalBinding('util').privateSymbols.gone");
-    expect(() => libraryText(library({ a: "() => getOptionValue('--gone');" }), ["a"])).toThrow("the option --gone");
-    expect(() => libraryText(library({ a: "() => process.gone;" }), ["a"])).toThrow("a: process.gone");
-    expect(() => libraryText(library({ a: "() => process.env.ANY;" }), ["a"])).not.toThrow();
+    expect(() => check({ a: nested })).toThrow("internalBinding('util').privateSymbols.gone");
+    expect(() => check({ a: "() => getOptionValue('--gone');" })).toThrow("the option --gone");
+    expect(() => check({ a: "() => process.gone;" })).toThrow("a: process.gone");
+    expect(() => check({ a: "() => process.env.ANY;" })).not.toThrow();
   });
 });
 

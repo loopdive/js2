@@ -579,16 +579,34 @@ export function nativeInvocationTypes(
   return nativeInvocationSubstrateReservationInventory(tx, substrate).types;
 }
 
+/**
+ * (#8710) Where the program holds the whole runtime, its dispatchers are those of every program: they have an arm for
+ * each signature a function in a dynamic value can have, whether or not some function of this program has it.
+ */
+function anyCallableSignatures({ types }: NativeSourceClosureCallables) {
+  return types.requirements.signatures.flatMap(({ id, signature, anyProgram }) => {
+    const binding = anyProgram && types.closures?.signatures.find((row) => row.id === id)?.binding;
+    return binding ? [{ binding, returnType: signature.returnType }] : [];
+  });
+}
+
 function entries(
   owner: Owner,
   callables: NativeSourceClosureCallables,
   pack: NativeInvocationReservations,
 ): NativeClosureMethodEntry[] {
   const { values } = owner.dependencies;
-  const arms = callables.entries.map((row): NativeClosureMethodEntry => {
-    const info = row.signature.info;
+  const selected = [
+    ...anyCallableSignatures(callables),
+    ...callables.entries.map((row) => ({
+      binding: row.signature,
+      returnType: row.source.closureSubtype?.signature.returnType,
+    })),
+  ];
+  const arms = selected.map(({ binding, returnType }): NativeClosureMethodEntry => {
+    const info = binding.info;
     const booleanResult =
-      objectResultIsBoolean(row.source.closureSubtype?.signature.returnType) &&
+      objectResultIsBoolean(returnType) &&
       info.returnType?.kind === "i32" &&
       info.returnType.boolean === true &&
       owner.dependencies.booleanBoxes !== undefined;
@@ -598,8 +616,8 @@ function entries(
     )
       fail("selected callable lacks its actual native argument/result conversion");
     return {
-      selfTypeIdx: row.signature.liftedSelfTypeIndex,
-      funcTypeIdx: row.slot.object.typeIdx,
+      selfTypeIdx: binding.liftedSelfTypeIndex,
+      funcTypeIdx: binding.liftedFuncTypeIndex,
       closureArity: info.paramTypes.length,
       params: info.paramTypes,
       arguments: { unboxNumber: values.functions.unboxNumber.handle, isUndefined: pack.isUndefined.handle },

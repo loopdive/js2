@@ -12,12 +12,14 @@ import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
+import { mayImportNodeModule } from "../node-library/shipped-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { otherResults } from "./result-types.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -26,7 +28,7 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator"] as const;
+const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator", "prefer"] as const;
 const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
 
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
@@ -62,10 +64,14 @@ function typeErrors(ast: MultiTypedAST): CompileError[] {
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  return callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName))
-    .map((target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }))
-    .filter((target) => options.hostBridge !== "off" || takesOnlyNumbers(target));
+function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
+    ...target,
+    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
+  }));
+  if (options.hostBridge === "off") return targets.filter(takesOnlyNumbers);
+  const mayAnswerOther = otherResults(checker, sourceFiles);
+  return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
 function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {
@@ -120,13 +126,24 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
+/** `files` with the Node modules they import. The texts of the modules load only for such a program. */
+async function withNodeModules(
+  files: Record<string, string>,
+  resolutions?: ProjectModuleResolutions,
+): Promise<Record<string, string>> {
+  if (!mayImportNodeModule(files)) return files;
+  const { joinNodeModules } = await import("../node-library/module-files.js");
+  return joinNodeModules(files, resolutions);
+}
+
 export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
   const refused = requestErrors(program, options);
   if (refused.length > 0) return failResult(refused);
   const { define } = options;
-  const files = Object.fromEntries(
+  const own = Object.fromEntries(
     Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
   );
+  const files = await withNodeModules(own, program.resolutions);
   const ast = analyzeMultiSource(
     files,
     program.entry,
@@ -154,7 +171,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     },
     (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
-  const own: CompileResult = {
+  const compiled: CompileResult = {
     ...result,
     errors: [
       ...errors,
@@ -164,5 +181,5 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     ],
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
-  return applyOptimize(own, options, ast.entryFile);
+  return applyOptimize(compiled, options, ast.entryFile);
 }

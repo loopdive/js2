@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * A CommonJS program as one script: its files unmodified, each in the function Node wraps it in, behind Node's own
- * modules (`program.mts`). The Prepared path has no CommonJS loader (#8573), so the program brings one.
+ * modules (`src/node-library/`). The Prepared path has no CommonJS loader (#8573), so the program brings one.
  */
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { NodeLibrary } from "./lib-source.mts";
-import { libraryText, own, table, wrap } from "./program.mts";
+import { libraryFiles, libraryText, own, table, wrap } from "../../src/node-library/library-text.ts";
+import { checkMembers } from "./program.mts";
 
 /** What a `require` names: another file of the program, or one of Node's modules. */
 export type RequireTarget = { readonly file: string } | { readonly builtin: string };
@@ -36,6 +37,7 @@ export function commonJsProgram(library: NodeLibrary, graph: RequireGraph, main:
   const targets = [...graph.values()].flatMap((file) => [...file.values()]);
   const builtins = new Set(targets.flatMap((target) => ("builtin" in target ? [target.builtin] : [])));
   const words = new Set([...graph.keys()].flatMap((file) => readFileSync(file, "utf8").match(/[\w$]+/g) ?? []));
+  checkMembers(library, libraryFiles(library, [...builtins]));
   // Node's modules bring primordials and bindings, which a program of its own files alone does without.
   const requireBuiltin =
     builtins.size > 0
@@ -43,7 +45,7 @@ export function commonJsProgram(library: NodeLibrary, graph: RequireGraph, main:
       : wrap("id", "gaps.push(id);\nthrow new Error(id);");
   return `(function () {
 const gaps = [];
-${own("commonjs")}(
+${own(library, "commonjs")}(
 ${table([...graph].map(([file, resolved]) => [file, fileRecord(file, resolved)]))},
 ${JSON.stringify(main)},
 ${requireBuiltin},
