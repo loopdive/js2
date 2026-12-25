@@ -4,7 +4,7 @@
  * `--target standalone` (today wasi-only), PHASE 1 = warning-first.
  *
  * Under plain `--target standalone` (NOT `strictNoHostImports`) the emit-time
- * import-section scan (`assertNoLeakedHostImports`) runs at **warning**
+ * import-section scan (`reportLeakedHostImports`) runs at **warning**
  * severity: every NON-allowlisted host import that survives into the finished
  * standalone binary gets a source-located advisory diagnostic, but:
  *   - the binary is emitted UNCHANGED (the per-call `addImport` gate stays
