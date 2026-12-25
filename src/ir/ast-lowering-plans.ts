@@ -951,6 +951,8 @@ export interface IrFromAstResolver
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
+  /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
+  templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.

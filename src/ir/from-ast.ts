@@ -4810,7 +4810,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     !cx.objectEnvironment
   ) {
-    const value = lowerPreparedTemplate(expr, functionObjectLoweringHost(cx));
+    const value = lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
     if (value !== undefined) return value;
   }
   if (ts.isTemplateExpression(expr)) {
