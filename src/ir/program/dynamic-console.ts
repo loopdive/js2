@@ -10,7 +10,7 @@
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN } from "../core/async-callables.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
@@ -19,6 +19,8 @@ import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
 import { appendText, emptyText } from "./slot-instrs.js";
+import type { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { HOST_FLUSH } from "../../shared/contracts/host-io.js";
 
 /** Every abort of this module starts so: a program that holds one gets the console library (`console-library.ts`). */
 export const CONSOLE_ABORT_PREFIX = "console output of ";
@@ -30,7 +32,22 @@ const FORMAT = `${CONSOLE_ABORT_PREFIX}a format string: node formats it with uti
  */
 type Formats = boolean | IrValueId;
 
-export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+/** The streams of node's console: `warn` and `error` write to the second one. */
+const ERROR_METHODS: ReadonlySet<string> = new Set(["warn", "error"] satisfies (typeof CONSOLE_METHODS)[number][]);
+const STREAM = { output: 1, error: 2 } as const;
+
+/** The console's method `name`. Text for the error stream goes to the host by itself, after what was printed before. */
+export const consoleMethod = (name: (typeof CONSOLE_METHODS)[number]): Algorithm =>
+  ERROR_METHODS.has(name)
+    ? (b, call, result) => [...flushTo(b, STREAM.output), ...consoleWrite(b, call, result), ...flushTo(b, STREAM.error)]
+    : consoleWrite;
+
+function flushTo(b: ObjectStaticBuilders, stream: number): IrInstr[] {
+  const number = b.fresh();
+  return [numberConst(stream, number), realmCall(HOST_FLUSH, [number], b.fresh())];
+}
+
+function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
   const output = b.slot("console line", { kind: "externref" });
   const [newline, line, stored, text] = Array.from({ length: 4 }, b.fresh);

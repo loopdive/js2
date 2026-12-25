@@ -93,11 +93,12 @@ class BridgeSources {
   }
 }
 
-/** The two sources for `targets`, which `program` (a module specifier) exports. */
+/** The two sources for `targets`, which `program` (a module specifier) exports. The start ends with a call of its `main`. */
 export function handleBridge(
   targets: readonly BridgedExport[],
   specifiers: { readonly program: string; readonly bridge: string },
   names: PreludeTarget["names"],
+  callsMain: boolean,
 ): HandleBridge {
   const sources = new BridgeSources();
   const program = JSON.stringify(specifiers.program);
@@ -106,6 +107,7 @@ export function handleBridge(
     sources.add(`import { ${exportName} as ${localName} } from ${program};\n`);
   }
   sources.add(STARTUP_STATEMENT);
+  if (callsMain) sources.add(`import { main as ${B}main } from ${program};\n${B}main();\n`);
   sources.add(`function ${RUN_REALM_JOBS}() {}\n`);
   // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued.
   const asTask = (call: string): string =>

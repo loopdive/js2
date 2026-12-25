@@ -120,7 +120,7 @@ import {
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
-import { consoleWrite } from "./dynamic-console.js";
+import { consoleMethod } from "./dynamic-console.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
@@ -236,7 +236,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   [realmMethodId("JSON", "parse"), jsonParse],
   [realmMethodId("JSON", "rawJSON"), rawJson],
   [realmMethodId("JSON", "isRawJSON"), isRawJson],
-  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
+  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleMethod(name)]),
   ...Object.entries({ Reflect: REFLECT_ALGORITHMS, Atomics: ATOMICS_ALGORITHMS }).flatMap(([owner, algorithms]) =>
     Object.entries(algorithms).map(([name, algorithm]): [string, Algorithm] => [realmMethodId(owner, name), algorithm]),
   ),

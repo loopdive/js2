@@ -29,6 +29,7 @@ const GOAL = "Leave it out: a file with an import or export is a module, any oth
 export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = {
   ir: "read",
   target: "forwarded",
+  environment: "forwarded",
   fileName: "read",
   define: "read",
   platform: "forwarded",

@@ -191,6 +191,7 @@ import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
 import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
+import { IO_ROWS } from "./native-realm-io.js";
 import { TIME_ROWS } from "./native-realm-time.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -786,6 +787,7 @@ const ROWS = {
       buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },
   ...DATE_ROWS,
+  ...IO_ROWS,
   ...TIME_ROWS,
   ...MATH_RANDOM_ROWS,
   ...COLLECTION_STORAGE_ROWS,

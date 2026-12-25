@@ -20661,6 +20661,14 @@
       "nextBoundary": "Moves with the package option's compile entry; it depends on the public option type only."
     },
     {
+      "path": "src/ir-option/command-main.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Moves to the TypeScript frontend together with the analysis it reads."
+    },
+    {
       "path": "src/ir-option/compile.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
