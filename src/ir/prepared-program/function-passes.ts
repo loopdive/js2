@@ -85,8 +85,10 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
       );
     }),
+    unrolled: stage("unrolled", (fn) => hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn))),
+    /** After `staticArrays`, which is no stage: it asks which functions of the program lead back to this one. */
     afterInlining: stage("after inlining", (fn) => {
-      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+      const optimized = hygiene(fn);
       const batched =
         batch === "off"
           ? optimized

@@ -6,7 +6,7 @@
 // function value too: only a host export presents a Promise slot.
 import { afterEach, expect, it, vi } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
-import { preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { preparedOptions, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -116,14 +116,12 @@ it(
   SLOW,
 );
 
+// (#9018) Its result type is a hint.
 it.each([
   "async function f(): Promise<number> { await g(); return 1; } async function g() { return 1; } f();",
   "async function f(): Promise<number> { await Promise.resolve(1); return 1; } f();",
 ])(
-  "a typed async function that awaits a dynamic value is refused, no internal error: %s",
-  async (source) =>
-    expect(await refusal(source, { ...runnerOptions(), fileName: "entry.ts" })).not.toContain(
-      "contradicts its semantic type",
-    ),
+  "a typed async function that awaits a dynamic value: %s",
+  async (source) => expect(await runPrepared(source, { ...runnerOptions(), fileName: "entry.ts" })).toBe("returned"),
   SLOW,
 );
