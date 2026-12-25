@@ -42,10 +42,14 @@ object, which aborts: the realm holds that object only in part.
 - The kernel's `preventExtensions` asks the same as `isExtensible`: whether the realm owns the object. A key the realm
   does not hold still aborts where it is asked for.
 - The dead-binding elision reads the text of an `evalScript` call, so a `let` that only such a text repeats stays.
+- `strict-eval-text.ts`: strict code may hold a sloppy text's function that cannot tell its mode. test262 repeats these
+  files as strict code, where any function ended the program.
 - Quality criterion: no second path beside `inlinedText` for `var`s and functions, and no flag beside the held built-ins.
 
 ## Result
 
 - All nine files and the Annex B file pass.
+- In a strict program such a function lacks the own `caller` of a sloppy one in `Object.getOwnPropertyNames`, which
+  ECMAScript allows (§17); a program that names `caller` ends.
 - Still ends the program: `annexB/…/direct/script-decl-lex-no-collision.js`, where an earlier `eval` text declares the
   name that the Script's `let` then hides.

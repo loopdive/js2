@@ -2,6 +2,7 @@
 //
 // (#9193) The declarations of a further Script that the test host runs in the realm of the program (§16.1.7).
 import { describe, expect, it } from "vitest";
+import { captureNativeStdout } from "../scripts/test262-native-drain.mjs";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
@@ -108,11 +109,32 @@ describe("#9193 a further Script", () => {
     await expect(preparedLines(HOST + source)).rejects.toThrow();
   });
 
-  it("ends a strict program at a text that means something else there", { timeout: 60_000 }, async () => {
-    const source = `"use strict"; ${HOST} $262.evalScript("let a = function () { return this; };");`;
+  const strictExports = async (script: string, after = "") => {
+    const source = `"use strict"; ${HOST} $262.evalScript(${JSON.stringify(script)}); ${after}`;
     const result = await compileAfterRpc(source, { ...runnerOptions(), ...laneOptions("wasmgc") });
-    const { __module_init: run } = instantiatePreparedArtifact(result).instance.exports;
-    expect(run as () => void).toThrow(WebAssembly.RuntimeError);
+    return instantiatePreparedArtifact(result).instance.exports as { __module_init: () => void };
+  };
+
+  it("runs in a strict program where its functions cannot tell the mode", { timeout: 60_000 }, async () => {
+    const exports = await strictExports(
+      "function f(a) { function g() { return a + 1; } return g(); } var h = function () { return f(2); };",
+      "console.log(`${typeof f} ${f(1)} ${h()}`);",
+    );
+    exports.__module_init();
+    const lines: string[] = [];
+    captureNativeStdout(exports, (line: string) => lines.push(line));
+    expect(lines).toEqual(["function 2 3"]);
+  });
+
+  it.each([
+    ["this", "let a = function () { return this; };", ""],
+    ["arguments", "function a(b) { arguments[0] = 2; return b; }", ""],
+    ["eval", `function a() { eval("var b"); return b; }`, ""],
+    ["a function in a block", "function a() { { function b() {} } return typeof b; }", ""],
+    ["its caller", "function a() {}", `a.hasOwnProperty("caller");`],
+  ])("ends a strict program where a function of it uses %s", { timeout: 60_000 }, async (_title, script, after) => {
+    const { __module_init: run } = await strictExports(script, after);
+    expect(run).toThrow(WebAssembly.RuntimeError);
   });
 });
 
