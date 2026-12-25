@@ -58,3 +58,16 @@ Acceptance:
 
 ## Result
 
+
+Measured 2026-12-25 on the branch, which holds the PRs 9116, 9127 and 9119 (none of them on main yet):
+
+- Timers, `setImmediate`, `queueMicrotask` and `performance` run on the IR path in the embedder's time. 14 tests with the
+  test's own clock pass; the order of the deadlines also on linear memory, whose backend takes no async exports yet.
+- A review with a fresh context compared about 45 programs with Node 25 and found nine faults, among them a program that
+  never returned to its host while a timer was due, errors thrown to whoever had called the program, and an interval
+  that ended with its first error. All are fixed or documented (`unref()`, `docs/cli.md`), and have a test.
+- The 805 proving programs keep their bytes against the branch of PR 9116, but for two WASI programs that PR 9127 changes.
+- A program that names a timer has at least 270 KB, since the library is generic code. `performance.now()` alone: 48 KB.
+
+Still open: on linear memory an error of a timer reaches the host as a raw `WebAssembly.Exception`, as every error of an
+export of numbers does there; a module with a top-level `await` and bridged exports is refused as before.
