@@ -25207,6 +25207,14 @@
       "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
     },
     {
+      "path": "src/run/warm-compiler.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9437",
+      "nextBoundary": "Moves with src/run/run-program.ts, whose builds it hands to a process in the background."
+    },
+    {
       "path": "src/run/program-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
