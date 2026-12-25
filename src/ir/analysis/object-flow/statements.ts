@@ -80,9 +80,11 @@ export class Statements {
 
   #if(node: ts.IfStatement): void {
     this.evaluation.expression(node.expression);
+    const holds = this.evaluation.decided(node.expression);
     const store = storeWhereMissing(node);
-    if (!store || store.canRun(this.evaluation.valueOf(store.tested))) this.statement(node.thenStatement);
-    if (node.elseStatement) this.statement(node.elseStatement);
+    if (holds !== false && (!store || store.canRun(this.evaluation.valueOf(store.tested))))
+      this.statement(node.thenStatement);
+    if (holds !== true && node.elseStatement) this.statement(node.elseStatement);
   }
 
   #exports({ exportClause, moduleSpecifier }: ts.ExportDeclaration): void {

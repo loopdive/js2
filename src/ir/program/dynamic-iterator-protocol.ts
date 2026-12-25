@@ -3,8 +3,8 @@
  * (#8097) The iterator protocol over a program's iterator (§7.4) in the dynamic-value legalization: GetIteratorFromMethod
  * ({@link iteratorFromMethod}), the record of an iterator that is its own (%IteratorPrototype%[@@iterator], {@link
  * selfIterator}), and the loop of IteratorStepValue whose consumer steps close the iterator when they throw
- * ({@link forEachIteratorValue}, IfAbruptCloseIterator). A built-in that iterates asks `iteratorMethodOf`
- * (`dynamic-for-of.ts`), which answers this protocol or the default array iterator's walk over indices.
+ * ({@link forEachIteratorValue}, IfAbruptCloseIterator). A built-in that iterates asks `overIterable`
+ * (`dynamic-iterated-values.ts`), which runs this protocol or the default array iterator's walk over indices.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -30,8 +30,15 @@ import { getNamedOf } from "./dynamic-object-operations.js";
 import { attempt, callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  holdsFamily,
+  holdsIteratorPrototype,
+  sharesConverting,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { SHARED_ITERATION } from "./dynamic-shared-iteration.js";
+import { sharedCall } from "./shared-function-family.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
 export interface IteratorRecord {
@@ -89,6 +96,13 @@ function inPlaceMethods(b: ObjectStaticBuilders, name: ProtocolMethod): readonly
       : []),
   ];
 }
+
+/**
+ * Whether the program's iterations call the shared steps (`dynamic-shared-iteration.ts`): where a `next` may be one of
+ * several built-in ones. With one or none, a step is as short as the call.
+ */
+export const sharesProtocol = (b: ObjectStaticBuilders): boolean =>
+  sharesConverting(b.program) && inPlaceMethods(b, "next").length > 1;
 
 /**
  * Call(`method`, `iterator`, `args`) of the protocol's `name`: a built-in of {@link inPlaceMethods} runs in place where
@@ -191,6 +205,19 @@ export function closeIterator(
   iterator: IrValueId,
   completion: CloseCompletion,
 ): IrInstr[] {
+  if (!sharesProtocol(b)) return closeInPlace(b, instr, what, iterator, completion);
+  const helper = SHARED_ITERATION.helperOf(completion === "throw" ? "close_throw" : "close");
+  return [sharedCall(instr, helper, [iterator], b.fresh(), CARRIER)];
+}
+
+/** {@link closeIterator}, written out. */
+export function closeInPlace(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  iterator: IrValueId,
+  completion: CloseCompletion,
+): IrInstr[] {
   const [method, absent, answer] = [b.fresh(), b.fresh(), b.fresh()];
   const read = getNamedOf(b, iterator, "return", method);
   const call = protocolCall(b, instr, what, "return", method, iterator, [], answer);
@@ -268,6 +295,25 @@ export function iteratorStep(
   answer: IrValueId,
   proceed: IrValueId,
 ): IrInstr[] {
+  if (!sharesProtocol(b)) return stepInPlace(b, instr, what, { iterator, next }, answer, proceed);
+  const [stepped, ended] = [b.fresh(), b.fresh()];
+  return [
+    sharedCall(instr, SHARED_ITERATION.helperOf("step"), [iterator, next], stepped, CARRIER),
+    ...b.anyKind(instr, ["undefined"], stepped, ended),
+    { kind: "unary", op: "i32.eqz", rand: ended, result: proceed, resultType: BOOLEAN },
+    carried(stepped, answer),
+  ];
+}
+
+/** {@link iteratorStep}, written out. */
+export function stepInPlace(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  { iterator, next }: IteratorRecord,
+  answer: IrValueId,
+  proceed: IrValueId,
+): IrInstr[] {
   const [called, done, truthy] = [b.fresh(), b.fresh(), b.fresh()];
   const readDone = getNamedOf(b, answer, "done", done);
   return [
@@ -316,7 +362,8 @@ export function forEachIteratorValue(
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
   const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
   const readValue = getNamedOf(b, current, "value", value);
-  const advance: Arm = (r) => [...iteratorStep(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
+  // A call in each step would cost the loop of a built-in, which the program holds once, up to a sixth of its speed.
+  const advance: Arm = (r) => [...stepInPlace(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
   const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [
     numberConst(0, zero),
     writeSlot(countSlot, zero),

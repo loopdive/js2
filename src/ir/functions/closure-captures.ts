@@ -6,13 +6,14 @@ import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../low
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
-import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
 import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { classRecordName } from "../classes/class-record.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
 import { bindInitializedCell, type EntryCell } from "./entry-lexical-cells.js";
@@ -109,6 +110,16 @@ export function bindSharedLocal(
   if (storage === undefined) return false;
   bindLocalAs(storage, name, firstValue(), cx, stringEncoding);
   return true;
+}
+
+/** (#9113) Whether nothing writes the binding `name` declares, so that a write of its text is another binding's. */
+export function onlyNamesakesWritten(name: ts.BindingName, { checker, resolver }: LaneContext): boolean {
+  return (
+    onPreparedDynamicLane(resolver) &&
+    checker !== undefined &&
+    ts.isIdentifier(name) &&
+    !preparedBindingRewritten(checker, name)
+  );
 }
 
 /** Bind `name` to its first `value`, in a new cell or as the value each closure copies. */
@@ -285,6 +296,12 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
     if (privateName && !declaredInside(privateName.members[0]!, fn))
       referenced.add(classRecordName(privateName.declaringClass));
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+      // (#8900) No declaration binds an arguments object, so its owner tells whether it is `fn`'s, or an outer one's.
+      const owner = node.text === "arguments" ? argumentsObjectOwner(node) : undefined;
+      if (owner) {
+        if (owner !== fn && !declaredInside(owner, fn)) referenced.add(node.text);
+        return;
+      }
       const symbol = checker && identifierValueSymbol(checker, node);
       const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
       // Descendants transport only proven free bindings. In this body an unresolved

@@ -34,6 +34,7 @@ import {
   assertNativeAsyncRuntimeCallables,
   nativeAsyncCallablePolicyMismatch,
   nativeAsyncProviderMismatch,
+  NUMBER_TO_STRING_RUNTIME_FEATURE,
   type IrNativeAsyncCallableDemand,
 } from "./native-async-callables.js";
 import {
@@ -765,6 +766,11 @@ export interface PrepareIrRuntimeManifestInput extends IrRuntimeManifestDemands 
   readonly builtinDemands?: readonly IrNativeAsyncCallableDemand[];
   /** Separate complete vector-callable occurrence census; omission preserves legacy selection. */
   readonly vectorDemands?: readonly IrVectorCallableDemand[];
+  /**
+   * (#9159) Whether a function calls an entry of the native formatter. `builtinDemands` holds the calls of ToString; the
+   * other entry, the radix body, is a support function of the program.
+   */
+  readonly numberFormatDemand?: boolean;
 }
 
 /** Preserve the exact semantic owner when a per-function producer rejects. */
@@ -883,7 +889,8 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     !input.stringConstDemand?.utf16 &&
     !input.hostCallbackWrapDemand?.host &&
     !input.hostCallbackWrapDemand?.nativeDispatch &&
-    !input.functionPrototypeCallDemand
+    !input.functionPrototypeCallDemand &&
+    !input.numberFormatDemand
   ) {
     return undefined;
   }
@@ -909,6 +916,7 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
     builder.requestFeature(HOST_CALLBACK_WRAP_RUNTIME_FEATURE);
   }
   if (input.functionPrototypeCallDemand) builder.requestFeature(FUNCTION_PROTOTYPE_CALL_RUNTIME_FEATURE);
+  if (input.numberFormatDemand) builder.requestFeature(NUMBER_TO_STRING_RUNTIME_FEATURE);
   for (const { unitId, instr, argumentTypes, location } of uses) {
     try {
       const definition = INTRINSIC_DEFINITIONS[instr.id];

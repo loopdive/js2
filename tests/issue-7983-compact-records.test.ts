@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { createHash } from "node:crypto";
+import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { RECORD_WIDTH } from "../src/backend/wasmgc/program/compact-record-storage.js";
 import {
@@ -11,14 +12,18 @@ import {
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
+import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
+const wideFields = (object: string) =>
+  Array.from({ length: RECORD_WIDTH }, (_, i) => `${object}.wide${i} = ${i};`).join(" ");
 const setup = `
   "use strict";
   var out = "";
@@ -33,10 +38,23 @@ const setup = `
   function make(C, n) { return new C(n); }
   function read(o) { return o.amount; }
 `;
-// Request an extensible ordinary carrier only for the positive subtype fixtures.
+// (#9025) One constructor with more fields than a record holds, and no other `new`: the module allocates no record.
+const withoutRecords = setup
+  .replace("this.done = false; }", `this.done = false; ${wideFields("this")} }`)
+  .replace("  function make(C, n) { return new C(n); }\n", "");
 const withWrapper = setup + `note(read(new String("probe")));\n`;
 // (#8482) A program with a collection has a wider ordinary object, whose records are compact too.
 const withMap = setup + `var map = new Map(); map.set("probe", 3); note(map.get("probe"));\n`;
+
+// Only a program that names many properties gets the layout of receivers and the passes that build on it. The others
+// keep a cache per site instead.
+const withLayout = `
+  var wide = {};
+  ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
+  Entry.prototype.readLayout = function () {
+    return this.label + this.amount + this.done + this.a + this.b + this.c + this.d + this.e + this.f + this.g;
+  };
+`;
 
 const mutations = `
   var wide = createEntry(13);
@@ -222,7 +240,7 @@ function ordinaryFactory(mod: WasmModule) {
   return index;
 }
 
-function checkHashReads(mod: WasmModule) {
+function checkHashReads(mod: WasmModule, receiverLayouts: boolean) {
   const types = indexPhysicalTypes(mod.types).entries;
   const hashRead = (op: Instr) =>
     op.op === "struct.get" &&
@@ -251,7 +269,8 @@ function checkHashReads(mod: WasmModule) {
     expect(hashes, name).toBe(width);
   }
   // Each unrolled own scan loads the input once and each possible resident once.
-  let scans = 0;
+  let scans = 0,
+    appends = 0;
   for (const fn of mod.functions) {
     const prefix = fn.body[0];
     if (prefix?.op !== "block") continue;
@@ -262,27 +281,44 @@ function checkHashReads(mod: WasmModule) {
       if (hashRead(op)) hashes++;
     });
     if (!probesParents) continue;
-    scans++;
-    expect(hashes, fn.name).toBe(RECORD_WIDTH + 1);
+    if (fn.name.startsWith("__append_compact_record_")) {
+      appends++;
+      expect(hashes, fn.name).toBe(1);
+    } else {
+      scans++;
+      expect(hashes, fn.name).toBe(RECORD_WIDTH + 1);
+    }
   }
   expect(scans).toBeGreaterThanOrEqual(2);
+  expect(appends > 0).toBe(receiverLayouts);
 }
 
-function checkAllocationSites(mod: WasmModule) {
+/** With receiver layouts a known constructor allocates its record itself, without them it calls the factory. */
+function checkAllocationSites(mod: WasmModule, receiverLayouts: boolean) {
   const ordinary = ordinaryFactory(mod);
-  const compact = mod.functions.findIndex((fn) => fn.name === "__create_compact_record");
-  expect(compact).toBeGreaterThanOrEqual(0);
+  const factory = mod.functions.findIndex((fn) => fn.name === "__create_compact_record");
+  const compact = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
+  expect(factory).toBeGreaterThanOrEqual(0);
+  if (!compact) throw new Error("Missing compact record type");
   for (const [name, selected] of [
     ["createEntry", true],
     ["createFlags", true],
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    // `make` constructs a value: the shared function allocates for it (#8585), a record for any constructor (#8857).
-    ["__construct:1", true],
+    // `make` constructs a value: the shared function allocates for it (#8585). Only beside site caches it allocates a
+    // record for any constructor (#8857).
+    ["__construct:1", !receiverLayouts],
   ] as const) {
     const calls = callsFrom(mod, name);
-    expect(calls.has(compact), name).toBe(selected);
+    const fn = mod.functions.find((fn) => fn.name === name);
+    if (!fn) throw new Error("Missing allocation caller " + name);
+    let allocations = 0;
+    walkInstructionDag(fn.body, (op) => {
+      if (op.op === "struct.new" && op.typeIdx === compact.typeIndex) allocations++;
+    });
+    expect(allocations, name).toBe(selected && receiverLayouts ? 1 : 0);
+    expect(calls.has(factory), name).toBe(selected && !receiverLayouts);
     expect(calls.has(ordinary), name).toBe(!selected);
   }
   const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
@@ -300,6 +336,13 @@ function counter(mod: WasmModule, name: string) {
     { op: "global.set", index },
   ];
   return { index, increment };
+}
+
+/** Runs the program of `mod`, whose exports answer what its counters hold afterwards. */
+function runInstrumented(mod: WasmModule) {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
+  (exports.__module_init as () => void)();
+  return { exports, count: (name: string): number => (exports[name] as WebAssembly.Global).value };
 }
 
 // Count value accesses only before the first transition. Copying or clearing the slots
@@ -328,6 +371,9 @@ function observeInlineAccesses(captured: WasmModule) {
   const searched = counter(mod, "searched");
   const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
   const replace = mod.functions.findIndex((fn) => fn.name?.endsWith("source-objects:js.object.try-replace-data-pair"));
+  const pairFallbacks = new WeakSet<Instr>();
+  const inlinePairStores = new WeakSet<Instr>();
+  const isReplacement = (op: Instr | undefined) => op?.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === replace;
   materialize.body.unshift(...transitions.increment);
   const seen = new WeakSet<Instr[]>();
   const probe = (body: Instr[], owner: number) => {
@@ -335,13 +381,22 @@ function observeInlineAccesses(captured: WasmModule) {
     seen.add(body);
     for (let i = body.length - 1; i >= 0; i--) {
       const op = body[i]!;
+      if (op.op === "block" && op.blockType.kind === "val") {
+        const fast = op.body[0],
+          miss = op.body.at(-1);
+        if (fast?.op === "block" && miss && isReplacement(miss)) {
+          pairFallbacks.add(miss);
+          for (const step of fast.body) if (step.op === "struct.set") inlinePairStores.add(step);
+          if (mod.functions[owner]!.name === "swap") body.splice(i, 0, ...attempts.increment);
+        }
+      }
       walkChildren(op, (child) => probe(child, owner));
       // Only the single-key helper participates. A bounded walk can inspect
       // multiple cells, but exactly one empty cell replaces a complete search.
       if (owner === parents) {
         if (op.op === "call" && mod.functions[absoluteFuncIndex(mod, op.funcIdx)]!.name === "__ordinary_object_findOwn")
           body.splice(i, 0, ...searched.increment);
-        if (op.op === "array.get") {
+        if (op.op === "array.get" && types[op.typeIdx]?.definition.name !== "$AbsentRecordKeys") {
           const check = body[i + 1]?.op === "local.tee" ? i + 2 : i + 1;
           if (body[check]?.op !== "ref.is_null") throw new Error("Missing prototype slot test");
           body.splice(check + 1, 0, {
@@ -352,7 +407,7 @@ function observeInlineAccesses(captured: WasmModule) {
           });
         }
       }
-      if (op.op === "call" && mod.functions[owner]!.name === "swap" && absoluteFuncIndex(mod, op.funcIdx) === replace) {
+      if (mod.functions[owner]!.name === "swap" && isReplacement(op) && !pairFallbacks.has(op)) {
         body.splice(i, 0, ...attempts.increment);
       }
       if (op.op === "struct.new" && op.typeIdx === tail.typeIndex) body.splice(i, 0, ...tails.increment);
@@ -371,7 +426,7 @@ function observeInlineAccesses(captured: WasmModule) {
         body.splice(i, 0, ...groupedReads.increment);
       if (op.op === "struct.set") {
         const name = mod.functions[owner]!.name;
-        if (owner === replace) body.splice(i, 0, ...pairWrites.increment);
+        if (owner === replace || inlinePairStores.has(op)) body.splice(i, 0, ...pairWrites.increment);
         if (name.endsWith("source-objects:js.object.try-initialize-fresh-three"))
           body.splice(i, 0, ...triples.increment);
         if (name.endsWith("source-objects:js.object.try-initialize-fresh")) body.splice(i, 0, ...groups.increment);
@@ -386,31 +441,35 @@ function observeInlineAccesses(captured: WasmModule) {
     }
   };
   for (const [i, fn] of mod.functions.entries()) if (fn !== materialize) probe(fn.body, i);
-  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
-  const { exports } = new WebAssembly.Instance(wasm);
-  (exports.__module_init as () => void)();
+  const { count } = runInstrumented(mod);
   return {
-    reads: (exports.reads as WebAssembly.Global).value,
-    groupedReads: (exports.groupedReads as WebAssembly.Global).value,
-    writes: (exports.writes as WebAssembly.Global).value,
-    attempts: (exports.attempts as WebAssembly.Global).value,
-    triples: (exports.triples as WebAssembly.Global).value,
-    groups: (exports.groups as WebAssembly.Global).value,
-    pairWrites: (exports.pairWrites as WebAssembly.Global).value,
-    avoided: (exports.avoided as WebAssembly.Global).value,
-    searched: (exports.searched as WebAssembly.Global).value,
-    transitions: (exports.transitions as WebAssembly.Global).value,
-    tails: (exports.tails as WebAssembly.Global).value,
+    reads: count("reads"),
+    groupedReads: count("groupedReads"),
+    writes: count("writes"),
+    attempts: count("attempts"),
+    triples: count("triples"),
+    groups: count("groups"),
+    pairWrites: count("pairWrites"),
+    avoided: count("avoided"),
+    searched: count("searched"),
+    transitions: count("transitions"),
+    tails: count("tails"),
   };
 }
 
-async function run(body: string, propertyReadProfiling?: PropertyReadProfiling, prelude = withWrapper) {
+async function run(
+  body: string,
+  propertyReadProfiling?: PropertyReadProfiling,
+  prelude = withWrapper,
+  experimentalCompactRecordParentCache?: boolean,
+) {
   const source = prelude + body;
   const expected = freshRealmOut(source);
   const emission = vi.spyOn(binaryEmitter, "emitBinary");
   try {
     const result = await compileAfterRpc(`${source}\nif (out !== ${JSON.stringify(expected)}) throw 1;`, {
       ...runnerOptions(),
+      ...(experimentalCompactRecordParentCache !== undefined && { experimentalCompactRecordParentCache }),
       ...(propertyReadProfiling && { propertyReadProfiling }),
     });
     expect(result.errors.map((error) => error.message)).toEqual([]);
@@ -439,7 +498,7 @@ it("checks both data slots and preserves ordered effects without a compact carri
     note(item.label); note(read(item));
   `,
     undefined,
-    setup,
+    withoutRecords,
   );
   expect(captured.functions.some((fn) => fn.name === "__materialize_record")).toBe(false);
   expect(captured.functions.some((fn) => fn.name === "__create_compact_record")).toBe(false);
@@ -452,31 +511,32 @@ it("checks both data slots and preserves ordered effects without a compact carri
 }, 180_000);
 
 it.each([
-  ["a wrapper", withWrapper],
-  ["a Map", withMap],
+  ["a wrapper", withWrapper, false],
+  ["a Map", withMap, false],
+  ["receiver layouts", withWrapper + withLayout, true],
 ])(
   "beside %s, preserves record behavior across aliases, growth, reflection and inherited writes",
-  async (_, prelude) => {
+  async (_, prelude, receiverLayouts) => {
     expect(nativeStringLiteralHash("1fuolpc")).toBe(nativeStringLiteralHash("0egfk4u"));
     const first = nativeStringLiteralHash("candidateKey");
     const displaced = nativeStringLiteralHash("probe");
     expect(first).not.toBe(displaced);
     expect(first & 255).toBe(displaced & 255);
     const { captured } = await run(mutations, undefined, prelude);
-    checkAllocationSites(captured);
-    checkHashReads(captured);
+    checkAllocationSites(captured, receiverLayouts);
+    checkHashReads(captured, receiverLayouts);
     // The ninth property is read on both sides of adding the tenth. Only the first
     // read should still hit the compact tail before the dictionary takes over.
     const observed = observeInlineAccesses(captured);
     expect(observed.reads).toBe(1);
     const pair = captured.functions.find((fn) => fn.name === "readPair");
     expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
-    // The two calls on the original layout read both slots as a group. The reordered one misses the group, and each
-    // of its two sites finds the slot (#8857).
-    expect(observed.groupedReads).toBe(6);
+    // The two calls on the original layout read both slots as a group. The reordered one misses the group, and beside
+    // site caches each of its two sites finds the slot (#8857).
+    expect(observed.groupedReads).toBe(receiverLayouts ? 4 : 6);
     expect(observed.writes).toBeGreaterThanOrEqual(6);
     expect(observed.transitions).toBeGreaterThan(0);
-    // All five calls in swap must reach the pair probe. Only the first can
+    // All five calls in swap must attempt a paired replacement. Only the first can
     // commit both private slots. A null previous value is the miss sentinel.
     expect(observed.attempts).toBe(5);
     expect(observed.pairWrites).toBe(2);
@@ -522,6 +582,73 @@ it("moves the seventh value only when the eighth own property is added", async (
   expect(observed.pairWrites).toBe(2);
 }, 180_000);
 
+it("localizes a repeated literal slot read and rechecks the live receiver and key", async () => {
+  const { captured } = await run(`
+    ${withLayout}
+    function amount(o, again) { return again ? amount(o) : o.amount; }
+    function computed(o, key, again) { return again ? computed(o, key) : o[key]; }
+    function Same(n) { this.label = "same"; this.amount = n; this.done = false; }
+    function Changed(n) { this.label = "changed"; this.done = true; this.amount = n; }
+    function same(n) { return new Same(n); }
+    function changed(n) { return new Changed(n); }
+    var item = createEntry(7);
+    note(amount(item)); note(amount(item)); note(amount(same(19)));
+    note(amount(changed(25)));
+    note(computed(item, "done"));
+    note(amount({ amount: 37 }));
+    Object.defineProperty(item, "amount", { configurable: true, get: function () {
+      note(this.label);
+      return 43;
+    }});
+    note(amount(item)); note(amount(Object.create(item)));
+    delete item.amount;
+    Object.defineProperty(Entry.prototype, "amount", {
+      configurable: true, get: function () { note(this === item); return 53; }
+    });
+    note(amount(item)); delete Entry.prototype.amount;
+    item.amount = 61; note(amount(item));
+  `);
+  const slot = captured.functions.findIndex((fn) => fn.name === "__read_compact_slot_1");
+  const fused = captured.functions.findIndex((fn) => fn.name === "__get_with_property_read_base");
+  expect(slot).toBeGreaterThanOrEqual(0);
+  expect(fused).toBeGreaterThanOrEqual(0);
+  expect(callsFrom(captured, "__read_compact_slot_1").has(fused)).toBe(true);
+  const mod = structuredClone(captured);
+  const hits = counter(mod, "compactSlotHits"),
+    misses = counter(mod, "compactSlotMisses");
+  for (const name of ["amount", "computed"]) {
+    expect(callsFrom(mod, name).has(slot), name).toBe(false);
+    const fn = mod.functions.find((fn) => fn.name === name);
+    if (!fn) throw new Error("Missing read caller " + name);
+    const localized = name !== "computed";
+    expect(fn.locals.filter(({ name }) => name === "inlineRecordOwner")).toHaveLength(localized ? 1 : 0);
+    let guards = 0;
+    walkInstructionDag(fn.body, (op) => {
+      if (op.op !== "block" || op.blockType.kind !== "val") return;
+      const fast = op.body[0],
+        fallback = op.body.at(-1);
+      if (
+        op.body.length !== 5 ||
+        fast?.op !== "block" ||
+        fast.body[1]?.op !== "ref.test" ||
+        fast.body.at(-1)?.op !== "br" ||
+        (fallback?.op !== "call" && fallback?.op !== "return_call") ||
+        absoluteFuncIndex(mod, fallback.funcIdx) !== fused
+      )
+        return;
+      expect(fast.body.some((o) => o.op === "struct.get" && o.fieldIdx === OBJECT_FIELD.props)).toBe(false);
+      expect(fast.body.some((o) => o.op === "struct.get" && o.fieldIdx === OBJECT_FIELD.flags)).toBe(true);
+      guards++;
+      fast.body.splice(-1, 0, ...hits.increment);
+      op.body.splice(1, 0, ...misses.increment);
+    });
+    expect(guards, name).toBe(localized ? 1 : 0);
+  }
+  const { count } = runInstrumented(mod);
+  expect(count("compactSlotHits")).toBe(3);
+  expect(count("compactSlotMisses")).toBeGreaterThanOrEqual(6);
+}, 180_000);
+
 it("keeps live values and enumeration order through profiled reads and materialization", async () => {
   const body = `
     Object.defineProperty(Number.prototype, "amount", { get: function() { return 7; } });
@@ -564,6 +691,619 @@ it("keeps live values and enumeration order through profiled reads and materiali
     expect(observed.transitions).toBe(1);
   }
 }, 180_000);
+
+it("reuses a two-parent absence proof and retires it before inherited mutations", async () => {
+  const body = `
+    ${withLayout}
+    function readMissing(o) { return o.absent; }
+    function createWithTail(n) {
+      var o = createEntry(n), next = n + 1;
+      o.tail = n; o.tail2 = next;
+      return o;
+    }
+    var a = createWithTail(31), b = createWithTail(33), parent = Entry.prototype;
+    note(a.tail); note(b.tail);
+    function CacheFlags() { this.e = this.d = this.c = this.b = this.a = false; }
+    function createCacheFlags() { return new CacheFlags(); }
+    note(readMissing(a)); keys(createCacheFlags()); note(readMissing(a));
+    keys(createCacheFlags()); note(readMissing(b));
+    var flagsParentAlias = CacheFlags.prototype;
+    Object.defineProperty(flagsParentAlias, "c", {configurable: true, set: function (n) {
+      note(this.a); note(this.b); note(this.d); note(n); this.observed = 59;
+    }});
+    var changedFlags = createCacheFlags(); note(changedFlags.observed); keys(changedFlags);
+    delete flagsParentAlias.c;
+    keys(createCacheFlags()); keys(createCacheFlags());
+
+    var rootAlias = Object.prototype;
+    Object.defineProperty(rootAlias, "d", {configurable: true, set: function (n) {
+      note(this.c); note(this.e); note(n); this.observed = 71;
+    }});
+    var rootChangedFlags = createCacheFlags(); note(rootChangedFlags.observed); keys(rootChangedFlags);
+    delete rootAlias.d;
+    keys(createCacheFlags()); keys(createCacheFlags());
+    function OtherFlags() { this.u = this.t = this.s = this.r = this.q = false; }
+    OtherFlags.prototype = flagsParentAlias;
+    function createOtherFlags() { return new OtherFlags(); }
+    keys(createOtherFlags()); keys(createCacheFlags()); keys(createOtherFlags());
+
+    Object.defineProperty(parent, "tail", {configurable: true, set: function (n) { note(n); }});
+    keys(createWithTail(35));
+    delete parent.tail;
+    note(a.readLayout()); note(readMissing(a)); note(readMissing(b)); note(readMissing(a));
+
+    Object.defineProperty(parent, "absent", {configurable: true,
+      get: function () { note(this.amount); return 41; },
+      set: function (n) { note(n); }
+    });
+    note(readMissing(b)); b.absent = 42; delete parent.absent;
+    b = createEntry(3); note(readMissing(b)); note(readMissing(a));
+
+    Object.defineProperty(Object.prototype, "absent", {configurable: true, get: function () { return this.amount; }});
+    note(readMissing(b)); delete Object.prototype.absent;
+    Entry.prototype = {absent: 51};
+    note(readMissing(createEntry(4))); note(readMissing(b));
+    Entry.prototype = parent;
+    b = createEntry(4); note(readMissing(b)); note(readMissing(a));
+
+    Object.defineProperty(Object.prototype, "amount", {configurable: true, set: function (n) {
+      note(this.label); note(n);
+    }});
+    keys(createEntry(5));
+    delete Object.prototype.amount;
+    keys(createEntry(6)); keys(createEntry(7));
+  `;
+  const { captured } = await run(body);
+  const optedOut = await run(body, undefined, withWrapper, false);
+  expect(
+    optedOut.captured.globals.some(({ name }) => name === "recordParentRow" || name === "recordSharedParentRow"),
+  ).toBe(false);
+  expect(optedOut.captured.functions.some(({ name }) => name === "__materialize_record")).toBe(true);
+  const mod = structuredClone(captured);
+  const knownRow = mod.globals.findIndex(({ name }) => name === "recordParentRow");
+  const sharedRow = mod.globals.findIndex(({ name }) => name === "recordSharedParentRow");
+  const keys = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$AbsentRecordKeys");
+  const initializer = mod.functions.find(({ name }) =>
+    name.endsWith("source-objects:js.object.try-initialize-fresh-three"),
+  );
+  const shared = mod.functions.find(({ name }) => name.endsWith("source-objects:js.object.try-initialize-fresh"));
+  const absent = mod.functions.find(({ name }) => name === "__record_absent_on_parents");
+  if (knownRow < 0 || sharedRow < 0 || !keys || !initializer || !shared || !absent)
+    throw new Error("Missing independent prototype proofs");
+  const keyTables = mod.globals.filter(({ name }) => name === "recordParentAbsentKeys");
+  expect(keyTables).toHaveLength(1);
+  expect(keyTables[0]?.init[0]).toEqual({ op: "i32.const", value: 256 });
+  function rowReferences(body: Instr[]) {
+    const rows = new Set<number>();
+    walkInstructionDag(body, (op) => {
+      if ((op.op === "global.get" || op.op === "global.set") && (op.index === knownRow || op.index === sharedRow))
+        rows.add(op.index);
+    });
+    return [...rows];
+  }
+  expect(rowReferences(initializer.body)).toEqual([knownRow]);
+  expect(rowReferences(shared.body)).toEqual([sharedRow]);
+  expect(rowReferences(absent.body)).toEqual([]);
+  function observeRows(body: Instr[], row: number, name: string) {
+    const { increment } = counter(mod, name);
+    const seen = new WeakSet<Instr[]>();
+    function scan(ops: Instr[]) {
+      if (seen.has(ops)) return;
+      seen.add(ops);
+      for (let i = ops.length - 1; i >= 0; i--) {
+        const op = ops[i]!;
+        walkChildren(op, scan);
+        if (op.op === "global.get" && op.index === row && ops[i + 1]?.op === "local.set")
+          ops.splice(i, 0, ...increment);
+      }
+    }
+    scan(body);
+  }
+  let negativeHit = false;
+  function verifyKeyGuard(body: Instr[]) {
+    for (const [i, op] of body.entries()) {
+      if (op.op === "array.get" && op.typeIdx === keys!.typeIndex) {
+        const hit = body[i + 3];
+        negativeHit ||= body[i + 2]?.op === "ref.eq" && hit?.op === "if" && hit.then.at(-1)?.op === "return";
+      }
+      walkChildren(op, verifyKeyGuard);
+    }
+  }
+  observeRows(initializer.body, knownRow, "cachedRows");
+  observeRows(shared.body, sharedRow, "cachedSharedRows");
+  verifyKeyGuard(absent.body);
+  expect(negativeHit).toBe(true);
+  const { count } = runInstrumented(mod);
+  expect(count("cachedRows")).toBeGreaterThan(0);
+  expect(count("cachedSharedRows")).toBeGreaterThan(0);
+}, 180_000);
+
+it("constructs an initialized record on a cached parent hit and runs the live suffix once", async () => {
+  const subject = `
+    var Reader = function Reader(options) { this.options = options; };
+    var Record = function Record(reader, pos, note) {
+      this.label = "entry"; this.start = pos; this.end = 0;
+      if (reader.options.extra) this.extra = note;
+    };
+    Reader.prototype.create = function(pos, note) { return new Record(this, pos, note); };
+    Reader.prototype.warm = function() {
+      return this.options.extra + this.a + this.b + this.c + this.d + this.e + this.f + this.g + this.h + this.i;
+    };
+    var text = new String("probe"), wide = {};
+    ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
+    function inspect(r) { return r.label === "entry" && r.end === 0 ? r.start : -1; }
+    function witness() {
+      var options = {extra: false}, reader = new Reader(options), calls = 0;
+      reader.warm();
+      var a = reader.create(11, 12), b = reader.create(13, 14), c = reader.create(15, 16);
+      Object.defineProperty(options, "extra", {get: function() { calls++; return true; }});
+      var withOption = reader.create(17, 18);
+      Object.defineProperty(Record.prototype, "start", {
+        configurable: true, set: function(n) { calls += n; }
+      });
+      var withSetter = reader.create(20, 21);
+      delete Record.prototype.start;
+      var d = reader.create(23, 24), e = reader.create(25, 26);
+      return inspect(text) + inspect(a) + inspect(b) + inspect(c) + inspect(d) + inspect(e)
+        + calls * 100 + withOption.extra + withSetter.extra;
+    }
+  `;
+  // A dynamic field read retains the same native property normalizer as the scanner.
+  const driver = `
+    import {witness} from "./scanner.mjs";
+    const slots: any = [];
+    export function field(handle: number, key: number): number { return +slots[handle][slots[key]]; }
+    export function result(): number { return +witness(); }
+  `;
+  const expected = runInNewContext('"use strict";\n' + subject + "\nwitness();");
+  const spy = vi.spyOn(binaryEmitter, "emitBinary");
+  try {
+    const result = await compileFixture(subject + "\nexport { witness, Record };", driver);
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = structuredClone(spy.mock.calls.at(-1)?.[0]);
+    if (!mod) throw new Error("Missing Wasm emission");
+    const suffix = mod.functions.findIndex(({ name }) => name.endsWith("__initialized_record"));
+    expect(suffix).toBeGreaterThanOrEqual(0);
+    const allocation = mod.functions.find(({ name }) => name.startsWith("__try_construct_record_"))?.body[0];
+    const fast =
+      allocation?.op === "block" &&
+      allocation.body.find(
+        (op) =>
+          op.op === "block" &&
+          op.body.some((call) => call.op === "call" && absoluteFuncIndex(mod, call.funcIdx) === suffix),
+      );
+    if (!fast || fast.op !== "block") throw new Error("Missing direct constructor path");
+    const make = fast.body.findIndex((op) => op.op === "struct.new");
+    expect(make).toBeGreaterThanOrEqual(0);
+    const check = fast.body
+      .slice(0, make)
+      .find(
+        (op) =>
+          op.op === "if" &&
+          op.then.some(
+            (write) => write.op === "global.set" && mod.globals[write.index]?.name.startsWith("recordConstructorShape"),
+          ),
+      );
+    if (check?.op !== "if") throw new Error("Missing cold constructor layout proof");
+    // All three keys and the end marker must still bail out to the old constructor.
+    expect(check.then.filter((op) => op.op === "br_if").map((op) => op.depth)).toEqual([1, 1, 1, 1]);
+    check.then.unshift(...counter(mod, "constructorKeyChecks").increment);
+    fast.body.splice(make, 0, ...counter(mod, "constructedDirectly").increment);
+    const initializer = mod.functions.find(({ name }) =>
+      name.endsWith("source-objects:js.object.try-initialize-fresh-three"),
+    );
+    if (!initializer) throw new Error("Missing original initializer");
+    initializer.body.unshift(...counter(mod, "initializedNormally").increment);
+    const { exports, count } = runInstrumented(mod);
+    expect((exports.result as () => number)()).toBe(expected);
+    const checks = count("constructorKeyChecks");
+    expect(checks).toBeGreaterThan(0);
+    expect(checks).toBeLessThan(4);
+    expect(count("constructedDirectly")).toBe(4);
+    expect(count("initializedNormally")).toBe(3);
+  } finally {
+    spy.mockRestore();
+  }
+}, 60_000);
+
+it("uses the guarded compact append for a single literal write and resumes the original setter on misses", async () => {
+  const { captured } = await run(`
+    ${withLayout}
+    function receiver(mode) {
+      if (mode === 1) return { marker: -9 };
+      var item = createEntry(7);
+      if (mode === 2) {
+        Object.defineProperty(item, "marker", {
+          get: function() { note("own getter"); return this.amount; },
+          set: function(n) { note("own setter"); this.amount = n; },
+        });
+      }
+      if (mode === 3) Object.preventExtensions(item);
+      return item;
+    }
+    function writeOne(mode, value) {
+      var item = receiver(mode);
+      if (value > 0) item.marker = value;
+      else item.marker = value;
+      return item;
+    }
+    note(writeOne(0, 17).marker); // Bind an edge for the exact parent shape.
+    note(writeOne(0, -23).marker);
+    note(writeOne(1, 41).marker);
+    note(writeOne(2, 43).marker);
+    try { writeOne(3, 73); } catch (e) { note(e.name); }
+    Object.defineProperty(Entry.prototype, "marker", {
+      configurable: true,
+      set: function(n) { note("parent setter"); note(this.amount); this.amount = n; },
+      get: function() { note("parent getter"); return this.amount + 1; },
+    });
+    note(writeOne(0, 47).marker);
+    delete Entry.prototype.marker;
+    var after = writeOne(0, 53);
+    note(after.marker); keys(after);
+  `);
+  const mod = structuredClone(captured);
+  const append = mod.functions.findIndex(({ name }) => name === "__append_compact_record_3");
+  expect(append).toBeGreaterThanOrEqual(0);
+  expect(callsFrom(mod, "writeOne").has(append)).toBe(true);
+  const prefix = mod.functions[append]?.body[0];
+  if (prefix?.op !== "block") throw new Error("Missing guarded append");
+  const hits = counter(mod, "singleHits");
+  expect(prefix.body.at(-1)?.op).toBe("return");
+  prefix.body.splice(-1, 0, ...hits.increment);
+  const { count } = runInstrumented(mod);
+  expect(count("singleHits")).toBe(2);
+}, 180_000);
+
+it("replaces an initialized compact field across calls and rechecks the live record on each store", async () => {
+  const { captured } = await run(`
+    ${withLayout}
+    function Flags() { this.e = this.d = this.c = this.b = this.a = false; }
+    function createFlags() { return new Flags(); }
+    function writeFlag(o, value) { o.d = value; }
+    var item = createFlags(), alias = item;
+    writeFlag(item, true); note(alias.d);
+    writeFlag(alias, null); note(item.d === null);
+    delete alias.d;
+    Object.defineProperty(Flags.prototype, "d", {
+      configurable: true,
+      set: function(v) { note(this === item); this.a = v; }
+    });
+    writeFlag(alias, 17); note(item.a); note(Object.hasOwn(item, "d"));
+    delete Flags.prototype.d;
+    writeFlag(alias, 18); note(item.d);
+    writeFlag(item, 19); note(alias.d);
+
+    var other = createFlags();
+    Object.defineProperty(other, "d", {
+      configurable: true,
+      get: function() { note("own getter"); return this.a; },
+      set: function(v) { note("own setter"); this.a = v; }
+    });
+    writeFlag(other, 23); note(other.d);
+    Object.defineProperty(other, "d", { value: 31, writable: false });
+    try { writeFlag(other, 37); } catch (e) { note(e.name); }
+    note(other.d);
+    var short = createEntry(7);
+    writeFlag(short, 41); note(short.d);
+  `);
+  const mod = structuredClone(captured);
+  const stores = [...callsFrom(mod, "writeFlag")].filter((i) =>
+    mod.functions[i]?.name.startsWith("__replace_compact_slot_"),
+  );
+  expect(stores).toHaveLength(1);
+  const store = mod.functions[stores[0]!]!;
+  const setter = mod.functions.findIndex((fn) => fn.name.endsWith("source-objects:js.object.set"));
+  expect(setter).toBeGreaterThanOrEqual(0);
+  expect(callsFrom(mod, store.name).has(setter)).toBe(true);
+  const prefix = store.body[0];
+  if (prefix?.op !== "block") throw new Error("Missing guarded compact store");
+  expect(prefix.body.some((o) => o.op === "struct.get" && o.fieldIdx === OBJECT_FIELD.props)).toBe(false);
+  expect(prefix.body.some((o) => o.op === "struct.get" && o.fieldIdx === OBJECT_FIELD.flags)).toBe(true);
+  const hits = counter(mod, "compactStoreHits");
+  const misses = counter(mod, "compactStoreMisses");
+  expect(prefix.body.at(-1)?.op).toBe("return");
+  prefix.body.splice(-1, 0, ...hits.increment);
+  store.body.splice(1, 0, ...misses.increment);
+  const { count } = runInstrumented(mod);
+  expect(count("compactStoreHits")).toBe(2);
+  expect(count("compactStoreMisses")).toBe(6);
+}, 180_000);
+
+it("uses the selected constructor's empty-layout ordinals for guarded receiver appends", async () => {
+  const { captured } = await run(`
+    ${withLayout}
+    function Staged(n) {
+      this.phase = n; note(1);
+      this.left = n + 1; note(2);
+      this.right = n + 2; note(3);
+      this.extra = n + 3; note(4);
+    }
+    function createStaged(n) { return new Staged(n); }
+    var first = createStaged(7), next = createStaged(13);
+    note(first.phase); note(first.extra);
+    note(next.phase); note(next.extra); keys(next);
+  `);
+  const mod = structuredClone(captured);
+  const helpers = Array.from({ length: 4 }, (_, ordinal) =>
+    mod.functions.findIndex((fn) => fn.name === "__append_compact_record_" + ordinal),
+  );
+  expect(helpers.every((index) => index >= 0)).toBe(true);
+  expect(mod.functions.some((fn) => helpers.every((helper) => callsFrom(mod, fn.name).has(helper)))).toBe(true);
+  const hitCounters = helpers.map((index, ordinal) => {
+    const name = "constructorAppendHit" + ordinal;
+    const hits = counter(mod, name);
+    const prefix = mod.functions[index]?.body[0];
+    if (prefix?.op !== "block") throw new Error("Missing guarded constructor append");
+    expect(prefix.body.at(-1)?.op).toBe("return");
+    prefix.body.splice(-1, 0, ...hits.increment);
+    return name;
+  });
+  const { count } = runInstrumented(mod);
+  expect(hitCounters.map(count)).toEqual([1, 1, 1, 1]);
+}, 180_000);
+
+it("directly allocates shared field values in a nested no-argument construction", async () => {
+  const subject = `
+    var Reader = function Reader() {};
+    var Record = function Record() { this.a = this.b = this.c = this.d = this.e = -1; };
+    var Distinct = function Distinct(value) { this.label = "entry"; this.start = value; this.end = 0; };
+    function makeDistinct(value) { return new Distinct(value); }
+    Reader.prototype.make = function(make) {
+      var result = make ? new Record() : null;
+      if (make) this.last = result;
+      return result;
+    };
+    Reader.prototype.warm = function() {
+      return this.a + this.b + this.c + this.d + this.e + this.f + this.g + this.h + this.i;
+    };
+    var text = new String("probe"), wide = {};
+    ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
+    function inspect(record) {
+      return (record.a || 0) + (record.b || 0) + (record.c || 0) + (record.d || 0) + (record.e || 0);
+    }
+    function witness() {
+      var reader = new Reader(), calls = 0, order = 0;
+      reader.warm();
+      var a = reader.make(true), b = reader.make(true);
+      var prior = Record.prototype;
+      Object.defineProperty(prior, "c", {
+        configurable: true, set: function(n) { calls++; order = Object.keys(this).length * 10 - n; }
+      });
+      var setter = reader.make(true);
+      delete prior.c;
+      var c = reader.make(true), d = reader.make(true);
+      Record.prototype = 3;
+      var primitive = reader.make(true);
+      return makeDistinct(7).start + inspect(text) + inspect(a) + inspect(b) + inspect(c) + inspect(d) + inspect(setter) + inspect(primitive)
+        + calls * 100 + order + (reader.make(false) === null && reader.last === primitive ? 1000 : 0);
+    }
+  `;
+  const driver = `
+    import {witness} from "./scanner.mjs";
+    const slots: any = [];
+    export function field(handle: number, key: number): number { return +slots[handle][slots[key]]; }
+    export function result(): number { return +witness(); }
+  `;
+  const expected = runInNewContext('"use strict";\n' + subject + "\nwitness();");
+  const spy = vi.spyOn(binaryEmitter, "emitBinary");
+  try {
+    const result = await compileFixture(subject + "\nexport { witness, Record };", driver);
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    const mod = structuredClone(spy.mock.calls.at(-1)?.[0]);
+    if (!mod) throw new Error("Missing Wasm emission");
+    const sharedRow = mod.globals.findIndex(({ name }) => name === "recordSharedParentRow");
+    expect(sharedRow).toBeGreaterThanOrEqual(0);
+    const allocation = mod.functions.find(
+      ({ name }) => name.startsWith("__try_construct_record_") && name.endsWith("_0"),
+    )?.body[0];
+    const fast =
+      allocation?.op === "block" &&
+      allocation.body.find(
+        (op) => op.op === "block" && op.body.some((child) => child.op === "global.get" && child.index === sharedRow),
+      );
+    if (!fast || fast.op !== "block") throw new Error("Missing direct shared constructor path");
+    const make = fast.body.findIndex((op) => op.op === "struct.new");
+    expect(make).toBeGreaterThanOrEqual(0);
+    fast.body.splice(make, 0, ...counter(mod, "sharedConstructorHits").increment);
+    const { exports, count } = runInstrumented(mod);
+    expect((exports.result as () => number)()).toBe(expected);
+    expect(count("sharedConstructorHits")).toBe(2);
+  } finally {
+    spy.mockRestore();
+  }
+}, 60_000);
+
+it("reuses a compact append proof only in the live parent generation", async () => {
+  const { captured } = await run(`
+    ${withLayout}
+    function OtherEntry(n) { this.label = "new"; this.amount = n; this.done = false; }
+    function createOtherEntry(n) { return new OtherEntry(n); }
+    function receiver(other, n) { return other ? createOtherEntry(n) : createEntry(n); }
+    function append(other, n) {
+      var item = receiver(other, n);
+      item.tail = n;
+      return item;
+    }
+    var warm = append(false, 10), alias = warm;
+    note(warm.tail); note(append(false, 11).tail); note(append(false, 12).tail); note(warm.readLayout());
+    Object.defineProperty(OtherEntry.prototype, "tail", {configurable: true, set: function(n) {
+      note("other"); note(n); note(this.amount);
+    }});
+    keys(append(true, 13));
+    delete OtherEntry.prototype.tail;
+    note(append(false, 14).tail); note(append(false, 15).tail);
+    var root = Object.prototype;
+    Object.defineProperty(root, "tail", {configurable: true, set: function(n) {
+      note("root"); note(n); note(this.amount); this.seen = n;
+    }});
+    var inherited = append(false, 16); note(inherited.seen); keys(inherited);
+    delete root.tail;
+    note(append(false, 17).tail); note(append(false, 18).tail); note(alias === warm); keys(alias);
+  `);
+  function hits(initial: number) {
+    const mod = structuredClone(captured);
+    const generation = mod.globals.findIndex(({ name }) => name === "recordParentGeneration");
+    expect(generation).toBeGreaterThanOrEqual(0);
+    mod.globals[generation]!.init = [{ op: "i32.const", value: initial }];
+    mod.exports.push({ name: "appendGeneration", desc: { kind: "global", index: generation } });
+    const absent = mod.functions.findIndex(({ name }) => name === "__record_absent_on_parents");
+    const append = mod.functions.find(({ name }) => name === "__append_compact_record_3");
+    const guard = append?.body[0];
+    if (guard?.op !== "block") throw new Error("Missing compact append guard");
+    const cold = guard.body.findIndex(
+      (op) =>
+        op.op === "if" &&
+        op.then.some((child) => child.op === "call" && absoluteFuncIndex(mod, child.funcIdx) === absent),
+    );
+    const branch = guard.body[cold];
+    if (branch?.op !== "if" || branch.else?.length) throw new Error("Missing append witness branch");
+    guard.body[cold] = { ...branch, else: counter(mod, "appendWitnessHits").increment };
+    const { count } = runInstrumented(mod);
+    return {
+      fast: count("appendWitnessHits"),
+      generation: count("appendGeneration"),
+    };
+  }
+  expect(hits(1).fast).toBeGreaterThan(0);
+  // The first retirement advances -1 to the invalid sentinel. No stamp
+  // from before retirement or an uninitialized shape can authorize a write.
+  expect(hits(-1)).toEqual({ fast: 0, generation: 0 });
+}, 180_000);
+
+// A correct answer alone also admits a run that takes the ordinary way every time. Each of these functions answers from
+// its first block, and goes on behind that block where it cannot.
+function shortcutCounts(captured: WasmModule, ...names: string[]) {
+  const mod = structuredClone(captured);
+  for (const name of names) {
+    const fn = mod.functions.find((fn) => fn.name.endsWith(name));
+    const shortcut = fn?.body[0];
+    if (shortcut?.op !== "block") throw new Error("Missing shortcut of " + name);
+    shortcut.body.unshift(...counter(mod, name + " tries").increment);
+    fn!.body.splice(1, 0, ...counter(mod, name + " misses").increment);
+  }
+  const { count } = runInstrumented(mod);
+  return Object.fromEntries(
+    names.map((name) => {
+      const misses = count(name + " misses");
+      return [name, { hits: count(name + " tries") - misses, misses }];
+    }),
+  );
+}
+
+it("beside compact records, keeps an array dense until something asks for the property of an element", async () => {
+  const sizes = [4, 5, 12, 13, 61];
+  const { captured } = await run(`
+    ${withLayout}
+    note(createEntry(4).readLayout());
+    function Cursor(group) { this.group = group; }
+    Cursor.prototype.peek = function () { return this.group[this.group.length - 1]; };
+    function filled(n) {
+      var a = [];
+      for (var i = 0; i < n; ++i) a.push(i * 3);
+      return a;
+    }
+    function check(n) {
+      var a = filled(n), sum = 0;
+      for (var i = 0; i < n; ++i) sum += a[i];
+      note(sum); note(new Cursor(a).peek()); note(a.pop());
+      a[n - 1] = a; note(new Cursor(a).peek() === a); note(a.length);
+    }
+    ${sizes.map((n) => `check(${n});`).join("\n")}
+
+    var a = filled(8), alias = a;
+    Object.defineProperty(Array.prototype, "8", {
+      configurable: true, set: function (x) { note(this === a); this[3] = x; }
+    });
+    note(alias.push(77)); delete Array.prototype["8"];
+    note(a[3]); note(a.length); note(a.hasOwnProperty("8"));
+    a.length = 8; note(a.push(78)); note(a[8]);
+    note(a.hasOwnProperty("1")); note(a.push(79)); note(a[3]); note(new Cursor(a).peek()); note(a.pop()); keys(a);
+  `);
+  const elements = sizes.reduce((sum, size) => sum + size);
+  const names = ["try-array-push-one", "try-array-pop", "try-array-tail-read", "get-index", "set-index"];
+  expect(shortcutCounts(captured, ...names)).toEqual({
+    // The setter on the prototype takes 77, and `hasOwnProperty` comes before 79.
+    "try-array-push-one": { hits: elements + 9, misses: 2 },
+    "try-array-pop": { hits: sizes.length, misses: 1 },
+    "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
+    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index.
+    "get-index": { hits: elements + 11, misses: 3 },
+    // So do the two pushes write.
+    "set-index": { hits: sizes.length + 1, misses: 2 },
+  });
+}, 180_000);
+
+it("looks for an index on the prototypes again only after one of them got a new key", async () => {
+  const { captured } = await run(`
+    var a = [], b = [], c = [1], root = Object.prototype, parent = Array.prototype, seen = 0;
+    note(a.push(1)); note(a.push(2)); note(a.push(3)); note(b.push(4)); note(b.push(5));
+    Object.defineProperty(parent, "1", { configurable: true, set: function (n) { seen += n; } });
+    note(c.push(11)); note(c.hasOwnProperty("1")); note(seen);
+    delete parent["1"];
+    c = [1]; note(c.push(12)); note(c.push(13)); keys(c);
+    Object.defineProperty(root, "0", { configurable: true, value: 17, writable: false });
+    try { a = []; a.push(29); } catch (e) { note(e instanceof TypeError); }
+    delete root["0"];
+    a = []; note(a.push(31)); note(a.push(37)); keys(a);
+  `);
+  const mod = structuredClone(captured);
+  const chain = mod.functions.find(({ name }) => name.endsWith(":dense:index-free-chain"))!;
+  // The last `if` answers from the number of keys the prototypes had at the last search.
+  const remembered = chain.body.map(({ op }) => op).lastIndexOf("if");
+  expect(remembered).toBeGreaterThan(0);
+  chain.body.splice(remembered + 1, 0, ...counter(mod, "searches").increment);
+  chain.body.unshift(...counter(mod, "questions").increment);
+  const { count } = runInstrumented(mod);
+  // The two pushes that meet a property ask three times (the last time whether the array may be filled from its end,
+  // #8946), and what they find is not remembered.
+  expect(count("questions")).toBe(15);
+  expect(count("searches")).toBe(9);
+}, 60_000);
+
+it("reads live Array methods before arguments and falls back once on unsafe descriptors", async () => {
+  const { captured } = await run(`
+    function add(a, n) { return a.push(n); }
+    function remove(a) { return a.pop(); }
+    var a = new Array(2), parent = Array.prototype, original = parent.push, prior = parent.pop;
+    for (var k = 0; k < 5; k++) { note(add(a, k)); note(remove(a)); }
+    note(remove(a));
+    function replacement(v) { return this.length + v + 10; }
+    function change() { parent.push = replacement; return 13; }
+    note(a.push(change())); note(a[1]); note(add(a, 2));
+    parent.push = original;
+    a.push = replacement; note(add(a, 3)); delete a.push;
+    Object.defineProperty(a, "push", { configurable:true, get:function() {
+      note("own"); return replacement;
+    }});
+    note(add(a, 5)); delete a.push;
+    Object.defineProperty(parent, "pop", { configurable:true, get:function() {
+      note("parent"); this[this.length - 1] = 71; return prior;
+    }});
+    note(remove(a)); note(a.length); delete parent.pop;
+    note(typeof a.pop);
+    Object.defineProperty(parent, "pop", { configurable:true, writable:true, value:prior });
+    note(add(a, 8)); note(remove(a));
+    Object.defineProperty(a, "pop", { configurable:true, get:function() { note(this === a); throw 83; }});
+    try { remove(a); } catch (e) { note(e); }
+    delete a.pop; note(remove(a));
+    // The compiler knows that this one is an array.
+    (function () {
+      var local = [1, 2], same = local;
+      note(local.push(3)); same.push = replacement; note(local.push(4)); delete same.push; note(local.pop()); keys(same);
+    })();
+    Object.freeze(a);
+    note(a.push === original); note(a.pop === prior);
+    note(add({ length: 7, push: replacement }, 11));
+  `);
+  const { __read_array_method: reads } = shortcutCounts(captured, "__read_array_method");
+  // The five rounds and the pop after them, before anything touches the methods.
+  expect(reads!.hits).toBeGreaterThanOrEqual(11);
+  expect(reads!.misses).toBeGreaterThan(0);
+}, 60_000);
 
 // (#8857) Unknown constructors elsewhere say nothing against the records of a large strict one.
 it("keeps the records of a known constructor beside more unknown ones", { timeout: 60_000 }, async () => {

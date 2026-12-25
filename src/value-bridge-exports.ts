@@ -34,6 +34,10 @@ export interface BridgedExport {
   readonly plainNumbers: boolean;
   /** Set when only strings, numbers and booleans cross, so that typed parameters carry them. */
   readonly scalars?: { readonly params: readonly Scalar[]; readonly result: Scalar };
+  /** The function, or its longest overload. */
+  readonly declaration?: ts.SignatureDeclaration | ts.JSDocSignature;
+  /** The result may be of another type than `scalars` says, which the checker only infers (`ir-option/result-types.ts`). */
+  readonly mayAnswerOther?: boolean;
 }
 
 export type Scalar = "string" | "number" | "boolean" | "void";
@@ -165,13 +169,27 @@ function resultTypedArray(checker: ts.TypeChecker, type: ts.Type): TypedArrayNam
   return typedArrayOf(checker.getNonNullableType(checker.getAwaitedType(type) ?? type));
 }
 
+/** An exported function whose signature holds data only. */
+export interface CallableExport extends Omit<BridgedExport, "localName"> {
+  /** `undefined` for an anonymous default export. */
+  readonly localName: string | undefined;
+  /** JavaScript can call the module's own export as it is. */
+  readonly unaided: boolean;
+}
+
 /** The exports of the entry file that JavaScript cannot call as they are. */
-export function bridgedExports(
+export function bridgedExports(...program: Parameters<typeof callableExports>): BridgedExport[] {
+  return callableExports(...program).filter(
+    (target): target is CallableExport & BridgedExport => !target.unaided && target.localName !== undefined,
+  );
+}
+
+export function callableExports(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   js: boolean,
   claims?: DtsEntrypointSeeds,
-): BridgedExport[] {
+): CallableExport[] {
   const module = checker.getSymbolAtLocation(entry);
   if (!module) return [];
   const typeOf = (parameter: ts.Symbol): ts.Type => checker.getTypeOfSymbolAtLocation(parameter, entry);
@@ -182,7 +200,7 @@ export function bridgedExports(
   const callable = (type: ts.Type): boolean => checker.getNonNullableType(type).getCallSignatures().length > 0;
 
   const oracle = checkerOracleOf(checker);
-  const bridged: BridgedExport[] = [];
+  const exports: CallableExport[] = [];
   for (const exported of checker.getExportsOfModule(module)) {
     const signatures = checker.getTypeOfSymbolAtLocation(exported, entry).getCallSignatures();
     // `export { f as "a name" }` has no wrapper: its name would have to be one.
@@ -192,19 +210,19 @@ export function bridgedExports(
     if (types.some(callable)) continue;
     const from = importSource(entry, checker, exported);
     // A re-export or `export const f = () => …` is not an export of the module by itself; its wrapper makes it one.
-    const isExport = !from && exported.declarations?.every((declaration) => isFunctionDeclared(declaration, checker));
-    if (isExport && types.every(crossesUnaided)) continue;
-    const localName = from ? `${B}from_${bridged.length}` : localNameOf(exported);
-    if (localName === undefined) continue;
-    bridged.push({
+    const isExport =
+      !from && (exported.declarations?.every((declaration) => isFunctionDeclared(declaration, checker)) ?? false);
+    const localName = from ? `${B}from_${exports.length}` : localNameOf(exported);
+    exports.push({
       exportName: exported.name,
       localName,
       from,
-      ...describeCall(signatures, typeOf, oracle, js, claims?.get(localName)),
+      unaided: isExport && types.every(crossesUnaided),
+      ...describeCall(signatures, typeOf, oracle, js, localName === undefined ? undefined : claims?.get(localName)),
       result: resultTypedArray(checker, signatures[0]!.getReturnType()) ?? "any",
     });
   }
-  return bridged;
+  return exports;
 }
 
 function isNumberByUse(oracle: TypeOracle, parameter: ts.ParameterDeclaration, index: number): boolean {
@@ -239,7 +257,7 @@ function describeCall(
   oracle: TypeOracle,
   js: boolean,
   claims: readonly (DtsSeedAtom | null)[] | undefined,
-): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars"> {
+): Pick<BridgedExport, "slots" | "typedArrays" | "required" | "hasRest" | "plainNumbers" | "scalars" | "declaration"> {
   const longest = signatures.reduce((a, b) => (b.parameters.length > a.parameters.length ? b : a));
   const readsArguments = longest.parameters.length > declaredParameters(longest).length;
   const hasRest =
@@ -270,6 +288,7 @@ function describeCall(
     required,
     hasRest,
     scalars: scalarSignature(signatures, typeOf, required, hasRest),
+    declaration: longest.declaration,
   };
 }
 

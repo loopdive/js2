@@ -21,7 +21,9 @@
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../../wasm/model/module-records.js";
-import { Locals, add, c, get, mul, resolveLabels, type X } from "./dsl.js";
+import { buildConstI32Array } from "../string-case-lookup.js";
+import type { UnicodeProperty } from "../../../../shared/contracts/regexp-unicode-ranges.js";
+import { Locals, add, allOf, andThen, c, eq, get, mul, resolveLabels, type X } from "./dsl.js";
 
 // ---- state struct fields -------------------------------------------------
 export const F_SRC = 0; // (ref $strData) pattern code units
@@ -192,6 +194,8 @@ export interface RxEnv {
    * `null` when the module does not link it and `\p{…}` refuses.
    */
   readonly propertySpans: readonly number[] | null;
+  /** The other properties the module links: the names a pattern may spell, and the members as `lo, hi, lo, hi, …`. */
+  readonly namedProperties: readonly UnicodeProperty[];
   /**
    * Registers helper `fn` at `this.fn[fn]`: its signature now, its body when `body` is called, which reads `fn` and
    * `tag` then. A linker that reserves from signatures builds each body once its handles exist.
@@ -274,6 +278,14 @@ export const src = (E: RxEnv, index: X): X => [
   ...add(sg(E, F_SOFF), index),
   { op: "sequence.get_unsigned", type: E.sdata },
 ];
+/** A new array of `values`. */
+export const fixedArray = (E: RxEnv, values: readonly number[]): X => buildConstI32Array(values, E.arr);
+/** Whether the `length` pattern units at `at` spell `word`; `checked` reads none of them where the length differs. */
+export const spells = (E: RxEnv, at: X, length: X, word: string, checked: boolean): X => {
+  const sameLength = eq(length, c(word.length));
+  const chars = Array.from(word, (w, k) => eq(src(E, add(at, c(k))), c(w.charCodeAt(0))));
+  return checked ? andThen(sameLength, allOf(...chars)) : allOf(sameLength, ...chars);
+};
 /** Node field read. */
 export const nf = (E: RxEnv, node: X, field: number): X => ag(E, sg(E, F_NODES), add(mul(node, c(NODE_W)), c(field)));
 /** Node field write. */

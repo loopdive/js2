@@ -119,9 +119,9 @@ describe("fnctor ABI contract", () => {
     const instructions = fn.blocks[0]!.instrs;
     const made = instructions.find((instr) => instr.kind === "fnctor.new")!;
     const read = instructions.find((instr) => instr.kind === "fnctor.get")!;
-    expect(effectsOf(made).writesHeap).toBe(true);
+    expect(effectsOf(made).writes).toBe("any");
     expect(isSideEffecting(made)).toBe(true);
-    expect(effectsOf(read).readsHeap).toBe(true);
+    expect(effectsOf(read).reads).toEqual(new Set(["field input"]));
     expect(isSideEffecting(read)).toBe(false);
     expect(verifyIrBackendLegality(fn, "wasmgc").some((error) => error.message.includes("fnctor"))).toBe(true);
   });

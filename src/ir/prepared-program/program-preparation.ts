@@ -12,10 +12,16 @@ import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "../runtime-manifest.js";
 import { prepareNumberFormatRuntimeSupport } from "../../frontend/builtins/prepare-number-format.js";
 import { locatedFailure } from "../program/owner.js";
+import { readCallProfile, type CallTargetProfile } from "../../shared/contracts/prepared-call-profile.js";
+import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
   readonly runtimePolicies?: readonly RuntimeManifestPolicy[];
+  readonly inlineProfile?: {
+    readonly profile: CallTargetProfile;
+    readonly hashesByFile: ReadonlyMap<string, string>;
+  };
 }
 
 /** One complete preparation before any backend has permission to allocate or emit. */
@@ -83,11 +89,36 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "formatter runtime support cannot request a runtime projection outside the standalone target",
     );
   const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
-  const controls = resolveIrPreparationControlsFromEnv();
+  const controls = { ...resolveIrPreparationControlsFromEnv(), prefer: input.prefer };
   const counters = createGvnCounters();
+  let inlineHeat: PreparedCallHeat | undefined;
+  if (
+    input.inlineProfile &&
+    policies.length === 1 &&
+    input.policy.backend === "wasmgc" &&
+    input.policy.target === "standalone"
+  ) {
+    const { profile, hashesByFile } = input.inlineProfile;
+    const hashes = new Map(typed.inventory.sources.map((row) => [row.id, hashesByFile.get(row.originalFileName)]));
+    const sites = new Map(
+      [...typed.inventory.allUnits, ...typed.derivedUnits].flatMap((unit) => {
+        const sourceSha256 = hashes.get(unit.sourceId);
+        return sourceSha256 === undefined ? [] : [[unit.id, { sourceId: unit.sourceId, sourceSha256 }] as const];
+      }),
+    );
+    const rows = readCallProfile(profile, sites, "unit");
+    if (rows.size)
+      inlineHeat = (caller, call, target) =>
+        call.result === null ? 0 : (rows.get(caller.unitId)?.get(call.result)?.get(target.unitId) ?? 0);
+  }
   let result: IrProgramPreparationResult;
   try {
-    result = prepareTypedIrProgram(typed, { policy: input.policy, runtimePolicies: policies, controls }, counters);
+    result = prepareTypedIrProgram(
+      typed,
+      { policy: input.policy, runtimePolicies: policies, controls, wholeRuntime: input.libraryRole && true },
+      counters,
+      inlineHeat,
+    );
   } finally {
     recordLegacyGvnCountersOnce(counters);
   }

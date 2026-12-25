@@ -22,7 +22,7 @@ import { toObjectOrThrow } from "./dynamic-object-constructors.js";
 import { objectStatic, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds, propertyKeyKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { positions, stringLength } from "./string-positions.js";
@@ -185,7 +185,7 @@ function copyOwnEnumerable(
   const filter = keyFilter(b, instr, excluded);
   const others = held.filter((kind) => kind !== "string");
   const visit = (key: IrValueId): IrInstr[] => {
-    b.kinds.learn(key, propertyKeyKinds(b));
+    b.kinds.learn(key, propertyKeyKinds(b.admitted));
     return filter.unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store));
   };
   const ofObject = (): IrInstr[] => [
@@ -203,14 +203,10 @@ function copyOwnEnumerable(
   ];
 }
 
-/** The kinds of a property key. */
-const propertyKeyKinds = (b: ObjectStaticBuilders): readonly CarrierKind[] =>
-  b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
-
 /** The property keys of `excluded`, converted once, and a step that runs only for a key that is none of them. */
 function keyFilter(b: ObjectStaticBuilders, instr: IrInstr, excluded: readonly IrValueId[]) {
   const names = excluded.map(() => b.fresh());
-  names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b)));
+  names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b.admitted)));
   const isExcluded = (key: IrValueId): Arm =>
     names.reduce<Arm>(
       (rest, name) => (r) => {

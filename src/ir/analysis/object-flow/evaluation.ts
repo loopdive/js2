@@ -6,8 +6,9 @@ import { identifierValueSymbol, outermostParenthesized, skipOuterExpressions } f
 import { isOperandUse } from "../../../shared/intrinsic-prototype-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import { literalFieldName } from "../../objects/literal-field-name.js";
-import { GLOBAL_OBJECT } from "./built-ins.js";
+import { isGlobalObject, isGlobalObjectName } from "./built-ins.js";
 import {
+  From,
   add,
   arithmetic,
   BOOLEAN,
@@ -20,18 +21,22 @@ import {
   map,
   numeric,
   only,
+  objectsOf,
   open,
+  ownObjects,
   STRING,
   type Type,
   UNDEFINED,
 } from "./known.js";
 import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL } from "./objects.js";
+import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
 import { keysOfType, textOfConstant } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
+import type { Audit } from "./audit.js";
 import type { Names } from "./names.js";
 import type { Activation } from "./functions.js";
 import { ProgramFlow } from "./program-flow.js";
@@ -77,10 +82,18 @@ export class Evaluation {
     private readonly refine: (node: ts.Node, value: Known) => Known,
     names: (flow: ProgramFlow) => Names,
     private readonly isScript: boolean,
+    audit?: Audit,
   ) {
-    const keysAt = (at: ts.Node, index: number, value: Known) =>
-      this.#keys((at as Partial<ts.CallExpression>).arguments?.[index], value);
-    this.flow = new ProgramFlow(source, this.valueOf, keysAt, isScript);
+    this.flow = new ProgramFlow(
+      source,
+      this.valueOf,
+      (at, index, value) => {
+        const spelled = (at as Partial<ts.CallExpression> | undefined)?.arguments?.[index];
+        return this.#keys(spelled, value);
+      },
+      isScript,
+      audit,
+    );
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
@@ -150,7 +163,11 @@ export class Evaluation {
 
   expression(outer: ts.Expression): Known {
     const node = skipOuterExpressions(outer);
-    return this.#record(node, this.#evaluate(node));
+    const around = this.flow.at;
+    this.flow.at = node;
+    const value = this.#record(node, this.#evaluate(node));
+    this.flow.at = around;
+    return value;
   }
 
   #record(node: ts.Expression, given: Known): Known {
@@ -169,7 +186,11 @@ export class Evaluation {
     if (api.isBinaryExpression(node)) return this.#binary(node);
     if (api.isConditionalExpression(node)) {
       this.expression(node.condition);
-      return join(this.expression(node.whenTrue), this.expression(node.whenFalse));
+      const holds = this.decided(node.condition);
+      return join(
+        holds === false ? NONE : this.expression(node.whenTrue),
+        holds === true ? NONE : this.expression(node.whenFalse),
+      );
     }
     if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
     if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) return this.#access(node).value;
@@ -216,6 +237,11 @@ export class Evaluation {
     }
   }
 
+  /** Whether a condition that was walked always holds, or never does. */
+  decided(condition: ts.Expression): boolean | undefined {
+    return this.flow.audit && decided(condition, this.valueOf);
+  }
+
   #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
     const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
     this.flow.store(parts, "raw", parts);
@@ -232,9 +258,9 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    const atTop = this.isScript ? open("the global object", node) : UNDEFINED;
+    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
     const self = this.place.own?.self ?? atTop;
-    if (self.open) this.#reachGlobals(node);
+    if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
     return self;
   }
 
@@ -243,7 +269,7 @@ export class Evaluation {
     const { parent } = outermostParenthesized(node as ts.Expression);
     const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
     const key = isAccess ? literalFieldName(parent) : undefined;
-    if (key !== undefined && !GLOBAL_OBJECT.has(key)) this.names.reachAsProperty(key, node);
+    if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
     else if (!isOperandUse(parent)) this.names.reachAsProperty(undefined, node);
   }
 
@@ -257,14 +283,15 @@ export class Evaluation {
     if (node.text === "undefined") return UNDEFINED;
     if (node.text === "arguments" && this.place.own && !this.names.isGlobalWritten(node.text))
       return only(this.place.own.all);
+    this.flow.audit?.use(node.text, node);
     const builtIn = this.flow.builtIns.global(node.text);
-    if (GLOBAL_OBJECT.has(node.text)) this.#reachGlobals(node);
+    if (isGlobalObjectName(node.text)) this.#reachGlobals(node);
     const declaration = symbol?.valueDeclaration;
     // `Object.extend = f` declares `Object` too where the checker has no library.
     const isDeclared = declaration?.getSourceFile() === this.source && !api.isIdentifier(declaration);
     const isWritten = isDeclared || this.names.isDynamic || this.names.isGlobalWritten(node.text);
     if (isWritten) return join(builtIn ?? NONE, open("global name that the file writes", node));
-    return builtIn ?? open("global or imported name", node);
+    return builtIn ?? open("global or imported name", node, node.text === "require" ? From.loader : From.host);
   }
 
   /** The file declares the name; `this.name = v` counts for the checker, but declares a property. */
@@ -284,12 +311,21 @@ export class Evaluation {
       this.expression(right);
       return BOOLEAN;
     }
-    const [a, b] = [this.expression(left), this.expression(right)];
+    const a = this.expression(left);
+    const isAnd = kind === api.SyntaxKind.AmpersandAmpersandToken;
+    const holds = isAnd || kind === api.SyntaxKind.BarBarToken ? this.decided(left) : undefined;
+    if (holds !== undefined && holds !== isAnd) return a;
+    const b = this.expression(right);
+    if (holds !== undefined) return b;
     if (kind === api.SyntaxKind.CommaToken) return b;
     if (kind === api.SyntaxKind.PlusToken) this.flow.conversions.addAddends(join(a, b));
     else if (convertsOperands(node, a, b)) this.flow.conversions.add(join(a, b));
     if (kind === api.SyntaxKind.InKeyword) this.flow.list(b, "`in`", node);
-    if (kind === api.SyntaxKind.InstanceOfKeyword) this.read(b, ["prototype"], node);
+    if (kind === api.SyntaxKind.InstanceOfKeyword) {
+      this.read(b, ["prototype"], node);
+      // `Symbol.hasInstance`.
+      this.flow.call(only(...ownObjects(this.flow.stored(b, SYMBOL, node))), b, { listed: [a] }, node);
+    }
     if (isTruth(node)) return BOOLEAN;
     const shortCircuit = shortCircuitOperator(node);
     const isPlus = kind === api.SyntaxKind.PlusToken || kind === api.SyntaxKind.PlusEqualsToken;
@@ -341,7 +377,9 @@ export class Evaluation {
     api.isPropertyAccessExpression(node) ? [node.name.text] : this.keysOf(node.argumentExpression);
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
-    return join(...keys.map((key) => this.flow.read(of, key, at, self)));
+    // All symbols are one key, so that another can be there than the one that is read.
+    const absent = this.flow.audit && keys.includes(SYMBOL) ? UNDEFINED : NONE;
+    return join(absent, ...keys.map((key) => this.flow.read(of, key, at, self)));
   }
 
   #call(node: ts.CallExpression): Known {
@@ -352,9 +390,16 @@ export class Evaluation {
       own.self.add(this.flow.functions.constructParent(inClass, own.self, args, node));
       return own.self;
     }
-    if (node.expression.kind === api.SyntaxKind.ImportKeyword) return open("imported module", node);
+    if (node.expression.kind === api.SyntaxKind.ImportKeyword) return this.#import(node);
     const result = this.#invoke(node.expression, args, node);
     return api.isOptionalChain(node) ? join(result, UNDEFINED) : result;
+  }
+
+  #import(node: ts.CallExpression): Known {
+    const { audit, builtIns } = this.flow;
+    if (!audit) return open("imported module", node);
+    audit.importing(node);
+    return builtIns.promise(node, open("imported module", node, From.host));
   }
 
   #invoke(callee: ts.Expression, args: Arguments, at: ts.Node): Known {
