@@ -21,10 +21,9 @@ import {
   mapArray,
   mapNestedBuffers,
 } from "../core/nodes.js";
+import { NOTHING, statementIf } from "../core/statements.js";
 import { asVal } from "../core/types.js";
 import { NewValues } from "./new-values.js";
-
-const NOTHING = { result: null, resultType: null } as const;
 
 type ElementAccess = IrInstrBufferGet | IrInstrBufferSet | IrInstrVecGet | IrInstrVecSet;
 
@@ -102,7 +101,7 @@ class ProofChecks {
     const { site } = checked;
     const cond = this.added.word({ kind: "binary", op, lhs, rhs }, checked, out);
     const trap: IrInstr = { kind: "raw.wasm", ops: [{ op: "unreachable" }], stackDelta: 0, ...NOTHING, site };
-    out.push({ kind: "if.stmt", cond, then: [], else: [trap], ...NOTHING, site });
+    out.push({ ...statementIf(cond, [], [trap]), site });
   }
 }
 

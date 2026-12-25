@@ -29,6 +29,7 @@ import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
 import {
   int32Range,
   integersOf,
+  multiplyRanges,
   ONLY_NAN,
   rangeBetween,
   withoutNaN,
@@ -239,9 +240,10 @@ export class IntegerRanges {
         const zerosAreAlike = areZerosAlike(def.result!);
         // The remainder has the sign of its dividend, but for its zeros.
         if (zerosAreAlike && signedRemainderOf(def, this.defs)) return left;
-        return (
-          this.rangeOfCutQuotient(def) ?? binaryRange(def, left ?? undefined, right ?? undefined, zerosAreAlike) ?? null
-        );
+        const cutQuotient = this.rangeOfCutQuotient(def);
+        if (cutQuotient) return cutQuotient;
+        const [lhs, rhs] = [left ?? this.addendOf(def, "lhs"), right ?? this.addendOf(def, "rhs")];
+        return binaryRange(def, lhs, rhs, zerosAreAlike) ?? null;
       }
       case "intrinsic": {
         const operands = def.args.map((arg) => this.found(arg));
@@ -259,6 +261,20 @@ export class IntegerRanges {
       default:
         return null;
     }
+  }
+
+  /**
+   * (#9479) The integers that an operand adds which may be `-0`, a constant or a product with a zero: `-0` adds nothing. A
+   * sum with an integer is `-0` in no case, and neither is a difference from one.
+   */
+  private addendOf(user: IrInstrBinary, side: "lhs" | "rhs"): IntegerRange | undefined {
+    const isAddend = user.op === "f64.add" || (user.op === "f64.sub" && side === "rhs");
+    if (!isAddend || !this.rangeOf(side === "lhs" ? user.rhs : user.lhs)) return undefined;
+    const def = this.defs.get(user[side]);
+    if (def?.kind === "const" && def.value.kind === "f64" && Object.is(def.value.value, -0)) return { min: 0, max: 0 };
+    if (def?.kind !== "binary" || def.op !== "f64.mul") return undefined;
+    const [left, right] = [this.rangeOf(def.lhs), this.rangeOf(def.rhs)];
+    return left && right && multiplyRanges(left, right);
   }
 
   /** A choice that a magnitude or an extreme became has the range of that one. An i32 one past int32 wraps. */
