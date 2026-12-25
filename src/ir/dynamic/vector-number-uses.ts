@@ -53,7 +53,7 @@ export interface VectorNumberProgram {
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   /** The source function `call` surely calls. */
   readonly calleeOf: (call: ts.CallExpression) => ts.FunctionDeclaration | undefined;
-  readonly parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean;
+  readonly parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean;
   /** The variable is a global of a typed home. */
   readonly isTypedGlobal: (declaration: ts.VariableDeclaration) => boolean;
   /** The name is the realm's own global, which no code replaces. */
@@ -142,11 +142,9 @@ function numberUsers({
     if (ts.isElementAccessExpression(node)) return vectors.holdsNumbers(node.expression);
     const declaration = ts.isIdentifier(node) ? oracle.valueDeclarationOf(node) : undefined;
     if (!declaration) return false;
-    if (ts.isParameter(declaration)) return isTyped(declaration) && isNumberFact(oracle.typeFactOf(declaration.name));
+    if (ts.isParameter(declaration)) return vectors.isNumber(node);
     return ts.isVariableDeclaration(declaration) && holdsNumbers(declaration);
   };
-  const isTyped = (parameter: ts.ParameterDeclaration): boolean =>
-    !parameter.dotDotDotToken && !parameterIsDynamic(parameter.parent, parameter);
   const goesToNumber = (value: ts.Expression): boolean => {
     const user = value.parent;
     if (ts.isExpression(user) && skipOuterExpressions(user) !== user) return goesToNumber(user);
@@ -187,7 +185,7 @@ function numberUsers({
     }
     const declaration = calleeOf(call);
     const parameter = args.some(ts.isSpreadElement) ? undefined : declaration?.parameters[args.indexOf(argument)];
-    return parameter !== undefined && isTyped(parameter);
+    return parameter !== undefined && !parameter.dotDotDotToken && !parameterIsDynamic(declaration!, parameter);
   };
   return goesToNumber;
 }

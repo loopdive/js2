@@ -39,14 +39,17 @@ boxed, and the slot does not take a box.
 
 ## Implementation Plan
 
-- `vector-number-uses.ts`, `storesNumber`: a parameter with a type of its own that is a number takes a number. The question
-  whether a parameter has a type is asked already for an argument (`takesNumberArgument`); both share one helper.
+- `vector-number-uses.ts`, `storesNumber`: a parameter with a type of its own that is a number takes a number, which
+  `vectors.isNumber` answers for its name already.
 - An element itself (`a = I[a]`), which may be `undefined`, is not concerned: `number-parameters.ts` gives such a parameter
-  no type.
+  no type unless the source declares one.
 
 Acceptance: the programs of the test give the answer of the JS engine on both backends, and their arrays stay memory; no
 second form of the parameter question.
 
 ## Result
 
-`tests/issue-9268-stores-into-parameters.test.ts`: 13 programs on both backends.
+`tests/issue-9268-stores-into-parameters.test.ts`: 16 programs on both backends.
+
+Still refused, as before: a number that reaches the parameter through another target that takes any value
+(`a = v = I[a] + 1` with an untyped `v`), and an element itself stored into a parameter declared `number`.
