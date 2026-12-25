@@ -67,19 +67,68 @@ module.exports.getPromiseDetails = function getPromiseDetails(value) {
   const state = __js2wasm_slot(value, "promiseState");
   return state === module.exports.constants.kPending ? [state] : [state, __js2wasm_slot(value, "promiseResult")];
 };
+const CONSTRUCTOR_NAMES = (
+  "Map Set WeakMap WeakSet Date RegExp Promise DataView ArrayBuffer SharedArrayBuffer " +
+  "MapIterator SetIterator Uint8Array Uint8ClampedArray Uint16Array Uint32Array Int8Array Int16Array Int32Array " +
+  "Float16Array Float32Array Float64Array BigInt64Array BigUint64Array"
+).split(" ");
+const BOXED_NAMES = ["Number", "String", "Boolean", "BigInt", "Symbol"];
+/**
+ * What made the object, asked only where its prototypes do not tell. Known difference: V8 remembers the class of an
+ * object whose prototype was taken away; js2 knows its internal slots, so an instance of a class is an `Object`, and an async function a `Function`.
+ */
+module.exports.getConstructorName = function getConstructorName(value) {
+  const types = requireBuiltin("internal/util/types");
+  if (typeof value === "function") return "Function";
+  if (Array.isArray(value) && !types.isProxy(value)) return "Array";
+  if (types.isNativeError(value)) return "Error";
+  if (types.isArgumentsObject(value)) return "Arguments";
+  if (types.isGeneratorObject(value)) return "Generator";
+  return (
+    CONSTRUCTOR_NAMES.find((name) => types[`is${name}`](value)) ??
+    BOXED_NAMES.find((name) => types[`is${name}Object`](value)) ??
+    "Object"
+  );
+};
+const unavailable = {};
+absent(unavailable, ["previewEntries of a WeakMap or WeakSet"]);
+// The index in `ITERATION_KINDS` (`iterator-objects.ts`) of the kind of `entries()`.
+const KIND_ENTRIES = 2;
+/**
+ * What a Map or Set iterator still holds, in one list; asked with a second argument also whether that list alternates
+ * keys and values. A copy is read, so `value` itself does not move on. Node's own files pass no Map and no Set.
+ */
+module.exports.previewEntries = function previewEntries(value) {
+  const { isWeakMap, isWeakSet } = requireBuiltin("internal/util/types");
+  if (isWeakMap(value) || isWeakSet(value)) unavailable["previewEntries of a WeakMap or WeakSet"]();
+  const rest = __js2wasm_slot(value, "iteratorCopy");
+  if (rest === undefined) return undefined;
+  const isKeyValue = __js2wasm_slot(value, "iteratorKind") === KIND_ENTRIES;
+  const entries = isKeyValue ? [...rest].flat() : [...rest];
+  return arguments.length === 1 ? entries : [entries, isKeyValue];
+};
+// Known difference: a js2 program does not know the file of a caller, so a deprecated function that only a package calls
+// warns too.
+module.exports.isInsideNodeModules = () => false;
+// Known difference: nor does it know its callers, so that every frame is one without a name and a place.
+module.exports.getCallSites = (frameCount) =>
+  Array.from({ length: frameCount }, () => ({
+    functionName: "",
+    scriptId: "0",
+    scriptName: "",
+    lineNumber: 0,
+    columnNumber: 0,
+    column: 0,
+  }));
+module.exports.constructSharedArrayBuffer = (length) => new SharedArrayBuffer(length);
 absent(module.exports, [
   "arrayBufferViewHasBuffer",
-  "constructSharedArrayBuffer",
-  "getCallSites",
   "getCallerLocation",
-  "getConstructorName",
   "getExternalValue",
   "getSharedArrayBufferGrowable",
   "guessHandleType",
-  "isInsideNodeModules",
   "markPromiseAsHandled",
   "parseEnv",
-  "previewEntries",
   "sleep",
 ]);
 absentValues(module.exports, ["shouldAbortOnUncaughtToggle"]);
