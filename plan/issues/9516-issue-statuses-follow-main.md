@@ -30,7 +30,7 @@ line, so finished work stays `ready` or `in-progress` (the automation is #2048).
   test262 files it names pass in the standalone baseline of 2026-12-25, or a merged commit delivers what it asks for.
 - The repros stay as tests: one program per issue in `tests/fixtures/closed-issue-repros/`, run by
   `tests/helpers/closed-issue-repros.ts` in four test files. Node gives the expected value, so there are no expectations
-  to maintain.
+  to maintain. They keep the code of the issue as it was filed, so `biome.json` leaves them out of the lint.
 - An issue about the JS host alone is `wont-fix`: #8057 removed that mode from main.
 - `in-progress`, `in-review` and `suspended` without an open PR and without a commit since 2026-12-11 go back to `ready`.
 - Every changed file gets one dated line with its evidence. Files that an open PR changes are left alone.
