@@ -25,6 +25,8 @@ export interface SlowSpot {
   readonly work: string;
   /** Why the compiler could not avoid it, where the IR shows it. */
   readonly reason?: string;
+  /** What to write instead, where that is known to avoid the work. */
+  readonly fix?: string;
   /** How often this work stands on the line. */
   readonly count: number;
   /** An estimate: 1, and ten times as much for each loop around it, also in the callers. */
@@ -40,12 +42,41 @@ interface Work {
   readonly text: string;
   /** The operands whose unproven types cause it. For none, it is a box, which whoever takes it causes. */
   readonly causes: readonly number[];
+  /** (#9355) What to write instead. */
+  readonly fix?: (cause: NamedOrigin, isInLoop: boolean) => string | undefined;
 }
 
-const COMPARES: Work = { text: "compares values of unknown type", causes: [0, 1] };
+/** What the compiler shows of the cause of some work. */
+interface Cause {
+  readonly reason: string;
+  readonly fix?: string;
+}
+
+/** Where a value comes from. */
+interface Origin {
+  readonly reason: string;
+  /** The parameter or variable that holds it. */
+  readonly named?: NamedOrigin;
+}
+
+interface NamedOrigin {
+  readonly name: string;
+  readonly isParameter: boolean;
+}
+
+const convert = ({ name, isParameter }: NamedOrigin): string =>
+  isParameter
+    ? `if \`${name}\` is always a number, use Number(${name})`
+    : `if \`${name}\` is always a number, store only literals and results of Number() in it`;
+const readOnce = (_cause: NamedOrigin, isInLoop: boolean): string | undefined =>
+  isInLoop ? "if the loop does not change the property, read it once before the loop" : undefined;
+const callByName = ({ name, isParameter }: NamedOrigin): string | undefined =>
+  isParameter ? `if \`${name}\` is always the same function, call that by its own name` : undefined;
+
+const COMPARES: Work = { text: "compares values of unknown type", causes: [0, 1], fix: convert };
 /** By the name of the called function or intrinsic. A name that ends in `*` stands for all that begin so. */
 const WORK: Readonly<Record<string, Work>> = {
-  "js.object.get": { text: "looks up a property by name", causes: [0] },
+  "js.object.get": { text: "looks up a property by name", causes: [0], fix: readOnce },
   "js.object.get-index": { text: "looks up an element of an unknown object", causes: [0] },
   "js.object.set": { text: "stores a property by name", causes: [0] },
   "js.object.set-index": { text: "stores an element of an unknown object", causes: [0] },
@@ -56,13 +87,13 @@ const WORK: Readonly<Record<string, Work>> = {
   "js.object.for-in-keys": { text: "lists the property names of an unknown object", causes: [0] },
   "js.value.strict_eq": COMPARES,
   "js.number.box": { text: "puts a number in a box", causes: [] },
-  [`${IR_CLOSURE_METHOD_PREFIX}*`]: { text: "calls a function that is not known", causes: [1] },
+  [`${IR_CLOSURE_METHOD_PREFIX}*`]: { text: "calls a function that is not known", causes: [1], fix: callByName },
   "__member_get*": { text: "looks up a key of unknown type", causes: [0, 1] },
   "__member_set*": { text: "stores under a key of unknown type", causes: [0, 1] },
   "__construct*": { text: "constructs with a function that is not known", causes: [0] },
   __iterable_list: { text: "iterates over an unknown object", causes: [0] },
-  __dynamic_add: { text: "finds out whether + adds or joins text", causes: [0, 1] },
-  "__numeric_*": { text: "calculates with values of unknown type", causes: [0, 1] },
+  __dynamic_add: { text: "finds out whether + adds or joins text", causes: [0, 1], fix: convert },
+  "__numeric_*": { text: "calculates with values of unknown type", causes: [0, 1], fix: convert },
   "__compare_*": COMPARES,
   __loose_equals: COMPARES,
   __to_number_slow: { text: "tests whether a value is a number", causes: [0] },
@@ -82,13 +113,20 @@ function workOf(instr: IrInstr): Work | undefined {
 /** Whether a variable has its name from the source, not from the compiler. */
 const isSourceName = (name: string): boolean => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(name);
 
-const unproven = (name: string): string | undefined =>
-  isSourceName(name) ? `the type of \`${name}\` is not proven` : undefined;
+const unproven = (name: string): Origin | undefined =>
+  isSourceName(name)
+    ? { named: { name, isParameter: false }, reason: `the type of \`${name}\` is not proven` }
+    : undefined;
+
+const FUNCTION_RETURNS: Cause = {
+  reason: "the function returns any value",
+  fix: "if only this program calls the function, return a number at every `return`",
+};
 
 /** Where the values of a function come from and go to, in the words of its source. */
 class ValueNames {
   private readonly definitions = new Map<IrValueId, IrInstr>();
-  private readonly takers = new Map<IrValueId, string>();
+  private readonly takers = new Map<IrValueId, Cause>();
   /** The result that a value of one arm becomes. */
   private readonly joins = new Map<IrValueId, IrValueId>();
   private readonly params: ReadonlyMap<IrValueId, string>;
@@ -103,8 +141,7 @@ class ValueNames {
     this.params = new Map(hasSourceParams ? fn.params.map(({ value, name }) => [value, name]) : []);
     for (const { instrs, terminator } of fn.blocks) {
       for (const root of instrs) forEachInstrDeep(root, (instr) => this.enter(instr));
-      if (terminator.kind === "return")
-        for (const value of terminator.values) this.takers.set(value, "the function returns any value");
+      if (terminator.kind === "return") for (const value of terminator.values) this.takers.set(value, FUNCTION_RETURNS);
     }
   }
 
@@ -118,13 +155,17 @@ class ValueNames {
   }
 
   private holds(value: IrValueId, name: string): void {
-    if (isSourceName(name)) this.takers.set(value, `\`${name}\` holds any value`);
+    if (isSourceName(name))
+      this.takers.set(value, {
+        reason: `\`${name}\` holds any value`,
+        fix: `keep \`${name}\` for numbers only, from its first value on`,
+      });
   }
 
-  private callee(call: IrInstrCall): string {
+  private callee(call: IrInstrCall): Cause {
     const work = workOf(call);
-    if (work !== undefined) return `the code that takes it ${work.text}`;
-    return this.isOwn(call) ? `\`${call.target.name}\` takes any value` : "a helper of the compiler takes any value";
+    if (work !== undefined) return { reason: `the code that takes it ${work.text}` };
+    return { reason: `${this.isOwn(call) ? `\`${call.target.name}\`` : "a helper of the compiler"} takes any value` };
   }
 
   private slot(index: number): string {
@@ -132,20 +173,26 @@ class ValueNames {
   }
 
   /** Why the compiler could not avoid the work of `instr`: what it works on or, for a box, what takes it. */
-  reason(instr: IrInstr, { causes }: Work): string | undefined {
+  cause(instr: IrInstr, { causes, fix }: Work, isInLoop: boolean): Cause | undefined {
     if (causes.length === 0) return this.taker(instr.result!);
     const operands = directUses(instr);
-    return causes.map((index) => this.origin(operands[index]!)).find((origin) => origin !== undefined);
+    const origin = causes.map((index) => this.origin(operands[index]!)).find((found) => found !== undefined);
+    if (origin === undefined) return undefined;
+    return { reason: origin.reason, fix: origin.named && fix?.(origin.named, isInLoop) };
   }
 
-  private taker(value: IrValueId): string | undefined {
+  private taker(value: IrValueId): Cause | undefined {
     const joined = this.joins.get(value);
     return this.takers.get(value) ?? (joined === undefined ? undefined : this.taker(joined));
   }
 
-  private origin(value: IrValueId): string | undefined {
+  private origin(value: IrValueId): Origin | undefined {
     const param = this.params.get(value);
-    if (param !== undefined) return `the type of the parameter \`${param}\` is not proven`;
+    if (param !== undefined)
+      return {
+        named: { name: param, isParameter: true },
+        reason: `the type of the parameter \`${param}\` is not proven`,
+      };
     const definition = this.definitions.get(value);
     switch (definition?.kind) {
       case "coerce.to_externref":
@@ -159,7 +206,7 @@ class ValueNames {
       case "global.get":
         return unproven(definition.target.name);
       case "call":
-        return workOf(definition) ? "it works on the result of another such place" : undefined;
+        return workOf(definition) ? { reason: "it works on the result of another such place" } : undefined;
       default:
         return undefined;
     }
@@ -244,7 +291,7 @@ export function slowSpots(program: AnnotatedProgram, source: string): SlowSpot[]
         line,
         functionName: unit.displayName,
         work: work.text,
-        reason: names.reason(instr, work),
+        ...names.cause(instr, work, depth > 0),
         runs: runsAt(runs.get(fn.unitId)!, depth),
       };
       const key = JSON.stringify([unit.id, spot]);
@@ -256,10 +303,11 @@ export function slowSpots(program: AnnotatedProgram, source: string): SlowSpot[]
 
 export function formatSlowSpots(fileName: string, spots: readonly SlowSpot[]): string {
   if (spots.length === 0) return `${fileName}: nothing is decided at run time\n`;
-  const rows = spots.map(({ line, functionName, work, reason, count, runs }) => {
+  const rows = spots.map(({ line, functionName, work, reason, fix, count, runs }) => {
     const times = count > 1 ? ` (${count} times)` : "";
     const because = reason ? `, because ${reason}` : "";
-    return `${String(runs).padStart(9)}  ${fileName}:${line} in ${functionName}: ${work}${times}${because}`;
+    const row = `${String(runs).padStart(9)}  ${fileName}:${line} in ${functionName}: ${work}${times}${because}`;
+    return fix ? `${row}\n${" ".repeat(11)}fix: ${fix}` : row;
   });
   return `${["     runs  what is decided at run time", ...rows].join("\n")}\n`;
 }
