@@ -17,7 +17,6 @@ import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { byPatternMethod, createRegExpOf } from "./string-regexp-protocol.js";
 import { getNamed, realmCall, typeErrorAnswer, whereInherits } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
@@ -25,9 +24,11 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { unlessProxy } from "./proxy-target-checks.js";
+import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
+import { byCreatedRegExp, bySymbolMethod } from "./string-symbol-protocol.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
@@ -405,8 +406,8 @@ export const regexpSymbolMatchOrSearch = (method: MatchOrSearch) =>
   regexpSymbolMethod(method, (b, { instr, receiver }, subject) => matchOrSearch(b, instr, method, receiver, subject));
 
 /**
- * String.prototype.match and search: {@link byPatternMethod} in a program that may replace their @@method. With the
- * realm's original @@match and @@search, both string methods select the same receiver and perform the same
+ * Where the program may replace @@match and @@search the argument's own method answers (#8903). With the realm's
+ * originals both string methods select the same receiver and perform the same
  * {@link matchOrSearch}: the pattern where it holds the original method, else a RegExp made of it.
  */
 export function regexpMatchOrSearch(
@@ -422,10 +423,15 @@ export function regexpMatchOrSearch(
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
   if (!holdsFamily(b.program, "regexp")) return unsupported(NO_EXEC_RESULT)(result);
-  if (mayReplaceSymbolMethod(b.program.objects, method)) return byPatternMethod(b, call, method, result);
+  if (mayReplaceSymbolMethod(b.program.objects, method)) {
+    const created = byCreatedRegExp(b, instr, method, receiver, pattern, "");
+    return pattern === undefined
+      ? created(result)
+      : bySymbolMethod(b, instr, method, pattern, [receiver], created, result);
+  }
   const [subject, reg] = [b.fresh(), b.fresh()];
   const match = matchOrSearch(b, instr, method, reg, subject);
-  const fresh = createRegExpOf(b, instr, method, pattern);
+  const fresh = regExpCreate(b, instr, pattern, "", unsupported("with a pattern outside the run-time compiler"));
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
   // (#8496) The source shows every pattern to be a RegExp; one with another prototype still comes here.
   const other = b.program.objects.onlyRegExpPatterns

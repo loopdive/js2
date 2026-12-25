@@ -271,6 +271,8 @@ export interface ProgramObjects {
   readonly holdsIterators?: true;
   /** (#8397) The source may reach %Iterator%, by its name or as %IteratorPrototype%'s `constructor`. */
   readonly reachesIterator?: true;
+  /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
+  readonly storesIntoIterators?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -285,7 +287,7 @@ export interface ProgramObjects {
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
    * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
-   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target, a proxy's or (#9097) a bound function's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
@@ -368,12 +370,6 @@ export interface ProgramObjects {
    * may not be the one it was made with.
    */
   readonly setsPrototypeOf: boolean;
-  /**
-   * (#9372) Object.prototype may own another `__proto__` than the realm's accessor: the source defines a member by the
-   * key or by one it does not spell (`Object.defineProperty(Object.prototype, "__proto__", d)`), or deletes one by the
-   * key, after which a write makes a data property.
-   */
-  readonly redefinesRootProto?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
@@ -548,6 +544,9 @@ export const reachesIteratorPrototype = (program: LegalizationProgram): boolean 
 /** (#8397) Whether a call of the program may reach %Iterator%, which the realm holds with %IteratorPrototype%. */
 export const reachesIteratorConstructor = (program: LegalizationProgram): boolean =>
   program.objects.reachesIterator === true && holdsIteratorPrototype(program);
+/** (#9249) Whether a store of the program may run a setter of %IteratorPrototype%. */
+export const reachesIteratorSetters = (program: LegalizationProgram): boolean =>
+  program.objects.storesIntoIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's: the name is a binding of its own. Such a
  * program holds no Symbol value, so its objects convert as in any program without Symbols (#8880). What still asks this
