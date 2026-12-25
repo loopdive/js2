@@ -2235,6 +2235,9 @@ function normalizeBenchmarkHelperImport(source: string, entryPath: string | null
   );
 }
 
+/** (#9177) The playground stays on the direct path until its examples run on the IR path: they use the page and a clock. */
+const PLAYGROUND_OPTIONS = { target: "standalone", ir: false } as const;
+
 async function buildCompileResultForEditorSource(source: string) {
   const entryPath = isBenchmarkProjectPath(t262ActivePath)
     ? t262ActivePath!
@@ -2243,7 +2246,7 @@ async function buildCompileResultForEditorSource(source: string) {
       : "example.ts";
   const normalizedSource = normalizeBenchmarkHelperImport(source, entryPath);
   if (!isBenchmarkProjectPath(t262ActivePath) && !usesBenchmarkHelpers(normalizedSource)) {
-    return await compile(normalizedSource, { target: "standalone" });
+    return await compile(normalizedSource, PLAYGROUND_OPTIONS);
   }
   return await compileMulti(
     {
@@ -2251,7 +2254,7 @@ async function buildCompileResultForEditorSource(source: string) {
       "examples/benchmarks/helpers.ts": BENCH_HELPERS_SOURCE,
     },
     entryPath,
-    { target: "standalone" },
+    PLAYGROUND_OPTIONS,
   );
 }
 
