@@ -21,11 +21,12 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
-import { guardLiveRecord, installRecordShape, publishRecordLength } from "./compact-record-access.js";
+import { installRecordShape, publishRecordLength } from "./compact-record-access.js";
 import type { ParentAbsence } from "./compact-record-parents.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
 import { RECORD_WIDTH, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
+import { guardLiveRecord } from "./record-table-reads.js";
 import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
 
 const i32 = { kind: "i32" } as const;
