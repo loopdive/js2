@@ -28,7 +28,7 @@ function toRelativeTo(value: PropertyBag): RelativeTo {
   const slots = getDateTimeSlots(value);
   if (slots !== undefined) return plainRelativeTo(slots.isoDate, slots.calendar);
   const calendar = getTemporalCalendarIdentifierWithISODefault(value);
-  const fields = prepareCalendarFields(value, ZONED_DATE_TIME_FIELDS);
+  const fields = prepareCalendarFields(calendar, value, ZONED_DATE_TIME_FIELDS);
   const { isoDate, time } = interpretTemporalDateTimeFields(calendar, fields, "constrain");
   const { offset, timeZone } = fields;
   if (timeZone === undefined) return plainRelativeTo(isoDate, calendar);

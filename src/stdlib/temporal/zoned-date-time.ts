@@ -7,8 +7,23 @@ import {
   createCalendarFields,
   interpretTemporalDateTimeFields,
   mergeCalendarFields,
+  toDateFields,
 } from "./calendar-fields.js";
-import { requireISOCalendar, toConstructorCalendar, toTemporalCalendarIdentifier } from "./calendar-id.js";
+import {
+  dateOf,
+  dayOfWeekOf,
+  dayOfYearOf,
+  daysInMonthOf,
+  daysInYearOf,
+  eraOf,
+  eraYearOf,
+  inLeapYearOf,
+  monthCodeOf,
+  monthsInYearOf,
+  weekOfYearOf,
+  yearOfWeekOf,
+} from "./calendar-getters.js";
+import { toConstructorCalendar, toTemporalCalendarIdentifier } from "./calendar-id.js";
 import {
   constructors,
   createTemporalDate,
@@ -41,7 +56,8 @@ import {
   isoWeekOfYear,
 } from "./iso-calendar.js";
 import { type ISODateTime, roundISODateTime } from "./iso-date-time.js";
-import { AUTO_PRECISION, createMonthCode } from "./iso-format.js";
+import { AUTO_PRECISION } from "./iso-format.js";
+import { monthCodeToString } from "./month-code.js";
 import {
   type RoundSettings,
   checkDirectionOption,
@@ -58,7 +74,7 @@ import {
 import type { PlainDate } from "./plain-date.js";
 import type { PlainDateTime } from "./plain-date-time.js";
 import type { PlainTime } from "./plain-time.js";
-import { type ZonedDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { type PlainDateTimeSlots, type ZonedDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { compareTimeDuration } from "./time-duration.js";
 import { MIDNIGHT } from "./time-record.js";
 import {
@@ -82,15 +98,10 @@ function requireZonedDateTime(value: object): ZonedDateTimeSlots {
   return requireSlots(zonedDateTimeSlots, value, "Temporal.ZonedDateTime");
 }
 
-function getLocalDateTime(zoned: ZonedDateTimeSlots): ISODateTime {
-  return getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds);
-}
-
-/** The local date of the receiver of a getter, whose calendar must have arithmetic. */
-function requireISOLocalDate(value: object): ISODate {
-  const zoned = requireZonedDateTime(value);
-  requireISOCalendar(zoned.calendar);
-  return getLocalDateTime(zoned).isoDate;
+/** The date and time of the time zone, in the calendar of `zoned`. */
+function getLocalDateTime({ epochNanoseconds, timeZone, calendar }: ZonedDateTimeSlots): PlainDateTimeSlots {
+  const { isoDate, time } = getISODateTimeFor(timeZone, epochNanoseconds);
+  return { isoDate, time, calendar };
 }
 
 /** The receiver with another exact time. */
@@ -142,30 +153,28 @@ export class ZonedDateTime {
     return requireZonedDateTime(this).timeZone;
   }
 
-  get era(): undefined {
-    requireISOLocalDate(this);
-    return undefined;
+  get era(): string | undefined {
+    return eraOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
-  get eraYear(): undefined {
-    requireISOLocalDate(this);
-    return undefined;
+  get eraYear(): number | undefined {
+    return eraYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get year(): number {
-    return requireISOLocalDate(this).year;
+    return dateOf(getLocalDateTime(requireZonedDateTime(this))).year;
   }
 
   get month(): number {
-    return requireISOLocalDate(this).month;
+    return dateOf(getLocalDateTime(requireZonedDateTime(this))).month;
   }
 
   get monthCode(): string {
-    return createMonthCode(requireISOLocalDate(this).month);
+    return monthCodeToString(monthCodeOf(getLocalDateTime(requireZonedDateTime(this))));
   }
 
   get day(): number {
-    return requireISOLocalDate(this).day;
+    return dateOf(getLocalDateTime(requireZonedDateTime(this))).day;
   }
 
   get hour(): number {
@@ -201,19 +210,19 @@ export class ZonedDateTime {
   }
 
   get dayOfWeek(): number {
-    return isoDayOfWeek(requireISOLocalDate(this));
+    return dayOfWeekOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get dayOfYear(): number {
-    return isoDayOfYear(requireISOLocalDate(this));
+    return dayOfYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
-  get weekOfYear(): number {
-    return isoWeekOfYear(requireISOLocalDate(this)).week;
+  get weekOfYear(): number | undefined {
+    return weekOfYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
-  get yearOfWeek(): number {
-    return isoWeekOfYear(requireISOLocalDate(this)).year;
+  get yearOfWeek(): number | undefined {
+    return yearOfWeekOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get hoursInDay(): number {
@@ -223,26 +232,24 @@ export class ZonedDateTime {
   }
 
   get daysInWeek(): number {
-    requireISOLocalDate(this);
+    requireZonedDateTime(this);
     return 7;
   }
 
   get daysInMonth(): number {
-    const { year, month } = requireISOLocalDate(this);
-    return isoDaysInMonth(year, month);
+    return daysInMonthOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get daysInYear(): number {
-    return isoDaysInYear(requireISOLocalDate(this).year);
+    return daysInYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get monthsInYear(): number {
-    requireISOLocalDate(this);
-    return 12;
+    return monthsInYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get inLeapYear(): boolean {
-    return isLeapYear(requireISOLocalDate(this).year);
+    return inLeapYearOf(getLocalDateTime(requireZonedDateTime(this)));
   }
 
   get offsetNanoseconds(): number {
@@ -258,10 +265,18 @@ export class ZonedDateTime {
     if (!isPartialTemporalObject(temporalZonedDateTimeLike)) {
       throw typeError("expected an object with date or time properties and neither calendar nor timeZone");
     }
-    requireISOCalendar(zoned.calendar);
     const local = getLocalDateTime(zoned);
-    const ownFields = createCalendarFields(local.isoDate, local.time, getOffsetNanosecondsFor(zoned.timeZone));
-    const fields = mergeCalendarFields(ownFields, temporalZonedDateTimeLike, DATE_TIME_AND_OFFSET_FIELDS);
+    const ownFields = createCalendarFields(
+      toDateFields(local, "date"),
+      local.time,
+      getOffsetNanosecondsFor(zoned.timeZone),
+    );
+    const fields = mergeCalendarFields(
+      zoned.calendar,
+      ownFields,
+      temporalZonedDateTimeLike,
+      DATE_TIME_AND_OFFSET_FIELDS,
+    );
     const { offsetOption, overflow } = getZonedDateTimeOptions(options, "prefer");
     const { isoDate, time } = interpretTemporalDateTimeFields(zoned.calendar, fields, overflow);
     return createWithEpoch(
