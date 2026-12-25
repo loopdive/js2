@@ -45,6 +45,7 @@ import type { IrFunction } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { forInPlanOf } from "./source-for-in-plans.js";
 import { destructuredValue, isDecoratorCode, passedOn } from "./value-destinations.js";
+import { namesUsedOften } from "../objects/names-used-often.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -972,6 +973,7 @@ export function programDynamicContracts(
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
     (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
+  const sharedNames = sharedFunctionOwner && namesUsedOften(sourceFiles);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
     ownStartup,
     sourceGoal,
@@ -1081,6 +1083,7 @@ export function programDynamicContracts(
         // (`legalizeDerived`): only this legalization may call it.
         {
           ...legalizationProgram(),
+          sharedNames,
           ownDataGroups: nativeDynamicLane(policy),
           ...(readBase ? { propertyReadBase: readBase } : {}),
         },

@@ -470,6 +470,8 @@ export interface LegalizationProgram {
    * function for (`src/ir/objects/shared-functions.ts`). Else a site writes the algorithm in place.
    */
   readonly sharedToPrimitive?: boolean;
+  /** (#9600) The names whose accesses the sites share functions for (`dynamic-shared-named-access.ts`); none if left out. */
+  readonly sharedNames?: ReadonlySet<string>;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
    * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,

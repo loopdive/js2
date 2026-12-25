@@ -35,6 +35,7 @@ import {
   type PropertyError,
   type PropertyErrorBuilders,
 } from "./dynamic-property-errors.js";
+import { ordinaryOrShared, sharesNamed, type NamedAccess } from "./dynamic-shared-named-access.js";
 import { callPropertyReadBase } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
@@ -110,6 +111,8 @@ export interface MemberAccessBuilders
   readonly propertyReadBase?: () => IrFuncRef;
   /** (#8863) Whether a site calls the shared function of an access by a computed key. */
   readonly sharesComputedAccess: boolean;
+  /** (#9600) The names whose accesses have shared functions. */
+  readonly sharedNames?: ReadonlySet<string>;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -399,6 +402,16 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   const site = memberSite(member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, result);
+  if (sharesNamed(b, member.recv, constant.name))
+    return ordinaryOrShared(b, member, { access: "read", name: constant.name }, [member.recv], result, (r) => [
+      ...constant.prelude,
+      ...constantRead(b, { ...member, key: constant.key }, constant.name, r, ["object"]),
+    ]);
+  return namedRead(b, member, constant, result);
+}
+
+/** The read of a constant key off a receiver of any kind. */
+function namedRead(b: MemberAccessBuilders, member: MemberGet, constant: ConstantKey, result: IrValueId): IrInstr[] {
   const { key, name, prelude } = constant;
   const ordinary: Arm = (r) => constantRead(b, { ...member, key }, name, r);
   const kinds = b.kindsOf(member.recv);
@@ -419,8 +432,29 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
   ];
 }
 
-/** The read of the constant key `name`. */
-function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, result: IrValueId): IrInstr[] {
+/** (#9600) The body of the shared function of a named read or write, whose call is `instr`. */
+export function namedAccessFunction(b: MemberAccessBuilders, instr: Call, { access, name }: NamedAccess): IrInstr[] {
+  const [recv, value] = instr.args as [IrValueId, IrValueId];
+  const [text, key] = [b.fresh(), b.fresh()];
+  const spelled = [b.text(name, text), carried(text, key)];
+  const constant: ConstantKey = { name, prelude: [], key };
+  if (access === "read") {
+    const read: MemberGet = { kind: "dyn.member_get", recv, key, result: instr.result, resultType: b.carrier };
+    return [...spelled, ...namedRead(b, read, constant, instr.result!)];
+  }
+  const sloppy = access === "write_ignore" ? { sloppy: true as const } : {};
+  const write: MemberSet = { kind: "dyn.member_set", recv, key, value, ...sloppy, result: null, resultType: null };
+  return [...spelled, ...namedWrite(b, write, constant), b.intrinsic(instr, "js.value.undefined", [], instr.result!)];
+}
+
+/** The read of the constant key `name` off a receiver of one of `receiverKinds`. */
+function constantRead(
+  b: MemberAccessBuilders,
+  instr: MemberGet,
+  name: string,
+  result: IrValueId,
+  receiverKinds = b.kindsOf(instr.recv),
+): IrInstr[] {
   // (#7561) A wrapper constructor's, (#7352) Array's, (#7574) Object's or (#7557) Function's `prototype` is read only
   // and non-configurable: the realm's prototype object.
   const ctor = realmConstructorOf(instr.recv, b.definitions);
@@ -496,7 +530,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   };
   const site = memberSite(instr);
   const access = errorStatic ? errorStaticRead(b, site, plain) : plain;
-  const kinds: readonly CarrierKind[] = ctor === undefined ? b.kindsOf(instr.recv) : ["function"];
+  const kinds: readonly CarrierKind[] = ctor === undefined ? receiverKinds : ["function"];
   const element = constantIndex(b, name);
   if (element) {
     // (#8552) Only a primitive's realm object reads an element by its key: the primitive is the receiver.
@@ -624,6 +658,18 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   const site = memberSite(member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, b.fresh());
+  const { name } = constant;
+  if (!sharesNamed(b, member.recv, name)) return namedWrite(b, member, constant);
+  const access = member.sloppy === true ? "write_ignore" : "write_throw";
+  const { property, instrs } = constantProperty(b, constant);
+  return ordinaryOrShared(b, member, { access, name }, [member.recv, member.value], b.fresh(), (r) => [
+    ...instrs,
+    ...constantWrite(b, member, name, property, ["object"], r),
+  ]);
+}
+
+/** The write of a constant key off a receiver of any kind. */
+function namedWrite(b: MemberAccessBuilders, member: MemberSet, constant: ConstantKey): IrInstr[] {
   const { property, instrs } = constantProperty(b, constant);
   return [...instrs, ...constantWrite(b, member, constant.name, property)];
 }
@@ -757,8 +803,15 @@ function putValue(
   ];
 }
 
-/** The write of the constant key `name`, which names `property`. */
-function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, property: PropertyName): IrInstr[] {
+/** The write of the constant key `name`, which names `property`, off a receiver of one of `kinds`. */
+function constantWrite(
+  b: MemberAccessBuilders,
+  instr: MemberSet,
+  name: string,
+  property: PropertyName,
+  kinds = b.kindsOf(instr.recv),
+  result = b.fresh(),
+): IrInstr[] {
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   const site = writeSite(instr);
   const readOnly = (kind: CarrierKind): PropertyError => ({ access: "assign", kind, name });
@@ -799,8 +852,6 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
       return [...instrs, ...write];
     },
   };
-  const result = b.fresh();
-  const kinds = b.kindsOf(instr.recv);
   // Only the native realm provides the ordinary-carrier test. Keep arguments on the function-specific path.
   if (
     !b.propertyReadBase ||
