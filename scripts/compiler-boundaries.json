@@ -373,6 +373,7 @@
         "src/backend/wasmgc/resources/native-string-number.ts",
         "src/backend/wasmgc/resources/native-decimal-binary64.ts",
         "src/backend/wasmgc/resources/native-json-parse.ts",
+        "src/backend/wasmgc/resources/native-json-plain.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
         "src/backend/wasmgc/resources/native-closures.ts",
@@ -539,6 +540,9 @@
         "src/runtime/wasmgc/values/decimal-fast-binary64.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
+        "src/runtime/wasmgc/values/json-parse-key.ts",
+        "src/runtime/wasmgc/values/json-output-bodies.ts",
+        "src/runtime/wasmgc/values/json-plain-bodies.ts",
         "src/runtime/wasmgc/values/json-record-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
@@ -3170,6 +3174,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-unit-copy.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/uri-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -3185,12 +3194,32 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-json-plain.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-math-random.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
     {
       "path": "src/runtime/wasmgc/values/json-parse-string.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-key.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-output-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-plain-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

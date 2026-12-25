@@ -248,9 +248,11 @@ const withDeclarations = (setup: Setup, declarations: readonly Declaration[]): S
   ({ ...setup, resources: { ...setup.resources, declarations } }) as Setup;
 
 const ROWS: readonly (readonly [string, string])[] = [
-  ...(["new", "get", "set", "fin", "trap", "radix-body", "radix-thunk", "finalize", "to-string"] as const).map(
-    (role) => ["number-format", role] as const,
-  ),
+  ...(
+    ["new", "get", "set", "fin", "trap", "radix-body", "radix-thunk", "finalize", "to-string", "index-text"] as const
+  ).map((role) => ["number-format", role] as const),
+  ["number-format", "index-texts-type"],
+  ["number-format", "index-texts"],
   ["number-format", "native-to-string"],
   ...(["mul-shift", "table-type", "inverse", "powers", "digits", "to-buffer"] as const).map(
     (role) => ["number-ryu", role] as const,
@@ -454,6 +456,8 @@ const SPACES: Readonly<Record<string, Declaration["space"]>> = {
   "table-type": "type",
   inverse: "global",
   powers: "global",
+  "index-texts-type": "type",
+  "index-texts": "global",
 };
 const spaceOf = (row: readonly string[]) => SPACES[row[1]!] ?? "function";
 /** A declaration without its identity: a function's signature, a global's type and mutability, a type's layout. */
@@ -661,7 +665,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
 // (#7354 Str2 review 2) The census reads no field of the formatter setup past: every leaf of the captured setup's
 // object graph, forged alone to another value of its type, refuses. The walk replaces hand-enumerated field lists.
 type Path = readonly string[];
-const LEAF_COUNT = 533;
+const LEAF_COUNT = 614;
 /** Every leaf (a primitive) of a plain-data graph, by path. An empty array or object has none. */
 function leavesOf(value: unknown, path: Path = []): Path[] {
   if (value === null || typeof value !== "object") return [path];

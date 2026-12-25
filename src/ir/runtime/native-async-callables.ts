@@ -24,6 +24,7 @@ import {
   type RuntimeProviderDefinition,
 } from "./contracts/manifest.js";
 import type { PreparedIrFunction } from "./contracts/prepared.js";
+import { irStringConcatManySymbol } from "../core/string-callables.js";
 
 const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const EXTERNREF: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
@@ -68,6 +69,24 @@ const DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDe
 export function irNativeAsyncCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
   const entry = DECLARATION_BY_SYMBOL.get(symbolOf(ref));
   return entry?.ref.binding.kind === ref.binding.kind ? entry : undefined;
+}
+
+const CONCAT_MANY = NATIVE_ASYNC_CALLABLE_DECLARATIONS.at(-1)!;
+
+const CONCAT_DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDeclaration> = new Map(
+  Array.from({ length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 }, (_, index) => {
+    const arity = STRING_CONCAT_MANY_NATIVE_ARITY.min + index;
+    const symbol = irStringConcatManySymbol(arity);
+    return [
+      symbol,
+      declaration(CONCAT_MANY.feature, irIntrinsicFuncRef(symbol), Array(arity).fill(STRING), CONCAT_MANY.results),
+    ];
+  }),
+);
+
+/** The contract of a call that joins several strings at once (`batch-string-concat.ts`), one for each arity. */
+export function irStringConcatManyDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
+  return ref.binding.kind === "intrinsic" ? CONCAT_DECLARATION_BY_SYMBOL.get(symbolOf(ref)) : undefined;
 }
 
 export function irRuntimeCallableHasNoSlot(ref: IrFuncRef): boolean {

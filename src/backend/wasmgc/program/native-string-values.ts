@@ -730,7 +730,7 @@ export function fillNativeStringValueResources(
       }
     | undefined,
   module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
-  options?: { readonly mapTruthinessSites?: boolean },
+  options?: { readonly mapTruthinessSites?: boolean; readonly backend?: string },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -754,7 +754,7 @@ export function fillNativeStringValueResources(
       );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
-  if (pack.output) fillNativeStringOutputResources(tx, pack.output);
+  if (pack.output) fillNativeStringOutputResources(tx, pack.output, options?.backend !== "linear");
   if (module) {
     const strictEq = pack.number?.dynamicValues?.strictEq;
     if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
