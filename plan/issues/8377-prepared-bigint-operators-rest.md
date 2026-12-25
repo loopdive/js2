@@ -1,7 +1,9 @@
 ---
 id: 8377
 title: "Prepared IR path: the remaining BigInt operators (/ % **, shifts, bitwise, ~, ++/--, compound assignment; BigInt on the Prepared path, part 5)"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8431
 assignee: ttraenkler/claude-es2026-temporal
 created: 2026-12-21
 updated: 2026-12-22

@@ -9,39 +9,43 @@ import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import type { IrNumberBuffer } from "../core/number-buffers.js";
 import type { MissingNumbers } from "./missing-numbers.js";
 
-export interface UndefinedPropertyProgram extends MissingNumbers {
-  readonly solved: FixpointQuestions;
-  /** The declaration `array` names, if it allocates a buffer. */
-  readonly declarationOf: (array: ts.Expression) => ts.VariableDeclaration | undefined;
-  /** The identifiers that may name the array. */
-  readonly usesOf: (declaration: ts.VariableDeclaration) => readonly ts.Identifier[];
+/** Memory of numbers with the users of what may name it. */
+interface AccessedMemory {
+  readonly accesses: () => readonly ts.Node[];
 }
 
-export interface UndefinedProperties {
+export interface UndefinedPropertyProgram<M extends AccessedMemory> extends MissingNumbers {
+  readonly solved: FixpointQuestions;
+  /** The memory `array` stands for. */
+  readonly memoryOf: (array: ts.Expression) => M | undefined;
+}
+
+export interface UndefinedProperties<M> {
   /** The key may be missing, and a store under such a key may have made the property it names. */
   readonly isNamedBy: (access: ts.ElementAccessExpression) => boolean;
   /** The property may be NaN, and not for a missing element stored into it. */
-  readonly mayBeNaN: (array: ts.VariableDeclaration) => boolean;
+  readonly mayBeNaN: (memory: M) => boolean;
 }
 
-export function undefinedProperties(program: UndefinedPropertyProgram): UndefinedProperties {
-  const { solved, declarationOf, usesOf, mayBeMissing, mayBeNaN } = program;
-  const storesOf = (array: ts.VariableDeclaration): readonly ts.ElementAccessExpression[] =>
-    usesOf(array).flatMap(({ parent }) =>
-      ts.isElementAccessExpression(parent) && declarationOf(parent.expression) === array && isStoreTarget(parent)
-        ? [parent]
-        : [],
-    );
-  const isStored = solved((array: ts.VariableDeclaration): boolean =>
-    storesOf(array).some(({ argumentExpression }) => mayBeMissing(argumentExpression)),
+export function undefinedProperties<M extends AccessedMemory>(
+  program: UndefinedPropertyProgram<M>,
+): UndefinedProperties<M> {
+  const { solved, memoryOf, mayBeMissing, mayBeNaN } = program;
+  const storesOf = (memory: M): readonly ts.ElementAccessExpression[] =>
+    memory
+      .accesses()
+      .filter(ts.isElementAccessExpression)
+      .filter((access) => memoryOf(access.expression) === memory && isStoreTarget(access));
+  const isStored = solved((memory: M): boolean =>
+    storesOf(memory).some(({ argumentExpression }) => mayBeMissing(argumentExpression)),
   );
   return {
     isNamedBy: ({ expression, argumentExpression }) => {
-      const array = declarationOf(expression);
-      return array !== undefined && mayBeMissing(argumentExpression) && isStored(array);
+      const memory = memoryOf(expression);
+      return memory !== undefined && mayBeMissing(argumentExpression) && isStored(memory);
     },
-    mayBeNaN: solved((array: ts.VariableDeclaration): boolean =>
-      storesOf(array).some((store) => {
+    mayBeNaN: solved((memory: M): boolean =>
+      storesOf(memory).some((store) => {
         const value = storedValue(store);
         return mayBeMissing(store.argumentExpression) && (value === undefined || mayBeNaN(value));
       }),

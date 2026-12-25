@@ -40,9 +40,9 @@ origin: "Project lead, 2026-12-25: cleanup steps chosen on a decision card"
 
 ## Result
 
-- 37 rules replace 2,551 entries; 718 stay, 138 of them only because of open pull requests. The file goes from 25,089 to
-  8,027 lines.
-- The report is identical except `policyHash` and `dirtyContentFingerprint`. Of 77 open pull requests, the 73 that merge
-  with main's register still do and classify every module alike; the other four conflicted before.
+- 37 rules replace 2,540 entries; 734 stay, 144 of them only because of open pull requests. The file goes from 25,154 to
+  8,165 lines (main cce16e7da5).
+- The report is identical except the hashes of the register. Merged with each of the 134 other open pull requests, the
+  register gets no conflict that it does not have with main.
 - `issue-3518-startup-boundary.test.ts` was red on main in 11 rows: its fixture lacked three modules that
   `src/ir/program/startup.ts` imports today. It has them now.
