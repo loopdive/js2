@@ -4,6 +4,7 @@
  * runs compiled and in the JS engine.
  */
 import { describe, expect, it } from "vitest";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import {
   buildNumberProgram,
   expectedNumber,
@@ -157,4 +158,18 @@ describe.each(["wasmgc", "linear"] as const)("objects as dictionaries on %s", (b
     );
     if (value !== undefined) expect(value).toBe(expectedNumber(source));
   });
+});
+
+// Most modules lose the difference between externref and anyref; one whose exceptions the host reads keeps it.
+it("a module that gives its exceptions to the host is valid", async () => {
+  const source = numberProgramSource([TOOLS, `const o = {}; o[key("a", 1)] = 2; return key("a", 1) in o ? o.a1 : 0;`]);
+  const result = await compileMulti({ "main.js": source }, "main.js", {
+    target: "standalone",
+    exceptionKindExport: true,
+    allowJs: true,
+    skipSemanticDiagnostics: true,
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+  });
+  expect(result.errors).toEqual([]);
+  expect(WebAssembly.validate(result.binary as BufferSource)).toBe(true);
 });

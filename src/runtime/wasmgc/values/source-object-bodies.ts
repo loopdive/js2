@@ -602,7 +602,6 @@ export function buildSourceObjectUnheldDefinition(
     ],
     body: [
       { op: "local.get", index: 1 },
-      { op: "value.to_object" },
       { op: "call", funcIdx: d.hashKey },
       { op: "local.set", index: hash },
       ...isOneOf(hash, hashes),
