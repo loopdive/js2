@@ -34,7 +34,7 @@ import {
 } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { parsePattern, type ParsedRegex, type ReNode } from "./parse.js";
-import { foldCharUnitsLegacy, foldClassRangesLegacy, unitsToRanges } from "./casefold.js";
+import { foldClassRangesLegacy } from "./casefold.js";
 import { dotCpRanges } from "./unicode.js";
 
 /**
@@ -269,13 +269,9 @@ class Emitter {
         // Non-Unicode `i`: full legacy (§22.2.2.9.3) Canonicalize, resolved at
         // compile time into the code-unit equivalence set and desugared to a
         // plain CHAR/CLASS so the VM needs no runtime Unicode tables. #2720.
-        const units = foldCharUnitsLegacy(node.code);
-        if (units.length === 1) {
-          this.emit(ReOp.CHAR, units[0]!);
-        } else {
-          const offset = this.addClass(unitsToRanges(units));
-          this.emit(ReOp.CLASS, offset, 0);
-        }
+        const [only, ...others] = foldClassRangesLegacy([[node.code, node.code]]);
+        if (others.length === 0 && only![0] === only![1]) this.emit(ReOp.CHAR, node.code);
+        else this.emit(ReOp.CLASS, this.addClass([only!, ...others]), 0);
         return;
       }
       case "any":
