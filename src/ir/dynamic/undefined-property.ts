@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8993) The property "undefined" of a number buffer (`source-number-buffers.ts`): a store under a key that is a missing
- * element creates it, and a read under such a key finds it. Another buffer, of one element, holds it.
+ * element creates it, and a read under such a key finds it. Another buffer holds it.
  */
 import { isStoreTarget, storedValue } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -40,8 +40,10 @@ export function undefinedProperties<M extends AccessedMemory>(
     storesOf(memory).some(({ argumentExpression }) => mayBeMissing(argumentExpression)),
   );
   return {
-    isNamedBy: ({ expression, argumentExpression }) =>
-      mayBeMissing(argumentExpression) && isStored(memoryOf(expression)!),
+    isNamedBy: ({ expression, argumentExpression }) => {
+      const memory = memoryOf(expression);
+      return memory !== undefined && mayBeMissing(argumentExpression) && isStored(memory);
+    },
     mayBeNaN: solved((memory: M): boolean =>
       storesOf(memory).some((store) => {
         const value = storedValue(store);
@@ -51,11 +53,14 @@ export function undefinedProperties<M extends AccessedMemory>(
   };
 }
 
-/** Holds the property of `buffer`: NaN stands for `undefined`, and so for no such property. */
+/** Where the buffer of a property holds the number, NaN for `undefined`, and whether it is `undefined` (1 or 0). */
+export const PROPERTY_PLACES = { number: 0, isUndefined: 1 } as const;
+
+/** Holds the property of `buffer`, which reads `undefined` until a store creates it. */
 export const propertyBuffer = ({ id, name }: IrNumberBuffer): IrNumberBuffer => ({
   id: `${id}:undefined`,
   name: `${name}.undefined`,
   element: "float64",
-  length: 1,
-  contents: [NaN],
+  length: 2,
+  contents: [NaN, 1],
 });

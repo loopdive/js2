@@ -258,7 +258,7 @@ function reserveNativeVectorHelper(
       { module: "env", name: "__exn", desc: { kind: "tag", typeIdx: tagTypeIndex } },
       "shared exception tag descriptor mismatch",
     );
-  const fn = transaction.reserveFunction(plan.bindingId, plan.name, signature);
+  const fn = transaction.reserveFunction(plan.referenceKey, plan.name, signature, "program");
   const result = Object.freeze({ plan, function: fn });
   helperOwners.set(result, { transaction, types, tag, signature, tagTypeIndex });
   return result;
