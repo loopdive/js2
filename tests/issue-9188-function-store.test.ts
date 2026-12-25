@@ -77,6 +77,14 @@ describe("#9188 the text of a function", () => {
     expect(roundTrip(fn("b", 900)).back).toStrictEqual(fn("b", 900));
   });
 
+  it("is the same wherever its instructions stand in the source (#9476)", () => {
+    const at = (line: number) => ({ site: { file: "$m.js", line, column: 4 } });
+    const fn = (line: number) => ({ body: [at(line), at(line), at(line + 1)] });
+    expect(roundTrip(fn(3)).text).toBe(roundTrip(fn(70)).text);
+    expect(roundTrip(fn(70)).back).toStrictEqual(fn(70));
+    expect(roundTrip({ body: [at(3), at(3), at(3)] }).text).not.toBe(roundTrip(fn(3)).text);
+  });
+
   it("is the same after an edit that moves it in its file or adds a function before it (#9376)", () => {
     const fn = (closure: number, place: number) => ({
       unitId: `ir-unit:v1:${closure}`,
