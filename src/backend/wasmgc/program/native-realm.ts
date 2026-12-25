@@ -23,7 +23,6 @@ import {
   cursorFeatures,
   functionInitializers,
   hintedLookupFeatures,
-  ownKeyFlags,
   recordInitializers,
   sourceTextFeatures,
   stringCursorFeatures,
@@ -74,6 +73,7 @@ import {
   unheldKeysOf,
   type NativeRealmRequirements,
   OWN_KEY_WALKS,
+  ownKeyFlags,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
 import {

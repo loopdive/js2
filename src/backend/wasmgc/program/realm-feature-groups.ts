@@ -1,32 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The groups of realm intrinsics that a projection treats alike. */
-import { LISTS_GLOBAL_KEYS } from "../../../ir/program/native-realm-requirements.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-
-/** What the own-key functions of a realm must hold, each with the intrinsics that need it. */
-const OWN_KEY_FLAGS = {
-  completeOwnNames: ["js.object.own-names"],
-  completeOwnKeys: [
-    "js.object.set-integrity",
-    "js.object.test-integrity",
-    "js.object.own-symbols",
-    "js.object.own-keys",
-  ],
-  nonExtensibleObjects: ["js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json"],
-  forInKeys: ["js.object.for-in-keys"],
-  listsGlobalKeys: LISTS_GLOBAL_KEYS,
-} as const satisfies Record<string, readonly string[]>;
-
-/** The {@link OWN_KEY_FLAGS} a program that uses `features` needs. */
-export const ownKeyFlags = (features: readonly string[]): { [F in keyof typeof OWN_KEY_FLAGS]?: true } =>
-  Object.fromEntries(
-    Object.entries(OWN_KEY_FLAGS)
-      .filter(([, needing]) => features.some((feature) => (needing as readonly string[]).includes(feature)))
-      .map(([flag]) => [flag, true]),
-  );
 
 /** The scanner steps over a string cursor. */
 export const stringCursorFeatures = new Set<string>([

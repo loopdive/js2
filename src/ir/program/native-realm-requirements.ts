@@ -422,6 +422,33 @@ export const OWN_KEY_WALKS: ReadonlySet<string> = new Set([
   "js.object.test-integrity",
   "js.object.descriptors-define",
 ]);
+/** The operations whose walk lists the global object's own keys: (#9011) all its names or (#9369) the enumerable ones. */
+const LISTS_GLOBAL_KEYS: readonly string[] = [
+  "js.object.own-names",
+  "js.object.own-enumerable-names",
+  "js.object.descriptors-define",
+];
+/** What the own-key functions of a realm must hold, each with the intrinsics that need it. */
+const OWN_KEY_FLAGS = {
+  completeOwnNames: ["js.object.own-names"],
+  completeOwnKeys: [
+    "js.object.set-integrity",
+    "js.object.test-integrity",
+    "js.object.own-symbols",
+    "js.object.own-keys",
+  ],
+  nonExtensibleObjects: ["js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json"],
+  forInKeys: ["js.object.for-in-keys"],
+  listsGlobalKeys: LISTS_GLOBAL_KEYS,
+} as const satisfies Record<string, readonly string[]>;
+
+/** The {@link OWN_KEY_FLAGS} a program that uses `features` needs. */
+export const ownKeyFlags = (features: readonly string[]): { [F in keyof typeof OWN_KEY_FLAGS]?: true } =>
+  Object.fromEntries(
+    Object.entries(OWN_KEY_FLAGS)
+      .filter(([, needing]) => features.some((feature) => (needing as readonly string[]).includes(feature)))
+      .map(([flag]) => [flag, true]),
+  );
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
   creates: (use) => ARRAY_CONTRACTS.has(use.feature),
@@ -1198,12 +1225,6 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
-/** The operations whose walk lists the global object's own keys: (#9011) all its names or (#9369) the enumerable ones. */
-export const LISTS_GLOBAL_KEYS: readonly string[] = [
-  "js.object.own-names",
-  "js.object.own-enumerable-names",
-  "js.object.descriptors-define",
-];
 /** Those and (#8045) a for-in, which also walks what the global object inherits. */
 const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", ...LISTS_GLOBAL_KEYS]);
 /**
