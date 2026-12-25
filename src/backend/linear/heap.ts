@@ -28,6 +28,9 @@ import {
 /** The longest sequence: its size in bytes stays below 2 GiB, which `__alloc` needs, for every element size. */
 const MAX_LENGTH = 0x0fffffff;
 
+/** The most fields one function gets: with an address that is 1,000 parameters, above which V8 refuses a module. */
+const MAX_FIELDS = 999;
+
 export class Heap {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
@@ -62,14 +65,15 @@ export class Heap {
   }
 
   /** `[fields…] -> [address]`. */
-  record(type: number): number {
+  record(type: number): Instr[] {
     return this.#record(`__new_${type}`, type, (address) => [
       i32(this.#layouts.record(type).size),
       ...this.#block(type, address),
     ]);
   }
+
   /** The same in the block of a record that is no longer in use, where there is one. */
-  temporaryRecord(type: number): number {
+  temporaryRecord(type: number): Instr[] {
     const free = this.#free.of(type);
     return this.#record(`__new_temporary_${type}`, type, (address) => [
       free.read,
@@ -80,26 +84,59 @@ export class Heap {
       ),
     ]);
   }
+
   /** `block` puts the address of a block of `type` in the local. */
-  #record(name: string, type: number, block: (address: number) => Instr[]): number {
+  #record(name: string, type: number, block: (address: number) => Instr[]): Instr[] {
     const params = this.#types.record(type).fields.map((field) => this.#types.carrier(field.type));
+    // The last fields are on top of the stack, so they come first.
+    let first = Math.max(0, params.length - MAX_FIELDS);
+    const code = [call(this.#newRecord(name, type, params.slice(first), first, block))];
+    while (first > 0) {
+      const end = first;
+      first = Math.max(0, end - MAX_FIELDS);
+      code.push(call(this.#earlierFields(type, params.slice(first, end), first)));
+    }
+    return code;
+  }
+
+  /** `[fields from first…] -> [address]`: a new record, with zero in the fields before `first`. */
+  #newRecord(
+    name: string,
+    type: number,
+    params: ValType[],
+    first: number,
+    block: (address: number) => Instr[],
+  ): number {
     const address = params.length;
     return this.#sink.helper(name, params, [I32], [I32], () => {
-      const { words, fields } = this.#layouts.record(type);
+      const { words } = this.#layouts.record(type);
       return [
         ...block(address),
         ...header(address, HEADER_COUNT, [i32(1)]),
         ...words.flatMap(({ offset, value }) => [get(address), i32(value), ...store({ storage: "i32", offset })]),
-        ...fields.flatMap((field, index) => [get(address), get(index), ...store(field)]),
-        get(address),
+        ...this.#storeFields(type, first, address),
       ];
     });
   }
+
   /** `[] -> []`: the record in the local `address`, or none where that is 0, is no longer in use. */
   giveBack(type: number, address: number): Instr[] {
     const free = this.#free.of(type);
     const body = (): Instr[] => [...header(0, HEADER_COUNT, [free.read]), get(0), free.write];
     return [get(address), when([get(address), call(this.#sink.helper(`__free_${type}`, [I32], [], [], body))])];
+  }
+
+  /** `[fields from first…, address] -> [address]`. */
+  #earlierFields(type: number, params: ValType[], first: number): number {
+    return this.#sink.helper(`__new_${type}_from_${first}`, [...params, I32], [I32], [], () =>
+      this.#storeFields(type, first, params.length),
+    );
+  }
+
+  /** `[] -> [address]`: the first `count` locals become the fields from `first` of the record in the local `count`. */
+  #storeFields(type: number, first: number, count: number): Instr[] {
+    const fields = this.#layouts.record(type).fields.slice(first, first + count);
+    return [...fields.flatMap((field, index) => [get(count), get(index), ...store(field)]), get(count)];
   }
 
   /** The carrier of a value the sequence stores. */

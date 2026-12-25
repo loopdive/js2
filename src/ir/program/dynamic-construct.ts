@@ -10,6 +10,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
+import { unlessAbstract } from "./dynamic-abstract-constructors.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import {
   constructOther,
@@ -86,7 +87,7 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call, symbol: s
   const instr: Construct = { kind: "dyn.construct", callee, args, result: call.result, resultType: CARRIER };
   const f = b.functionOperations;
   if (taggedArity(symbol, CONSTRUCT_OTHER_HELPER) !== undefined)
-    return generalConstruct(b, instr, constructOther(f, instr, callee));
+    return generalConstruct(b, instr, unlessAbstract(b, instr, callee, constructOther(f, instr, callee)));
   if (!constructsBeyondSource(b, callee)) return generalConstruct(b, instr, constructSource(b, instr));
   const other: Arm = (r) => [sharedCall(instr, CONSTRUCT_OTHER_HELPER + args.length, call.args, r, CARRIER)];
   return whereSourceClosure(f, callee, constructClosure(b, instr), other)(call.result!);
