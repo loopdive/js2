@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { BlockType, Instr } from "../ir/types.js";
 import { SOURCE_POS } from "../wasm/model/instructions.js";
-import { WasmEncoder } from "./encoder.js";
+import { type EncodedCode, WasmEncoder } from "./encoder.js";
 import {
   bodyRecording,
   fIdx,
@@ -26,7 +26,7 @@ import { encodeValType } from "./type-encoding.js";
  */
 interface InstrArrayEmitCache {
   shared: Set<Instr[]>;
-  bytes: WeakMap<Instr[], Uint8Array>;
+  code: WeakMap<Instr[], EncodedCode>;
   encoding: WeakSet<Instr[]>;
   remainingUses: Map<Instr[], number>;
 }
@@ -118,7 +118,7 @@ export function makeInstrArrayEmitCache(root: Instr[]): InstrArrayEmitCache {
       remainingUses.set(instrs, count);
     }
   }
-  return { shared, bytes: new WeakMap(), encoding: new WeakSet(), remainingUses };
+  return { shared, code: new WeakMap(), encoding: new WeakSet(), remainingUses };
 }
 
 function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void {
@@ -128,7 +128,7 @@ function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void 
     return;
   }
   cache.remainingUses.delete(instrs);
-  cache.bytes.delete(instrs);
+  cache.code.delete(instrs);
 }
 
 /** Encode one instruction array, reusing bytes only for shared DAG nodes. */
@@ -153,9 +153,9 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
     return;
   }
 
-  const cached = cache.bytes.get(instrs);
+  const cached = cache.code.get(instrs);
   if (cached) {
-    enc.bytes(cached);
+    enc.code(cached);
     finishInstrArrayUse(cache, instrs);
     return;
   }
@@ -168,9 +168,9 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
   try {
     const child = new WasmEncoder();
     for (const instr of instrs) encodeInstr(instr, child);
-    const bytes = child.finish();
-    cache.bytes.set(instrs, bytes);
-    enc.bytes(bytes);
+    const code = { bytes: child.finish(), branchHints: child.branchHints };
+    cache.code.set(instrs, code);
+    enc.code(code);
     finishInstrArrayUse(cache, instrs);
   } finally {
     cache.encoding.delete(instrs);
@@ -188,6 +188,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.byte(OP.end);
       break;
     case "if": {
+      if (instr.rare) enc.branchHints.push({ offset: enc.length, usually: instr.rare === "else" ? 1 : 0 });
       enc.byte(OP.if);
       encodeBlockType(instr.blockType, enc);
       encodeInstrArray(instr.then, enc);
