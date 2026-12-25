@@ -49,7 +49,6 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
-import type { reserveNativeRealmSumPrecise } from "./native-realm-sum-precise.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -192,6 +191,8 @@ import { DISPOSABLE_STORAGE_ROWS, type DisposableStorageDependencies } from "./n
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
+import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
+import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -219,13 +220,13 @@ export interface NativeSourceObjectDependencies
     IteratorStorageDependencies,
     DisposableStorageDependencies,
     ProxyDependencies,
-    PromiseDependencies {
+    PromiseDependencies,
+    SumPreciseDependencies,
+    JoinStackDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
   /** The realm's Symbol carrier, and (#7934) its Symbol functions. */
   readonly symbols: NativeSymbolCarrierReservations;
   readonly realmSymbols: ReturnType<typeof reserveNativeRealmSymbols>;
-  /** (#8359) Where the program calls Math.sumPrecise: its exact sum. */
-  readonly sumPrecise?: NonNullable<ReturnType<typeof reserveNativeRealmSumPrecise>>;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -795,6 +796,8 @@ const ROWS = {
   ...PRIVATE_ELEMENT_ROWS,
   ...BIGINT_OPERATOR_ROWS,
   ...PROMISE_ROWS,
+  ...SUM_PRECISE_ROWS,
+  ...JOIN_STACK_ROWS,
   "js.object.try-ascii-token-region": asciiRow(
     "dispatch",
     ASCII_TOKEN_REGION_BITMAP,
@@ -997,9 +1000,6 @@ const ROWS = {
   "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
   "js.object.symbol-for": { binds: ({ realmSymbols }) => realmSymbols.symbolFor ?? fail("missing Symbol.for") },
   "js.object.symbol-key-for": { binds: ({ realmSymbols }) => realmSymbols.keyFor ?? fail("missing Symbol.keyFor") },
-  "js.object.sum-precise-new": { binds: ({ sumPrecise }) => sumPrecise?.create ?? fail("missing exact sum") },
-  "js.object.sum-precise-add": { binds: ({ sumPrecise }) => sumPrecise?.add ?? fail("missing exact sum") },
-  "js.object.sum-precise-result": { binds: ({ sumPrecise }) => sumPrecise?.result ?? fail("missing exact sum") },
   "js.object.symbol-description": {
     binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
