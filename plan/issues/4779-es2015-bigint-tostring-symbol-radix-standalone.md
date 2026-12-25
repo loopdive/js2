@@ -1,10 +1,11 @@
 ---
 id: 4779
 title: "ES2015 standalone BigInt.prototype.toString rejects Symbol radix"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -290,3 +291,7 @@ The normal pre-commit hook also reran the focused regression (**4/4 passed**)
 with `TEST262_WORKERS=2` and the oracle ratchet. The branch is ready to push
 only after the normal pre-push checks pass; retain `hold` and keep it outside
 the queue until the fresh PR checks are green.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5073 (`7dd9f3b5b9`, 2026-08-27); the test262 file it names passes in the standalone baseline of 2026-12-25.

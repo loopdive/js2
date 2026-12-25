@@ -1,10 +1,10 @@
 ---
 id: 7609
 title: "Prepared IR path: the global object as a value (`this` at script level and in a sloppy function called without a receiver)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -339,3 +339,7 @@ a runtime miss in native own-property lookup to a verified Required
 Prepared Standalone WasmGC pass in both required variants. Five positive
 source probes and one wrong-value twin agree with V8. Ten JS-host and
 old direct Standalone binary pairs match.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-08. The open points above are unchanged.

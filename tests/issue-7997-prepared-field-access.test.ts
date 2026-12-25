@@ -189,23 +189,30 @@ function observe(mod: WasmModule) {
   expect((exports.materialized as WebAssembly.Global).value).toBe(1);
 }
 
-it("reuses live module fields through growth and resumes ordinary reads after replacement and reentry", async () => {
-  const expected = runInNewContext(script + "\nout;");
-  const emission = vi.spyOn(emitter, "emitBinary");
-  try {
-    const source = script + "\nif (out !== " + JSON.stringify(expected) + ") throw 1;";
-    const result = await compileAfterRpc(source, runnerOptions());
-    expect(result.errors.map((e) => e.message)).toEqual([]);
-    expect(requiredPreparedEmission(result)).toBeDefined();
-    expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = new WebAssembly.Module(result.binary);
-    expect(WebAssembly.Module.imports(mod)).toEqual([]);
-    const instance = new WebAssembly.Instance(mod);
-    expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
-    const captured = emission.mock.calls.at(-1)?.[0];
-    if (!captured) throw new Error("Missing Wasm emission");
-    observe(structuredClone(captured));
-  } finally {
-    emission.mockRestore();
-  }
-}, 90_000);
+it.each([
+  ["of a script", "", runnerOptions()],
+  ["of a module that exports the variable (#9514)", "\nexport { state };", { ...runnerOptions(), scriptGoal: false }],
+])(
+  "reuses live fields through growth, replacement and reentry %s",
+  async (_program, exported, options) => {
+    const expected = runInNewContext(script + "\nout;");
+    const emission = vi.spyOn(emitter, "emitBinary");
+    try {
+      const source = script + "\nif (out !== " + JSON.stringify(expected) + ") throw 1;" + exported;
+      const result = await compileAfterRpc(source, options);
+      expect(result.errors.map((e) => e.message)).toEqual([]);
+      expect(requiredPreparedEmission(result)).toBeDefined();
+      expect(requiredPreparedAbortBodies(result)).toEqual([]);
+      const mod = new WebAssembly.Module(result.binary);
+      expect(WebAssembly.Module.imports(mod)).toEqual([]);
+      const instance = new WebAssembly.Instance(mod);
+      expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
+      const captured = emission.mock.calls.at(-1)?.[0];
+      if (!captured) throw new Error("Missing Wasm emission");
+      observe(structuredClone(captured));
+    } finally {
+      emission.mockRestore();
+    }
+  },
+  90_000,
+);

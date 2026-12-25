@@ -1,9 +1,10 @@
 ---
 id: 983d
 title: "Live-mirror write-back: host mutations to a WasmGC struct's proxy sidecar never reach the struct field (~11 Array.prototype.*.call fails)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-05-27
-updated: 2026-05-27
+updated: 2026-12-25
 priority: medium
 feasibility: hard
 reasoning_effort: high
@@ -120,3 +121,7 @@ syntactic gate (any unresolved `obj.method()`) was far too broad.
 Residual carved to **#2573** (reading a missing property on a plain `{}` object
 returns `null` not `undefined` — the `obj.length === undefined` assertions in
 the longer cluster variants), an orthogonal property-read bug.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
