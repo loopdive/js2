@@ -7,35 +7,21 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
-import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { checkProofs } from "../passes/check-proofs.js";
-import { constantFold } from "../passes/constant-fold.js";
-import { convertIndexes } from "../passes/convert-indexes.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
-import { projectConversion } from "../passes/project-conversion.js";
-import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
-import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
-import { deadCode } from "../passes/dead-code.js";
-import { hoistInvariants } from "../passes/hoist-invariants.js";
-import { slotsToValues } from "../passes/slots-to-values.js";
-import { simplifyCFG } from "../passes/simplify-cfg.js";
+import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
-import { splitNumbers } from "../passes/split-numbers.js";
-import { unrollAndJam } from "../passes/unroll-and-jam.js";
-import { batchStringConcat } from "../passes/batch-string-concat.js";
-import { stringConcatManyArityCap } from "../runtime/manifest.js";
-import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
-import { verifyIrFunction } from "../verify.js";
-import { assertFinalAllocProvenance } from "../verify-alloc.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { functionPasses } from "./function-passes.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
 import {
   preparedIrProgramOwners,
@@ -53,28 +39,6 @@ export interface IrProgramOptimizationResult {
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
 }
 
-/**
- * The existing hygiene round with explicit transaction-owned controls. `finished` collects the functions no pass changes
- * any more, so a later round returns them at once. One that ran out of iterations is not among them.
- */
-export function runHygienePassesIr(
-  fn: IrFunction,
-  registry: AllocSiteRegistry | undefined,
-  mode: IrGvnMode,
-  counters: GvnCounters,
-  finished: Set<IrFunction> = new Set(),
-): IrFunction {
-  let current = fn;
-  for (let iteration = 0; iteration < 10 && !finished.has(current); iteration++) {
-    const folded = constantFold(current, registry, "take-arm");
-    const numbered = mode === "off" ? folded : gvnCore(folded, { poison: mode === "poison" }, counters);
-    const next = simplifyCFG(deadCode(numbered, registry));
-    if (next === current) finished.add(current);
-    current = next;
-  }
-  return current;
-}
-
 export function optimizePreparedIrProgramIr(
   input: PreparedIrProgramProducerInput,
   allocations: AllocSiteRegistry,
@@ -84,24 +48,6 @@ export function optimizePreparedIrProgramIr(
   inlineHeat?: PreparedCallHeat,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
-  const validate = (fn: IrFunction): IrFunction => {
-    const errors = verifyIrFunction(fn, undefined, undefined, { verifyDominanceNaive: controls.verifyDominanceNaive });
-    if (errors.length)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`,
-      );
-    if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
-    return fn;
-  };
-  // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
-  const validatesSteps =
-    preparedValidationEnabled() || controls.verifyIntermediateAllocations || controls.verifyDominanceNaive;
-  const validateStep = (fn: IrFunction): IrFunction => (validatesSteps ? validate(fn) : fn);
-  const { jamsLoops } = buildLimits(controls.prefer);
-  const finished = new Set<IrFunction>();
-  const hygiene = (fn: IrFunction): IrFunction =>
-    runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
@@ -113,14 +59,23 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  /** The number passes, over what `prepare` makes of a function. */
-  const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction) =>
-    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
-  const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
-    const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
-    return validateStep(clean);
-  });
+  const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
+  const { hygiene, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining } = functionPasses(
+    {
+      standalone,
+      nativeNumbers,
+      nativeBoolean,
+      gvnMode,
+      jamsLoops: buildLimits(controls.prefer).jamsLoops,
+      batch: input.policy.stringConcatMany?.batch ?? "off",
+      verifyDominanceNaive,
+      verifyIntermediateAllocations,
+      // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+      validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
+    },
+    { allocations, counters, finished: new Set() },
+  );
+  const hygienic = input.ir.functions.map(beforeInlining);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
@@ -169,26 +124,15 @@ export function optimizePreparedIrProgramIr(
       "invalid-prepared-data",
       tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
-  const batch = input.policy.stringConcatMany?.batch ?? "off";
   const planned = standalone
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
   const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
-  const ir = {
-    ...inlined,
-    ...tagged.module,
-    functions: numbered(planned.map(foldIntoArms)).map((fn) => {
-      const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
-      const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
-      const batched =
-        batch === "off"
-          ? optimized
-          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
-    }),
-  };
+  const functions = numbered(planned.map(foldIntoArms)).map((fn) =>
+    afterInlining(staticArrays(unrolled(fn), reentryOf(fn), allocations)),
+  );
+  const ir = { ...inlined, ...tagged.module, functions };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
   for (const fn of ir.functions) {
     analyzeEncoding(fn, allocations);
