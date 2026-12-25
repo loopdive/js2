@@ -790,6 +790,8 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
   const put = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] =>
     throughRoot(
       instr.recv,
+      // Built only where the write reaches the setter: making [[SetPrototypeOf]]'s arms takes fresh values
+      // (`unlessTagSource`), which would shift every other write's.
       (s) => b.protoAccessor.set(instr, instr.recv, instr.value)(s),
       (s) => putValue(b, site, property, readOnly(kind), s, throwTypeError),
     )(r);

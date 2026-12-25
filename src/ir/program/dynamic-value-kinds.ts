@@ -359,6 +359,12 @@ export interface ProgramObjects {
    * may not be the one it was made with.
    */
   readonly setsPrototypeOf: boolean;
+  /**
+   * (#9372) Object.prototype may own another `__proto__` than the realm's accessor: the source spells the key as a text
+   * outside a member access (`Object.defineProperty(Object.prototype, "__proto__", d)`), deletes a member by it, after
+   * which a write makes a data property, or builds a key at run time where an object can be read by one.
+   */
+  readonly redefinesRootProto?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */

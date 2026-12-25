@@ -4,10 +4,16 @@
 // [[SetPrototypeOf]] and the getter's [[GetPrototypeOf]] where the receiver's chain reaches Object.prototype's own
 // property, and the ordinary access where an object before it owns the key. Each program's printed lines against node's.
 import { afterEach, describe, it } from "vitest";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { runInNewContext } from "node:vm";
+import { abortsAtRunTime, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(yieldToRpc);
+
+/** The abort of a program that gives Object.prototype another `__proto__`: node runs it in a realm of its own. */
+const abortsOnRedefinedRoot = (body: string) =>
+  abortsAtRunTime(body, runnerOptions(), REDEFINED, (source) => runInNewContext(source, {}));
+const REDEFINED = "Object.prototype's `__proto__`, which the program may redefine";
 
 describe("#9372 the root's __proto__ accessor", { timeout: 300_000 }, () => {
   it("changes an extensible object's prototype, which later reads follow", () =>
@@ -80,5 +86,56 @@ print(c.__proto__);
 c.__proto__ = p;
 print(Object.getPrototypeOf(c) === null);
 print(Object.prototype.hasOwnProperty.call(c, "__proto__"));
+`));
+
+  it("answers the assigned value, which the setter does not change", () =>
+    printsAsNode(`
+var p = { a: 1 };
+var o = {};
+print((o.__proto__ = p) === p);
+print(o.__proto__ = 5);
+print((o.__proto__ = null) === null);
+print(Object.getPrototypeOf(o) === null);
+var n = 1;
+print(n.__proto__ = 3);
+var x = Object.preventExtensions({});
+print((x.__proto__ = Object.prototype) === Object.prototype);
+`));
+
+  it("reads and writes ordinarily once the root's __proto__ is deleted", () =>
+    printsAsNode(`
+var p = { a: 1 };
+delete Object.prototype.__proto__;
+var o = {};
+print(o.__proto__);
+o.__proto__ = p;
+print(Object.getPrototypeOf(o) === Object.prototype);
+print(o.__proto__ === p);
+print(Object.prototype.hasOwnProperty.call(o, "__proto__"));
+`));
+
+  // The realm's functions of the root's accessor are no values the program can compare with: where the program may
+  // have replaced the property, reaching it is the abort, never the realm's steps.
+  it("aborts where the root's __proto__ may be a data property", () =>
+    abortsOnRedefinedRoot(`
+Object.defineProperty(Object.prototype, "__proto__", { value: 7, writable: true, configurable: true });
+var o = {};
+o.__proto__ = { a: 1 };
+`));
+
+  it("aborts where the root's __proto__ may be the program's accessor", () =>
+    abortsOnRedefinedRoot(`
+var log = [];
+Object.defineProperty(Object.prototype, "__proto__", { get: function () { return "G"; }, set: function () { log.push("S"); }, configurable: true });
+var o = {};
+o.__proto__;
+`));
+
+  it("aborts where a write may have made the deleted root's __proto__ a data property", () =>
+    abortsOnRedefinedRoot(`
+delete Object.prototype.__proto__;
+Object.prototype.__proto__ = 7;
+var o = {};
+o.__proto__ = {};
 `));
 });

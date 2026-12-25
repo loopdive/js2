@@ -12,9 +12,6 @@ import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
 
-/** The TypeError of a [[SetPrototypeOf]] that answers false. */
-export const CANNOT_CHANGE = "Cannot change prototype";
-
 /**
  * Validate the new prototype before dispatch, including on a proxy and for primitive Object targets: `invalid` for one
  * that is neither an object nor null, by default the TypeError.
@@ -177,6 +174,17 @@ export function ordinarySetPrototype(
   );
 }
 
+/**
+ * [[SetPrototypeOf]] of the object `target`, a TypeError where it answers false: the step `Object.setPrototypeOf` and
+ * (#9372) the root's `__proto__` setter share. The answer is `target`.
+ */
+export const setPrototypeOrThrow = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  proto: IrValueId,
+): Arm => orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
+
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */
 export function objectSetPrototype(
   b: ObjectStaticBuilders,
@@ -186,7 +194,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set = orThrow(b, instr, CANNOT_CHANGE, target, ordinarySetPrototype(b, instr, target, proto));
+  const set = setPrototypeOrThrow(b, instr, target, proto);
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,

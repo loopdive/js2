@@ -8,8 +8,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { objectRoot, realmCall } from "./dynamic-realm-calls.js";
-import { CANNOT_CHANGE, ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
-import { orThrow } from "./dynamic-define-property.js";
+import { setPrototypeOrThrow, withPrototype } from "./dynamic-set-prototype.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, objectKinds } from "./dynamic-value-kinds.js";
 import { prototypeWalk } from "./prototype-chain.js";
@@ -19,7 +18,8 @@ export interface ProtoAccessor {
   /**
    * `accessor` where the access of `key` on the chain of the object `holder` finds the root's own property: no object
    * before the root owns the key. Else `other`, the access of the property the chain holds, or of a chain without the
-   * root. A proxy on the chain answers by its own [[Get]] or [[Set]]: `other`.
+   * root. A proxy on the chain answers by its own [[Get]] or [[Set]]: `other`. Where the program may have given the
+   * root another property of the key (`ProgramObjects.redefinesRootProto`), finding the root's is the abort.
    */
   readonly reached: (instr: IrInstr, holder: IrValueId, key: IrValueId, accessor: Arm, other: Arm) => Arm;
   /** The setter with the object `target` for `this`. */
@@ -56,6 +56,11 @@ function reachesRootAccessor(
         b.branch(isWalked, unowned, (s) => [booleanConst(false, s)], r, BOOLEAN),
       ];
     };
+  // The realm's accessor functions are no values a property's can be compared with: where the program may have replaced
+  // the root's property (by a data property or an accessor of its own), finding it is the abort.
+  const rootsOwn: Arm = b.program.objects.redefinesRootProto
+    ? (r) => b.abortAs(instr, "Object.prototype's `__proto__`, which the program may redefine", r, CARRIER)
+    : accessor;
   return (r) => {
     const walk = prototypeWalk(b, instr, holder, walked, goesOn);
     const [owned, owner, root, reached] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
@@ -70,7 +75,7 @@ function reachesRootAccessor(
       ),
       ...objectRoot(b, root),
       realmCall("js.object.same-value", [owner, root], reached),
-      b.branch(reached, accessor, other, r, CARRIER),
+      b.branch(reached, rootsOwn, other, r, CARRIER),
     ];
   };
 }
@@ -81,10 +86,4 @@ function reachesRootAccessor(
  * write that calls the setter does not read.
  */
 const protoSetter = (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, proto: IrValueId): Arm =>
-  withPrototype(
-    b,
-    instr,
-    proto,
-    orThrow(b, instr, CANNOT_CHANGE, target, ordinarySetPrototype(b, instr, target, proto)),
-    (r) => [carried(target, r)],
-  );
+  withPrototype(b, instr, proto, setPrototypeOrThrow(b, instr, target, proto), (r) => [carried(target, r)]);
