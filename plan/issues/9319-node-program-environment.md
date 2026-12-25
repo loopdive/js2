@@ -45,18 +45,18 @@ expectation fails with Node's text; the runner's own tests hold; no change to a 
 
 ## Result
 
-Sample of 150 of Node's tests (seed 8549, Node 24.24.0, 138 in scope), measured 2026-12-25 with `scripts/node-tests/run.mts`:
+Sample of 150 of Node's tests (seed 8549, Node 24.24.0, 138 in scope), measured 2026-12-25 with `scripts/node-tests/run.mts`
+and the tagged templates of #8955 and #9123, which `test/common` needs, merged in:
 
 | | before | now |
 | --- | --- | --- |
-| pass | 0 | 14 |
-| run, and do not pass | 0 | 37 |
+| pass | 0 | 15 |
+| run, and do not pass | 0 | 38 |
 | a module is missing | 138 | 85 |
-| not measured | 0 | 2 |
 
 - The library of all modules that the sample asks for compiles in 8.5 minutes (142 MB, 9.3 GB of memory); a test on it takes
-  45 seconds in the median with three at a time. `parallel/test-path-basename.js` as one program took over 11 minutes.
-- Each of the 51 tests that ran ends in js2 as the same program ends in Node on js2's bindings, so what fails there is a
+  42 seconds in the median with three at a time. `parallel/test-path-basename.js` as one program took over 11 minutes.
+- Each of the 53 tests that ran ends in js2 as the same program ends in Node on js2's bindings, so what fails there is a
   missing part of Node: a file system that can be written to (8), `process.execPath` (4), UDP (4), `cluster` (3). Five skip
   themselves (Windows, crypto, Intl), which the runner does not count as a pass.
 - `tests/issue-9319-node-program-environment.test.ts` holds the ends of a program: listeners, exit codes, errors that a
