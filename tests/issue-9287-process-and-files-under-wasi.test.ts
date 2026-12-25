@@ -160,7 +160,7 @@ async function lacks(source: string, target?: "wasi"): Promise<string[]> {
 describe("#9287 what a command does not have", () => {
   it.each([
     ["a member of process", "process.kill(1);", "'process.kill'"],
-    ["another module", `import { cpus } from "node:os"; cpus();`, `the module "node:os"`],
+    ["another module", `import { crc32 } from "node:zlib"; crc32("");`, `the module "node:zlib"`],
   ])("refuses the program and names it: %s", async (_name, source, lack) => {
     expect(await lacks(source, "wasi")).toEqual([lack]);
   });
