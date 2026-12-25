@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 
 import ts from "typescript";
 
+import { SCRIPT_GLOBAL } from "../cold/script.mjs";
 import { cachePath, MANIFEST } from "./fetch.mjs";
 
 const BASE_PRELUDE = "var alert; var print = function () {}; var performance = { now: function () { return 0; } };";
@@ -125,8 +126,8 @@ export function buildDriver(bench, opts = {}) {
   return withoutReplacedFunctions(parts.join("\n"));
 }
 
-/** Plain-script form of a driver (no `export`), exposing `globalThis.__octane_run` / `__octane_teardown`. */
+/** Plain-script form of a driver (no `export`): its functions are in the global `SCRIPT_GLOBAL`, as a cold run needs. */
 export function forScript(driver) {
   const body = driver.replace(/^export function octane_/gm, "function octane_");
-  return `${body}\nglobalThis.__octane_run = octane_run;\nglobalThis.__octane_teardown = octane_teardown;\n`;
+  return `${body}\nglobalThis.${SCRIPT_GLOBAL} = { octane_run, octane_teardown };\n`;
 }

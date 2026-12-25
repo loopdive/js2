@@ -76,7 +76,7 @@ function checkerErrors(
     }));
 }
 
-/** Whether the program is one text of the user's own. A project of one file can be a CommonJS file or a package's. */
+/** Whether the program is one text of the user's own: a graph of files, or a file of a project, can be a package's. */
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**
@@ -85,9 +85,8 @@ const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resoluti
  * a CommonJS file there may return at its top level.
  */
 function sourceErrors(ast: MultiTypedAST, program: IrPathProgram, options: CompileOptions): CompileError[] | undefined {
-  const judgesJavaScript = isLoneText(program);
   const judged = (source: ts.SourceFile): boolean =>
-    isTypeScriptSource(source) || (judgesJavaScript && source === ast.entryFile);
+    isTypeScriptSource(source) || (isLoneText(program) && source === ast.entryFile);
   const fails = (source: ts.SourceFile): boolean =>
     isTypeScriptSource(source)
       ? sourceFailsCompileGates(source, ast, options)
@@ -291,7 +290,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     entry,
     {
       allowJs: true,
-      enforceJsEarlyErrors: isLoneText(given),
+      enforceJsEarlyErrors: isLoneText(program),
       ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       ...(library && { realmLibraries: [library] }),

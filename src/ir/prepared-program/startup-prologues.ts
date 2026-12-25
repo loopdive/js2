@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8855) The sources whose initializer has work that no statement of theirs asks for: it makes the function objects of
- * the source's declarations that are read as values, installs the realm's built-in caller or (#9262) freezes the
- * built-ins. A source without top-level code owns an initializer only for that work. The program's facts are read with
- * an initializer in each such source, because they say which of them has the work; the others then lose theirs.
+ * the source's declarations that are read as values, installs the realm's built-in caller, (#9262) freezes the built-ins,
+ * or (#9123) owns the homes of the source's template objects. A source without top-level code owns an initializer only
+ * for that work. The program's facts are read with an initializer in each such source, because they say which of them has
+ * the work; the others then lose theirs.
  */
 import type { ts } from "../../ts-api.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
@@ -44,7 +45,7 @@ export const sourcesWithoutCode = (
  * freezes the built-ins.
  */
 export function startupPrologues(
-  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "resolver">,
+  contracts: Pick<ProgramDynamicContracts, "declarationValues" | "templateSites" | "resolver">,
   startupSources: readonly ts.SourceFile[],
   { entrySource, freezesBuiltIns }: { readonly entrySource: ts.SourceFile; readonly freezesBuiltIns?: boolean },
   { evaluatedClass, initializedWithoutCode }: StartupInventoryOptions,
@@ -54,5 +55,8 @@ export function startupPrologues(
     candidates.find((source) => runsCode(source, evaluatedClass)) ?? entrySource;
   if (contracts.resolver.realmBuiltinCaller?.() === true) sources.add(firstOf(startupSources));
   if (freezesBuiltIns) sources.add(firstOf(ownSources(startupSources)));
+  // The homes need an initializer that owns them, and no work of it: that of a source with code has no prologue for them.
+  for (const site of contracts.templateSites)
+    if (initializedWithoutCode.has(site.getSourceFile())) sources.add(site.getSourceFile());
   return { sources, idle: [...initializedWithoutCode].filter((source) => !sources.has(source)) };
 }

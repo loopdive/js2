@@ -56,3 +56,8 @@ What the merges themselves changed, beyond a plain union of both sides:
   its size limit.
 - **The keys of a built-in** (`js.object.built-in-keys`, #9315) were appended without the conversion to a value, which a
   complete runtime library (#8759) does not validate. No program of #9315's own tests is compiled as such a library.
+- **A guarded build has no structs for constructors** (#8948): their analysis does not know that a guarded key misses a
+  built-in (`sealedProgramFacts`). A script with such instances is a new case in `tests/issue-9190-guard-keys.test.ts`.
+- **The clock** (#9195): a program that may read the time imports it, so the tests of #9190 and #9315 provide one.
+- **`src/ir/dynamic/source-dynamic-contracts.ts`** would have passed its size limit. The contracts of a for-in
+  (`for-in-plans.ts`) and what the checker says about strings (`string-lane.ts`) are modules of their own now.

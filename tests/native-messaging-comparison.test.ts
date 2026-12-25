@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * #2683 — 5-way Native Messaging comparison harness.
+ * #2683 — 4-way Native Messaging comparison harness.
  *
  * `examples/native-messaging/` carries the SAME Native Messaging echo host (read
  * a 4-byte little-endian length prefix + body off fd 0, write the framed response
@@ -11,7 +11,6 @@
  *   - `nm_js2wasm_node_fs.ts`      synchronous `node:fs` readSync/writeSync(fd, …)     (#2655)
  *   - `nm_js2wasm_node_process.ts` async `process.stdin` Readable + process.stdout.write (#2683/#2632)
  *   - `nm_js2wasm_deno.ts`         the Deno stdio surface (lands separately)
- *   - `nm_js2wasm_wasi_p3.ts`      the WASI Preview 3 spike (lands separately)
  *
  * Despite the different host APIs, every variant speaks the IDENTICAL wire
  * protocol, so a single framed request must come back BYTE-IDENTICAL from each.
@@ -27,9 +26,9 @@
  *
  * It is written DEFENSIVELY so the later variants are picked up with no edits:
  * variant files are DISCOVERED on disk, a variant that does not lower to a
- * wasmtime-runnable command module (e.g. the P3 component spike, which needs its
- * own runner) is skipped gracefully, and the real-runtime path gates on
- * `findWasmtime()`.
+ * wasmtime-runnable command module is skipped gracefully, and the real-runtime
+ * path gates on `findWasmtime()`. The hosts on WASI 0.3 are in
+ * `issue-9442-wasi-0-3-component.test.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -82,7 +81,7 @@ function importModules(wat: string): Set<string> {
 
 // A variant lowers to a standalone WASI command module — runnable directly — iff
 // it imports nothing beyond the WASI core module and `env`. A variant that needs
-// another interface (e.g. a WASI Preview 3 component) is excluded and skipped.
+// another interface is excluded and skipped.
 const WASMTIME_RUNNABLE_MODULES = new Set(["wasi_snapshot_preview1", "env"]);
 function isStandaloneWasi(imports: Set<string>): boolean {
   for (const m of imports) if (!WASMTIME_RUNNABLE_MODULES.has(m)) return false;
@@ -164,7 +163,7 @@ async function compileVariant(file: string): Promise<Awaited<ReturnType<typeof c
   // module (e.g. nm_js2wasm_deno / nm_js2wasm_node_fs → `./nm_js2wasm_sync_framing`) must go through the
   // multi-file bundler so the shared core is pulled in and `node:fs` / raw-WASI
   // lowering runs module-wide. Entries with no relative import (nm_js2wasm_wasi_p1 /
-  // nm_js2wasm_node_process / nm_js2wasm_wasi_p3) stay on the single-source path — byte-identical.
+  // nm_js2wasm_node_process) stay on the single-source path — byte-identical.
   return entryHasRelativeImports(src)
     ? compileProject(path, { target: "wasi", skipSemanticDiagnostics: true })
     : compile(src, { fileName: file, target: "wasi", skipSemanticDiagnostics: true });
@@ -232,18 +231,12 @@ async function runFdShim(binary: Uint8Array, stdin: Uint8Array): Promise<Uint8Ar
 /**
  * A variant lowers to a runnable standalone WASI command module when the compile
  * succeeds, the binary validates, AND it imports nothing beyond the WASI core
- * module / `env`. SOURCE-REFERENCE arms (e.g. `nm_js2wasm_wasi_p3.ts`, which awaits the
- * P3 component producer and currently requests a deferred `env.readViaStream`
- * host import → an invalid standalone binary) are excluded here and gated out of
- * the run.
+ * module / `env`.
  */
 function isRunnableStandalone(r: Awaited<ReturnType<typeof compile>>): boolean {
   if (!r.success || !r.binary || !WebAssembly.validate(r.binary)) return false;
   const imports = importModules(r.wat!);
-  // #2696 — a runnable NM host reads its request from fd 0. The WASI Preview 3 source-reference arm
-  // `nm_js2wasm_wasi_p3.ts` calls component functions that nothing provides yet, so all it does is report
-  // `readViaStream is not a function` (#8917). Requiring `fd_read` excludes it, and any later component-only arm,
-  // without a filename.
+  // #2696 — a runnable NM host reads its request from fd 0.
   if (!r.wat!.includes('(import "wasi_snapshot_preview1" "fd_read"')) return false;
   return isStandaloneWasi(imports);
 }
@@ -253,7 +246,7 @@ describe("#2683 Native Messaging comparison harness — every variant compiles",
 
   it("discovers the baseline variants on disk", () => {
     // The two landed variants plus this PR's node:process variant must be present;
-    // later variants (nm_js2wasm_deno.ts, nm_js2wasm_wasi_p3.ts) are picked up automatically.
+    // later variants (nm_js2wasm_deno.ts) are picked up automatically.
     expect(variants).toContain("nm_js2wasm_wasi_p1.ts");
     expect(variants).toContain("nm_js2wasm_node_fs.ts");
     expect(variants).toContain("nm_js2wasm_node_process.ts");
@@ -320,10 +313,7 @@ describe("#2683 Native Messaging comparison harness — byte-identical framed ec
       const r = await compileVariant(file);
 
       if (!isRunnableStandalone(r)) {
-        // A SOURCE-REFERENCE arm that does not (yet) lower to a valid standalone
-        // WASI command module — e.g. the WASI Preview 3 component variant, which
-        // needs its own runner. Skip gracefully; it is picked up automatically
-        // once it produces a runnable binary.
+        // Skip gracefully; it is picked up once it produces a runnable binary.
         const imports = r.wat ? [...importModules(r.wat)].join(",") : "<no wat>";
         skipped.push({ file, why: `not a runnable standalone module (imports: ${imports})` });
         continue;
@@ -367,7 +357,7 @@ describe("#2683 Native Messaging comparison harness — byte-identical framed ec
 // `env.*` host imports (nm_js2wasm_wasi_p1.ts); (2) node:fs/node:process flags + the #2632
 // stdin-reactor / `String.fromCharCode` leaked `env.__wasiStdin*` / `env.global_
 // String` (nm_js2wasm_node_process.ts); (3) a stale late-import funcIdx mis-called
-// `__str_to_number` with an f64, producing invalid Wasm (nm_js2wasm_wasi_p3.ts). After
+// `__str_to_number` with an f64, producing invalid Wasm (a host since removed). After
 // the fixes, pin the reporter's exact payloads:
 //
 //   • the import section of every WORKING variant is EXACTLY {wasi_snapshot_
@@ -377,8 +367,6 @@ describe("#2683 Native Messaging comparison harness — byte-identical framed ec
 //     length 0) is the protocol's clean-shutdown signal → no echo. (Runs under
 //     real wasmtime when on PATH; synchronous variants also run in-process under
 //     the fd shim, so the small-payload echo executes even without wasmtime.)
-//   • nm_js2wasm_wasi_p3.ts stays skipped — the P3 async component backend is not done
-//     (#2658); it MUST NOT gate CI.
 // ────────────────────────────────────────────────────────────────────────────
 describe("#2696 — Native Messaging #389 reporter payloads", () => {
   let tmpDir: string;
@@ -438,8 +426,7 @@ describe("#2696 — Native Messaging #389 reporter payloads", () => {
     'JSON object {"0":97}': enc('{"0":97}'),
   };
 
-  // Every working variant present on disk. nm_js2wasm_wasi_p3.ts is intentionally absent
-  // (skipped below). nm_js2wasm_deno.ts is included; it is skipped per-test if it has not
+  // Every working variant present on disk. nm_js2wasm_deno.ts is skipped per-test if it has not
   // landed / is not a runnable standalone module.
   const WORKING = [
     "nm_js2wasm_wasi_p1.ts",
@@ -529,15 +516,4 @@ describe("#2696 — Native Messaging #389 reporter payloads", () => {
       },
     );
   }
-
-  // nm_js2wasm_wasi_p3.ts is the WASI Preview 3 async-component source-reference arm. The
-  // js2wasm P3 producer backend is NOT done (async-lifted `run`, `stream<u8>` /
-  // `future<T>` canonical-ABI lowering) — tracked by #2658. The #2696 bug-3 fix
-  // made its standalone binary VALID Wasm (it no longer mis-calls __str_to_number),
-  // but it still imports only `env` P3 placeholder stubs and does not echo, so it
-  // is NOT runnable here. It MUST NOT gate CI — keep it skipped until the P3
-  // backend lands.
-  it.skip("nm_js2wasm_wasi_p3.ts — P3 async component backend not done (tracked by #2658)", () => {
-    /* intentionally skipped — see #2658 */
-  });
 });
