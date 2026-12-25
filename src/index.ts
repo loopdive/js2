@@ -103,7 +103,8 @@ export type ImportIntent =
   | { type: "truthy_check" }
   | { type: "date_new" }
   | { type: "date_method"; method: string }
-  | { type: "date_now" | "page_exchange" }
+  | { type: "date_now" }
+  | { type: "page_exchange" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }

@@ -6,6 +6,7 @@
 import { DOCUMENT, EXCHANGE_CALL, SEND, unitAt } from "../shared/contracts/page-abi.js";
 import { RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
 
+/** A name that is a method on some of the page's objects only is a property: its value may be a method. */
 export type MemberKind = "method" | "property";
 
 /** The names the library exports. */
@@ -68,15 +69,23 @@ function toPage(value) {
 function fromPage(value) {
   if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) return value.map(fromPage);
-  if (value.o !== undefined) return objectOf(value.o);
+  if (value.o !== undefined) {
+    const object = objectOf(value.o);
+    return value.m === undefined ? object : (...args) => call(object, value.m, args);
+  }
   if (value.f !== undefined) return functions[value.f];
   return value.v === "undefined" ? undefined : Number(value.v);
 }
 
+/** How many requests of the program are being answered. */
+let waiting = 0;
+
 function ask(...request) {
   const text = JSON.stringify(request);
   for (let index = 0; index < text.length; index++) exchange(Number(text.charCodeAt(index)));
+  waiting++;
   const length = exchange(${SEND});
+  waiting--;
   let answer = "";
   for (let index = 0; index < length; index++) answer += String.fromCharCode(exchange(${unitAt(0)} - index));
   const { value, error } = JSON.parse(answer);
@@ -86,17 +95,22 @@ function ask(...request) {
   throw thrown;
 }
 
-export const ${PAGE_NAMES.document} = objectOf(${DOCUMENT});
+export const ${PAGE_NAMES.document} = ask("open") ? objectOf(${DOCUMENT}) : undefined;
 
 function ${RUN_REALM_JOBS}() {}
 
-/** A call of the page ends like a task of JavaScript, with the promise jobs it queued. */
+/** A call of the page ends with the promise jobs it queued, unless code of the program waits for the page. */
 export function ${PAGE_NAMES.callBack}(number) {
   try {
-    const args = ask("arguments");
-    ask("answer", toPage(functions[number](...args)));
+    const [self, ...args] = ask("arguments");
+    const answer = functions[number].apply(self, args);
+    // The page takes no object of the program as an answer.
+    ask("answer", toPage(typeof answer === "object" ? undefined : answer));
+  } catch (error) {
+    if (error instanceof Error) ask("throw", String(error.message), String(error.name));
+    else ask("throw", toPage(error), null);
   } finally {
-    ${RUN_REALM_JOBS}();
+    if (waiting === 0) ${RUN_REALM_JOBS}();
   }
 }
 `;

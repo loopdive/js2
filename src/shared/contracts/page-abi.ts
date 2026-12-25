@@ -39,21 +39,25 @@ export type Wire =
   | readonly Wire[]
   /** `undefined`, `NaN` or an infinite number. */
   | { readonly v: string }
-  /** An object of the page. */
-  | { readonly o: number }
+  /** An object of the page, or its method `m`. */
+  | { readonly o: number; readonly m?: string }
   /** A function of the program. */
   | { readonly f: number }
   /** A plain object of the program, copied. */
   | { readonly r: Readonly<Record<string, Wire>> };
 
 export type PageRequest =
+  /** Whether there is a page. */
+  | readonly [operation: "open"]
   | readonly [operation: "get", object: number, member: string]
   | readonly [operation: "set", object: number, member: string, value: Wire]
   | readonly [operation: "call", object: number, member: string, args: readonly Wire[]]
-  /** The arguments of the function that the page is calling. */
+  /** `this` and the arguments of the function that the page is calling. */
   | readonly [operation: "arguments"]
   /** What that function answered. */
-  | readonly [operation: "answer", value: Wire];
+  | readonly [operation: "answer", value: Wire]
+  /** What it threw: the message of an error and its name, or another value. */
+  | readonly [operation: "throw", value: Wire, name: string | null];
 
 export type PageReply =
   | { readonly value: Wire }

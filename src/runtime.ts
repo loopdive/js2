@@ -4161,7 +4161,6 @@ export function buildImports(
       root: options?.domRoot,
       exports: callbackState.getExports,
       afterCall: settleAfterCall,
-      toHostError: moduleExceptionToHost,
     });
   for (const imp of manifest) {
     if (imp.module !== "env") continue;

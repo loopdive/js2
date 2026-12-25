@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9168) The page's side of `page-abi.ts`: does on the page what a program asks for. A program reaches the element
- * its embedder gave it and what is in there, not the document around it.
+ * its embedder gave it and what is in there, not the document around it. That keeps programs apart that mean well. It
+ * is no protection from a hostile one, which can add a `<script>` to its element.
  */
 import {
   CALL_BACK,
@@ -13,20 +14,20 @@ import {
   type Wire,
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
-import { mutatesOutside } from "./dom-containment.js";
+import { hostError } from "./thrown-value.js";
+import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
 type Holder = Record<string, any>;
 
 export interface PageHostOptions {
+  /** Without one the program has no `document`. */
   readonly root: PageRoot | undefined;
   /** The program's exports, once its instance exists. */
   exports(): Record<string, Function> | undefined;
-  /** Runs after each call the page makes, which may have settled a promise that JavaScript waits for. */
+  /** Runs after a call the page makes, which may have settled a promise that JavaScript waits for. */
   afterCall(exports: Record<string, Function>): void;
-  /** What the program throws, as JavaScript sees it. */
-  toHostError(error: unknown, exports: Record<string, Function>): unknown;
 }
 
 /** Lists the page keeps up to date; a program gets the entries of now, as an array. */
@@ -35,7 +36,19 @@ const LISTS = new Set(["NodeList", "HTMLCollection", "DOMRectList", "FileList", 
 const isHolder = (value: unknown): value is Holder =>
   value !== null && (typeof value === "object" || typeof value === "function");
 
-const isNode = (value: Holder): boolean => typeof value.nodeType === "number";
+/** What the page's document makes for a program that lives in an element. A range, say, would reach around that. */
+const MAKERS = new Set([
+  "createElement",
+  "createElementNS",
+  "createTextNode",
+  "createComment",
+  "createDocumentFragment",
+  "createEvent",
+]);
+
+/** Methods that move the nodes they are given. */
+const MOVERS =
+  /^(?:append|appendChild|prepend|insertBefore|insertAdjacentElement|replaceChild|replaceChildren|replaceWith|after|before)$/;
 
 const isList = (value: Holder): boolean =>
   Array.isArray(value) || LISTS.has(Object.prototype.toString.call(value).slice(8, -1));
@@ -48,22 +61,26 @@ function documentOf(root: PageRoot): Holder {
 }
 
 export class PageHost {
-  private readonly document: Holder;
-  private readonly body: Holder;
+  private readonly document: Holder | undefined;
+  private readonly body: Holder | undefined;
+  private readonly part: DomSubtree | undefined;
   private readonly objects: Holder[] = [];
   private readonly numbers = new Map<Holder, number>();
   private readonly functions: Function[] = [];
   private readonly functionNumbers = new Map<Function, number>();
-  /** The calls the page is making, the innermost last. */
-  private readonly calls: { readonly args: readonly unknown[]; answer: unknown }[] = [];
+  /** The calls the page is making, the innermost last; `args` starts with the call's `this`. */
+  private readonly calls: { readonly args: readonly unknown[]; finish(): unknown }[] = [];
+  /** How many requests are being answered: the program waits for each. */
+  private answering = 0;
   private request = "";
   private reply = "";
 
   constructor(private readonly options: PageHostOptions) {
     const { root } = options;
-    if (!root) throw new Error("This program uses the page: buildCompiledImports needs the option domRoot");
+    if (!root) return;
     this.document = documentOf(root);
-    this.body = this.document.body;
+    this.body = this.document.body as Holder;
+    this.part = new DomSubtree("nodeType" in root ? root : this.body);
     this.numberOf(this.document);
   }
 
@@ -74,8 +91,9 @@ export class PageHost {
       return 0;
     }
     if (unit !== SEND) return this.reply.charCodeAt(unitAt(unit));
-    const request = JSON.parse(this.request) as PageRequest;
+    const text = this.request;
     this.request = "";
+    const request = JSON.parse(text) as PageRequest;
     // The page may call the program, which sends requests of its own, before there is an answer.
     const reply = JSON.stringify(this.answer(request));
     this.reply = reply;
@@ -83,39 +101,65 @@ export class PageHost {
   };
 
   private answer(request: PageRequest): PageReply {
+    this.answering++;
     try {
-      return { value: this.toProgram(this.perform(request)) };
+      return { value: this.perform(request) };
     } catch (error) {
       const { name = "Error", message = String(error) } = isHolder(error) ? error : {};
       return { error: { name, message } };
+    } finally {
+      this.answering--;
     }
   }
 
-  private perform(request: PageRequest): unknown {
+  private perform(request: PageRequest): Wire {
     switch (request[0]) {
+      case "open":
+        return this.document !== undefined;
       case "arguments":
-        return this.calls.at(-1)!.args;
+        return this.toProgram(this.calls.at(-1)!.args);
       case "answer":
-        this.calls.at(-1)!.answer = this.fromProgram(request[1]);
-        return undefined;
-      case "get":
-        return this.receiver(request[1], request[2])[request[2]];
+        return this.finish(() => this.fromProgram(request[1]));
+      case "throw": {
+        const [, value, name] = request;
+        return this.finish(() => {
+          throw name === null ? this.fromProgram(value) : hostError(name, String(value));
+        });
+      }
+      case "get": {
+        const [, id, member] = request;
+        const value = this.receiver(id, member)[member];
+        const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
+        return isMethod ? { o: id, m: member } : this.toProgram(value);
+      }
       case "set": {
         const [, id, member, value] = request;
-        this.checkInside("set", id, member, []);
-        this.receiver(id, member)[member] = this.fromProgram(value);
-        return undefined;
+        const receiver = this.receiver(id, member);
+        if (receiver === this.body && setsOutside(member)) throw this.outside(member);
+        receiver[member] = this.fromProgram(value);
+        return null;
       }
       case "call": {
         const [, id, member, wires] = request;
-        const args = wires.map((wire) => this.fromProgram(wire));
-        this.checkInside("method", id, member, args);
         const receiver = this.receiver(id, member);
+        const args = wires.map((wire) => this.fromProgram(wire));
+        if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
+        if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
         if (typeof receiver[member] !== "function")
           throw new TypeError(`${member} is not a function of the page's object`);
-        return receiver[member](...args);
+        return this.toProgram(receiver[member](...args));
       }
     }
+  }
+
+  /** Says how the call that the page is making ends. */
+  private finish(how: () => unknown): null {
+    this.calls.at(-1)!.finish = how;
+    return null;
+  }
+
+  private outside(member: string): Error {
+    return new Error(`The program may not change what is outside its element, as "${member}" does`);
   }
 
   /**
@@ -123,14 +167,16 @@ export class PageHost {
    * rest, such as `querySelector`.
    */
   private receiver(id: number, member: string): Holder {
-    const object = this.objects[id]!;
+    const object = this.object(id);
     if (id !== DOCUMENT || member in object) return object;
-    return member.startsWith("create") ? this.body.ownerDocument : this.body;
+    return MAKERS.has(member) ? this.body!.ownerDocument : this.body!;
   }
 
-  private checkInside(action: "set" | "method", id: number, member: string, args: unknown[]): void {
-    if (this.receiver(id, member) === this.body && mutatesOutside(action, member, args))
-      throw new Error(`The program may not change what is outside its element, as "${member}" does`);
+  /** The object the program knows as `id`, which the page may have moved since. */
+  private object(id: number): Holder {
+    const object = this.objects[id]!;
+    if (!this.isReachable(object)) throw new Error("The page has moved this node out of the program's element");
+    return object;
   }
 
   private numberOf(object: Holder): number {
@@ -145,9 +191,7 @@ export class PageHost {
   /** Whether the program may have `object`: not a window, and no node of the page outside its element. */
   private isReachable(object: Holder): boolean {
     if (object === this.document) return true;
-    if (object.window === object) return false;
-    if (!isNode(object) || object === this.body) return true;
-    return object.nodeType !== 9 && (object.isConnected === false || this.body.contains?.(object) !== false);
+    return this.part!.isNode(object) ? this.part!.holds(object) : object.window !== object;
   }
 
   private toProgram(value: unknown): Wire {
@@ -164,7 +208,7 @@ export class PageHost {
 
   private fromProgram(wire: Wire): unknown {
     if (wire === null || typeof wire !== "object") return wire;
-    if ("o" in wire) return this.objects[wire.o as number];
+    if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
     if ("v" in wire) return wire.v === "undefined" ? undefined : Number(wire.v);
     if ("r" in wire)
@@ -176,7 +220,10 @@ export class PageHost {
   private functionOf(number: number): Function {
     let known = this.functions[number];
     if (!known) {
-      known = this.functions[number] = (...args: unknown[]): unknown => this.callProgram(number, args);
+      const call = (args: unknown[]): unknown => this.callProgram(number, args);
+      known = this.functions[number] = function (this: unknown, ...args: unknown[]): unknown {
+        return call([this, ...args]);
+      };
       this.functionNumbers.set(known, number);
     }
     return known;
@@ -186,16 +233,15 @@ export class PageHost {
     const exports = this.options.exports();
     if (!exports)
       throw new Error("The page called a program that is still starting, or whose imports got no setInstance");
-    const call = { args, answer: undefined };
+    const call = { args, finish: (): unknown => undefined };
     this.calls.push(call);
     try {
       exports[CALL_BACK]!(number);
-      return call.answer;
-    } catch (error) {
-      throw this.options.toHostError(error, exports);
+      return call.finish();
     } finally {
       this.calls.pop();
-      this.options.afterCall(exports);
+      // Promise jobs wait while code of the program does.
+      if (this.answering === 0) this.options.afterCall(exports);
     }
   }
 }

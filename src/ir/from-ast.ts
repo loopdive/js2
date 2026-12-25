@@ -71,6 +71,7 @@ import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { emitBackwardArrayScan, type BackwardMaskBinding } from "./arrays/backward-array-scan.js";
 import { emitScopeScanGuards } from "./arrays/scope-scan-lowering.js";
 import { emitCursorSliceAdvance } from "./strings/cursor-slice-advance.js";
+import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import {
   bufferInteger,
@@ -4174,7 +4175,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     value = functionObjects.functionObjectDynamicValue(value, d.initializer, functionObjectLoweringHost(cx));
   } else if (widenDynamic) {
     value =
-      functionObjects.carrierOperand(value, d.initializer, functionObjectLoweringHost(cx)) ??
+      carrierOperand(value, d.initializer, functionObjectLoweringHost(cx)) ??
       demoteToLegacy(
         "operand-coercion-unsupported",
         `ir/from-ast: proven dynamic binding '${name}' initializer has no supported carrier (${cx.funcName})`,
@@ -4241,7 +4242,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
  */
 function unprovenNumberLocal(value: IrValueId, initializer: ts.Expression, name: string, cx: LowerCtx): IrValueId {
   const carried = functionObjects.onPreparedDynamicLane(cx.resolver)
-    ? functionObjects.carrierOperand(value, initializer, functionObjectLoweringHost(cx))
+    ? carrierOperand(value, initializer, functionObjectLoweringHost(cx))
     : null;
   if (carried !== null) return carried;
   // (#3784) Typed `unsupported`, never a plain `Error`: an untyped throw is classified `invariant` and hard-fails.
@@ -13568,7 +13569,7 @@ function lowerConditionalBranches(
       [elseBody, whenFalse, expr.whenFalse, functionObjectLoweringHost(elseCx)] as const,
     ].map(
       ([body, value, arm, host]) =>
-        armOnCarrier(cx.builder, { body, value, box: (v) => functionObjects.carrierOperand(v, arm, host) }) ??
+        armOnCarrier(cx.builder, { body, value, box: (v) => carrierOperand(v, arm, host) }) ??
         demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`),
     ) as [IrValueId, IrValueId];
   joinScopeStringEncodingFacts(cx.scope, [thenCx.scope, elseCx.scope]);
@@ -14600,11 +14601,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   const host = functionObjectLoweringHost(cx);
   if (additive.carrier)
-    return emitDynamicAdd(
-      functionObjects.carrierOperand(lhs, expr.left, host)!,
-      functionObjects.carrierOperand(rhs, expr.right, host)!,
-      cx,
-    );
+    return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
   if (
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
     comparisonTakesCarrier(op, lt, rt, host)
@@ -15327,9 +15324,9 @@ function tryLowerDynamicEq(
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
 
   const host = functionObjectLoweringHost(cx);
-  const dynL = functionObjects.carrierOperand(lhs, expr.left, host);
+  const dynL = carrierOperand(lhs, expr.left, host);
   if (dynL === null) return null;
-  const dynR = functionObjects.carrierOperand(rhs, expr.right, host);
+  const dynR = carrierOperand(rhs, expr.right, host);
   if (dynR === null) return null;
   return cx.builder.emitDynEq(dynL, dynR, { loose, negate });
 }
@@ -15391,10 +15388,7 @@ function lowerDynamicBinaryValues(
   const rt = cx.builder.typeOf(rhs);
   if (op === ts.SyntaxKind.PlusToken) {
     const host = functionObjectLoweringHost(cx);
-    const [dynL, dynR] = [
-      functionObjects.carrierOperand(lhs, left, host),
-      functionObjects.carrierOperand(rhs, right, host),
-    ];
+    const [dynL, dynR] = [carrierOperand(lhs, left, host), carrierOperand(rhs, right, host)];
     return dynL === null || dynR === null ? null : emitDynamicAdd(dynL, dynR, cx);
   }
   if (!isToNumericOperator(op)) return null;
@@ -16405,7 +16399,7 @@ function lowerThrowStatement(stmt: ts.ThrowStatement, cx: LowerCtx): void {
   // Reference-shaped — coerce to externref; a no-op for an externref and for a host-mode string (as the slice-7b
   // yield coercion). (#8344) A closure where closures are function objects is thrown as its function value: the
   // coercion of the bare closure has no carrier kind.
-  const payload = functionObjects.isFunctionObjectValue(valueType, cx.resolver)
+  const payload = isFunctionObjectValue(valueType, cx.resolver)
     ? functionObjects.functionObjectDynamicValue(value, stmt.expression, functionObjectLoweringHost(cx))
     : value;
   cx.builder.emitThrow(coerceIrValueToExternref(cx.builder, payload));

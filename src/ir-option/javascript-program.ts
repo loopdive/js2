@@ -14,7 +14,7 @@ const TYPESCRIPT = /(?<!\.d)\.(m?)tsx?$/;
 export const isTypeScriptName = (name: string): boolean => TYPESCRIPT.test(name);
 
 /** The name of a file of the program in its JavaScript form. */
-export const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
+const javaScriptName = (name: string): string => name.replace(TYPESCRIPT, ".$1js");
 
 /** One entry of a source map's `mappings`; `ts.decodeMappings` is not part of TypeScript's declared API. */
 interface Mapping {
@@ -34,6 +34,8 @@ export interface JavaScriptProgram {
   readonly files: Record<string, string>;
   readonly entry: string;
   readonly resolutions?: ProjectModuleResolutions;
+  /** The key in `files` of a source that the checker calls `fileName`. */
+  nameOf(fileName: string): string;
   /** `row` at the place in the user's source that the JavaScript form comes from; without a line it is the file's. */
   locate<Row extends Place>(row: Row): Row;
 }
@@ -142,6 +144,7 @@ export function javaScriptProgram(
   const sources = new Map(ast.sourceFiles.map((source) => [normalizeMultiFileName(source.fileName), source]));
   const stripped = new Map<string, StrippedSource>();
   const output: Record<string, string> = {};
+  const names = new Map(Object.keys(files).map((name) => [normalizeMultiFileName(name), javaScriptName(name)]));
   for (const [name, text] of Object.entries(files)) {
     const source = sources.get(normalizeMultiFileName(name));
     if (!source || !isTypeScriptName(name)) {
@@ -156,6 +159,7 @@ export function javaScriptProgram(
     files: output,
     entry: javaScriptName(entry),
     ...(resolutions ? { resolutions: stripResolutions(resolutions) } : {}),
+    nameOf: (fileName) => names.get(normalizeMultiFileName(fileName))!,
     locate(row) {
       const source = row.file === undefined ? undefined : stripped.get(normalizeMultiFileName(row.file));
       if (!source) return row;
