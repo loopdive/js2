@@ -34,6 +34,19 @@ describe("#9454 methods that are stored later", { timeout: 120_000 }, () => {
       "no method yet, then one",
       "function run() { t(() => first.scale(2, 3)); install(scale); t(() => first.scale(2, 3)); }",
     ],
+    [
+      "a method on the parent of a class",
+      `class Q { constructor(x) { this.x = x; } base() { return "b"; } }
+       function R(x) { this.x = x; } R.prototype = Object.create(P.prototype); var r = new R(5), q = new Q(6);
+       function run() { t(() => r.scale(2, 3)); install(scale); t(() => r.scale(2, 3)); t(() => first.scale(1, 1)); Q.prototype.up = scale; t(() => q.up(2, 3) + q.base()); }`,
+      [CALL, "q.base", "q.up", "r.scale"],
+    ],
+    [
+      "a yield in the arguments",
+      `function* g() { t(() => 0); out.push(first.scale(yield 1, 3)); } install(scale);
+       function run() { var i = g(); i.next(); i.next(4); }`,
+      [CALL],
+    ],
     ["never one", "function run() { t(() => first.scale(2, 3)); if (id(false)) install(scale); }"],
     [
       "an argument that stores the method comes too late",
@@ -134,6 +147,10 @@ describe("#9454 methods that are stored later", { timeout: 120_000 }, () => {
       "each store makes another closure",
       `function make(k) { P.prototype.scale = function (n) { return this.x * n + k; }; }
        function run() { make(1); t(() => first.scale(2)); make(5); t(() => first.scale(2)); }`,
+    ],
+    [
+      "it is no function",
+      "function run() { t(() => first.scale(2, 3)); P.prototype.scale = 7; t(() => first.scale(2, 3)); t(() => first.scale + 1); }",
     ],
     [
       "it looks at its arguments",

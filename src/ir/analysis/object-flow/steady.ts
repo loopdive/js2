@@ -8,14 +8,11 @@ import { ts as api } from "../../../ts-api.js";
 import { isStoredBy } from "./clock.js";
 import type { KnownTypes } from "./known-types.js";
 import type { Type } from "./known.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, oneObject } from "./objects.js";
 
 /** The one object that `node` gives in every run of its code, where finding it does nothing else and never throws. */
 export function steadyObject(node: ts.Expression, known: KnownTypes): AbstractObject | undefined {
-  const { types, open } = known.expression(node);
-  const [object, ...others] = types;
-  const isOne = !open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
-  return isOne && isSilent(skipOuterExpressions(node), known) ? object : undefined;
+  return isSilent(skipOuterExpressions(node), known) ? oneObject(known.expression(node)) : undefined;
 }
 
 /**
