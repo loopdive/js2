@@ -355,11 +355,12 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
 
 /** Whether the head of the loop `node` assigns to an array pattern that takes apart a string: a for-in's key, or an element. */
 function headIteratesString(
-  { initializer, expression }: ts.ForInStatement | ts.ForOfStatement,
+  node: ts.ForInStatement | ts.ForOfStatement,
   iteratesAsString: ProgramLane["iteratesAsString"],
 ): boolean {
-  if (!ts.isArrayLiteralExpression(initializer)) return false;
-  if (ts.isForInStatement(initializer.parent)) return true;
+  if (!ts.isArrayLiteralExpression(node.initializer)) return false;
+  if (ts.isForInStatement(node)) return true;
+  const { expression } = node;
   return ts.isArrayLiteralExpression(expression) && expression.elements.some((element) => iteratesAsString?.(element));
 }
 
@@ -657,7 +658,8 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
- * the checker types a value as a string (a String object too). `lane.declaresMember`:
+ * the checker types a value as a string (a String object too), whose method an object pattern takes, `lane.iteratesAsString`
+ * (#9010) whether an iterated value may be one, which a String iterator iterates. `lane.declaresMember`:
  * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.globalNames`:
  * the built-ins a read of the global object may answer as a value: (#8551) `"all"` where the program reads it by a key it
  * does not spell (`globalThis[name]`), (#8679) otherwise those it spells beside the object. `lane.mayReadRoot`:

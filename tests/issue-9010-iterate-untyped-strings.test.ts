@@ -73,6 +73,8 @@ String.prototype[Symbol.iterator] = kept;`,
     expect(holds("function f(v: unknown) { return Array.from(v as any); }")).toBe(true);
     expect(holds("function f(v: number[]) { for (const c of v); }")).toBe(false);
     expect(holds("[[1, 2]].map(([a, b]) => a + b);")).toBe(false);
+    expect(holds("[[1, 2]].sort(([a], [b]) => a - b);")).toBe(false);
+    expect(holds("Promise.all([1, 2]).then(([a, b]) => a + b);")).toBe(false);
     expect(holds("function f([a]: number[]) { return a; }")).toBe(false);
     expect(holds("function f(v: Map<number, number>) { for (const [a, b] of v); }")).toBe(false);
     expect(holds("function f(v) { return v.length; }")).toBe(false);

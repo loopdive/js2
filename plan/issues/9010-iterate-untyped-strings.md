@@ -61,9 +61,13 @@ Programs whose iterated values are typed do not change.
 ### Acceptance
 
 - Each iterating form agrees with node on pairs, lone surrogates and the empty string.
-- Quality: no new run-time path; `iteratesStringAt` asks one question instead of three.
+- Quality: no new run-time path; `iteratesStringAt` loses the walk to a pattern's owner.
 
 ## Not covered
 
 - An array pattern nested in an assignment (`[[a]] = v`), and `for ([a] of v)` where `v` is no array literal, keep the
   run-time abort: they have no type of their own to ask.
+- A value the checker types as an array only because of its first value: `function f(v = [])` called with a string,
+  `let x = [1]; x = "ab"`, a member set to `[]` and later to a string.
+- A collection whose argument is not spelled at a `new Set(…)`: a subclass (`class S extends Set {}`), a constructor
+  held in a variable; and `Array.from` called through a variable.

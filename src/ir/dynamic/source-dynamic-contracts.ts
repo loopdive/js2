@@ -244,7 +244,8 @@ function ofUntypedParameter(checker: ts.TypeChecker, pattern: ts.ArrayBindingPat
   if (!ts.isParameter(owner) || owner.type !== undefined) return false;
   const { parent: fn } = owner;
   const contextual = ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) ? checker.getContextualType(fn) : undefined;
-  return !contextual?.getCallSignatures().length;
+  // An optional callback has a union with `undefined` as its type, which has no signatures of its own.
+  return !contextual || !checker.getNonNullableType(contextual).getCallSignatures().length;
 }
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
