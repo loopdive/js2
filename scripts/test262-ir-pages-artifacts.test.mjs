@@ -524,7 +524,11 @@ test("actual artifact program labels the regular generators' edition output as t
     ],
     "ir-editions-raw/test262-category-editions.json": { language: { ES5: { pass: 0, fail: 0, ce: 2, skip: 0 } } },
     "ir-editions-raw/test262-file-editions.json": { editions: ["ES5"], files: { "language/x.js": 0 } },
+    "ir-editions-raw/feature-examples-standalone.json": { features: [{ name: "eval()", passCount: 1 }] },
   });
+  const features = artifact("ir-measurement/ir/feature-examples-standalone.json");
+  assert.equal(features.features[0].name, "eval()");
+  assert.equal(features.mode.target, "standalone");
   const editions = artifact("ir-measurement/ir/test262-standalone-editions.json");
   assert.deepEqual(editions.editions, rawEditions);
   assert.equal(editions.compilerPath, "ir");
@@ -556,6 +560,7 @@ test("actual artifact program leaves editions unmeasured when the generator prod
       "runs/standalone-editions-index.json",
       "test262-category-editions.json",
       "test262-file-editions.json",
+      "feature-examples-standalone.json",
     ])
       assert.equal(artifact(`ir-measurement/ir/${file}`), undefined);
   }
@@ -568,7 +573,7 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   );
   assert.match(step, /scripts\/generate-editions\.ts[\s\\]+--results ir-measurement\/results\.jsonl/);
   // The `test262-editions.json` basename is what makes the generator write the two maps beside it.
-  assert.match(step, /--output ir-editions-raw\/test262-editions\.json[\s\\]+--host-free --no-feature-examples/);
+  assert.match(step, /--output ir-editions-raw\/test262-editions\.json[\s\\]+--host-free --feature-examples-out/);
   assert.match(step, /scripts\/append-run-history\.mjs --runs-dir ir-editions-raw\/runs/);
   assert.match(step, /--standalone-editions ir-editions-raw\/test262-editions\.json/);
   assert.match(step, /if: env\.SCOPE == 'full'/);
@@ -797,6 +802,7 @@ const publishedEditionFiles = [
   "test262-standalone-editions.json",
   "test262-category-editions.json",
   "test262-file-editions.json",
+  "feature-examples-standalone.json",
   "runs/standalone-editions-index.json",
 ];
 test("Pages publishes the latest IR editions and rebuilds their history across retained runs", () => {
@@ -805,6 +811,7 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
       "test262-standalone-editions.json": { editions: rawEditions },
       "test262-category-editions.json": { data: {} },
       "test262-file-editions.json": { data: { editions: [], files: {} } },
+      "feature-examples-standalone.json": { features: [{ name: "eval()" }] },
       "runs/standalone-editions-index.json": { runs: [{ timestamp: dir, editions: [] }] },
     }),
   });
@@ -813,6 +820,7 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
   assert.equal(published("test262-standalone-editions.json").mode.target, "standalone");
   assert.ok(published("test262-category-editions.json").data);
   assert.ok(published("test262-file-editions.json").data.files);
+  assert.equal(published("feature-examples-standalone.json").features[0].name, "eval()");
   const history = published("runs/standalone-editions-index.json");
   assert.equal(history.compilerPath, "ir");
   assert.deepEqual(
