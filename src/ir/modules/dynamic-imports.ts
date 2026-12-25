@@ -8,6 +8,7 @@
  */
 import { moduleFile } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
+import { constantStringValue } from "../../shared/literal-string-value.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
@@ -86,13 +87,17 @@ export function programDynamicImports({
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
-  const named = new Map([...calls].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]));
+  const named = new Map(
+    [...calls].map(([source, held]) => [source, namedModules(checker, source, held, modules, moduleOf)]),
+  );
   const imported = new Set([...named.values()].flatMap((specifiers) => [...specifiers.keys()]));
   const sitesOf = new Map<ts.SourceFile, ImportSites>();
   for (const [source, held] of calls)
     if (held.length > 0) {
       const specifiers = named.get(source)!;
-      const unloadable = held.some(isComputed) ? foreignModules(source, specifiers, modules, imported) : [];
+      const unloadable = held.some((call) => isComputed(checker, call))
+        ? foreignModules(source, specifiers, modules, imported)
+        : [];
       sitesOf.set(source, {
         targets: [...specifiers].map(([module, names]) => ({ module, specifiers: [...names] })),
         unloadable,
@@ -141,8 +146,30 @@ function importCalls(source: ts.SourceFile): readonly ImportCall[] {
 /** Each module and the specifiers that name it in one source. */
 type NamedModules = Map<ts.SourceFile, Set<string>>;
 
-const isComputed = ({ arguments: [specifier] }: ImportCall): boolean =>
-  !specifier || !ts.isStringLiteralLike(specifier);
+/** The string of the `const` that `name` reads, if its initializer spells it. */
+function constantText(checker: ts.TypeChecker, name: ts.Identifier): string | undefined {
+  const declaration = checker.getSymbolAtLocation(name)?.valueDeclaration;
+  return declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0 &&
+    declaration.initializer
+    ? constantStringValue(declaration.initializer)
+    : undefined;
+}
+
+/** Any path: a relative one, or a URL of a file. Every other text names a package or a module of a host. */
+const NAMES_FILE = /^(?:\.{0,2}\/|file:)/;
+
+/**
+ * Whether the specifier may name any module of the program: it is computed, and not a constant that names a package or
+ * a host's module (`const workers = "cloudflare:workers"`), which nobody has linked.
+ */
+const isComputed = (checker: ts.TypeChecker, { arguments: [specifier] }: ImportCall): boolean => {
+  if (!specifier) return true;
+  if (ts.isStringLiteralLike(specifier)) return false;
+  const text = constantStringValue(specifier, (name) => constantText(checker, name));
+  return text === undefined || NAMES_FILE.test(text);
+};
 
 function addName(named: NamedModules, module: ts.SourceFile, specifier: string): void {
   named.set(module, (named.get(module) ?? new Set()).add(specifier));
@@ -154,6 +181,7 @@ function addName(named: NamedModules, module: ts.SourceFile, specifier: string):
  * it is the package's own file, or the URL of a file the user names.
  */
 function namedModules(
+  checker: ts.TypeChecker,
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
@@ -171,7 +199,7 @@ function namedModules(
     if (target) for (const module of modules.filter(names)) addName(named, module, specifier.text);
   }
   const directory = packageDirectory(source.fileName);
-  if (held.some(isComputed))
+  if (held.some((call) => isComputed(checker, call)))
     for (const module of modules)
       if (directory === "" || packageDirectory(module.fileName) === directory)
         addName(named, module, spelledFrom(source, module));

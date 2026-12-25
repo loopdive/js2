@@ -45,7 +45,7 @@ import {
   BOOLEAN_BOUNDARY_INTRINSIC_IDS,
   EXTERN_BOUNDARY_INTRINSIC_IDS,
   EXTERN_BOUNDARY_RUNTIME_FEATURES,
-  EXTERNREF_TO_I32_INTRINSIC_SIGNATURE,
+  EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
   INTRINSIC_DEFINITIONS,
   INTRINSIC_SIGNATURE_VERSION,
   NUMBER_BOUNDARY_INTRINSIC_IDS,
@@ -226,10 +226,10 @@ describe("#3526 F1-S4 extern-is-undefined contract", () => {
     expect(EXTERN_BOUNDARY_INTRINSIC_IDS).toEqual(["js.extern.is_undefined"]);
     expect([...EXTERN_BOUNDARY_RUNTIME_FEATURES]).toEqual([...EXTERN_BOUNDARY_INTRINSIC_IDS]);
     expect(INTRINSIC_DEFINITIONS["js.extern.is_undefined"].feature).toBe("js.extern.is_undefined");
-    expect(INTRINSIC_DEFINITIONS["js.extern.is_undefined"].signature).toBe(EXTERNREF_TO_I32_INTRINSIC_SIGNATURE);
-    expect(EXTERNREF_TO_I32_INTRINSIC_SIGNATURE.version).toBe(INTRINSIC_SIGNATURE_VERSION);
-    expect(EXTERNREF_TO_I32_INTRINSIC_SIGNATURE.params).toEqual([EXTERNREF]);
-    expect(EXTERNREF_TO_I32_INTRINSIC_SIGNATURE.result).toEqual(I32);
+    expect(INTRINSIC_DEFINITIONS["js.extern.is_undefined"].signature).toBe(EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE);
+    expect(EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE.version).toBe(INTRINSIC_SIGNATURE_VERSION);
+    expect(EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE.params).toEqual([EXTERNREF]);
+    expect(EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE.result).toEqual(irVal({ kind: "i32", boolean: true }));
 
     // A SIBLING of the number and boolean families, never a widening of them.
     expect([...(NUMBER_BOUNDARY_INTRINSIC_IDS as readonly string[])]).not.toContain("js.extern.is_undefined");
@@ -347,8 +347,7 @@ describe("#3526 F1-S4 provider policy", () => {
 });
 
 describe("#3526 F1-S4 the front-end reads no lane fact", () => {
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("lowers the strict-undefined arm to the provider-free intrinsic", () => {
+  it("lowers the strict-undefined arm to the provider-free intrinsic", () => {
     const fn = lowerProbe(false);
     expect(intrinsicsOf(fn).map((instr) => instr.id)).toEqual(["js.extern.is_undefined"]);
     expect(intrinsicsOf(fn).map((instr) => instr.provider)).toEqual([undefined]);
@@ -356,8 +355,7 @@ describe("#3526 F1-S4 the front-end reads no lane fact", () => {
     expect(callTargetNames(fn)).not.toContain("__extern_is_undefined");
   });
 
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("emits the SAME body under either answer to the deleted predicate", () => {
+  it("emits the SAME body under either answer to the deleted predicate", () => {
     const asHost = lowerProbe(false);
     const asNative = lowerProbe(true);
     expect(intrinsicsOf(asNative).map((instr) => instr.id)).toEqual(intrinsicsOf(asHost).map((instr) => instr.id));
@@ -365,8 +363,7 @@ describe("#3526 F1-S4 the front-end reads no lane fact", () => {
     expect(instrsOf(asNative).map((instr) => instr.kind)).toEqual(instrsOf(asHost).map((instr) => instr.kind));
   });
 
-  // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
-  it.fails("normalises the operand through coerce.to_externref, which lowering elides", () => {
+  it("normalises the operand through coerce.to_externref, which lowering elides", () => {
     // The intrinsic ABI admits only a `val` externref while the arm's own gate
     // also admits `extern` / `callable` / host-mode `string` carriers. The
     // normalisation is a TYPE fact: `lower.ts` skips `extern.convert_any` for
@@ -390,13 +387,12 @@ describe("#3526 F1-S4 end-to-end behaviour is unchanged", () => {
   });
 
   it("uses the host-free Wasm function on standalone, with no env import", async () => {
-    // The exported bare probe, not `RUNNABLE`: its JS drivers build an `any[]`
-    // literal, which demotes the whole module at IR SELECTION on standalone
-    // (`call-graph-closure` / `body-shape-rejected`) for reasons unrelated to
-    // this seam. The bare owner IR-claims there and reaches the arm.
-    const result = await compile(`export ${PROBE_SOURCE}`, { target: "standalone", trackIrOutcomes: true });
-    expect(outcome(result, "probe").kind).toBe("emitted");
+    // On the IR path, which compiles the whole program: the selector of the frozen direct path no longer takes `probe`.
+    const result = await compile(RUNNABLE, { target: "standalone", ir: true });
     expect(result.imports.some((entry) => entry.name === "__extern_is_undefined")).toBe(false);
+    const exports = await instantiate(result);
+    expect(exports.present!()).toBe(1);
+    expect(exports.absent!()).toBe(0);
   });
 
   // (#8117) Already failed on main before this file was touched (#8178 only repoints its imports): expected to fail until triaged.
