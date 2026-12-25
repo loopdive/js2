@@ -4,7 +4,7 @@
 // on both backends.
 import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { compile, compileMulti, type CompileResult } from "../src/index.js";
+import { compile, compileMulti, type CompileResult, type CompileOptions } from "../src/index.js";
 import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 
 // A compile keeps the worker busy for seconds; its reports need a turn.
@@ -12,8 +12,8 @@ afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
 type Target = "standalone" | "linear";
 
-async function build(source: string, target: Target) {
-  const result = await compile(source, { ir: true, target });
+async function build(source: string, target: Target, options: CompileOptions = {}) {
+  const result = await compile(source, { ir: true, target, ...options });
   expect(result.errors).toEqual([]);
   expect(result.capabilityProviderDiagnostics ?? []).toEqual([]);
   return result;
