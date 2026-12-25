@@ -7,6 +7,7 @@ import { writeSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { startupSnapshot } from "node:v8";
 import { preloadLibFiles } from "../src/checker/index.ts";
+import { HOST_IMAGE } from "../src/compiler/library-image.ts";
 import { decodeLibrary } from "../src/compiler/program-library.ts";
 import { compileProgram, runProgram } from "../src/run/run-program.ts";
 import { isBuildPreference } from "../src/shared/contracts/build-preference.ts";
@@ -37,7 +38,7 @@ function readArguments(args) {
   const { module = false, prefer, times, version, help } = values;
   if (prefer !== undefined && !isBuildPreference(prefer)) throw new Error(`unknown preference ${prefer}`);
   if (!version && !help && positionals.length !== 1) throw new Error("one file is needed");
-  return { version, help, request: { file: positionals[0], module, prefer, times, libraries } };
+  return { version, help, request: { file: positionals[0], module, prefer, times, libraries, images } };
 }
 
 async function main(args) {
@@ -65,7 +66,10 @@ preloadLibFiles(TYPESCRIPT_LIBRARY);
 
 // Compiled here once, instead of from its text for every program that names it.
 const libraries = [];
+const images = [];
 async function prepare() {
+  const host = decodeLibrary(await compileRealmLibrary(HOST_IMAGE.text));
+  images.push({ source: HOST_IMAGE, load: () => host });
   for (const { library, text } of TEST262_REALM_LIBRARIES) {
     const compiled = decodeLibrary(await compileRealmLibrary(text));
     libraries.push({ library, kind: "compiled", load: () => compiled, text });

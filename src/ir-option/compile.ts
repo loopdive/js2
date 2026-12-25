@@ -31,7 +31,7 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
-import { compileOnConsole } from "./on-compiled-console.js";
+import { compileOnStoredImage } from "./on-stored-image.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, systemUse, type SystemUse } from "./system-program.js";
 
@@ -314,7 +314,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     : javaScript.entry;
   if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
     javaScript.files[entry] += JOBS_EXPORTS;
-  const compileWith = (more: Partial<Test262CompileOptions>) =>
+  const compileWith = (libraryImages: Test262CompileOptions["libraryImages"]) =>
     compileMulti(
       javaScript.files,
       entry,
@@ -327,11 +327,11 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         unsupportedCode: "throw",
         exceptionKindExport: true,
         hostServices: true,
-        ...more,
+        libraryImages,
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const result = await compileOnConsole(ast, compileWith);
+  const result = await compileOnStoredImage(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),

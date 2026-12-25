@@ -3,6 +3,7 @@
  * (#9316) Runs a JavaScript file as an engine's command line does: compile it on the IR path, run it, print what it
  * printed, and report an uncaught exception or a syntax error on stderr with exit code 1.
  */
+import type { LibraryImage } from "../compiler/library-image.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
 import type { CompileResult } from "../index.js";
 import type { BuildPreference } from "../shared/contracts/build-preference.js";
@@ -23,6 +24,8 @@ export interface RunRequest {
   readonly module: boolean;
   /** Globals written in JavaScript that a program gets when it names them, such as `Temporal`. */
   readonly libraries: readonly RealmLibrarySupply[];
+  /** (#9482) What a quick build puts a program on. Its code would run slower there, so no other build does. */
+  readonly images?: readonly LibraryImage[];
   readonly prefer?: BuildPreference;
   /** (#9354) Ends with a line on stderr that says how long compiling and running took. */
   readonly times?: boolean;
@@ -41,7 +44,7 @@ const UNSUPPORTED = "js2: not supported yet: ";
 /** Compiles the program. Every later compile in this process starts with what this one read and built. */
 export function compileProgram(
   files: ProgramFiles,
-  { module, libraries, prefer }: Omit<RunRequest, "file">,
+  { module, libraries, images, prefer }: Omit<RunRequest, "file">,
 ): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -58,6 +61,7 @@ export function compileProgram(
     scriptGoal: !module,
     importableModules: files.importable,
     realmLibraries: libraries,
+    libraryImages: prefer === "quick-build" ? images : undefined,
     prefer,
   };
   return files.linksModules

@@ -2,6 +2,7 @@
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { copied } from "../../../wasm/model/instruction-builders.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
 import { asEq } from "./prototype-receiver-bodies.js";
@@ -478,10 +479,10 @@ export function buildClosureMethodCallBody(
   argumentInstrs: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return [
-    ...structuredClone([...setupInstrs]),
+    ...copied(setupInstrs),
     { op: "local.get", index: anyLocal },
     { op: "object.as", type: entry.selfTypeIdx },
-    ...structuredClone([...argumentInstrs]),
+    ...copied(argumentInstrs),
     { op: "local.get", index: funcLocal },
     { op: "object.as", type: entry.funcTypeIdx },
     { op: "function.call", type: entry.funcTypeIdx },

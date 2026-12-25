@@ -9,7 +9,7 @@ import { librarySupply, type SourceSupply, withUses } from "./realm-library-supp
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIME_ORIGIN_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 import { WEB_LIBRARY_PARTS } from "./web-library.js";
 
-const HOST_LIBRARIES: readonly SourceSupply[] = [
+export const HOST_LIBRARIES: readonly SourceSupply[] = [
   TIMER_LIBRARY,
   MICROTASK_LIBRARY,
   PERFORMANCE_LIBRARY,

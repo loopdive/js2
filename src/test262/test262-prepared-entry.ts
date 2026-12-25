@@ -2,6 +2,7 @@
 import { consoleLibrary, consoleLibraryAhead } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
 import { intlLibrary } from "../compiler/intl-library.js";
+import { imageOf, type LibraryImage } from "../compiler/library-image.js";
 import { joinWebLibrary } from "../compiler/web-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -70,6 +71,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly projectResolutions?: ProjectModuleResolutions;
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
+  /** (#9482) For a build whose size does not count: a program goes on one of them where it holds what the program needs. */
+  readonly libraryImages?: readonly LibraryImage[];
   /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
@@ -172,8 +175,8 @@ function strictOptions(defaults?: Test262CompileOptions, options?: Test262Compil
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
   // (#8759) A library supply is no data: it reads its library when a program names it.
-  const { realmLibraries, ...data } = copy;
-  return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), realmLibraries } as Test262CompileOptions);
+  const { realmLibraries, libraryImages, ...data } = copy;
+  return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), realmLibraries, libraryImages } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
   if (files === null || typeof files !== "object" || typeof entryFile !== "string")
@@ -673,10 +676,12 @@ function presentWithTexts(
   const compileWith = ({ sources, compiled }: DemandedLibraries, onSourcesLowered?: SitesReader): CompileResult => {
     const libraries = joinWebLibrary(sources);
     joins(libraries);
+    // A library is finished Wasm, so a module on one has no text form.
+    const target = compiled ? { ...request, options: { ...options, emitWat: false } } : request;
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added, compiled, onSourcesLowered),
+      presentAnalyzed(target, graph, ast, added, compiled, onSourcesLowered),
     );
   };
   // The libraries are JavaScript.
@@ -688,19 +693,41 @@ function presentWithTexts(
   // (#8759) No source library joins a program on a compiled one, (#9338) which then needs that one's text.
   const beside = demanded.compiled ? demanded.asSources : demanded.sources;
   if (!options.allowJs || !beside) return compileWith(demanded);
+  // (#9482) On an image that holds `sources`, or with their texts where there is none or the program does not fit on it.
+  const compileWithSources = (sources: readonly SourceSupply[], onSourcesLowered?: SitesReader): CompileResult => {
+    let misfit: CompileError | undefined;
+    try {
+      const compiled = imageOf(options.libraryImages ?? [], sources, analyzedAst);
+      const onImage = compiled && compileWith({ sources: [], compiled });
+      if (onImage?.success) return onImage;
+      misfit = onImage && imageMisfit(entryFile, onImage.errors[0]?.message);
+    } catch (error) {
+      misfit = imageMisfit(entryFile, error instanceof Error ? error.message : String(error));
+    }
+    const result = compileWith({ sources }, onSourcesLowered);
+    return misfit && result.success ? { ...result, errors: [misfit, ...result.errors] } : result;
+  };
   const ahead = consoleLibraryAhead(analyzedAst);
-  if (ahead) return compileWith({ sources: [...beside, ahead] });
+  if (ahead) return compileWithSources([...beside, ahead]);
   try {
-    return compileWith(demanded, (sites) => {
+    const demandConsole: SitesReader = (sites) => {
       const library = consoleLibrary(sites, analyzedAst);
       if (library) throw new ConsoleLibraryDemand(library);
-    });
+    };
+    return demanded.compiled ? compileWith(demanded, demandConsole) : compileWithSources(beside, demandConsole);
   } catch (demand) {
     if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
-    const inspecting = compileWith({ sources: [...beside, demand.library] });
+    const inspecting = compileWithSources([...beside, demand.library]);
     return inspecting.success ? inspecting : compileWith(demanded);
   }
 }
+const imageMisfit = (file: string, reason = "unknown"): CompileError => ({
+  message: `The program does not use the compiled libraries, so this build takes longer (${reason}).`,
+  line: 1,
+  column: 1,
+  severity: "warning",
+  file,
+});
 /** Reads the run-time abort sites of a program whose sources are lowered. */
 type SitesReader = (sites: readonly AbortSiteRow[]) => void;
 /**
@@ -801,7 +828,7 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, ...own } = options;
+  const { realmLibraries: _supplied, libraryImages: _images, ...own } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
