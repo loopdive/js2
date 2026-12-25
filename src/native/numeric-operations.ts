@@ -57,12 +57,7 @@ for (const [type, compare, count, arithmetic] of [
     const divides = name === "div";
     const refuse = ["%zero = icmp eq " + `${type} %b, 0`, `br i1 %zero, label %stop, label %go, ${RARELY}`];
     const stop = ["stop:", ...trap("integer divide by zero"), "go:"];
-    define(`${type}_${name}_u`, type, two, [
-      ...refuse,
-      ...stop,
-      `%r = u${name} ${type} %a, %b`,
-      `ret ${type} %r`,
-    ]);
+    define(`${type}_${name}_u`, type, two, [...refuse, ...stop, `%r = u${name} ${type} %a, %b`, `ret ${type} %r`]);
     // The smallest number divided by -1: too large as a quotient, 0 as a remainder.
     const least = -(1n << BigInt(bits - 1));
     define(`${type}_${name}_s`, type, two, [
@@ -122,28 +117,37 @@ for (const [type, llvm, bits, compare, unary, binary] of [
   ["oeq", "une", "olt", "ogt", "ole", "oge"].forEach((condition, i) =>
     add(compare + i, two, "i32", infix(`fcmp ${condition}`), true),
   );
-  const alone: Text[] = [own("fabs"), (a) => `fneg ${llvm} ${a}`, ...["ceil", "floor", "trunc", "rint", "sqrt"].map(own)];
+  const alone: Text[] = [
+    own("fabs"),
+    (a) => `fneg ${llvm} ${a}`,
+    ...["ceil", "floor", "trunc", "rint", "sqrt"].map(own),
+  ];
   alone.forEach((text, i) => add(unary + i, [type], type, text));
   ["fadd", "fsub", "fmul", "fdiv"].forEach((name, i) => add(binary + i, two, type, infix(name)));
   // Not a number wins, and -0 is less than 0.
   ["min", "max"].forEach((name, i) => {
-    define(`${type}_${name}`, llvm, [llvm, llvm], [
-      `%unordered = fcmp uno ${llvm} %a, %b`,
-      `br i1 %unordered, label %nan, label %numbers, ${RARELY}`,
-      "nan:",
-      `%sum = fadd ${llvm} %a, %b`,
-      `ret ${llvm} %sum`,
-      "numbers:",
-      `%x = bitcast ${llvm} %a to ${bits}`,
-      `%y = bitcast ${llvm} %b to ${bits}`,
-      `%signs = ${name === "min" ? "or" : "and"} ${bits} %x, %y`,
-      `%same = bitcast ${bits} %signs to ${llvm}`,
-      `%equal = fcmp oeq ${llvm} %a, %b`,
-      `%first = fcmp ${name === "min" ? "olt" : "ogt"} ${llvm} %a, %b`,
-      `%other = select i1 %first, ${llvm} %a, ${llvm} %b`,
-      `%r = select i1 %equal, ${llvm} %same, ${llvm} %other`,
-      `ret ${llvm} %r`,
-    ]);
+    define(
+      `${type}_${name}`,
+      llvm,
+      [llvm, llvm],
+      [
+        `%unordered = fcmp uno ${llvm} %a, %b`,
+        `br i1 %unordered, label %nan, label %numbers, ${RARELY}`,
+        "nan:",
+        `%sum = fadd ${llvm} %a, %b`,
+        `ret ${llvm} %sum`,
+        "numbers:",
+        `%x = bitcast ${llvm} %a to ${bits}`,
+        `%y = bitcast ${llvm} %b to ${bits}`,
+        `%signs = ${name === "min" ? "or" : "and"} ${bits} %x, %y`,
+        `%same = bitcast ${bits} %signs to ${llvm}`,
+        `%equal = fcmp oeq ${llvm} %a, %b`,
+        `%first = fcmp ${name === "min" ? "olt" : "ogt"} ${llvm} %a, %b`,
+        `%other = select i1 %first, ${llvm} %a, ${llvm} %b`,
+        `%r = select i1 %equal, ${llvm} %same, ${llvm} %other`,
+        `ret ${llvm} %r`,
+      ],
+    );
     add(binary + 4 + i, two, type, call(llvm, `${type}_${name}`, llvm, llvm));
   });
   add(binary + 6, two, type, own("copysign"));
@@ -179,7 +183,7 @@ for (const [to, trunc, from, reinterpret] of [
     (["s", "u"] as const).forEach((sign, s) => {
       const llvm = LLVM_NUMBERS[float];
       const [least, most] = BOUNDS[`${to}_${float}_${sign}`]!;
-      const name = define(`${to}_trunc_${float}_${sign}`, to, [llvm], [
+      const inside = [
         `%above = fcmp ogt ${llvm} %a, ${doubleBits(least)}`,
         `%below = fcmp olt ${llvm} %a, ${doubleBits(most)}`,
         "%inside = and i1 %above, %below",
@@ -187,21 +191,42 @@ for (const [to, trunc, from, reinterpret] of [
         `br i1 %outside, label %stop, label %go, ${RARELY}`,
         "stop:",
         `%unordered = fcmp uno ${llvm} %a, %a`,
-        "br i1 %unordered, label %nan, label %large",
-        "nan:",
-        ...trap("invalid conversion to integer"),
-        "large:",
-        ...trap("integer overflow"),
-        "go:",
-        `%r = fpto${sign}i ${llvm} %a to ${to}`,
-        `ret ${to} %r`,
-      ]);
+      ];
+      const convertInside = ["go:", `%r = fpto${sign}i ${llvm} %a to ${to}`, `ret ${to} %r`];
+      const name = define(
+        `${to}_trunc_${float}_${sign}`,
+        to,
+        [llvm],
+        [
+          ...inside,
+          "br i1 %unordered, label %nan, label %large",
+          "nan:",
+          ...trap("invalid conversion to integer"),
+          "large:",
+          ...trap("integer overflow"),
+          ...convertInside,
+        ],
+      );
+      // LLVM's own saturating conversion takes longer on x86 for the numbers that fit, which are nearly all.
+      const bits = to === "i32" ? 32n : 64n;
+      const [smallest, largest] = sign === "s" ? [-(1n << (bits - 1n)), (1n << (bits - 1n)) - 1n] : [0n, -1n];
+      const saturating = define(
+        `${to}_trunc_sat_${float}_${sign}`,
+        to,
+        [llvm],
+        [
+          ...inside,
+          `%negative = fcmp olt ${llvm} %a, 0.0`,
+          `%nearest = select i1 %negative, ${to} ${smallest}, ${to} ${largest}`,
+          `%outer = select i1 %unordered, ${to} 0, ${to} %nearest`,
+          `ret ${to} %outer`,
+          ...convertInside,
+        ],
+      );
       add(trunc + 2 * f + s, [float], to, call(to, name, llvm));
       add(from + 5 * f + s, [to], float, convert(`${sign}itofp`, to, llvm));
       // The saturating ones follow the prefix 0xfc.
-      add(0xfc00 + (to === "i32" ? 0 : 4) + 2 * f + s, [float], to, (a) =>
-        intrinsic(`llvm.fpto${sign}i.sat.${to}.${float}`, to, `${llvm} ${a}`),
-      );
+      add(0xfc00 + (to === "i32" ? 0 : 4) + 2 * f + s, [float], to, call(to, saturating, llvm));
     }),
   );
   const float = to === "i32" ? "f32" : "f64";
@@ -215,11 +240,12 @@ for (const [opcode, type, width] of [
   [0xc3, "i64", 16],
   [0xc4, "i64", 32],
 ] as const) {
-  const name = define(`${type}_extend${width}`, type, [type], [
-    `%low = trunc ${type} %a to i${width}`,
-    `%r = sext i${width} %low to ${type}`,
-    `ret ${type} %r`,
-  ]);
+  const name = define(
+    `${type}_extend${width}`,
+    type,
+    [type],
+    [`%low = trunc ${type} %a to i${width}`, `%r = sext i${width} %low to ${type}`, `ret ${type} %r`],
+  );
   add(opcode, [type], type, call(type, name, type));
 }
 
@@ -231,7 +257,11 @@ export function doubleBits(value: number): string {
 }
 
 const FULL: readonly NumericType[] = ["i32", "i64", "f32", "f64"];
-const part = (type: NumericType, stored: string, extend: "sext" | "zext"): MemoryOperation => ({ type, stored, extend });
+const part = (type: NumericType, stored: string, extend: "sext" | "zext"): MemoryOperation => ({
+  type,
+  stored,
+  extend,
+});
 export const MEMORY_OPERATIONS: Readonly<Record<number, MemoryOperation>> = Object.fromEntries(
   [
     ...FULL.map((type): MemoryOperation => ({ type })),

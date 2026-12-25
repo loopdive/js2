@@ -73,9 +73,10 @@ function moduleNames(module: NativeModule): ModuleNames {
   });
   const throwing = throwingFunctions(module);
   const throwingSignatures = new Set([...throwing].map((index) => signatures[module.functionTypes[index]!]!));
+  const changing = changingTailCalls(module, signatures);
   const names: ModuleNames = {
     module,
-    convention: hasTailCalls(module) ? "tailcc" : "fastcc",
+    convention: (type) => (changing.has(signatures[type]!) ? "tailcc" : "fastcc"),
     functionName: (index) => {
       const name = (module.names.get(index) ?? "").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60);
       return `@fn${index}${name && `_${name}`}`;
@@ -88,26 +89,35 @@ function moduleNames(module: NativeModule): ModuleNames {
       return mutable ? undefined : initial(names, type, init);
     },
     aliases: (memory) =>
-      module.memories.length < 2 || memory === undefined
-        ? ""
-        : `, !alias.scope !${10 + 2 * memory}, !noalias !${11 + 2 * memory}`,
+      module.memories.length < 2 ? "" : `, !alias.scope !${10 + 2 * memory}, !noalias !${11 + 2 * memory}`,
   };
   return names;
 }
 
-/** Tail calls between any two signatures need LLVM's convention for them; the usual one is a little cheaper. */
-function hasTailCalls(module: NativeModule): boolean {
-  return module.functions.some(({ start }) => {
+/**
+ * The ids of the signatures between which tail calls change. Only LLVM's convention for tail calls allows that; the
+ * usual one, which needs equal signatures, is a little cheaper.
+ */
+function changingTailCalls(module: NativeModule, signatures: readonly number[]): ReadonlySet<number> {
+  const found = new Set<number>();
+  for (const { start, type } of module.functions) {
     const code = new CodeReader(module.bytes, start);
+    const caller = signatures[type]!;
     for (let depth = 0; depth >= 0; ) {
       const op = code.byte();
-      if (op === 0x12 || op === 0x13 || op === 0x15) return true;
+      if (op === 0x12 || op === 0x13 || op === 0x15) {
+        const index = code.u32();
+        const callee = signatures[op === 0x12 ? module.functionTypes[index]! : index]!;
+        if (op === 0x13) code.u32();
+        if (callee !== caller) found.add(caller).add(callee);
+        continue;
+      }
       if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x1f) depth++;
       else if (op === 0x0b) depth--;
       skipImmediates(code, op);
     }
-    return false;
-  });
+  }
+  return found;
 }
 
 /** Tells LLVM that a write to one memory changes no other. */
@@ -195,7 +205,7 @@ function systemCall(
   const call = `call ${result} @js2_${name}(${passed})`;
   return [
     `declare ${result} @js2_${name}(${declared}) nounwind`,
-    `define internal ${names.convention} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
+    `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
     ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
     "}",
   ].join("\n");
@@ -223,16 +233,22 @@ function initialize(module: NativeModule, names: ModuleNames): string {
       `  call void @llvm.memcpy.p0.p0.i32(ptr %at${i}, ptr @data${i}, i32 ${bytes.length}, i1 false)`,
     ];
   });
-  const start = module.start === undefined ? [] : [`  call ${names.convention} void ${names.functionName(module.start)}()`];
-  return ["define void @js2_initialize() nounwind {", ...copies, ...start, ...TEST_THROWN, "  ret void", "}"].join("\n");
+  const start =
+    module.start === undefined
+      ? []
+      : [`  call ${names.convention(module.functionTypes[module.start]!)} void ${names.functionName(module.start)}()`];
+  return ["define void @js2_initialize() nounwind {", ...copies, ...start, ...TEST_THROWN, "  ret void", "}"].join(
+    "\n",
+  );
 }
 
 function entryPoint(module: NativeModule, names: ModuleNames, name: string): string {
   const entry = module.exports.find((candidate) => candidate.kind === "func" && candidate.name === name);
   if (!entry) throw new NativeUnsupportedError(`a program without the export ${name}`);
-  const signature = module.types[module.functionTypes[entry.index]!]!;
+  const type = module.functionTypes[entry.index]!;
+  const signature = module.types[type]!;
   const result = resultType(signature);
-  const call = `call ${names.convention} ${result} ${names.functionName(entry.index)}(${parameters(signature)})`;
+  const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${parameters(signature)})`;
   return [
     `define ${result} @js2_${name}(${parameters(signature)}) nounwind {`,
     `  ${result === "void" ? "" : "%r = "}${call}`,

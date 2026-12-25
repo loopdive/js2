@@ -39,8 +39,8 @@ export const LLVM_TYPES: Readonly<Record<ValueType, string>> = {
 /** What a function has to know about the module around it. */
 export interface ModuleNames {
   readonly module: NativeModule;
-  /** How the module's functions call each other. */
-  readonly convention: "fastcc" | "tailcc";
+  /** How functions with this signature are called. */
+  readonly convention: (type: number) => "fastcc" | "tailcc";
   /** With the `@` in front. */
   readonly functionName: (index: number) => string;
   /** Equal signatures have equal ids, from 1; a call through a table compares them. */
@@ -49,8 +49,8 @@ export interface ModuleNames {
   readonly constant: (index: number) => string | undefined;
   readonly mayThrow: (index: number) => boolean;
   readonly signatureMayThrow: (type: number) => boolean;
-  /** What LLVM should know about an access to this memory, or to anything else when it is undefined. */
-  readonly aliases: (memory?: number) => string;
+  /** What LLVM should know about an access to this memory. */
+  readonly aliases: (memory: number) => string;
 }
 
 /** An operand: an LLVM value or constant, or an `i1` that stands for the `i32` 0 or 1. */
@@ -90,6 +90,7 @@ export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFun
 class FunctionTranslation {
   readonly #names: ModuleNames;
   readonly #index: number;
+  readonly #type: number;
   readonly #signature: Signature;
   readonly #localTypes: readonly ValueType[];
   readonly #code: CodeReader;
@@ -108,6 +109,7 @@ class FunctionTranslation {
   constructor(names: ModuleNames, index: number, fn: DecodedFunction) {
     this.#names = names;
     this.#index = index;
+    this.#type = fn.type;
     this.#signature = names.module.types[fn.type]!;
     this.#localTypes = [...this.#signature.params, ...fn.locals];
     this.#code = new CodeReader(names.module.bytes, fn.start);
@@ -130,7 +132,9 @@ class FunctionTranslation {
       `  store ${LLVM_TYPES[type]} ${i < params.length ? `%p${i}` : zero(type)}, ptr %v${i}`,
     ]);
     // A memory never moves, so its start is read once.
-    const memories = [...this.#memories].map((memory) => `  %m${memory} = load ptr, ptr @memory${memory}, !invariant.load !1`);
+    const memories = [...this.#memories].map(
+      (memory) => `  %m${memory} = load ptr, ptr @memory${memory}, !invariant.load !1`,
+    );
     const stops = [...this.#traps].flatMap((reason) => [
       `${trapLabel(reason)}:`,
       ...trap(reason).map((line) => `  ${line}`),
@@ -138,8 +142,10 @@ class FunctionTranslation {
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
     const declared = params.map((param, i) => `${LLVM_TYPES[param]} %p${i}`).join(", ");
-    const head = `define internal ${this.#names.convention} ${type} ${this.#names.functionName(this.#index)}(${declared}) nounwind {`;
-    return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join("\n");
+    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${declared}) nounwind {`;
+    return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join(
+      "\n",
+    );
   }
 
   // Values
@@ -244,7 +250,10 @@ class FunctionTranslation {
 
   #enter(kind: Label["kind"], { params, results }: Signature, handler?: string): Label {
     const id = this.#next++;
-    const given = this.#popOperands(params.length).map((operand) => ({ type: operand.type, value: this.#value(operand) }));
+    const given = this.#popOperands(params.length).map((operand) => ({
+      type: operand.type,
+      value: this.#value(operand),
+    }));
     const loops = kind === "loop";
     const starts = params.map((_, i) => `%s${id}_${i}`);
     const label: Label = {
@@ -380,13 +389,13 @@ class FunctionTranslation {
 
   // Calls
 
-  #call(signature: Signature, callee: string, throws: boolean, tail: boolean): void {
+  #call(called: number, callee: string, throws: boolean, tail: boolean): void {
+    const signature = this.#names.module.types[called]!;
     const { params, results } = signature;
     const values = this.#popMany(params.length);
     const operands = values.map((value, i) => `${LLVM_TYPES[params[i]!]} ${value}`).join(", ");
     const type = resultType(signature);
-    const { convention } = this.#names;
-    const call = `call ${convention} ${type} ${callee}(${operands})`;
+    const call = `call ${this.#names.convention(called)} ${type} ${callee}(${operands})`;
     if (tail) {
       const text = `musttail ${call}`;
       if (results.length) this.#emit(`ret ${type} ${this.#define(text)}`);
@@ -406,13 +415,17 @@ class FunctionTranslation {
   }
   #direct(tail: boolean): void {
     const index = this.#code.u32();
-    const signature = this.#names.module.types[this.#names.module.functionTypes[index]!]!;
-    this.#call(signature, this.#names.functionName(index), this.#names.mayThrow(index), tail);
+    this.#call(
+      this.#names.module.functionTypes[index]!,
+      this.#names.functionName(index),
+      this.#names.mayThrow(index),
+      tail,
+    );
   }
   #checked(type: number, code: string, signature: string, tail: boolean): void {
     const other = this.#define(`icmp ne i32 ${signature}, ${this.#names.signatureId(type)}`);
     this.#trapIf(other, "call of a null function or of one with another signature");
-    this.#call(this.#names.module.types[type]!, code, this.#names.signatureMayThrow(type), tail);
+    this.#call(type, code, this.#names.signatureMayThrow(type), tail);
   }
   #indirect(tail: boolean): void {
     const type = this.#code.u32();
@@ -637,7 +650,9 @@ class FunctionTranslation {
     return offset ? this.#define(`getelementptr inbounds i8, ptr ${at}, i64 ${offset}`) : at;
   }
   #load(type: string, place: { memory: number; offset: number }, address: string): string {
-    return this.#define(`load ${type}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`);
+    return this.#define(
+      `load ${type}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
+    );
   }
   #store(type: string, value: string, place: { memory: number; offset: number }, address: string): void {
     this.#emit(
@@ -732,7 +747,8 @@ class FunctionTranslation {
       const index = this.#code.byte();
       const [address, vector] = this.#popMany(2);
       const lanes = this.#define(`bitcast ${VECTOR} ${vector} to ${type}`);
-      if (op >= 0x58) return this.#store(of, this.#define(`extractelement ${type} ${lanes}, i32 ${index}`), place, address!);
+      if (op >= 0x58)
+        return this.#store(of, this.#define(`extractelement ${type} ${lanes}, i32 ${index}`), place, address!);
       const value = this.#load(of, place, address!);
       const changed = this.#define(`insertelement ${type} ${lanes}, ${of} ${value}, i32 ${index}`);
       return this.#pushNew("v128", `bitcast ${type} ${changed} to ${VECTOR}`);
@@ -742,7 +758,9 @@ class FunctionTranslation {
   #widened(value: string, { stored, then }: (typeof VECTOR_LOADS)[number]): string {
     if (!then) return value;
     if (typeof then === "object")
-      return this.#define(`bitcast ${then.to} ${this.#define(`${then.extend} ${stored} ${value} to ${then.to}`)} to ${VECTOR}`);
+      return this.#define(
+        `bitcast ${then.to} ${this.#define(`${then.extend} ${stored} ${value} to ${then.to}`)} to ${VECTOR}`,
+      );
     const count = 128 / Number(stored.slice(1));
     const type = `<${count} x ${stored}>`;
     let lanes = this.#define(`insertelement ${type} zeroinitializer, ${stored} ${value}, i32 0`);

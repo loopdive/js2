@@ -96,12 +96,12 @@ const spread = ({ type, lane, lanes }: Shape, value: string): string[] => [
   const given = LLVM[scalar];
   const narrow = given === lane ? [] : [`%low = trunc ${given} %a to ${lane}`];
   const value = narrow.length ? "%low" : "%a";
-  define(`${name}_splat`, VECTOR, [given], [
-    ...narrow,
-    ...spread(on, value),
-    `%r = bitcast ${type} %all to ${VECTOR}`,
-    `ret ${VECTOR} %r`,
-  ]);
+  define(
+    `${name}_splat`,
+    VECTOR,
+    [given],
+    [...narrow, ...spread(on, value), `%r = bitcast ${type} %all to ${VECTOR}`, `ret ${VECTOR} %r`],
+  );
   add(0x0f + i, `${name}_splat`, [scalar], V);
 });
 const laneCall = (opcode: number, name: string, operands: readonly NumericType[], result: NumericType): void => {
@@ -114,22 +114,32 @@ const laneCall = (opcode: number, name: string, operands: readonly NumericType[]
 };
 const laneRead = (opcode: number, { name, type, lane, scalar }: Shape, extend?: "sext" | "zext"): void => {
   const result = LLVM[scalar];
-  define(`${name}_extract_${extend ?? "lane"}`, result, [VECTOR, "i32"], [
-    `%x = bitcast ${VECTOR} %a to ${type}`,
-    `%r = extractelement ${type} %x, i32 %b`,
-    ...(extend ? [`%wide = ${extend} ${lane} %r to ${result}`, `ret ${result} %wide`] : [`ret ${result} %r`]),
-  ]);
+  define(
+    `${name}_extract_${extend ?? "lane"}`,
+    result,
+    [VECTOR, "i32"],
+    [
+      `%x = bitcast ${VECTOR} %a to ${type}`,
+      `%r = extractelement ${type} %x, i32 %b`,
+      ...(extend ? [`%wide = ${extend} ${lane} %r to ${result}`, `ret ${result} %wide`] : [`ret ${result} %r`]),
+    ],
+  );
   laneCall(opcode, `${name}_extract_${extend ?? "lane"}`, [V], scalar);
 };
 const laneWrite = (opcode: number, { name, type, lane, scalar }: Shape): void => {
   const given = LLVM[scalar];
-  define(`${name}_replace_lane`, VECTOR, [VECTOR, given, "i32"], [
-    `%x = bitcast ${VECTOR} %a to ${type}`,
-    `%value = ${given === lane ? "bitcast" : "trunc"} ${given} %b to ${lane}`,
-    `%changed = insertelement ${type} %x, ${lane} %value, i32 %c`,
-    `%r = bitcast ${type} %changed to ${VECTOR}`,
-    `ret ${VECTOR} %r`,
-  ]);
+  define(
+    `${name}_replace_lane`,
+    VECTOR,
+    [VECTOR, given, "i32"],
+    [
+      `%x = bitcast ${VECTOR} %a to ${type}`,
+      `%value = ${given === lane ? "bitcast" : "trunc"} ${given} %b to ${lane}`,
+      `%changed = insertelement ${type} %x, ${lane} %value, i32 %c`,
+      `%r = bitcast ${type} %changed to ${VECTOR}`,
+      `ret ${VECTOR} %r`,
+    ],
+  );
   laneCall(opcode, `${name}_replace_lane`, [V, scalar], V);
 };
 [I8, I16].forEach((on, i) => {
@@ -169,34 +179,36 @@ unary(0x4d, I64, "not", `xor ${I64.type} %x, ${all(I64, -1)}`);
 ["and", "", "or", "xor"].forEach((name, i) => {
   if (name) binary(0x4e + i, I64, name, `${name} ${I64.type} %x, %y`);
 });
-vector(0x4f, "v128_andnot", 2, I64, I64, [
-  `%n = xor ${I64.type} %y, ${all(I64, -1)}`,
-  `%r = and ${I64.type} %x, %n`,
-]);
+vector(0x4f, "v128_andnot", 2, I64, I64, [`%n = xor ${I64.type} %y, ${all(I64, -1)}`, `%r = and ${I64.type} %x, %n`]);
 vector(0x52, "v128_bitselect", 3, I64, I64, [
   `%n = xor ${I64.type} %z, ${all(I64, -1)}`,
   `%first = and ${I64.type} %x, %z`,
   `%second = and ${I64.type} %y, %n`,
   `%r = or ${I64.type} %first, %second`,
 ]);
-define("v128_any_true", "i32", [VECTOR], [
-  `%x = bitcast ${VECTOR} %a to i128`,
-  "%test = icmp ne i128 %x, 0",
-  "%r = zext i1 %test to i32",
-  "ret i32 %r",
-]);
+define(
+  "v128_any_true",
+  "i32",
+  [VECTOR],
+  [`%x = bitcast ${VECTOR} %a to i128`, "%test = icmp ne i128 %x, 0", "%r = zext i1 %test to i32", "ret i32 %r"],
+);
 add(0x53, "v128_any_true", [V], "i32");
 
 // Integers
 
 const bitmask = (name: string, { type, lanes }: Shape, test: string, result: string[]): void => {
-  define(name, "i32", [VECTOR], [
-    `%x = bitcast ${VECTOR} %a to ${type}`,
-    `%test = icmp ${test} ${type} %x, zeroinitializer`,
-    `%bits = bitcast <${lanes} x i1> %test to i${lanes}`,
-    ...result,
-    "ret i32 %r",
-  ]);
+  define(
+    name,
+    "i32",
+    [VECTOR],
+    [
+      `%x = bitcast ${VECTOR} %a to ${type}`,
+      `%test = icmp ${test} ${type} %x, zeroinitializer`,
+      `%bits = bitcast <${lanes} x i1> %test to i${lanes}`,
+      ...result,
+      "ret i32 %r",
+    ],
+  );
 };
 INTEGERS.forEach((on, i) => {
   const { name, type, lanes, lane } = on;
@@ -210,15 +222,20 @@ INTEGERS.forEach((on, i) => {
   const width = Number(lane.slice(1));
   ["shl", "ashr", "lshr"].forEach((shift, k) => {
     const resize = width === 32 ? "bitcast" : width > 32 ? "zext" : "trunc";
-    define(`${name}_${shift}`, VECTOR, [VECTOR, "i32"], [
-      `%x = bitcast ${VECTOR} %a to ${type}`,
-      `%masked = and i32 %b, ${width - 1}`,
-      `%n = ${resize} i32 %masked to ${lane}`,
-      ...spread(on, "%n"),
-      `%shifted = ${shift} ${type} %x, %all`,
-      `%r = bitcast ${type} %shifted to ${VECTOR}`,
-      `ret ${VECTOR} %r`,
-    ]);
+    define(
+      `${name}_${shift}`,
+      VECTOR,
+      [VECTOR, "i32"],
+      [
+        `%x = bitcast ${VECTOR} %a to ${type}`,
+        `%masked = and i32 %b, ${width - 1}`,
+        `%n = ${resize} i32 %masked to ${lane}`,
+        ...spread(on, "%n"),
+        `%shifted = ${shift} ${type} %x, %all`,
+        `%r = bitcast ${type} %shifted to ${VECTOR}`,
+        `ret ${VECTOR} %r`,
+      ],
+    );
     add(base + 0xb + k, `${name}_${shift}`, [V, "i32"], V);
   });
   binary(base + 0xe, on, "add", `add ${type} %x, %y`);
@@ -268,8 +285,18 @@ unary(0x62, I8, "popcnt", own1(I8, "ctpop"));
     });
     if (wide === I64) return;
     vector(0x7c + 2 * i + s, `${wide.name}_extadd_${extend}`, 1, narrow, wide, [
-      `%even = ${shuffle(narrow, count(wide.lanes, (k) => 2 * k), "%x", "%x")}`,
-      `%odd = ${shuffle(narrow, count(wide.lanes, (k) => 2 * k + 1), "%x", "%x")}`,
+      `%even = ${shuffle(
+        narrow,
+        count(wide.lanes, (k) => 2 * k),
+        "%x",
+        "%x",
+      )}`,
+      `%odd = ${shuffle(
+        narrow,
+        count(wide.lanes, (k) => 2 * k + 1),
+        "%x",
+        "%x",
+      )}`,
       `%p = ${extend} ${half} %even to ${wide.type}`,
       `%q = ${extend} ${half} %odd to ${wide.type}`,
       `%r = add ${wide.type} %p, %q`,
@@ -285,7 +312,12 @@ unary(0x62, I8, "popcnt", own1(I8, "ctpop"));
     vector(0x65 + base + s, `${narrow.name}_narrow_${extend}`, 2, wide, narrow, [
       ...clamp("%x", "p"),
       ...clamp("%y", "q"),
-      `%both = ${shuffle(wide, count(narrow.lanes, (k) => k), "%p", "%q")}`,
+      `%both = ${shuffle(
+        wide,
+        count(narrow.lanes, (k) => k),
+        "%p",
+        "%q",
+      )}`,
       `%r = trunc ${both} %both to ${narrow.type}`,
     ]);
   });
@@ -376,17 +408,22 @@ vector(0x5f, "f64x2_promote_low_f32x4", 1, F32, F64, [
 });
 
 // A lane number of 16 or more gives 0.
-define("i8x16_swizzle", VECTOR, [VECTOR, VECTOR], [
-  `%inside = icmp ult ${VECTOR} %b, ${all(I8, 16)}`,
-  `%at = and ${VECTOR} %b, ${all(I8, 15)}`,
-  ...count(16, (i) => i).flatMap((i) => [
-    `%at${i} = extractelement ${VECTOR} %at, i32 ${i}`,
-    `%byte${i} = extractelement ${VECTOR} %a, i8 %at${i}`,
-    `%to${i} = insertelement ${VECTOR} ${i ? `%to${i - 1}` : "zeroinitializer"}, i8 %byte${i}, i32 ${i}`,
-  ]),
-  `%r = select <16 x i1> %inside, ${VECTOR} %to15, ${VECTOR} zeroinitializer`,
-  `ret ${VECTOR} %r`,
-]);
+define(
+  "i8x16_swizzle",
+  VECTOR,
+  [VECTOR, VECTOR],
+  [
+    `%inside = icmp ult ${VECTOR} %b, ${all(I8, 16)}`,
+    `%at = and ${VECTOR} %b, ${all(I8, 15)}`,
+    ...count(16, (i) => i).flatMap((i) => [
+      `%at${i} = extractelement ${VECTOR} %at, i32 ${i}`,
+      `%byte${i} = extractelement ${VECTOR} %a, i8 %at${i}`,
+      `%to${i} = insertelement ${VECTOR} ${i ? `%to${i - 1}` : "zeroinitializer"}, i8 %byte${i}, i32 ${i}`,
+    ]),
+    `%r = select <16 x i1> %inside, ${VECTOR} %to15, ${VECTOR} zeroinitializer`,
+    `ret ${VECTOR} %r`,
+  ],
+);
 add(0x0e, "i8x16_swizzle", [V, V], V);
 
 /** Instructions that read part of a vector: what lies in memory, and the operation of the library on it. */
