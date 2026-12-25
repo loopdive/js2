@@ -16,7 +16,7 @@ import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
-import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
+import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { otherResults } from "./result-types.js";
 
@@ -33,6 +33,7 @@ const FORWARDED = [
   "skipSemanticDiagnostics",
   "allocator",
   "prefer",
+  "deferTopLevelInit",
   "guardKeys",
   "freezeBuiltIns",
 ] as const;
@@ -161,6 +162,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
+      exceptionKindExport: true,
     },
     (place) => (isValueBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
@@ -172,6 +174,9 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       ...result.errors.map((error) => javaScript.locate(error)),
       ...unsupportedWarnings(result, program.entry),
     ],
+    // The bridge adds a statement and exports of its own.
+    hasMain: targets.some(({ exportName }) => exportName === "main"),
+    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
   return applyOptimize(own, options, ast.entryFile);
