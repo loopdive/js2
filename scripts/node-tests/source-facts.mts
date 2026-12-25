@@ -19,6 +19,9 @@ export interface SourceFacts {
   readonly esModule: boolean;
 }
 
+/** The options that a test says Node has to start with. */
+export const flagsOf = (text: string): string | undefined => /\/\/ Flags:\s+(--.*)/.exec(text)?.[1]?.trim();
+
 const SHORT_CIRCUITS = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.BarBarToken,

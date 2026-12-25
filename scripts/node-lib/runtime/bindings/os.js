@@ -8,11 +8,16 @@ module.exports.isBigEndian = false;
 module.exports.getAvailableParallelism = () => 1;
 // `os.cpus()` is then empty, Node's answer where the system does not describe its processors.
 module.exports.getCPUs = () => undefined;
+// Of each address its interface, itself, its net, its family, the hardware's address, whether only the machine itself
+// reaches it, and the number of the interface for IPv6.
+module.exports.getInterfaceAddresses = () => [
+  ...["lo", "127.0.0.1", "255.0.0.0", "IPv4", "00:00:00:00:00:00", true, -1],
+  ...["lo", "::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "IPv6", "00:00:00:00:00:00", true, 0],
+];
 absent(module.exports, [
   "getFreeMem",
   "getHomeDirectory",
   "getHostname",
-  "getInterfaceAddresses",
   "getLoadAvg",
   "getPriority",
   "getTotalMem",

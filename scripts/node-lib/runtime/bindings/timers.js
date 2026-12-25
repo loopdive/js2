@@ -21,9 +21,13 @@ let timer;
 /** When the timer is due, also while nothing waits for it. */
 let expiry = Infinity;
 let isAwaited = false;
+/** What `handle_wrap.js` keeps the program waiting for. */
+const activeHandles = new Set();
+/** Whether the program goes on whatever the timers are, so that also those it does not wait for become due. */
+const isKept = () => isAwaited || activeHandles.size > 0;
 function wait() {
   clearTimeout(timer);
-  if (isAwaited && expiry !== Infinity) timer = setTimeout(expire, Math.max(expiry - now(), 1));
+  if (isKept() && expiry !== Infinity) timer = setTimeout(expire, Math.max(expiry - now(), 1));
 }
 function expire() {
   waitedUntil = expiry;
@@ -44,9 +48,10 @@ function awaitImmediates() {
 const isImmediateAwaited = () => immediateInfo[requireBuiltin("internal/timers").immediateInfoFields.kRefCount] > 0;
 function runImmediates() {
   immediate = undefined;
-  for (const completion of completions.splice(0)) requireBuiltin.library.enter(completion);
+  // One at a time, as the program waits for the rest of them; those that come meanwhile have their turn later.
+  for (let count = completions.length; count > 0; count--) requireBuiltin.library.enter(completions.shift());
   // Those the program does not wait for run too while it waits for something else.
-  if (!isAwaited && !isImmediateAwaited()) return;
+  if (!isKept() && !isImmediateAwaited()) return;
   enter("processImmediate", () => {
     if (isImmediateAwaited()) awaitImmediates();
   });
@@ -57,12 +62,23 @@ Object.assign(module.exports, {
   timeoutInfo: new Int32Array(1),
   getLibuvNow: now,
   /** For `entry.js`: whether the program goes on when its queues are empty. */
-  isWaiting: () => (isAwaited && expiry !== Infinity) || completions.length > 0 || isImmediateAwaited(),
+  isWaiting: () =>
+    (isAwaited && expiry !== Infinity) || completions.length > 0 || activeHandles.size > 0 || isImmediateAwaited(),
   /** Calls `completion` as an entry into the program, once the current one and its queues have ended. */
   complete(completion) {
     completions.push(completion);
     awaitImmediates();
   },
+  /** Whether the program waits for `handle`. */
+  setHandleActive(handle, isActive) {
+    const wasKept = isKept();
+    if (isActive) activeHandles.add(handle);
+    else activeHandles.delete(handle);
+    if (isKept() !== wasKept) wait();
+  },
+  /** A timer that is none of the program's; `callback` runs as an entry into it. */
+  setSystemTimer: (callback, milliseconds) => setTimeout(() => requireBuiltin.library.enter(callback), milliseconds),
+  clearSystemTimer: clearTimeout,
   scheduleTimer(milliseconds) {
     expiry = now() + milliseconds;
     wait();

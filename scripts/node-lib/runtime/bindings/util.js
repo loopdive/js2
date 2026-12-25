@@ -120,6 +120,9 @@ module.exports.getCallSites = (frameCount) =>
     columnNumber: 0,
     column: 0,
   }));
+/** By a reaction of its own, which nobody hears of. */
+module.exports.markPromiseAsHandled = (promise) =>
+  void Reflect.apply(Promise.prototype.then, promise, [undefined, () => {}]);
 module.exports.constructSharedArrayBuffer = (length) => new SharedArrayBuffer(length);
 absent(module.exports, [
   "arrayBufferViewHasBuffer",
@@ -127,7 +130,6 @@ absent(module.exports, [
   "getExternalValue",
   "getSharedArrayBufferGrowable",
   "guessHandleType",
-  "markPromiseAsHandled",
   "parseEnv",
   "sleep",
 ]);

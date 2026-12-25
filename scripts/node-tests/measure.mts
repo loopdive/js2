@@ -12,6 +12,7 @@ import { NodeLibrary } from "../node-lib/lib-source.mts";
 import { compileOnLibrary } from "../../tests/helpers/program-on-library.ts";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
 import { loadTestGraph, type TestGraph } from "./graph.mts";
+import { flagsOf } from "./source-facts.mts";
 import type { StoredLibrary } from "./stored-library.mts";
 import { rejectedSources } from "./unverified.mts";
 import { type Observation, type Phase, verdictOf } from "./verdict.mts";
@@ -90,7 +91,7 @@ export async function measureFile(
   library?: StoredLibrary,
 ): Promise<object> {
   const path = join(checkout, "test", file);
-  const flags = /\/\/ Flags:\s+(--.*)/.exec(readFileSync(path, "utf8"))?.[1]?.trim();
+  const flags = flagsOf(readFileSync(path, "utf8"));
   const test = loadTestGraph(path, checkout, new NodeLibrary(checkout));
   const { missingModules, sources, script, unverified } = test;
   // A script tells of these where it asks for one.
