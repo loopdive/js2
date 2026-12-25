@@ -226,6 +226,9 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
 export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
+/** The kinds of a property key, of the `admitted` ones. */
+export const propertyKeyKinds = (admitted: readonly CarrierKind[]): readonly CarrierKind[] =>
+  admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
 
 /**
  * What the dynamic-value legalization asks of a program's source (`src/ir/objects/source-plain-objects.ts` answers it in one

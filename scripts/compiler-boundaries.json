@@ -143,6 +143,7 @@
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/runtime-operations.ts",
+        "src/ir/analysis/speculation.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
@@ -192,6 +193,7 @@
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/runtime-operations.ts",
+        "src/ir/analysis/speculation.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -939,6 +941,7 @@
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/runtime-operations.ts",
+        "src/ir/analysis/speculation.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/lattice.ts",
@@ -1742,6 +1745,7 @@
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/memory-kinds.ts",
         "src/ir/analysis/runtime-operations.ts",
+        "src/ir/analysis/speculation.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts"
       ],
@@ -4122,6 +4126,11 @@
     },
     {
       "path": "src/ir/analysis/runtime-operations.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/speculation.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -16510,6 +16519,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/passes/fold-into-arms.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete fold-into-arms implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/forward-boxed-numbers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16531,6 +16548,14 @@
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8891",
+      "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
+    },
+    {
+      "path": "src/ir/passes/hoist-invariants.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9120",
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
     },
     {
