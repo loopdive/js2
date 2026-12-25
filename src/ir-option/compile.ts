@@ -46,6 +46,8 @@ function entryRow(file: string, message: string, severity: "error" | "warning"):
 function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions): CompileError[] {
   const reasons: string[] = REFUSED.filter((key) => options[key]).map((key) => `the option '${key}'`);
   if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
+  if (options.jsStringBuiltins && requestedCompileTarget(options) === "linear")
+    reasons.push("'jsStringBuiltins' with linear memory");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
@@ -101,12 +103,14 @@ function addBridge(
   targets: readonly BridgedExport[],
   ast: MultiTypedAST,
   more: string,
+  jsStringBuiltins: boolean | undefined,
 ): string {
   const directory = program.entry.slice(0, program.entry.lastIndexOf("/") + 1);
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
     (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+    jsStringBuiltins,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}entry.ts`] = entry + more;
@@ -160,7 +164,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   if (page) joinPage(javaScript, page);
   const entry =
     page || ts.isExternalModule(ast.entryFile)
-      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "")
+      ? addBridge(javaScript, targets, ast, page ? PAGE_ENTRY : "", options.jsStringBuiltins)
       : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,

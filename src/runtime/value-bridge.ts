@@ -6,6 +6,7 @@
  */
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
 import { hostError } from "./thrown-value.js";
+import { MAILBOX } from "../shared/contracts/text-copy-abi.js";
 import {
   isValueBridgeName,
   TEXT_PACK,
@@ -132,7 +133,18 @@ class ValueBridge {
     return types.endsWith("b") ? result !== 0 : result;
   }
 
+  /** Where a whole string crosses in one call (#9314). */
+  private get mailbox(): WebAssembly.Global | undefined {
+    return this.exports[VALUE_BRIDGE_PREFIX + MAILBOX];
+  }
+
   private openText(text: string): void {
+    const { mailbox } = this;
+    if (mailbox) {
+      mailbox.value = text;
+      this.invoke("text_receive", text.length);
+      return;
+    }
     this.invoke("text_start", text.length);
     if (!this.packsText) {
       for (let index = 0; index < text.length; index++) this.invoke("text_push", text.charCodeAt(index));
@@ -212,6 +224,13 @@ class ValueBridge {
   }
 
   private text(handle: Handle): string {
+    const { mailbox } = this;
+    if (mailbox) {
+      this.invoke("text_send", handle);
+      const text = mailbox.value;
+      mailbox.value = null;
+      return text;
+    }
     const length = this.invoke("text_open", handle) as number;
     let text = "";
     for (let start = 0; start < length; start += TEXT_CHUNK) {

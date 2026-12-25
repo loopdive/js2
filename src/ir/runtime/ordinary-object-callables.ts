@@ -627,6 +627,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  // (#9314) A whole string between JavaScript and the module (`text-copy-abi.ts`).
+  "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),
+  "js.object.text-to-mailbox": declaration("js.object.text-to-mailbox", [EXTERNAL], []),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

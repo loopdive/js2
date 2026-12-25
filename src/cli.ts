@@ -84,6 +84,11 @@ Options:
                     only.
   --ir              Compile on the IR path (#8980): fewer wrong answers, but it
                     refuses some programs and its code can be slower. Off by default.
+  --js-string-builtins
+                    With --ir and WasmGC: copy strings between JavaScript and
+                    the module with the engine's own wasm:js-string functions
+                    (#9314). Faster for long strings, but the module then runs
+                    only in an engine that has them. Off by default.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -214,6 +219,7 @@ let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
 let ir = false;
+let jsStringBuiltins = false;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -307,6 +313,8 @@ for (let i = 0; i < args.length; i++) {
     utf8Storage = true;
   } else if (arg === "--ir") {
     ir = true;
+  } else if (arg === "--js-string-builtins") {
+    jsStringBuiltins = true;
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -469,6 +477,11 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
 
+if (jsStringBuiltins && !ir) {
+  console.error("--js-string-builtins requires --ir");
+  process.exit(1);
+}
+
 const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
@@ -477,6 +490,7 @@ const compileOptions = {
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
   ...(ir ? { ir: true } : {}),
+  ...(jsStringBuiltins ? { jsStringBuiltins } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),

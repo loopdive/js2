@@ -7,9 +7,11 @@
  *   what a call queued.
  * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
  * - (#9300) `TEXT_CALLS` fill and read a string one code unit at a time, without a string per unit.
+ * - (#9314) `MAILBOX_CALLS` copy a whole string from or to JavaScript.
  */
 import { ts } from "../../ts-api.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
+import { MAILBOX_CALLS, TEXT_FROM_MAILBOX, TEXT_TO_MAILBOX } from "../../shared/contracts/text-copy-abi.js";
 import { isValueBridgeFile, RUN_REALM_JOBS, TEXT_CALLS } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -36,6 +38,8 @@ const REALM_CALLS: ReadonlyMap<string, RealmCall> = new Map([
   [TEXT_CALLS.create, { contract: "js.object.string-buffer", params: [F64], result: TEXT }],
   [TEXT_CALLS.put, { contract: "js.object.string-buffer-put", params: [TEXT, F64, F64], result: null }],
   [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [TEXT, I32], result: F64 }],
+  [MAILBOX_CALLS.receive, { contract: TEXT_FROM_MAILBOX, params: [TEXT], result: null }],
+  [MAILBOX_CALLS.send, { contract: TEXT_TO_MAILBOX, params: [TEXT], result: null }],
 ]);
 
 /** The call's result, null when it has none, or `undefined` for any other call. */

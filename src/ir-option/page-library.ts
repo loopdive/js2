@@ -4,7 +4,12 @@
  * `page-abi.ts` says what it sends to the page.
  */
 import { DOCUMENT, EXCHANGE_CALL, SEND, unitAt } from "../shared/contracts/page-abi.js";
-import { RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "../shared/contracts/value-bridge-abi.js";
+import {
+  RUN_REALM_JOBS,
+  TEXT_CALL_TYPES,
+  TEXT_CALLS,
+  VALUE_BRIDGE_PREFIX as B,
+} from "../shared/contracts/value-bridge-abi.js";
 
 /** A name that is a method on some of the page's objects only is a property: its value may be a method. */
 export type MemberKind = "method" | "property";
@@ -74,15 +79,16 @@ let waiting = 0;
 
 /** The compiler puts the import in place of a call of this. */
 function ${EXCHANGE_CALL}(unit) { return unit; }
-
+${TEXT_CALL_TYPES}
 function ask(...request) {
   const text = JSON.stringify(request);
-  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(+text.charCodeAt(index));
+  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(${TEXT_CALLS.unitAt}(text, index));
   waiting++;
   const length = ${EXCHANGE_CALL}(${SEND});
   waiting--;
-  let answer = "";
-  for (let index = 0; index < length; index++) answer += String.fromCharCode(${EXCHANGE_CALL}(${unitAt(0)} - index));
+  const answer = ${TEXT_CALLS.create}(length);
+  for (let index = 0; index < length; index++)
+    ${TEXT_CALLS.put}(answer, index, ${EXCHANGE_CALL}(${unitAt(0)} - index));
   const { value, error } = JSON.parse(answer);
   if (error === undefined) return fromPage(value);
   const thrown = new (error.name === "TypeError" ? TypeError : Error)(String(error.message));

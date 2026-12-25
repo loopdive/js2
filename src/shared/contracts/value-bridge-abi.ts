@@ -21,6 +21,15 @@ export const TEXT_CALLS = {
 } as const;
 
 /**
+ * The source that a file of the bridge declares them with. It never runs (`ir/realm/bridge-calls.ts`), but what the
+ * functions return is the type of the calls.
+ */
+export const TEXT_CALL_TYPES = `function ${TEXT_CALLS.create}(n) { return ""; }
+function ${TEXT_CALLS.put}(t, i, c) {}
+function ${TEXT_CALLS.unitAt}(t, i) { return 0; }
+`;
+
+/**
  * (#9300) How many code units one number carries, the first one in its low 16 bits. A double holds 53 bits exactly, so
  * no more fit; both sides write the three out.
  */

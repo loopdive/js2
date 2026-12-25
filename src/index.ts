@@ -546,6 +546,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   ir?: boolean;
   /**
+   * (#9314) With `ir: true` and target `standalone`: copy each string that JavaScript passes or gets in one call, through
+   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
+   * engine that has them, instantiated with `{ builtins: ["js-string"] }`.
+   */
+  jsStringBuiltins?: boolean;
+  /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
    * Standalone modules normally allocate a private native `globalThis`
