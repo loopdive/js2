@@ -36,36 +36,65 @@ function scales(lanes, width, height, pad) {
   };
 }
 
-function lines(trend, { x, y }, className) {
-  const points = thin(trend);
-  const path = points.map(
-    ({ time, speed }, index) => `${index ? "L" : "M"}${x(time).toFixed(1)},${y(speed).toFixed(1)}`,
-  );
-  const dots = points.length > 12 ? [points.at(-1)] : points;
+/** For a small drawing: at most 16 points, medians of neighbouring runs. The first and the last run stay as they are. */
+function condense(points) {
+  const size = Math.ceil((points.length - 2) / 14);
+  if (size <= 1) return points;
+  const condensed = [points[0]];
+  for (let start = 1; start < points.length - 1; start += size) {
+    const runs = points.slice(start, Math.min(start + size, points.length - 1));
+    condensed.push({ time: runs.at(-1).time, speed: median(runs.map(({ speed }) => speed)) });
+  }
+  return [...condensed, points.at(-1)];
+}
+
+/**
+ * A smooth curve through all points [x, y]: a monotone cubic spline (Fritsch and Carlson). It never swings beyond its
+ * points, so it shows no peak that was not measured.
+ */
+function curve(points) {
+  const slopes = points.slice(1).map(([x, y], index) => (y - points[index][1]) / (x - points[index][0] || 1));
+  const tangents = points.map((_, index) => {
+    const [before, after] = [slopes[index - 1] ?? slopes[index], slopes[index] ?? slopes[index - 1]];
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  });
+  const parts = points.slice(1).map(([x, y], index) => {
+    const [fromX, fromY] = points[index];
+    const third = (x - fromX) / 3;
+    const controls = [fromX + third, fromY + tangents[index] * third, x - third, y - tangents[index + 1] * third, x, y];
+    return `C${controls.map((value) => value.toFixed(2)).join(",")}`;
+  });
+  return `M${points[0].map((value) => value.toFixed(2)).join(",")}${parts.join("")}`;
+}
+
+function line(points, className, everyDot) {
+  const dots = everyDot ? points : [points.at(-1)];
   return [
-    shape("path", { d: path.join(""), class: className }),
-    ...dots.map(({ time, speed }) => shape("circle", { cx: x(time), cy: y(speed), r: 2.5, class: `${className} dot` })),
+    shape("path", { d: curve(points), class: className }),
+    ...dots.map(([cx, cy]) => shape("circle", { cx, cy, r: 2, class: `${className} dot` })),
   ];
 }
 
 const drawing = (width, height, className, ...children) =>
   shape("svg", { viewBox: `0 0 ${width} ${height}`, class: className }, ...children);
 
-/** The shape of one history. Its height shows at least a range of 20 %, so that noise stays small. */
+/**
+ * The shape of one history, its runs evenly spaced. Its height shows at least a range of 20 %, so that noise stays small.
+ */
 export function sparkline(trend) {
   const [width, height] = [120, 26];
-  const points = thin(trend);
-  const [from, to] = [points[0].time, points.at(-1).time];
+  const points = condense(thin(trend));
   const speeds = points.map(({ speed }) => speed);
-  const middle = (Math.min(...speeds) + Math.max(...speeds)) / 2;
-  const range = Math.max(Math.max(...speeds) - Math.min(...speeds), middle * 0.2);
-  const scale = {
-    x: (time) => 3 + ((time - from) / (to - from || 1)) * (width - 6),
-    y: (speed) => height / 2 - ((speed - middle) / range) * (height - 6),
-  };
-  const chart = drawing(width, height, "sparkline", ...lines(trend, scale, "line"));
-  const text = `Warm speed ${trend[0].speed.toFixed(2)}× on ${date(from)}, ${trend.at(-1).speed.toFixed(2)}× on ${date(to)}`;
-  chart.append(shape("title", {}, text));
+  const [low, high] = [Math.min(...speeds), Math.max(...speeds)];
+  const middle = (low + high) / 2;
+  const range = Math.max(high - low, middle * 0.2);
+  const place = ({ speed }, index) => [
+    3 + (index / (points.length - 1)) * (width - 6),
+    height / 2 - ((speed - middle) / range) * (height - 6),
+  ];
+  const chart = drawing(width, height, "sparkline", ...line(points.map(place), "line", trend.length <= 12));
+  const describe = ({ time, speed }) => `${speed.toFixed(2)}× on ${date(time)}`;
+  chart.append(shape("title", {}, `Warm speed ${describe(trend[0])}, ${describe(trend.at(-1))}`));
   return chart;
 }
 
@@ -103,7 +132,10 @@ export function trendChart(lanes) {
       : [text(34, height - 6, moment(scale.from), "start"), text(width - 8, height - 6, moment(scale.to), "end")];
   const names = ["line", "line second"];
   const chart = drawing(width, height, "chart", ...grid, ...ticks);
-  lanes.forEach(({ trend }, index) => chart.append(...lines(trend, scale, names[index])));
+  lanes.forEach(({ trend }, index) => {
+    const points = thin(trend).map(({ time, speed }) => [scale.x(time), scale.y(speed)]);
+    chart.append(...line(points, names[index], points.length <= 12));
+  });
   const readout = document.createElement("p");
   readout.className = "readout";
   const show = (time) => {
