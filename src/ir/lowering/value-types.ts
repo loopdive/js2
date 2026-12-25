@@ -102,6 +102,8 @@ export function lowerIrTypeToValType(t: IrType, resolver: IrLowerResolver, funcN
     // $ClassStruct)`. The struct is registered by the legacy
     // `collectClassDeclaration` pass — the resolver looks it up by
     // `shape.className`.
+    const record = resolver.resolveClassRecord?.(t.shape);
+    if (record) return { kind: "ref", typeIdx: record.typeIdx };
     const cl = resolver.resolveClass?.(t.shape);
     if (!cl) {
       throw new Error(`ir/lower: resolver cannot lower class ${t.shape.className} (${funcName})`);
