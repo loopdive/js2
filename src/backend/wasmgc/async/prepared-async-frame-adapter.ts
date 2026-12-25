@@ -148,7 +148,7 @@ function frameInstruction(m: FrameValues, resources: IrFrameResources, instr: Ir
       return (e) => {
         e.undefinedValue();
         convert(e);
-        e.body.push({ op: "local.set", index: e.local(id) });
+        e.define(id);
       };
     }
     let op: NeutralInstr;
@@ -185,7 +185,7 @@ function frameInstruction(m: FrameValues, resources: IrFrameResources, instr: Ir
     return (e) => {
       e.body.push(op);
       convert(e);
-      e.body.push({ op: "local.set", index: e.local(id) });
+      e.define(id);
     };
   }
   if (instr.kind !== "call") return fail(`unsupported instruction ${instr.kind}`);
@@ -202,9 +202,16 @@ function frameInstruction(m: FrameValues, resources: IrFrameResources, instr: Ir
     e.body.push(e.call(target.handle));
     if (id !== undefined) {
       convert!(e);
-      e.body.push({ op: "local.set", index: e.local(id) });
+      e.define(id);
     } else if (target.results.length === 1) e.body.push({ op: "drop" });
   };
+}
+
+/** The values a catch entry restores from the frame, but the parameters, which it holds from the start. */
+function keptValues({ handlers, params }: IrAsyncPlan): ReadonlySet<number> {
+  const kept = new Set(handlers.flatMap(({ live }) => live.map(Number)));
+  for (const { value } of params) kept.delete(Number(value));
+  return kept;
 }
 
 /** Every state; `suspend` completes a suspend's edge with the payload of the frame's kind. */
@@ -232,7 +239,7 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
       const read = get(Number(update.value), typeOf(Number(update.target)));
       body.push((e) => {
         read(e);
-        e.body.push({ op: "local.set", index: e.local(Number(update.target)) });
+        e.define(Number(update.target));
       });
     }
     let resume: PreparedFrameOperation | undefined;
@@ -243,7 +250,7 @@ function frameStates<S extends PreparedFrameSuspendEdge>(
       resume = (e) => {
         e.resumeValue();
         convert(e);
-        e.body.push({ op: "local.set", index: e.local(id) });
+        e.define(id);
       };
     }
     const term = state.terminator;
@@ -338,7 +345,7 @@ export function emitPreparedIrAsyncFrame(
     awaited: m.get(Number(awaitedOperand(term, (cause) => fail(`${cause} suspend`))), ext),
   }));
   return emitPreparedFrame(
-    { owner: fn.unitId, handlers: [], values: m.layouts, states },
+    { owner: fn.unitId, handlers: [], values: m.layouts, states, kept: keptValues(m.semantic) },
     { ...resources, assertCurrent: mappingGuard(m, resources, assertOwner) },
   );
 }
@@ -358,7 +365,7 @@ export function emitPreparedIrGeneratorFrame(
     return { ...edge, yielded: m.get(Number(yielded), ext), ...(mark ? { mark } : {}) };
   });
   return emitPreparedGeneratorFrame(
-    { owner: fn.unitId, handlers: [], values: m.layouts, states },
+    { owner: fn.unitId, handlers: [], values: m.layouts, states, kept: keptValues(m.semantic) },
     { ...resources, assertCurrent: mappingGuard(m, resources, assertOwner) },
   );
 }
