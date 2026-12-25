@@ -145,6 +145,12 @@ describe("#8806: a module's top-level binding that is written leaves the built-i
       ...preparedOptions(),
       fileName: "entry.js",
     } as never);
+  const runOf = (result: Awaited<ReturnType<typeof compiled>>): number => {
+    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+    (exports.__module_init as (() => void) | undefined)?.();
+    return (exports.run as () => number)();
+  };
 
   it.each([
     ["a let", `let Map = 4; Map = 6; export const x = Map;`, 7],
@@ -157,18 +163,15 @@ describe("#8806: a module's top-level binding that is written leaves the built-i
     ],
   ])("%s", async (_how, module, expected) => {
     const result = await compiled({ "b.js": module });
-    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
-    (exports.__module_init as (() => void) | undefined)?.();
-    expect((exports.run as () => number)()).toBe(expected);
+    expect(runOf(result)).toBe(expected);
   });
 
-  it("refuses beside another module's write of the global", async () => {
+  it("(#9307) keeps its binding beside another module's write of the global", async () => {
     const result = await compiled({
       "b.js": `import "./c.js"; let Map = 1; Map = 2; export const x = Map;`,
       "c.js": `Map = function () { this.size = 50; }; export {};`,
     });
-    expect(result.errors.map((error) => error.message).join()).toContain('undeclared identifier "Map"');
+    expect(runOf(result)).toBe(52);
   });
 });
 

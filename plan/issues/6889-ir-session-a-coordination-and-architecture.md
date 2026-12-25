@@ -1,10 +1,11 @@
 ---
 id: 6889
 title: "Publish Session A IR coordination and durable architecture guidance"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: backlog
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 priority: high
 horizon: s
 complexity: M
@@ -248,3 +249,7 @@ preserves foreign 6888 uncertainty and links only repository-visible documents.
 Root review, normal signed documentation commit, fork publication and the actual
 immutable commit/PR reference remain pending. This issue remains in progress;
 no compiler packet or migration completion is delivered by this prose.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the coordination and module-boundary guidance is published (PR 6562, `b18baee96b`).

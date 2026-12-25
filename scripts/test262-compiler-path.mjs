@@ -1,3 +1,5 @@
+import { frontendPhaseMatches } from "./test262-prepared-request.mjs";
+
 /** Compiler route identity is separate from backend, providers and IR_FIRST. */
 export const IR_COMPILER_PATH_BLOCKER = "ir-only-compiler-api-unavailable";
 export const IR_COMPILER_PATH_REASON =
@@ -99,8 +101,7 @@ export function summarizeTest262CompilerPaths(records, requested) {
         proof.schema !== "test262-prepared-frontend-report-v1" ||
         proof.requestVersion !== 1 ||
         proof.errorType !== "SyntaxError" ||
-        !["parse", "early"].includes(proof.expectedPhase) ||
-        !(proof.expectedPhase === "parse" ? ["syntax", "early"].includes(proof.phase) : proof.phase === "early") ||
+        !frontendPhaseMatches(proof.phase, proof.expectedPhase) ||
         !Number.isSafeInteger(proof.jobId) ||
         proof.jobId < 0 ||
         !Number.isSafeInteger(proof.workerPid) ||

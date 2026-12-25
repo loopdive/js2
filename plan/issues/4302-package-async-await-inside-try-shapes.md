@@ -1,10 +1,10 @@
 ---
 id: 4302
 title: "Async CPS: support the await-inside-try shapes used by Prettier, Axios, and Stylelint"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-09
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -173,3 +173,7 @@ the original four-case probe did not cover:
 Focused runtime tests lock both distinctions: ordinary named-function captures
 still remap through the synthetic resume frame, while read-only arrow and async
 generator captures remain by-value.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-18. The open points above are unchanged.

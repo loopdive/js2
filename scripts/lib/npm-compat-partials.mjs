@@ -1,13 +1,9 @@
 import { correctnessRollup } from "./npm-compat-correctness.mjs";
 import { esEditionRollup } from "./npm-compat-es-edition.mjs";
 import { mergeNpmPerfHistory, npmPerfHistoryPoint, npmPerfRows } from "./npm-compat-perf.mjs";
-import { NPM_COMPAT_CATALOG_NAMES } from "../../tests/dogfood/npm-compat-catalog.mjs";
+import { NPM_COMPAT_ALL_PACKAGE_NAMES } from "../../tests/dogfood/npm-compat-catalog.mjs";
 
-const CORE_PACKAGE_NAMES = ["acorn", "marked", "clsx", "cookie", "eslint", "prettier", "react"];
-
-export const NPM_COMPAT_EXPECTED_PACKAGE_NAMES = Object.freeze(
-  [...new Set([...CORE_PACKAGE_NAMES, ...NPM_COMPAT_CATALOG_NAMES])].sort(),
-);
+export const NPM_COMPAT_EXPECTED_PACKAGE_NAMES = Object.freeze([...NPM_COMPAT_ALL_PACKAGE_NAMES].sort());
 
 function sortPackages(packages) {
   return [...packages].sort(
@@ -187,12 +183,16 @@ export function mergeNpmCompatPartials(
   //
   // The HISTORY point stays fresh-only, deliberately: it is a time series, and
   // appending a carried-forward measurement under this run's `generatedAt`
-  // would claim a measurement happened now that did not.
+  // would claim a measurement happened now that did not. (#9578) The same
+  // holds for a row that the run's other lane has already published.
+  const newPackages = freshPackages.filter(
+    ({ name, measuredAt }) => measuredAt !== existingByName.get(name)?.measuredAt,
+  );
   const perfRows = npmPerfRows(sortedPackages);
   const perfHistory = mergeNpmPerfHistory(
     existingHistory,
-    freshPackages.length > 0
-      ? [npmPerfHistoryPoint(freshPackages, generatedAt, sourceRevision, firstMeta.performanceMethodology)]
+    newPackages.length > 0
+      ? [npmPerfHistoryPoint(newPackages, generatedAt, sourceRevision, firstMeta.performanceMethodology)]
       : [],
     { preserveDistinctMeasurements: true },
   );

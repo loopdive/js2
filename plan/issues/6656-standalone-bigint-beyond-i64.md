@@ -1,7 +1,8 @@
 ---
 id: 6656
 title: "Standalone BigInt is a branded i64 — exact ToString, then arbitrary precision"
-status: in-progress
+status: ready
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: xl
@@ -777,3 +778,7 @@ stay canonically identical across the link.
   the low 64 bits. Only `x.toString(r)` and `String(x)` were rerouted.
 - `$BigInt` is now non-final in every standalone module that mints it. That is
   a type-section byte change with no behavioural effect.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-23. The open points above are unchanged.

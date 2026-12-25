@@ -1,10 +1,11 @@
 ---
 id: 3608
 title: "default target: undeclared property write on a class-typed receiver is silently dropped (expando lost, only a TS2339 warning)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-25
-updated: 2026-07-25
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -145,3 +146,7 @@ same PR (#3604) was unaffected.
 Renumbered by the PR-queue shepherd while resolving the `merge_group` duplicate-id
 park on PR #3597. This was the sixth of seven duplicate-id collisions on
 2026-07-24/25 — see #3598 for the evidence base and proposed gate fix.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3608.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).
