@@ -47,6 +47,15 @@ export interface BuiltIn {
 
 export const BUILT_INS: readonly BuiltIn[] = __js2b_built_ins().map((object) => ({ object, keys: keysOf(object) }));
 
+/** The global object with those of its keys that lead to a built-in: the program may add others, before and after. */
+export const GLOBAL: BuiltIn = {
+  object: globalThis,
+  keys: keysOf(globalThis).filter((key) => {
+    const value: unknown = getOwnPropertyDescriptor(globalThis, key)?.value;
+    return BUILT_INS.some(({ object }) => object === value);
+  }),
+};
+
 /** The built-ins that have the property `key` when the program starts. */
 export const holdersOf = (key: PropertyKey): object[] =>
   BUILT_INS.filter(({ keys }) => keys.includes(key)).map(({ object }) => object);

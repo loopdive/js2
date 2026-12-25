@@ -2,7 +2,7 @@
 /** (#9315) `lockdown` and `harden` of Endo's package `ses`, for a program that imports it. */
 import { harden } from "./harden.js";
 import { type Options, readOptions } from "./options.js";
-import { BUILT_INS, defineProperty, freezeBuiltIns, getOwnPropertyDescriptor, keysOf } from "./realm.js";
+import { BUILT_INS, GLOBAL, defineProperty, freezeBuiltIns, getOwnPropertyDescriptor, keysOf } from "./realm.js";
 import { checkShapes, removeAdditions, tameFunctionConstructors, tameLocale, tameRegExp } from "./tame.js";
 
 /** Whether the program's code spells `eval` or `Function`: the compiler writes this line of the library. */
@@ -19,18 +19,23 @@ function checkEval({ evalTaming }: Options): void {
     );
 }
 
+function hardenValues(object: object, keys: readonly PropertyKey[]): void {
+  for (let index = 0; index < keys.length; index++) {
+    const descriptor = getOwnPropertyDescriptor(object, keys[index]!);
+    if (descriptor === undefined) continue;
+    harden(descriptor.value);
+    harden(descriptor.get);
+    harden(descriptor.set);
+  }
+}
+
 /** What the built-ins lead to and are not themselves: functions the program or a library has put there. */
-function hardenProperties(): void {
+function hardenReplacements(): void {
   for (let at = 0; at < BUILT_INS.length; at++) {
     const { object } = BUILT_INS[at]!;
-    const keys = keysOf(object);
-    for (let index = 0; index < keys.length; index++) {
-      const { value, get, set } = getOwnPropertyDescriptor(object, keys[index]!)!;
-      harden(value);
-      harden(get);
-      harden(set);
-    }
+    hardenValues(object, keysOf(object));
   }
+  hardenValues(GLOBAL.object, GLOBAL.keys);
 }
 
 const MISSING = ["Compartment", "assert", "repairIntrinsics", "hardenIntrinsics"].map((name) => {
@@ -42,6 +47,13 @@ const MISSING = ["Compartment", "assert", "repairIntrinsics", "hardenIntrinsics"
   define(globalThis, name, missing);
   return missing;
 });
+
+/** Comes last and may fail: `console.error` can be a function of the program. */
+function report(removed: string): void {
+  try {
+    console.error(removed);
+  } catch {}
+}
 
 let isLockedDown = false;
 
@@ -57,11 +69,10 @@ const { lockdown } = {
     if (options.regExpTaming === "safe") tameRegExp();
     tameFunctionConstructors();
     freezeBuiltIns();
-    hardenProperties();
+    hardenReplacements();
     harden([harden, lockdown, MISSING]);
     define(globalThis, "harden", harden);
-    // Last, since this may be a function of the program.
-    if (removed && options.reporting !== "none") console.error(removed);
+    if (removed && options.reporting !== "none") report(removed);
   },
 };
 define(globalThis, "lockdown", lockdown);

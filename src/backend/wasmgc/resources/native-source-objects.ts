@@ -84,8 +84,8 @@ import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
-  buildFreezeBuiltInsDefinition,
   buildBuiltInLinkDefinition,
+  buildFreezeBuiltInsDefinition,
   buildHardenMarkDefinition,
   buildMayOverrideDefinition,
   isFrozenBuiltIn,

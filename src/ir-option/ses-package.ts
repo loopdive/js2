@@ -25,7 +25,7 @@ export interface LockdownOptions {
   overrideDebug?: string[];
   stackFiltering?: "concise" | "omit-frames" | "shorten-paths" | "verbose";
   domainTaming?: "safe" | "unsafe";
-  evalTaming?: "safe-eval" | "unsafe-eval" | "no-eval";
+  evalTaming?: "safe-eval" | "unsafe-eval" | "no-eval" | "safeEval" | "unsafeEval" | "noEval";
   reporting?: "platform" | "console" | "none";
   urlBlobTaming?: "retain" | "remove";
   legacyRegeneratorRuntimeTaming?: "safe";
@@ -95,7 +95,7 @@ export function provideSes(program: IrPathProgram, { freezeBuiltIns }: CompileOp
           message: `js2 has ${specifier} only by the statement import "${SES_PACKAGE}", not by import() or require().`,
         })),
       ...imports
-        .filter(({ specifier }) => !SES_MODULES.includes(specifier))
+        .filter(({ specifier, isCall }) => !isCall && !SES_MODULES.includes(specifier))
         .map(({ file, specifier }) => ({
           file,
           message: `js2 has the modules ${SES_MODULES.join(" and ")} of the package ses, not ${specifier}.`,

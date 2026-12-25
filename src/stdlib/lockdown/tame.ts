@@ -2,6 +2,7 @@
 /** (#9315) What `lockdown` changes of the built-ins before it freezes them. */
 import {
   BUILT_INS,
+  GLOBAL,
   contains,
   defineProperty,
   deleteProperty,
@@ -24,6 +25,10 @@ function nameOf({ object, keys }: (typeof BUILT_INS)[number]): string {
   return String((keys.includes(Symbol.toStringTag) && ownValue(object, Symbol.toStringTag)) || "a built-in object");
 }
 const BUILT_IN_NAMES = BUILT_INS.map(nameOf);
+
+/** What the program may replace but not by something of another kind. */
+const CHECKED = [...BUILT_INS, GLOBAL];
+const CHECKED_NAMES = [...BUILT_IN_NAMES, "globalThis"];
 
 /**
  * Takes the properties away that the program has added, and answers a line about each. This comes before all else: until
@@ -52,7 +57,7 @@ interface Shape {
   /** Its properties with `BuiltIn.keys`. */
   readonly properties: readonly (PropertyDescriptor | undefined)[];
 }
-const SHAPES: readonly Shape[] = BUILT_INS.map(({ object, keys }) => ({
+const SHAPES: readonly Shape[] = CHECKED.map(({ object, keys }) => ({
   prototype: linkOf(object),
   properties: keys.map((key) => getOwnPropertyDescriptor(object, key)),
 }));
@@ -67,11 +72,11 @@ const isAccessor = (descriptor: PropertyDescriptor): boolean => !("value" in des
 
 /** Throws for a built-in that has another prototype or a property of another kind than at the start, as `ses` does. */
 export function checkShapes(): void {
-  for (let at = 0; at < BUILT_INS.length; at++) {
-    const { object, keys } = BUILT_INS[at]!;
+  for (let at = 0; at < CHECKED.length; at++) {
+    const { object, keys } = CHECKED[at]!;
     const { prototype, properties } = SHAPES[at]!;
     if (linkOf(object) !== prototype)
-      throw new TypeError(`lockdown(): the program has changed the prototype of ${BUILT_IN_NAMES[at]}`);
+      throw new TypeError(`lockdown(): the program has changed the prototype of ${CHECKED_NAMES[at]}`);
     for (let index = 0; index < keys.length; index++) {
       const key = keys[index]!;
       const original = properties[index];
@@ -83,7 +88,7 @@ export function checkShapes(): void {
           : replaces(now.value, original.value) && replaces(now.get, original.get) && replaces(now.set, original.set);
       if (isAccessor(now) !== isAccessor(original) || !isKept)
         throw new TypeError(
-          `lockdown(): the program has replaced ${BUILT_IN_NAMES[at]}.${toText(key)} by something of another kind`,
+          `lockdown(): the program has replaced ${CHECKED_NAMES[at]}.${toText(key)} by something of another kind`,
         );
     }
   }

@@ -116,7 +116,7 @@ describe("#9315 what a program does before lockdown", () => {
         console.error = () => { Array.prototype.late = 1; };
         ${lines("lockdown({ evalTaming: 'safeEval' })", "typeof [].late", "typeof harden", "lockdown()")}`;
       expect(await run(source)).toEqual([
-        expect.stringMatching(/^TypeError: /),
+        "undefined",
         "undefined",
         "function",
         "TypeError: Already locked down (SES_ALREADY_LOCKED_DOWN)",

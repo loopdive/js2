@@ -41,6 +41,9 @@ refusesProperty("method by a function with another prototype", Math, "max", { va
 refusesProperty("method by an accessor", Array.prototype, "map", { get: () => 1 });
 refusesProperty("accessor by a value", Map.prototype, "size", { value: 1 });
 
+refusesProperty("a global by a subclass", globalThis, "Promise", { value: class extends Promise {} });
+refusesProperty("a global by an accessor", globalThis, "Map", { get: () => 1 });
+
 const { max } = Math;
 Object.defineProperty(Math, Symbol.toStringTag, { value: "Mathematics" });
 Math.max = () => 7;

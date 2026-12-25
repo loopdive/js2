@@ -41,7 +41,7 @@ Each of these gives an error that says so, when the program is compiled or when 
   `lockdown({ evalTaming: "unsafe-eval" })`.
 - The values `"report"`, `"abort"` and `"exit"` of `errorTrapping`, `"unsafe-ignore"` of
   `legacyRegeneratorRuntimeTaming` and `"unsafe"` of `__hardenTaming__`.
-- `import("ses")` and `require("ses")`: write the statement `import "ses"`. Spell the names of the functions, too:
+- `import("ses")` and `require("ses")`, also where `require` is a function of the program: write the statement `import "ses"`. Spell the names of the functions, too:
   `globalThis["lock" + "down"]` is `undefined`.
 - `lockdown` together with the option `--freeze-built-ins`, which freezes everything earlier.
 
@@ -55,12 +55,13 @@ On linear memory, a program that names more than about 1,000 built-ins does not 
 
 ## What is different
 
-- **More programs keep working.** An object can get its own property by assignment that has the name of a
-  writable property of a built-in (`o.toString = f`, `o.constructor = C`). `ses` allows this for a chosen list of names, which `overrideTaming` changes.
-  Here the option has no effect. Objects that you harden yourself behave as in `ses`: such an assignment fails on every
-  object below them.
+- **More programs keep working.** With `o.toString = f` or `o.constructor = C` an object gets a property of its own,
+  although the built-in it inherits from is frozen. `ses` allows this for a chosen list of names, which `overrideTaming`
+  changes. Here it works for every name and the option has no effect. Objects that you harden yourself behave as in
+  `ses`: such an assignment fails on every object below them.
 - **Less is removed.** `lockdown` takes away what the program added to the built-ins, `RegExp.prototype.compile` and
-  `RegExp.$1` with its relatives. `ses` also removes built-ins that are too new for its list.
+  `RegExp.$1` with its relatives. `ses` also removes built-ins that are too new for its list, and what a program added to
+  its own replacement of a built-in. Here that stays, frozen.
 - `Date.prototype.constructor` and `RegExp.prototype.constructor` stay `Date` and `RegExp`. `ses` puts a `Date` without
   the current time in this place, for code in other compartments.
 - `Object[Symbol.for("harden")]` is not set. Endo's package `@endo/harden` finds the global `harden` instead.
@@ -68,9 +69,10 @@ On linear memory, a program that names more than about 1,000 built-ins does not 
 - The list of removed properties, on the error output, has other words. `reporting: "none"` turns it off.
 - `consoleTaming`, `stackFiltering`, `domainTaming`, `urlBlobTaming` and `unhandledRejectionTrapping` are accepted
   without an effect, since js2 has nothing that they could change. A rejected promise that nobody handles is not reported.
-- `lockdown()` can be called again after it has thrown because of a changed built-in. In `ses` it cannot.
+- After a `lockdown()` that has thrown because of a changed built-in, the program can repair it and call `lockdown()`
+  again. In `ses` it cannot. The console counts as a built-in here.
 - Environment variables such as `LOCKDOWN_ERROR_TAMING` are not read.
 - Messages of errors differ in their words, not in their classes.
 
-As in `ses`, the global object itself stays open: a program can add globals. The contents of a hardened `Map`, `Set` or
+As in `ses`, the global object itself stays open: a program can add globals and set `globalThis.Map` to something else. The contents of a hardened `Map`, `Set` or
 typed array can still change. `harden(globalThis)` is not supported.

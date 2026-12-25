@@ -76,7 +76,7 @@ Measured on 2026-12-25 in a cloud container (4 cores, Node 22).
 
 | Check                                                   | Result                                                       |
 | ------------------------------------------------------- | ------------------------------------------------------------ |
-| 104 cases against `ses` 2.4.1 in Node                    | the same answers on `standalone` and `linear`                |
+| 107 cases against `ses` 2.4.1 in Node                    | the same answers on `standalone` and `linear`                |
 | Smallest program with `lockdown()`                      | 84 kB standalone, 976 kB linear, 8 to 9 s to compile         |
 | 200,000 times `harden` of two new objects, standalone   | 800 ms, 61 MB                                                    |
 | The same on linear memory                               | 1,110 ms, 475 MB: that backend frees nothing during a call                                                    |
@@ -90,8 +90,8 @@ Open: with a typed array in the program, the check of the built-ins in `lockdown
 module (154 kB to 968 kB for one test program). Without `Uint8Array` the same program has 128 kB. Which part of the
 runtime that is has not been looked at.
 
-An independent review tried to break it and found five ways in which something stayed changeable without an error: a
-changed prototype of a built-in, an addition that cannot be deleted, a failure that a proxy's trap catches, a reserved
+An independent review tried to break it and found six ways in which something stayed changeable without an error: a
+changed prototype of a built-in, a global such as `Map` that the program replaced, an addition that cannot be deleted, a failure that a proxy's trap catches, a reserved
 name written with an escape, and a `console.error` of the program. Each is fixed and has a test.
 
 Found on the way and not part of this: a program that uses `console` as a value takes 10 s to compile, with and without

@@ -7,6 +7,12 @@ Array.prototype.last = function () {
   return this[this.length - 1];
 };
 Array.prototype[0] = "zero";
+class OwnSet {
+  has() {
+    return "own";
+  }
+}
+globalThis.WeakSet = OwnSet;
 Object.prototype.marker = 5;
 Math.extra = {};
 Promise.extra = 1;
@@ -29,6 +35,7 @@ check("other additions", "undefined,undefined,undefined,undefined", () =>
 );
 check("gone", "undefinedundefinedundefined", () => typeof [].last + typeof {}.marker + typeof new Map().extra);
 check("replaced", "minef", () => " a ".trim() + frozen(String.prototype.trim));
+check("a replaced global", "ff,own", () => [frozen(WeakSet, WeakSet.prototype), new WeakSet().has()].join());
 check("add", "threw TypeError", () => {
   Array.prototype.x = 1;
 });
