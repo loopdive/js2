@@ -1,10 +1,10 @@
 ---
 id: 2928
 title: "Bytecode interpreter core + standalone new Function / indirect eval"
-status: in-progress
+status: ready
 assignee: ttraenkler/s78-sendev-eval
 created: 2026-07-02
-updated: 2026-08-11
+updated: 2026-12-25
 priority: medium
 horizon: xl
 feasibility: hard
@@ -1024,3 +1024,7 @@ and a nested closure that owns direct eval needs a two-pool inner/outer chain.
 These do not undo the working direct-eval, indirect-eval, or dynamic-function
 routing surface, but they remain conformance work rather than being silently
 claimed as complete.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-14. The open points above are unchanged.

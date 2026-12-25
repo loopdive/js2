@@ -1,10 +1,11 @@
 ---
 id: 7219
 title: "`class S extends mk()` traps on inherited calls; JSON key order wrong with constructor-assigned fields"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -42,3 +43,7 @@ Both found by the PR #7017 review, both on main.
 1. Reproduce both on 3 lanes and split into separate issues if the causes
    are unrelated.
 2. Fix and test against node.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7219.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

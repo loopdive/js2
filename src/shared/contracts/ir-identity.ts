@@ -55,6 +55,8 @@ export type IrSyntheticUnitRole =
   | `stdlib-selfhost:${string}`
   | "runtime-support:number-format-radix"
   | "runtime-support:property-read-base"
+  /** (#9504) Code of another source language that a source imports. */
+  | `imported-source:${string}`
   | "ir-async-state"
   | IrLiftedBodyRole
   | "monomorphization-clone";

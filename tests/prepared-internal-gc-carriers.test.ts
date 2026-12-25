@@ -164,8 +164,16 @@ it("keeps an internal thrown value on the GC heap through its matching catch", (
   expect(final.types[1]).toEqual({ kind: "func", params: [eq], results: [] });
   expect(read(final)).toBe(27);
 });
-it("preserves reference-bearing exports, tables, tags and import interfaces", () => {
-  for (const kind of ["global", "tag", "table"] as const) {
+it("projects an exported global with the others", () => {
+  const m = example();
+  m.exports.push({ name: "view", desc: { kind: "global", index: 0 } });
+  expect(m.globals[0]!.type).toEqual(ext);
+  const projected = internalGcCarriers(m);
+  expect(projected.globals[0]!.type).toEqual(any);
+  expect(projectClosedEqref(projected).globals[0]!.type).toEqual(eq);
+});
+it("preserves reference-bearing tables, tags, functions and import interfaces", () => {
+  for (const kind of ["tag", "table"] as const) {
     const m = example();
     if (kind === "tag") {
       m.types.push({ kind: "func", params: [ext], results: [] });
@@ -287,7 +295,7 @@ it("retains potentially observable type collisions and closed-world boundary exc
   m.elements.push({ tableIdx: 0, offset: [{ op: "i32.const", value: 0 }], funcIndices: [1] });
   expect(projectClosedEqref(m)).toBe(m);
   m.tables.length = m.elements.length = 0;
-  m.exports.push({ name: "hostValue", desc: { kind: "global", index: 0 } });
+  m.exports.push({ name: "accept", desc: { kind: "func", index: 1 } });
   expect(projectClosedEqref(m)).toBe(m);
   m.exports.pop();
   m.functions[0]!.body.unshift({ op: "value.null" }, { op: "value.to_object" }, { op: "drop" });

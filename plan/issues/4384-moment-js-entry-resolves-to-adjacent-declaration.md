@@ -1,10 +1,11 @@
 ---
 id: 4384
 title: "Moment runtime import resolves to adjacent declaration instead of JavaScript implementation"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-12
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -157,3 +158,7 @@ Final focused validation:
 - Focused #4384 suites: 28/28 pass.
 - Moment pinned upstream slice remains 10/10 Node and 10/10 Wasm, with all six
   generated modules compiling and validating.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4417 (`993a6d9f2c`, 2026-08-13).
