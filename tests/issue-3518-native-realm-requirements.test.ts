@@ -203,6 +203,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
       // (#9162) the global number predicates
+      "%parseInt%",
+      "%parseFloat%",
       "%isNaN%",
       "%isFinite%",
       "%Array%",
@@ -307,6 +309,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.sqrt%",
       "%Math.floor%",
       "%Math.fround%",
+      "%Math.f16round%",
       "%Math.ceil%",
       "%Math.clz32%",
       "%Math.imul%",
@@ -425,6 +428,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp.prototype.source%",
       // (#7933) the keyed collections: each constructor, its modelled methods and, unless weak, its `size` getter
       "%Map%",
+      // (#9201) Map.groupBy
+      "%Map.groupBy%",
       "%Map.prototype.delete%",
       "%Map.prototype.has%",
       "%Map.prototype.clear%",

@@ -109,9 +109,11 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // `__proto__` has its own test below.
   const DATA_KEYS = [...OBJECT_PROTOTYPE_KEYS].filter((key) => key !== "__proto__");
   // (#7354 P1) A method the realm's Object.prototype holds is found there, as in node.
-  // (#8600) So is a conversion method, which the read holds.
+  // (#8600) So is a conversion method, which the read holds, and (#9147) `constructor`.
   const isHeld = (key: string) =>
-    nativeObjectPrototypeMethod(key) !== undefined || objectPrototypeConversion(key) !== undefined;
+    key === "constructor" ||
+    nativeObjectPrototypeMethod(key) !== undefined ||
+    objectPrototypeConversion(key) !== undefined;
   it.each(DATA_KEYS.filter((key) => !isHeld(key)))(
     "ends a read of Object.prototype's %s off an object at the run-time abort",
     (key) => abortsAtRunTime(`function g(){ var o = {a:1}; return o.${key}; } g();`),

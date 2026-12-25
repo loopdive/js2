@@ -79,7 +79,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type HostNoiseQuarantineManifest, validateHostNoiseQuarantineManifest } from "./diff-test262.ts";
-import { classifyTest262File, editionStringToYear } from "./generate-editions.ts";
+import { classifyTest262File, EDITION_NAMES, editionStringToYear } from "./generate-editions.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -97,26 +97,6 @@ function findTest262Root(base: string): string {
   return direct;
 }
 const TEST262_ROOT = findTest262Root(ROOT);
-
-const EDITION_NAMES: Record<number, string> = {
-  5: "ES5",
-  2015: "ES2015",
-  2016: "ES2016",
-  2017: "ES2017",
-  2018: "ES2018",
-  2019: "ES2019",
-  2020: "ES2020",
-  2021: "ES2021",
-  2022: "ES2022",
-  2023: "ES2023",
-  2024: "ES2024",
-  2025: "ES2025",
-  2026: "ES2026",
-  2027: "ES2027",
-  [-1]: "Proposals",
-  [-2]: "Unclassified (legacy)",
-  [-3]: "Unclassified (untagged)",
-};
 
 interface EditionEntry {
   /** When true, this edition may never regress. Set false only with a reason. */

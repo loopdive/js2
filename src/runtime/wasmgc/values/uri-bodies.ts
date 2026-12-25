@@ -34,6 +34,15 @@ import {
   type StringScanBindings,
   type StringScanDefinition,
 } from "./string-scan.js";
+import {
+  CONTINUATION_OCTET,
+  FIRST_ASTRAL,
+  HIGH_SURROGATE,
+  joinSurrogates,
+  LOW_SURROGATE,
+  masked,
+  utf8Sequence,
+} from "./utf8-encode-instrs.js";
 
 export interface UriBindings extends StringScanBindings {
   /** The parameters of the function, the string first. */
@@ -52,26 +61,10 @@ const UNESCAPED: CodeUnitSet = [...ALPHANUMERIC, 0x2d, 0x2e, 0x21, 0x7e, 0x2a, [
 /** `encodeURI`'s extra unescaped set, which `decodeURI` preserves: `; / ? : @ & = + $ ,` and `#`. */
 const RESERVED: CodeUnitSet = [[0x23, 0x24], 0x26, [0x2b, 0x2c], 0x2f, [0x3a, 0x3b], 0x3d, [0x3f, 0x40]];
 
-const HIGH_SURROGATE = 0xd800;
-const LOW_SURROGATE = 0xdc00;
-const FIRST_ASTRAL = 0x10000;
-/** The marker bits of a UTF-8 lead octet, by the length of its sequence. */
-const LEAD_OCTET = { 1: 0, 2: 0xc0, 3: 0xe0, 4: 0xf0 } as const;
-const CONTINUATION_OCTET = 0x80;
-
 /** The code unit in local `unit` is in the reserved set the function keeps, as an i32. */
 const keptReserved = ({ keepsReserved }: UriBindings, unit: number): NeutralInstr[] => [
   ...keepsReserved(),
   i32If(inCodeUnitSet(unit, RESERVED), [i32Const(0)]),
-];
-
-/** `local & mask === value`, an i32 truth value. */
-const masked = (local: number, mask: number, value: number): NeutralInstr[] => [
-  localGet(local),
-  i32Const(mask),
-  { op: "i32.and" },
-  i32Const(value),
-  { op: "i32.eq" },
 ];
 
 /** `encodeURI` / `encodeURIComponent`: Encode of param 0. */
@@ -88,20 +81,6 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
     ...scan.put(hexDigitCodeUnit(shifted(octet, 4, 0xf))),
     ...scan.put(hexDigitCodeUnit(shifted(octet, 0, 0xf))),
   ];
-  /** The escapes of `cp`'s UTF-8 sequence of `length` octets (RFC 3629). */
-  const utf8 = (length: keyof typeof LEAD_OCTET): NeutralInstr[] =>
-    Array.from({ length }, (_, position) => {
-      const shift = 6 * (length - 1 - position);
-      const lead: NeutralInstr[] = [localGet(cp), i32Const(shift), { op: "i32.shr_u" }, i32Const(LEAD_OCTET[length])];
-      const continuation = [...shifted(cp, shift, 0x3f), i32Const(CONTINUATION_OCTET)];
-      return percent([...(position === 0 ? lead : continuation), { op: "i32.or" }]);
-    }).flat();
-  const upTo = (last: number, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
-    localGet(cp),
-    i32Const(last),
-    { op: "i32.le_u" },
-    ifEmpty(then, otherwise),
-  ];
   /** §11.1.4 CodePointAt with step 4.d.ii: `cp` of the pair at `i`, which moves to its low surrogate. */
   const pair: NeutralInstr[] = [
     ...increment(i),
@@ -114,18 +93,7 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
     ...masked(low, 0xfc00, LOW_SURROGATE),
     { op: "i32.eqz" },
     ifEmpty(malformed()),
-    localGet(c),
-    i32Const(HIGH_SURROGATE),
-    { op: "i32.sub" },
-    i32Const(10),
-    { op: "i32.shl" },
-    localGet(low),
-    i32Const(LOW_SURROGATE),
-    { op: "i32.sub" },
-    { op: "i32.add" },
-    i32Const(FIRST_ASTRAL),
-    { op: "i32.add" },
-    localSet(cp),
+    ...joinSurrogates(c, low, cp),
   ];
   return {
     locals: scan.locals,
@@ -143,7 +111,7 @@ export function buildUriEncodeDefinition(bindings: UriBindings): StringScanDefin
           ifEmpty(malformed()),
           ...masked(c, 0xfc00, HIGH_SURROGATE),
           ifEmpty(pair),
-          ...upTo(0x7f, utf8(1), upTo(0x7ff, utf8(2), upTo(0xffff, utf8(3), utf8(4)))),
+          ...utf8Sequence(cp, percent),
         ]),
       ]),
       ...scan.answer(),

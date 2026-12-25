@@ -36,6 +36,13 @@ function callersOf(bodies: ReadonlyMap<IrFunction, { calls: readonly Call[] }>) 
   return callers;
 }
 
+/** Most values have one use, and a push onto an empty array reserves room for 17. */
+function addUse(edges: Map<IrValueId, IrValueId[]>, from: IrValueId, to: IrValueId): void {
+  const uses = edges.get(from);
+  if (uses) uses.push(to);
+  else edges.set(from, [to]);
+}
+
 function inspect(
   fn: IrFunction,
   types: ReturnType<typeof irValueTypes>,
@@ -55,9 +62,7 @@ function inspect(
       origins.set(to, "unknown");
       return;
     }
-    const targets = edges.get(from) ?? [];
-    targets.push(to);
-    edges.set(from, targets);
+    addUse(edges, from, to);
   }
   function branch({ target, args }: IrBranch) {
     blocks.get(target)?.blockArgs.forEach((value, i) => edge(args[i], value));
@@ -138,9 +143,7 @@ export function preparedReturnedArguments(
         if (index === "unknown") merge(result, "unknown");
         else if (index !== undefined) {
           const source = args[index]!;
-          const uses = edges.get(source) ?? [];
-          if (!uses.includes(result)) uses.push(result);
-          edges.set(source, uses);
+          if (!edges.get(source)?.includes(result)) addUse(edges, source, result);
         }
       }
       for (const source of edges.keys()) if (origins.has(source)) changed.add(source);

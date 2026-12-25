@@ -22,6 +22,7 @@ import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
+import { separateWrittenDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -328,7 +329,7 @@ function getLibSource(name: string): string | undefined {
   return undefined;
 }
 
-/** (#9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
+/** (#9168, #9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
 export function isDomDeclaration(declaration: ts.Node): boolean {
   const { fileName, text } = declaration.getSourceFile();
   const dom = getLibSource("lib.dom.d.ts") ?? "";
@@ -503,12 +504,12 @@ export interface AnalyzeOptions {
    */
   requireIsOrdinary?: boolean;
   /**
-   * Every source, or (#8894) each of these files, is a Module (§16.2), even one that imports and exports nothing: its top level is strict, its
-   * bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
+   * (#8894) Each of these files is a Module (§16.2), even one that imports and exports nothing: its top level is
+   * strict, its bindings are its own, and `await` is a keyword there, so `await /1/` awaits a regular expression.
    *
    * Only consumed by `analyzeMultiSource`.
    */
-  moduleGoal?: boolean | ReadonlySet<string>;
+  moduleGoal?: ReadonlySet<string>;
 }
 
 /**
@@ -1209,14 +1210,15 @@ export function analyzeMultiSource(
   const bareSpecifierLookup = buildBareSpecifierLookup(normalizedFiles, specifierMap);
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
+  const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
-    ...(analyzeOptions?.jsDocIsComment ? { jsDocParsingMode: ts.JSDocParsingMode.ParseNone } : {}),
+    jsDocParsingMode,
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        const goal = moduleGoal instanceof Set && moduleGoal.has(name) ? asModule(languageVersion) : languageVersion;
-        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
+        const goal = moduleGoal?.has(name) ? asModule(languageVersion) : languageVersion;
+        return separateWrittenDefaultExport(parseUserSource(name, userContent, goal, true, multiFileScriptKind(name)));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1256,7 +1258,6 @@ export function analyzeMultiSource(
     noEmit: true,
     // Enable JSX parsing when any input file is .tsx/.jsx (#1531).
     ...(hasJsxFile ? { jsx: ts.JsxEmit.ReactJSX } : {}),
-    ...(moduleGoal === true ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
   };
   if (analyzeOptions?.allowJs) {
     compilerOptions.allowJs = true;
@@ -1282,7 +1283,7 @@ export function analyzeMultiSource(
   const { program, refusals: fixedWidthRefusals } =
     analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
       ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
-          prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+          prepare(compilerHost.getSourceFile(fileName, { languageVersion, jsDocParsingMode })!),
         )
       : { program: written, refusals: [] };
 

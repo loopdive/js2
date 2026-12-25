@@ -321,8 +321,11 @@ export function symbolMethodOf(
   const reaching =
     (prototype: string, holder: string): Arm =>
     (r) => {
-      const walk = keyPathReaches(b, object, prototype, key);
-      return [...walk.instrs, b.branch(walk.precedes, inherited(holder), modelled, r, CARRIER)];
+      const precedes = b.fresh();
+      return [
+        ...keyPathReaches(b, object, prototype, key, precedes),
+        b.branch(precedes, inherited(holder), modelled, r, CARRIER),
+      ];
     };
   const generator = GENERATOR_ROOTS.filter(
     ({ family, symbols }) =>

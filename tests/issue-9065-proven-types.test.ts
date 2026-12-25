@@ -13,9 +13,14 @@ import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 
 type Files = Readonly<Record<string, string>>;
 
+/** The functions that the host, or the entry made for it, calls. */
+const HARNESS: ReadonlySet<string> = new Set(["body", "run"]);
+
 /** `f(a number) string` for each function that has a proven type. */
 function proven(files: Files, entry = "main.js"): string[] {
-  const { checker, sourceFiles, entryFile } = analyzeMultiSource({ ...files }, entry, undefined, { allowJs: true });
+  // (#9274) The entry is the one the compiler makes for the host, as `standaloneSourceAnalysis` asks for it.
+  const options = { allowJs: true, typesAreHints: true };
+  const { checker, sourceFiles, entryFile } = analyzeMultiSource({ ...files }, entry, undefined, options);
   const types = new Map(
     provenTypes(checker, sourceFiles, entryFile).map(({ declaration, type }) => [declaration, type]),
   );
@@ -26,7 +31,7 @@ function proven(files: Files, entry = "main.js"): string[] {
         types.has(parameter) ? `${parameter.name.getText()} ${types.get(parameter)}` : parameter.name.getText(),
       );
       const isTyped = types.has(statement) || statement.parameters.some((parameter) => types.has(parameter));
-      if (isTyped && statement.name!.text !== "body")
+      if (isTyped && !HARNESS.has(statement.name!.text))
         found.push(`${statement.name!.text}(${parameters.join(", ")}) ${types.get(statement) ?? ""}`.trim());
     }
   return found;
@@ -145,38 +150,79 @@ export function doubled() { return twice(cfg.n); }
 export function sep() { return cfg.sep; }
 export function half() { return Math.floor(2.5); }`;
 
+/** What is proven of `lib.js` where no other module reads or changes more than its functions. */
+const WHOLE_LIB = [
+  "mul(a number, b number) number",
+  "text(n) string",
+  "twice(v number) number",
+  "doubled() number",
+  "sep() string",
+  "half() number",
+];
+
 interface Module {
   /** The entry, beside `lib.js`. */
   readonly main: string;
   readonly types: readonly string[];
+  /** More of `lib.js`, and a module between the two. */
+  readonly lib?: string;
+  readonly mid?: string;
   /** What `run(7)` answers. */
-  readonly answer: number;
+  readonly answer: number | undefined;
 }
 
 const MODULES: Readonly<Record<string, Module>> = {
   "a typed entry that only passes values": {
     main: `import { mul as m } from "./lib.js";
       export function run(n: number): number { return Number(m(n, 2)); }`,
-    types: [
-      "mul(a number, b number) number",
-      "text(n) string",
-      "twice(v number) number",
-      "doubled() number",
-      "sep() string",
-      "half() number",
-    ],
+    types: WHOLE_LIB,
     answer: 14,
+  },
+  "a typed entry that answers a Boolean": {
+    main: `import { mul } from "./lib.js";
+      export function run(n: number): boolean { return !mul(n, 0); }`,
+    types: WHOLE_LIB,
+    answer: 1,
+  },
+  "an entry without a result": {
+    main: `import { mul } from "./lib.js";
+      export function run(n: number): void { mul(n, 2); }`,
+    types: WHOLE_LIB,
+    answer: undefined,
+  },
+  "an entry that hands an object of the module back to it": {
+    main: `import { cfg, set, doubled } from "./lib.js";
+      export function run(n: number): number { set(cfg, n); return Number(doubled()); }`,
+    lib: "export function set(o, n) { o.n = '1' + n; }",
+    types: ["half() number", "set(o, n number)"],
+    answer: 1717,
+  },
+  "a module that exports an object of another one": {
+    main: `import { c, t, doubled } from "./mid.js";
+      export function run(n: number): number { t(c, n); return Number(doubled()); }`,
+    lib: "export function set(o, n) { o.n = '1' + n; }",
+    mid: `import { cfg, set, doubled } from "./lib.js"; export { cfg as c, set as t, doubled };`,
+    types: ["half() number", "set(o, n number)"],
+    answer: 1717,
+  },
+  "a module that exports a namespace": {
+    main: `import { l } from "./mid.js"; import { set, doubled } from "./lib.js";
+      export function run(n: number): number { set(l, n); return Number(doubled()); }`,
+    lib: "export function set(o, n) { o.cfg.n = '1' + n; }",
+    mid: `import * as l from "./lib.js"; export { l };`,
+    types: [],
+    answer: 1717,
   },
   "a function another module calls": {
     main: `import { mul, text as t } from "./lib.js";
       export function run(n: number): number { return mul(n, 2) + t(n).length; }`,
-    types: ["mul(a number, b number)", "text(n number)"],
+    types: ["mul(a number, b number) number", "text(n number)", "half() number"],
     answer: 16,
   },
   "a function another module calls with a string": {
     main: `import { mul, text } from "./lib.js";
       export function run(n: number): number { return mul("3", n) + text("abc").length + text(n).length; }`,
-    types: ["mul(a, b number)"],
+    types: ["mul(a, b number) number", "half() number"],
     answer: 27,
   },
   "a module read as an object": {
@@ -188,13 +234,13 @@ const MODULES: Readonly<Record<string, Module>> = {
   "a module that changes another one's number": {
     main: `import { cfg, doubled } from "./lib.js";
       export function run(n: number): number { cfg.n = "4"; return Number(doubled()) + n; }`,
-    types: [],
+    types: ["half() number"],
     answer: 51,
   },
   "a module that changes another one's string": {
     main: `import { cfg, sep } from "./lib.js";
       export function run(n: number): number { cfg.sep = 5; return sep() + n; }`,
-    types: [],
+    types: ["half() number"],
     answer: 12,
   },
   "a module that changes a built-in": {
@@ -206,8 +252,8 @@ const MODULES: Readonly<Record<string, Module>> = {
 };
 
 describe("across modules", () => {
-  it.each(Object.entries(MODULES))("%s", async (_name, { main, types, answer }) => {
-    const files = { "lib.js": LIB, "main.ts": main };
+  it.each(Object.entries(MODULES))("%s", async (_name, { main, lib = "", mid = "", types, answer }) => {
+    const files = { "lib.js": LIB + lib, "mid.ts": mid, "main.ts": main };
     expect(proven(files, "main.ts")).toEqual(types);
     const result = await compileMulti({ ...files }, "main.ts", {
       ...laneOptions("wasmgc"),
@@ -219,6 +265,47 @@ describe("across modules", () => {
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
     (exports.__module_init as (() => void) | undefined)?.();
     expect((exports.run as (n: number) => number)(7)).toBe(answer);
+  });
+
+  it("a default export, and names that come through a star", () => {
+    const lib = "export default function twice(x) { return x * 2; } export function half(x) { return x / 2; }";
+    const main = (call: string) =>
+      `import d from './a.js'; import { half } from './lib.js'; export function run() { return d(${call}) + half(4); }`;
+    const files = { "a.js": lib, "lib.js": "export * from './a.js';" };
+    expect(proven({ ...files, "main.js": main("2") })).toEqual(["twice(x number) number", "half(x number) number"]);
+    expect(proven({ ...files, "main.js": main("'2'") })).toEqual(["twice(x) number", "half(x number) number"]);
+    const both = "export * from './a.js'; export { default as double } from './a.js';";
+    expect(proven({ ...files, "lib.js": both, "main.js": main("2") })).toEqual([
+      "twice(x number) number",
+      "half(x number) number",
+    ]);
+  });
+
+  it("a function that is taken with its module", () => {
+    const files = {
+      "a.js": "function f(x) { return x; } export { f as g };",
+      "b.js": "export * as ns from './a.js';",
+      "main.js": "import { ns } from './b.js'; import { g } from './a.js'; ns.g('a'); g(2); export function run() {}",
+    };
+    expect(proven(files)).toEqual([]);
+    expect(proven({ ...files, "b.js": "export const ns = 1;" })).toEqual(["f(x number) number"]);
+  });
+
+  it("a function beside a module that is an object", () => {
+    const files = {
+      "a.js": "export function f(x) { return x < 2 ? x : f(x - 1) + 1; }",
+      "b.js": "export const k = 1; export function g(x) { return x; }",
+      "main.js": "import * as b from './b.js'; import { f } from './a.js'; f(b.k ? 2 : 3); export function run() {}",
+    };
+    expect(proven(files)).toEqual(["f(x number) number"]);
+  });
+
+  it("a function the host calls through a star", () => {
+    const files = {
+      "a.js": "export function f(x) { return x * 2; }",
+      "main.js": "import { f } from './a.js'; export * from './a.js'; f(2);",
+    };
+    expect(proven(files)).toEqual([]);
   });
 
   it("the entry's own exports stay as the host calls them", () => {

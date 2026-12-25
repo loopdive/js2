@@ -3,7 +3,7 @@
 // #8949 — a direct `eval` in a class whose literal text PerformEval rejects (`frontend/eval/early-errors.ts`).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { elideDeadTopLevelBindings } from "../src/deadcode-elide.js";
-import { rejectsLiteralEvalText } from "../src/ir/eval/literal-dynamic-code.js";
+import { rejectsLiteralEvalText } from "../src/ir/eval/literal-eval-site.js";
 import { isDirectEvalCall } from "../src/shared/body-references-own-this.js";
 import { ts } from "../src/ts-api.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";

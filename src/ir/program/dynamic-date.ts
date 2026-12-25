@@ -4,19 +4,21 @@ import {
   DATE_COMPONENT_SETTERS,
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
+  DATE_PART_TEXTS,
   DATE_SET_YEAR,
   DATE_TO_ISO_STRING,
   type DateComponent,
   type DateComponentGetter,
   type DateComponentSetter,
   type DateFieldMethod,
+  type DatePartText,
 } from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { CLOCK_NOW } from "../../shared/contracts/host-time.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
-import { dateText, isDateTextMethod } from "./date-texts.js";
 import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -31,13 +33,8 @@ import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-k
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 import { argumentString } from "./string-operands.js";
 
-/**
- * (#8154) A native program holds no clock capability (#8062): its current time is frozen at the epoch, as the
- * standalone async clock's (`async.native.clock-zero`). `new Date()` and `Date.now()` read it. Standalone-only policy
- * until #8062: this legalization runs only on the native dynamic lane (`nativeDynamicLane`: wasmgc standalone), so a
- * WASI program, whose legacy Date reads `clock_time_get`, never gets the frozen time.
- */
-const FROZEN_CLOCK_TIME = 0;
+/** (#8154) The current time, which `new Date()` and `Date.now()` read. */
+const currentTime = (result: IrValueId): IrInstr => realmCall(CLOCK_NOW, [], result);
 
 /** A method's call, by its receiver and arguments alone. */
 type DateCall = InPlaceCall & Pick<BuiltinCall, "argumentVector">;
@@ -100,7 +97,7 @@ function dateCalendarTime(
 /** (#7909) A call of the realm's `Date.now`: the current time. */
 export function dateNow(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const time = b.fresh();
-  return [numberConst(FROZEN_CLOCK_TIME, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
+  return [currentTime(time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
 export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -140,10 +137,9 @@ export function dynamicDateConstruction(
   const result = instr.result!;
   const input = args[0];
   const time = b.fresh();
-  if (instr.kind !== "dyn.construct")
-    return [numberConst(FROZEN_CLOCK_TIME, time), realmCall("js.object.date-to-string", [time], result)];
+  if (instr.kind !== "dyn.construct") return [currentTime(time), realmCall("js.object.date-to-string", [time], result)];
   const create = realmCall("js.object.create-date", [time], result);
-  if (input === undefined) return [numberConst(FROZEN_CLOCK_TIME, time), create];
+  if (input === undefined) return [currentTime(time), create];
   if (args.length > 1) return dateOfArguments(b, { instr, args }, result);
   return [...valueTime(b, instr, input, time), create];
 }
@@ -322,8 +318,13 @@ function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, res
 }
 
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
+const isPartText = (name: DateFieldMethod): name is DatePartText =>
+  (DATE_PART_TEXTS as readonly DateFieldMethod[]).includes(name);
 
-/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713, #8903) a text. */
+/**
+ * (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, (#8713) `toISOString`, or
+ * (#9406) a text of the day, the time of day or both in UTC.
+ */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
   call: DateCall,
@@ -337,7 +338,8 @@ export function dateFieldMethod(
       const [time, value] = [b.fresh(), b.fresh()];
       const read = realmCall("js.object.date-time", [call.receiver], time);
       if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
-      if (isDateTextMethod(name)) return [read, ...dateText(b, call.instr, time, name, r)];
+      if (isPartText(name))
+        return [read, ...b.selectorCall("js.object.date-part-text", [time], DATE_PART_TEXTS.indexOf(name), r)];
       return [
         read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),

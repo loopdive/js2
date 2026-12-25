@@ -20,7 +20,7 @@ import {
   type CarrierOperands,
   type Definition,
 } from "./realm-buffer-bodies.js";
-import { elementStart, isValidIndex, type RealmTypedArrayOperands } from "./realm-typed-array-bodies.js";
+import { elementStart, holdsBigInts, isValidIndex, type RealmTypedArrayOperands } from "./realm-typed-array-bodies.js";
 
 export interface RealmBigIntArrayOperands extends RealmTypedArrayOperands {
   readonly bigints: BigIntCarrierTypes;
@@ -32,14 +32,6 @@ export interface RealmBigIntArrayOperands extends RealmTypedArrayOperands {
 }
 
 const LITTLE_ENDIAN = [i32(1)];
-
-/** Whether (an i32) the [[ContentType]] of the TypedArray carrier `view` pushes is BigInt. */
-const holdsBigInts = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
-  ...view,
-  slotOf(d, "element"),
-  i32(TYPED_ARRAY_ELEMENTS.length),
-  { op: "i32.ge_u" },
-];
 
 /** Whether (an i32) the value in the local `value` is of the [[ContentType]] of the TypedArray in the local `array`. */
 export const isOfContentType = (
@@ -72,7 +64,7 @@ function atBigIntElement(
       ...isValidIndex(d, [get(view)], index),
       { op: "i32.eqz" },
       ifEmpty([...invalid, { op: "return" }]),
-      ...elementStart(d, [get(view)], index, BIGINT_ELEMENT_SIZE),
+      ...elementStart(d, [get(view)], [get(index)], i32(BIGINT_ELEMENT_SIZE)),
       set(start),
       ...then,
       { op: "return" },

@@ -8,6 +8,70 @@
 
 import type { ImportIntent } from "../index.js";
 
+// (#6792) Members that mutate the receiver's PARENT or siblings. On a contained
+// node that stays inside the fence; on domRoot itself it writes outside it, so
+// the root may use only its inward mutators (append, innerHTML, "beforeend", …).
+const outwardMethods = new Set(["remove", "after", "before", "replaceWith"]);
+const outwardSetters = new Set(["outerHTML", "outerText"]);
+const outwardPosition = /^(?:beforebegin|afterend)$/i; // insertAdjacent* position
+
+/** Whether setting `member` of the container root writes outside it. */
+export const setsOutside = (member: string): boolean => outwardSetters.has(member);
+
+/** Whether calling `member` of the container root writes outside it. */
+export function callsOutside(member: string, args: unknown[]): boolean {
+  if (outwardMethods.has(member)) return true;
+  if (!member.startsWith("insertAdjacent") || args.length === 0) return false;
+  // The DOM gets the text that is checked here, not an object that may answer another one.
+  const position = (args[0] = `${args[0]}`);
+  return outwardPosition.test(position);
+}
+
+/** Reads `name` as the DOM defines it: a form's own properties give way to those of its fields' names. */
+function domGetter(sample: object, name: string): (object: object) => any {
+  for (let at: object | null = sample; at; at = Object.getPrototypeOf(at)) {
+    const get = Object.getOwnPropertyDescriptor(at, name)?.get;
+    if (get) return (object) => get.call(object);
+  }
+  return (object) => (object as Record<string, unknown>)[name];
+}
+
+/** (#9168) The part of a page that is `root` and what is in there, shadow trees included. */
+export class DomSubtree {
+  private readonly typeOf: (object: object) => number | undefined;
+  private readonly parentOf: (node: object) => object | null;
+
+  constructor(private readonly root: object) {
+    this.typeOf = domGetter(root, "nodeType");
+    this.parentOf = domGetter(root, "parentNode");
+  }
+
+  isNode(object: object): boolean {
+    try {
+      return typeof this.typeOf(object) === "number";
+    } catch {
+      return false; // The DOM's own getter refuses what is no node.
+    }
+  }
+
+  /** Whether `node` is in the part, or in a tree apart from the page, such as a new element. */
+  holds(node: object): boolean {
+    const path = this.pathOf(node);
+    return path.includes(this.root) || path.at(-1) !== this.pathOf(this.root).at(-1);
+  }
+
+  /** `node` and all it is in. */
+  private pathOf(node: object): object[] {
+    const path: object[] = [];
+    for (let at: object | null | undefined = node; at; ) {
+      path.push(at);
+      const isFragment: boolean = this.typeOf(at) === 11;
+      at = this.parentOf(at) ?? (isFragment ? (at as Partial<ShadowRoot>).host : null);
+    }
+    return path;
+  }
+}
+
 /** Wrap an extern_class import function with DOM containment logic.
  *  Restricts DOM access to the subtree rooted at `domRoot`. */
 export function wrapWithDomContainment(
@@ -23,12 +87,6 @@ export function wrapWithDomContainment(
   // Dangerous properties — block entirely (return null)
   const blockedProps = new Set(["ownerDocument", "baseURI", "getRootNode"]);
 
-  // (#6792) Members that mutate the receiver's PARENT or siblings. On a contained
-  // node that stays inside the fence; on domRoot itself it writes outside it, so
-  // the root may use only its inward mutators (append, innerHTML, "beforeend", …).
-  const outwardMethods = new Set(["remove", "after", "before", "replaceWith"]);
-  const outwardSetters = new Set(["outerHTML", "outerText"]);
-  const outwardPosition = /^(?:beforebegin|afterend)$/i; // insertAdjacent* position
   const rootViolation = (verb: string) =>
     new Error(`DOM containment violation: ${verb} "${member}" on the container root would mutate outside it`);
 
@@ -80,7 +138,7 @@ export function wrapWithDomContainment(
   // For set actions
   if (action === "set" && member) {
     return (self: any, v: any) => {
-      if (self === domRoot && outwardSetters.has(member)) throw rootViolation("setting");
+      if (self === domRoot && setsOutside(member)) throw rootViolation("setting");
       if (self !== domRoot && isNodeLike(self) && !isContained(self)) {
         throw new Error(`DOM containment violation: setting "${member}" on element outside container`);
       }
@@ -107,12 +165,9 @@ export function wrapWithDomContainment(
     }
 
     // Containment check on self; on the root itself, refuse the outward subset.
-    const adjacent = member.startsWith("insertAdjacent");
     return (self: any, ...args: any[]) => {
       if (self === domRoot) {
-        // Convert the position once so the value checked is the value the DOM sees.
-        if (adjacent && args.length > 0) args[0] = `${args[0]}`;
-        if (outwardMethods.has(member) || (adjacent && outwardPosition.test(args[0]))) throw rootViolation("calling");
+        if (callsOutside(member, args)) throw rootViolation("calling");
       } else if (isNodeLike(self) && !isContained(self)) {
         throw new Error(`DOM containment violation: calling "${member}" on element outside container`);
       }

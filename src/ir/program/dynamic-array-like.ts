@@ -83,8 +83,7 @@ export function arrayLikeReceiver(
   const object = b.fresh();
   const kinds = receiverKinds(b, receiver, detached);
   const toObject = arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, onString, object);
-  if (onString === undefined) return [...toObject, ...body(object)(result)];
-  if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
+  if (onString === undefined || !b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }

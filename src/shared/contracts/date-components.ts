@@ -90,17 +90,12 @@ export const DATE_SET_YEAR = "setYear";
 /** The ISO text of the time value (§21.4.4.36). */
 export const DATE_TO_ISO_STRING = "toISOString";
 
-/**
- * (#8903) The other texts of a time value: §21.4.4.43, §21.4.4.35 and §21.4.4.42. A locale's texts are not among them:
- * there is no locale data.
- */
-export const DATE_TEXT_METHODS = ["toUTCString", "toDateString", "toTimeString"] as const;
-export type DateTextMethod = (typeof DATE_TEXT_METHODS)[number];
-/** How `toString`'s text ends, after the time of day: the native Date's zone is UTC. */
-export const DATE_TEXT_ZONE = " GMT+0000 (Coordinated Universal Time)";
-
 /** (#8903) §21.4.4.37: `toISOString` of any object whose primitive is no non-finite Number (`date-to-json.ts`). */
 export const DATE_TO_JSON = "toJSON";
+
+/** (#9406) The texts of a part of the time value, and of all of it in UTC (§21.4.4.35, .42, .43), by position. */
+export const DATE_PART_TEXTS = ["toDateString", "toTimeString", "toUTCString"] as const;
+export type DatePartText = (typeof DATE_PART_TEXTS)[number];
 
 /** (#8297) ToDateString's method, which ToPrimitive of a Date calls (`valueOf` is a time method). */
 export const DATE_TO_STRING_METHOD = "toString";
@@ -114,6 +109,7 @@ export const DATE_CONTRACTS = Object.freeze([
   "js.object.date-component",
   "js.object.date-iso-string",
   "js.object.date-to-string",
+  "js.object.date-part-text",
   "js.object.date-parse",
 ] as const);
 export type DateContract = (typeof DATE_CONTRACTS)[number];
@@ -123,7 +119,7 @@ export const DATE_FIELD_METHODS = [
   ...(Object.keys(DATE_COMPONENT_GETTERS) as DateComponentGetter[]),
   DATE_SET_YEAR,
   DATE_TO_ISO_STRING,
-  ...DATE_TEXT_METHODS,
+  ...DATE_PART_TEXTS,
   ...(Object.keys(DATE_COMPONENT_SETTERS) as DateComponentSetter[]),
 ] as const;
 export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];

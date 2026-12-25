@@ -24,7 +24,7 @@ import { createRequire } from "module";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
-import { proposalReason } from "./lib/test262-proposals.mjs";
+import { folderScope, proposalReason } from "./lib/test262-scopes.mjs";
 import { frontmatterList } from "./test262-frontmatter.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -341,8 +341,13 @@ const FEATURE_EDITION: Record<string, number> = {
 const PROPOSAL = -1; // a proposal: in no published edition
 const UNCLASSIFIED_LEGACY = -2; // frontmatter present, no edition marker at all
 const UNCLASSIFIED_UNTAGGED = -3; // modern `esid:`, no edition-specific feature tag
+const STAGING = -4; // test262's staging folder
+const INTL = -5; // ECMA-402
 
-const EDITION_NAMES: Record<number, string> = {
+/** The group of a test that is in no edition, by the scope its result row records (#9306). */
+const GROUP_OF_SCOPE: Record<string, number> = { proposal: PROPOSAL, staging: STAGING, intl: INTL };
+
+export const EDITION_NAMES: Record<number, string> = {
   5: "ES5",
   2015: "ES2015",
   2016: "ES2016",
@@ -360,6 +365,8 @@ const EDITION_NAMES: Record<number, string> = {
   [PROPOSAL]: "Proposals",
   [UNCLASSIFIED_LEGACY]: "Unclassified (legacy)",
   [UNCLASSIFIED_UNTAGGED]: "Unclassified (untagged)",
+  [STAGING]: "Staging",
+  [INTL]: "Intl (ECMA-402)",
 };
 
 const EDITION_ORDER = [
@@ -380,6 +387,8 @@ const EDITION_ORDER = [
   PROPOSAL,
   UNCLASSIFIED_LEGACY,
   UNCLASSIFIED_UNTAGGED,
+  STAGING,
+  INTL,
 ];
 
 /**
@@ -399,6 +408,8 @@ export function editionStringToYear(label: string): number | undefined {
   if (s === "Unclassified (untagged)") return UNCLASSIFIED_UNTAGGED;
   if (s === "ES5") return 5;
   if (s === "Proposals") return PROPOSAL;
+  if (s === EDITION_NAMES[STAGING]) return STAGING;
+  if (s === EDITION_NAMES[INTL]) return INTL;
   const m = /^ES(\d{4})$/.exec(s);
   if (m) return Number(m[1]);
   return undefined;
@@ -474,10 +485,14 @@ export function parseFrontmatter(filePath: string): Frontmatter {
 
 /**
  * Determine the ES edition year for a test file based on frontmatter.
- * Returns 5 for ES5, 2015 and later for ES2015+, a sentinel below 0 for a proposal or an unclassified test.
+ * Returns 5 for ES5, 2015 and later for ES2015+, a sentinel below 0 for a test in no edition.
  * `filePath` is the test's path on disk: a harness self-test is read (#8270).
  */
 export function classifyEdition(fm: Frontmatter, filePath: string): number {
+  // Before any frontmatter: an ECMA-402 test may carry an `es5id` too.
+  const folder = folderScope(filePath.replace(/\\/g, "/"));
+  if (folder) return GROUP_OF_SCOPE[folder.scope]!;
+
   // Priority 1: explicit es5id → ES5
   if (fm.es5id) return 5;
 
@@ -965,9 +980,10 @@ async function main() {
 
     if (record.scope_official === false || record.scope === "proposal") {
       const proposalKey = editionBucket(record, hostFree);
-      const proposalBucket = buckets[PROPOSAL] ?? (buckets[PROPOSAL] = { pass: 0, fail: 0, ce: 0, skip: 0 });
-      proposalBucket[proposalKey]++;
-      fileEditions[stripTestPrefix(file)] = EDITION_NAMES[PROPOSAL];
+      const group = GROUP_OF_SCOPE[record.scope ?? "proposal"] ?? PROPOSAL;
+      const groupBucket = (buckets[group] ??= { pass: 0, fail: 0, ce: 0, skip: 0 });
+      groupBucket[proposalKey]++;
+      fileEditions[stripTestPrefix(file)] = EDITION_NAMES[group]!;
       // Proposal tests are excluded from every EDITION bucket by design, but a
       // landing-page row for a proposal feature (import-defer, source-phase
       // imports; Temporal until #5173 reclassified it as ES2026) is scored by
@@ -1184,7 +1200,7 @@ async function main() {
       if (fileEditions[file] !== undefined) continue;
       const path = join(test262Root, "test", file);
       const fm = parseFrontmatter(path);
-      const edition = file.startsWith("staging/") ? PROPOSAL : classifyEdition(fm, path);
+      const edition = classifyEdition(fm, path);
       fileEditions[file] = EDITION_NAMES[edition] ?? `ES${edition}`;
       fromWalk++;
     }

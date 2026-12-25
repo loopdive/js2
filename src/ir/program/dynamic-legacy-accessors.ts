@@ -21,7 +21,8 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
+import { withPrototype } from "./dynamic-set-prototype.js";
 
 type Field = "get" | "set";
 
@@ -179,18 +180,11 @@ export const setProto: Algorithm = (b, { instr, receiver, args }, result) => {
       r,
       CARRIER,
     );
-  return [
-    ...proto.instrs,
-    ...b.answeringProxies.splitKinds(
-      instr,
-      proto.value,
-      (kind) => kind === "null" || IS_OBJECT[kind],
-      (r) => [...objectStatic(b, instr, "setPrototypeOf", [receiver, proto.value], b.fresh()), ...unread(r)],
-      () => unchanged,
-      result,
-      CARRIER,
-    ),
+  const changed: Arm = (r) => [
+    ...objectStatic(b, instr, "setPrototypeOf", [receiver, proto.value], b.fresh()),
+    ...unread(r),
   ];
+  return [...proto.instrs, ...withPrototype(b, instr, proto.value, changed, unchanged)(result)];
 };
 
 export const OBJECT_ACCESSOR_ALGORITHMS: Readonly<Record<ObjectAccessorMethod, Algorithm>> = {

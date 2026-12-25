@@ -38,7 +38,7 @@ import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, directUses, entryUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import { asVal, irTypeEquals, irVal } from "../core/types.js";
-import { isFrameViewed } from "../core/frame-forms.js";
+import { isFrameViewed, isInstanceViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
@@ -1631,8 +1631,10 @@ function binopResultKind(op: import("../core/nodes.js").IrBinop): ValType["kind"
     case "i32.sub":
     case "i32.mul":
     case "i32.div_s":
+      return "i32";
+    case "i64.add":
     case "i64.rem_s":
-      return op === "i64.rem_s" ? "i64" : "i32";
+      return "i64";
     default:
       // All remaining binops are comparisons / i32 logical → i32 (bool).
       return "i32";
@@ -1666,7 +1668,11 @@ function unopResultKind(op: import("../core/nodes.js").IrUnop): ValType["kind"] 
       return "i32";
     case "i32.trunc_sat_f64_s":
       return "i32";
+    case "i32.wrap_i64":
+      return "i32";
     case "i64.trunc_f64_s":
+    case "i64.extend_i32_s":
+    case "i64.extend_i32_u":
       return "i64";
     default:
       return op === "i64.reinterpret_f64" ? "i64" : null;
@@ -1685,8 +1691,11 @@ function unopOperandKind(op: import("../core/nodes.js").IrUnop): ValType["kind"]
     case "i32.eqz":
     // (#3168) the boolean-ToNumber conversion consumes the i32 0/1.
     case "f64.convert_i32_s":
+    case "i64.extend_i32_s":
+    case "i64.extend_i32_u":
       return "i32";
     case "f64.convert_i64_s":
+    case "i32.wrap_i64":
       return "i64";
     // ref.is_null takes a ref/externref/funcref — not a fixed scalar; skip.
     default:
@@ -2179,8 +2188,10 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
     }
     case "coerce.from_externref": {
       // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
+      // (#9045) A reference to a sealed instance is one already, and this only proves it more exactly.
       const from = valKindOf(typeOf, instr.value);
-      if (from !== null && from !== "externref")
+      const operand = typeOf.get(instr.value);
+      if (from !== null && from !== "externref" && !(operand && isInstanceViewed(operand)))
         roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
       if (instr.resultType && !isFrameViewed(instr.resultType))
         roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);

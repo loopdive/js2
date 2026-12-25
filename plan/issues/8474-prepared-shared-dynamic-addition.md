@@ -1,7 +1,9 @@
 ---
 id: 8474
 title: "Prepared IR path: a dynamic `+` adds Numbers in place and shares the rest of its algorithm"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8499
 assignee: ttraenkler/claude-lead
 created: 2026-12-22
 updated: 2026-12-22

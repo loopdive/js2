@@ -52,88 +52,72 @@ function page(query = "", hash = "") {
   return { state: window.t262ViewState, window, requests, href: () => url.href, reloads: () => reloads };
 }
 
-const unavailableStatus = (reason) => async () => ({
-  ok: true,
-  json: async () => ({
-    schema: "test262-compiler-path-status-v1",
-    compilerPath: "ir",
-    state: "unavailable",
-    reason,
-  }),
-});
-
-describe("website IR data selection", () => {
-  it("opens on the IR view and keeps the legacy view reachable", () => {
-    for (const query of ["", "?ir=1", "?edition=ES2015"]) assert.equal(page(query).state.read().ir, true, query);
-    // A bare `?ir` is `?ir=` to URLSearchParams.
-    for (const query of ["?ir", "?ir=", "?ir=0", "?mode=host", "?mode=host&ir=1"])
-      assert.equal(page(query).state.read().ir, false, query);
+describe("website conformance data selection", () => {
+  it("opens on WasmGC and offers linear memory", () => {
+    for (const query of ["", "?backend=", "?backend=wasmgc", "?backend=unknown", "?edition=ES2015"])
+      assert.equal(page(query).state.read().backend, "wasmgc", query);
+    assert.equal(page("?backend=linear").state.read().backend, "linear");
   });
 
-  it("writes only the legacy choice and round-trips both views", () => {
-    const view = page("?edition=ES2015");
-    view.state.write({ ir: false });
-    assert.equal(new URL(view.href()).searchParams.get("ir"), "0");
-    assert.equal(view.state.read().ir, false);
-    view.state.write({ ir: true });
-    assert.equal(new URL(view.href()).searchParams.has("ir"), false);
-    assert.equal(new URL(view.href()).searchParams.get("edition"), "ES2015");
-    assert.equal(view.state.read().ir, true);
-  });
-
-  it("keeps lane, edition, unrelated query and hash when switching path", () => {
-    const view = page("?ir=0&edition=ES2015&keep=yes", "#language");
-    view.state.write({ ir: true });
-    const selected = new URL(view.href());
-    assert.equal(selected.searchParams.has("ir"), false);
-    assert.equal(selected.searchParams.get("edition"), "ES2015");
-    assert.equal(selected.searchParams.get("keep"), "yes");
-    assert.equal(selected.hash, "#language");
-    view.state.write({ ir: false });
-    assert.equal(new URL(view.href()).searchParams.get("ir"), "0");
-    view.state.write({ mode: "host", ir: false });
-    assert.equal(new URL(view.href()).searchParams.get("ir"), "0");
-    assert.equal(new URL(view.href()).searchParams.get("mode"), "host");
-    assert.equal(view.state.read().ir, false);
-  });
-
-  it("reloads an IR document with an unavailable status as the legacy view", async () => {
-    const view = page("?edition=ES5");
-    // Even when replaceState is unavailable, the navigation itself carries ir=0,
-    // so the legacy document cannot reload back into the IR view.
-    view.window.history.replaceState = () => {
-      throw new Error("SecurityError");
-    };
-    view.window.fetch = unavailableStatus("Placeholder");
-    const node = { hidden: true, textContent: "" };
-    await view.state.applyIrStatus("./benchmarks/results", "standalone", node);
-    assert.equal(view.reloads(), 1);
-    assert.equal(new URL(view.href()).searchParams.get("ir"), "0");
-    assert.equal(new URL(view.href()).searchParams.get("edition"), "ES5");
-    assert.equal(view.state.read().ir, false);
-    assert.equal(node.hidden, true);
-  });
-
-  it("shows an unavailable status reason above the legacy numbers without reloading", async () => {
-    for (const query of ["?ir=0", "?mode=host"]) {
+  it("has no view of the older compiler path or the JS host (#9212)", () => {
+    for (const query of ["?ir=0", "?ir=", "?mode=host", "?mode=standalone&ir=0"]) {
       const view = page(query);
-      view.window.fetch = unavailableStatus("Placeholder");
-      const node = { hidden: true, textContent: "" };
-      await view.state.applyIrStatus("./benchmarks/results", "standalone", node);
-      assert.equal(view.reloads(), 0);
-      assert.equal(node.hidden, false);
-      assert.equal(node.textContent, "Placeholder");
+      assert.deepEqual({ ...view.state.read() }, { backend: "wasmgc", edition: null });
+      view.state.write({ edition: "ES5" });
+      assert.equal(new URL(view.href()).search, "?edition=ES5");
     }
   });
 
-  it("keeps the IR document when the status reports a measurement", async () => {
-    const view = page("");
-    view.window.fetch = async () => ({ ok: true, json: async () => ({ compilerPath: "ir", state: "measured" }) });
-    const node = { hidden: true, textContent: "" };
-    await view.state.applyIrStatus("./benchmarks/results", "standalone", node);
-    assert.equal(view.reloads(), 0);
-    assert.equal(view.state.read().ir, true);
-    assert.equal(node.hidden, true);
+  it("keeps backend, unrelated query and hash when the edition changes", () => {
+    const view = page("?backend=linear&edition=ES2015&keep=yes", "#language");
+    view.state.write({ edition: "ES5" });
+    const url = new URL(view.href());
+    assert.equal(url.searchParams.get("backend"), "linear");
+    assert.equal(url.searchParams.get("edition"), "ES5");
+    assert.equal(url.searchParams.get("keep"), "yes");
+    assert.equal(url.hash, "#language");
+    view.state.write({ edition: "overall" });
+    assert.equal(new URL(view.href()).searchParams.has("edition"), false);
+  });
+
+  it("carries the view and the destination's query and hash to the other surface", () => {
+    const { state } = page("?backend=linear&edition=ES2020");
+    assert.equal(
+      state.linkTo("./benchmarks/report.html?keep=yes#errors"),
+      "./benchmarks/report.html?keep=yes&backend=linear&edition=ES2020#errors",
+    );
+    assert.equal(state.linkTo("/", { backend: "wasmgc", edition: "overall" }), "/");
+  });
+
+  it("switches with links that take the current edition along", () => {
+    const view = page("?backend=linear");
+    const element = () => ({
+      attributes: {},
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+      addEventListener(_type, listener) {
+        this.click = listener;
+      },
+      append(...children) {
+        this.children = children;
+      },
+    });
+    view.window.document.createElement = element;
+    let links;
+    view.state.renderBackendSwitch({ replaceChildren: (...nodes) => (links = nodes) }, "#goals");
+    assert.deepEqual(
+      links.map((link) => link.children[0]),
+      ["WasmGC", "Linear memory"],
+    );
+    assert.deepEqual(
+      links.map((link) => link.attributes["aria-current"]),
+      [undefined, "true"],
+    );
+    assert.equal(links[0].href, "/project/#goals");
+    view.state.write({ edition: "ES2015" });
+    links[0].click();
+    assert.equal(links[0].href, "/project/?edition=ES2015#goals");
   });
 
   it("ships placeholder statuses that name what replaces them", () => {
@@ -147,107 +131,49 @@ describe("website IR data selection", () => {
     assert.equal(host.reason, "The JS-host lane is retired; it has no IR measurement.");
   });
 
-  it("round-trips IR and destination query/hash between the two surfaces", () => {
-    const view = page("?ir=0");
-    const link = view.state.linkTo("./benchmarks/report.html?keep=yes#errors", { mode: "host", edition: "ES2020" });
-    const next = new URL(link, view.href());
-    assert.equal(next.searchParams.get("ir"), "0");
-    assert.equal(next.searchParams.get("mode"), "host");
-    assert.equal(next.searchParams.get("edition"), "ES2020");
-    assert.equal(next.searchParams.get("keep"), "yes");
-    assert.equal(next.hash, "#errors");
-  });
-
-  it("leaves historical URLs and unlabelled payloads unchanged when IR is off", () => {
-    const view = page("?ir=0");
-    const historical = [{ edition: "ES2015" }];
-    assert.equal(
-      view.state.dataUrl("./benchmarks/results/test262-report.json"),
-      "./benchmarks/results/test262-report.json",
-    );
-    assert.equal(view.state.readData(historical, "editions"), historical);
-    assert.equal(
-      view.state.linkTo("./benchmarks/report.html", { mode: "standalone", edition: "overall" }),
-      "./benchmarks/report.html?ir=0",
-    );
-  });
-
-  it("routes reports, editions and history only to isolated IR artifacts", () => {
-    const view = page("?ir=1");
-    assert.equal(
-      view.state.dataUrl("./benchmarks/results/test262-report.json"),
-      "https://website.test/project/benchmarks/results/test262-ir-report.json",
-    );
-    assert.equal(
-      view.state.dataUrl("./benchmarks/results/test262-standalone-report.json"),
-      "https://website.test/project/benchmarks/results/test262-standalone-ir-report.json",
-    );
-    assert.equal(
-      view.state.dataUrl("./benchmarks/results/test262-editions.json"),
-      "https://website.test/project/benchmarks/results/ir/test262-editions.json",
-    );
-    assert.equal(
-      view.state.dataUrl("./benchmarks/results/runs/index.json"),
-      "https://website.test/project/benchmarks/results/ir/runs/index.json",
-    );
-    assert.throws(() => view.state.dataUrl("https://raw.githubusercontent.com/legacy/report.json"));
-  });
-
-  it("routes every per-edition and strict-mode source of the standalone view to an IR artifact", () => {
-    const view = page("?ir=1");
+  it("routes every artifact to the selected backend's folder", () => {
     const results = "https://website.test/project/benchmarks/results";
-    // Edition bars, per-edition headline, edition trend, the report's edition
-    // filters, and the report that carries `strict_summary`.
-    for (const [regular, ir] of [
-      ["test262-standalone-editions.json", "ir/test262-standalone-editions.json"],
-      ["runs/standalone-editions-index.json", "ir/runs/standalone-editions-index.json"],
-      ["runs/standalone-index.json", "ir/runs/standalone-index.json"],
-      ["test262-category-editions.json", "ir/test262-category-editions.json"],
-      ["test262-file-editions.json", "ir/test262-file-editions.json"],
-      ["test262-standalone-report.json", "test262-standalone-ir-report.json"],
-    ])
-      assert.equal(view.state.dataUrl(`./benchmarks/results/${regular}`), `${results}/${ir}`);
+    for (const [file, wasmgc, linear] of [
+      [
+        "test262-standalone-report.json",
+        "test262-standalone-ir-report.json",
+        "ir/linear/test262-standalone-ir-report.json",
+      ],
+      [
+        "test262-standalone-editions.json",
+        "ir/test262-standalone-editions.json",
+        "ir/linear/test262-standalone-editions.json",
+      ],
+      [
+        "test262-category-editions.json",
+        "ir/test262-category-editions.json",
+        "ir/linear/test262-category-editions.json",
+      ],
+      ["runs/standalone-index.json", "ir/runs/standalone-index.json", "ir/linear/runs/standalone-index.json"],
+    ]) {
+      const href = `./benchmarks/results/${file}`;
+      assert.equal(page("").state.dataUrl(href), `${results}/${wasmgc}`);
+      assert.equal(page("?backend=linear").state.dataUrl(href), `${results}/${linear}`);
+      // The trend graph asks for a lane by name, whatever the page shows.
+      assert.equal(page("").state.dataUrl(href, "linear"), `${results}/${linear}`);
+      assert.equal(page("").state.dataUrl(href, "direct"), href);
+    }
+    assert.throws(() => page("").state.dataUrl("https://raw.githubusercontent.com/legacy/report.json"));
   });
 
-  it("reads lane-neutral edition maps from the standalone measurement but keeps editions lane-bound", async () => {
-    const view = page("?ir=1");
-    const envelope = {
-      compilerPath: "ir",
-      requestedCompilerPath: "ir",
-      measurementState: "measured",
-      compilerPathVerified: false,
-      executionCompilerPath: "unknown",
-      mode: { target: "standalone" },
-      attemptedCases: 1,
-      completedCases: 1,
-      skippedCases: 0,
-      compileErrorCases: 1,
-      compileTimeoutCases: 0,
-      verifiedExecutionCases: 0,
-      unverifiedExecutionCases: 1,
-      editions: [{ edition: "ES5", pass: 0, total: 1 }],
-      data: { editions: ["ES5"], files: {} },
-    };
-    view.window.fetch = async (href) => {
-      view.requests.push(href);
-      return { ok: true, json: async () => envelope };
-    };
-    const base = "./benchmarks/results";
-    assert.equal(await view.state.fetchData(`${base}/test262-file-editions.json`, "data"), envelope.data);
-    assert.equal(await view.state.fetchData(`${base}/test262-category-editions.json`, "data"), envelope.data);
-    assert.equal(await view.state.fetchData(`${base}/test262-standalone-editions.json`, "editions"), envelope.editions);
-    await assert.rejects(view.state.fetchData(`${base}/test262-editions.json`, "editions"));
-    // An absent artifact is an error for the caller to show as unmeasured, never a regular-lane request.
-    view.window.fetch = async (href) => {
-      view.requests.push(href);
-      return { ok: false, json: async () => ({}) };
-    };
-    await assert.rejects(view.state.fetchData(`${base}/test262-standalone-editions.json`, "editions"));
-    assert.ok(view.requests.every((href) => href.includes("/results/ir/")));
+  it("refuses another backend's measurement and reports a missing one", async () => {
+    const view = page("?backend=linear");
+    await assert.rejects(view.state.fetchData("./benchmarks/results/test262-standalone-report.json"));
+    view.window.fetch = async () => ({ ok: false, json: async () => ({}) });
+    await assert.rejects(view.state.fetchData("./benchmarks/results/test262-standalone-report.json"));
+    assert.deepEqual(view.requests, [
+      "https://website.test/project/benchmarks/results/ir/linear/test262-standalone-ir-report.json",
+    ]);
+    assert.equal(view.state.measurementLabel({}), "Linear memory · not measured yet");
   });
 
   it("refuses unlabelled, request-only, unknown-execution and incomplete IR envelopes", () => {
-    const view = page("?ir=1");
+    const view = page("");
     for (const payload of [
       { summary: {} },
       { compilerPath: "ir" },
@@ -264,7 +190,7 @@ describe("website IR data selection", () => {
   });
 
   it("accepts a synthetic measured all-compile-error envelope without claiming verified execution", () => {
-    const view = page("?ir=1");
+    const view = page("");
     // Synthetic reader-contract control only: not an actual compiler run,
     // corpus result, published measurement or execution proof.
     const rows = [
@@ -290,16 +216,16 @@ describe("website IR data selection", () => {
     };
     assert.equal(envelope.verifiedExecutionCases, 0);
     assert.equal(envelope.unverifiedExecutionCases, rows.length);
-    assert.equal(view.state.readData(envelope, "editions", "standalone"), envelope.editions);
-    assert.equal(view.state.readData(envelope, undefined, "standalone"), envelope);
-    assert.match(view.state.irMeasurementLabel(envelope, "standalone"), /verified IR executions 0/);
-    assert.throws(() => view.state.readData(envelope, "editions", "gc"));
-    assert.throws(() => view.state.readData({ ...envelope, attemptedCases: 0 }, "editions", "standalone"));
-    assert.throws(() => view.state.readData({ ...envelope, compilerPathVerified: true }, "editions", "standalone"));
+    assert.equal(view.state.readData(envelope, "editions"), envelope.editions);
+    assert.equal(view.state.readData(envelope), envelope);
+    assert.match(view.state.measurementLabel(envelope), /verified IR executions 0/);
+    assert.throws(() => view.state.readData(envelope, "editions", "linear"));
+    assert.throws(() => view.state.readData({ ...envelope, attemptedCases: 0 }, "editions"));
+    assert.throws(() => view.state.readData({ ...envelope, compilerPathVerified: true }, "editions"));
   });
 
   it("accepts a synthetic measured verified envelope only with matching count and runtime identity", () => {
-    const view = page("?ir=1");
+    const view = page("");
     // A failed runtime case can still have a verified compiler path. These
     // synthetic row identities establish counts only for this format control.
     const rows = [
@@ -324,139 +250,28 @@ describe("website IR data selection", () => {
     };
     assert.equal(envelope.verifiedExecutionCases, rows.length);
     assert.equal(envelope.unverifiedExecutionCases, 0);
-    assert.equal(view.state.readData(envelope, "editions", "standalone"), envelope.editions);
-    assert.equal(view.state.readData(envelope, undefined, "standalone"), envelope);
-    assert.throws(() => view.state.readData(envelope, "editions", "gc"));
-    assert.throws(() =>
-      view.state.readData({ ...envelope, requestedCompilerPath: "legacy" }, "editions", "standalone"),
-    );
-    assert.throws(() =>
-      view.state.readData({ ...envelope, verifiedExecutionCases: rows.length - 1 }, "editions", "standalone"),
-    );
-    assert.throws(() =>
-      view.state.readData({ ...envelope, executionCompilerPath: "unknown" }, "editions", "standalone"),
-    );
-  });
-
-  it("rejects request-only fetch data without reading historical report URLs", async () => {
-    const view = page("?ir=1");
-    await assert.rejects(view.state.fetchData("./benchmarks/results/test262-report.json"));
-    assert.deepEqual(view.requests, ["https://website.test/project/benchmarks/results/test262-ir-report.json"]);
-  });
-
-  it("reads a separate unavailable status without creating measured data", async () => {
-    const view = page("?ir=1");
-    view.window.fetch = async (href) => {
-      view.requests.push(href);
-      return {
-        ok: true,
-        json: async () => ({
-          schema: "test262-compiler-path-status-v1",
-          compilerPath: "ir",
-          compilerPathVerified: false,
-          executionCompilerPath: "unknown",
-          state: "unavailable",
-          reason: "IR-only compiler API unavailable",
-        }),
-      };
-    };
-    assert.equal(await view.state.irStatus("./benchmarks/results", "standalone"), "IR-only compiler API unavailable");
-    assert.deepEqual(view.requests, ["./benchmarks/results/test262-standalone-ir-status.json"]);
+    assert.equal(view.state.readData(envelope, "editions"), envelope.editions);
+    assert.equal(view.state.readData(envelope), envelope);
+    assert.throws(() => view.state.readData(envelope, "editions", "linear"));
+    assert.throws(() => view.state.readData({ ...envelope, requestedCompilerPath: "legacy" }, "editions"));
+    assert.throws(() => view.state.readData({ ...envelope, verifiedExecutionCases: rows.length - 1 }, "editions"));
+    assert.throws(() => view.state.readData({ ...envelope, executionCompilerPath: "unknown" }, "editions"));
   });
 });
 
-it("keeps historical measurement detail out of IR without removing source links", () => {
-  const html = readFileSync(resolve(import.meta.dirname, "../website/index.html"), "utf8");
-  const start = html.indexOf("// Measurement details have no IR dataset contract yet.");
-  const end = html.indexOf('if (!details.querySelector(".feat-test262-paths"))', start);
-  assert.ok(start >= 0 && end > start, "actual landing measurement-link branch is present");
-  const branch = html.slice(start, end);
-  const node = (tag = "div") => ({
-    tag,
-    className: "",
-    children: [],
-    appendChild(child) {
-      child.parent = this;
-      this.children.push(child);
-    },
-    querySelector(selector) {
-      return (
-        this.children.find((child) =>
-          selector.startsWith(".") ? child.className === selector.slice(1) : child.tag === selector,
-        ) ?? null
-      );
-    },
-    remove() {
-      this.parent.children = this.parent.children.filter((child) => child !== this);
-    },
-  });
-  const details = node();
-  const sources = node();
-  sources.className = "feat-test262-paths";
-  details.appendChild(sources);
-  const existing = node();
-  existing.className = "feat-report-link";
-  details.appendChild(existing);
-  const context = {
-    details,
-    paths: ["language/functions"],
-    pass: 2,
-    total: 3,
-    document: { createElement: node },
-    IR_SELECTED: true,
-  };
-  vm.runInNewContext(branch, context);
-  assert.equal(details.querySelector(".feat-report-link"), null);
-  assert.equal(details.querySelector(".feat-test262-paths"), sources);
-  vm.runInNewContext(branch, context);
-  assert.equal(details.children.length, 1);
-  context.IR_SELECTED = false;
-  vm.runInNewContext(branch, context);
-  const link = details.querySelector(".feat-report-link").querySelector("a");
-  assert.equal(link.href, "./benchmarks/feature-report.html?feature=language%2Ffunctions");
-  assert.equal(link.textContent, "View test results (2/3) →");
-  assert.equal(details.querySelector(".feat-test262-paths"), sources);
-});
-
-it("words a missing IR edition or strict figure as unmeasured on the shared render path", () => {
-  const html = readFileSync(resolve(import.meta.dirname, "../website/index.html"), "utf8");
-  assert.match(html, /const UNAVAILABLE_LABEL = IR_SELECTED \? "Unmeasured" : "Unavailable";/);
-  assert.match(html, /<div class="conformance-unavailable-value">\$\{UNAVAILABLE_LABEL\}<\/div>/);
-  assert.match(html, /rateEl\.textContent = UNAVAILABLE_LABEL;/);
-  assert.match(html, /IR test262 data is unmeasured for \$\{strictOnly \? "strict " : ""\}\$\{scope\} scope\./);
-});
-
-it("draws the IR overall history from report-shaped rows", () => {
+it("draws a backend's overall history from report-shaped rows", () => {
   const trend = readFileSync(resolve(import.meta.dirname, "../website/components/t262-conformance-trend.js"), "utf8");
   assert.match(trend, /pass: run\?\.pass \?\? run\?\.summary\?\.pass,/);
   assert.match(trend, /total: run\?\.total \?\? run\?\.summary\?\.total,/);
 });
 
-describe("the trend graph's two compiler paths (#7656)", () => {
-  const RESULTS = "/project/benchmarks/results";
-  const irMeasurement = {
-    compilerPath: "ir",
-    requestedCompilerPath: "ir",
-    measurementState: "measured",
-    compilerPathVerified: false,
-    executionCompilerPath: "unknown",
-    mode: { target: "standalone" },
-    attemptedCases: 1000,
-    completedCases: 1000,
-    skippedCases: 0,
-    compileErrorCases: 100,
-    compileTimeoutCases: 0,
-    verifiedExecutionCases: 0,
-    unverifiedExecutionCases: 1000,
-    baseline_sha: "1111111111111111111111111111111111111111",
-  };
-
-  it("plots each published ledger on the existing ES5 standalone IR series only", async () => {
+describe("the trend graph's lanes", () => {
+  it("plots each published ledger on the WasmGC lane's ES5 series only", async () => {
     const { es5IrCheckpoints } = await import("../website/components/t262-es5-checkpoints.js");
-    const { t262StandaloneHistory } = await import("../website/components/t262-conformance-trend.js");
+    const { t262BackendHistory } = await import("../website/components/t262-conformance-trend.js");
     const future = { timestampRaw: "2027-01-01T00:00:00Z", pass: 8100, total: 9029 };
-    const series = (scope, ir) => t262StandaloneHistory([future], (row) => row, scope, ir);
-    const irPoints = series("ES5", true);
+    const series = (scope, backend) => t262BackendHistory([future], (row) => row, scope, backend);
+    const irPoints = series("ES5", "wasmgc");
     for (const { timestamp, ledger } of es5IrCheckpoints) {
       const file = new URL(`../website/public/benchmarks/checkpoints/${ledger}`, import.meta.url);
       const rows = gunzipSync(readFileSync(file)).toString().trimEnd().split("\n").slice(1);
@@ -466,59 +281,16 @@ describe("the trend graph's two compiler paths (#7656)", () => {
       assert.equal(point.pass, passed);
       assert.equal(point.total, rows.length);
       assert.equal(point.rate, (passed / rows.length) * 100);
-      for (const [scope, ir] of [
-        ["ES5", false],
-        ["ES2015", true],
-        ["overall", true],
-        ["ES3 / Core", true],
+      for (const [scope, backend] of [
+        ["ES5", "linear"],
+        ["ES2015", "wasmgc"],
+        ["overall", "wasmgc"],
+        ["ES3 / Core", "wasmgc"],
       ]) {
-        assert.equal(series(scope, ir).some(atCheckpoint), false);
+        assert.equal(series(scope, backend).some(atCheckpoint), false);
       }
     }
     assert.equal(irPoints.find((point) => point.timestamp === future.timestampRaw).pass, future.pass);
-  });
-
-  it("keeps the trend on the path the document was loaded for across a lane switch", async () => {
-    const { t262FetchRuns } = await import("../website/components/t262-conformance-trend.js");
-    const runs = {
-      [`${RESULTS}/runs/standalone-index.json`]: [{ pass: 880, total: 1000 }],
-      [`${RESULTS}/ir/runs/standalone-index.json`]: { ...irMeasurement, runs: [{ pass: 310, total: 1000 }] },
-    };
-    const loaded = async (query, switchLane) => {
-      const view = page(query);
-      view.window.fetch = async (href) => ({
-        ok: true,
-        json: async () => runs[new URL(href, view.href()).pathname],
-      });
-      globalThis.t262ViewState = view.state;
-      try {
-        switchLane(view.state);
-        // A fresh URL per document: the component caches a history per page load.
-        return await t262FetchRuns(`./benchmarks/results/runs/standalone-index.json?${encodeURIComponent(query)}`);
-      } finally {
-        delete globalThis.t262ViewState;
-      }
-    };
-    // The host lane is always the legacy view; switching to standalone rewrites the URL without a reload.
-    const hostThenStandalone = (state) => {
-      state.write({ mode: "standalone" });
-      assert.equal(state.read().ir, true);
-    };
-    assert.deepEqual(await loaded("?mode=host", hostThenStandalone), [{ pass: 880, total: 1000 }]);
-    assert.deepEqual(await loaded("?ir=0", () => {}), [{ pass: 880, total: 1000 }]);
-    assert.deepEqual(await loaded("", () => {}), [{ pass: 310, total: 1000 }]);
-  });
-
-  it("reads the path it is asked for, whatever the URL selects", () => {
-    const href = "./benchmarks/results/runs/standalone-index.json";
-    const legacyView = page("?ir=0");
-    assert.equal(legacyView.state.dataUrl(href, true), `https://website.test${RESULTS}/ir/runs/standalone-index.json`);
-    assert.equal(legacyView.state.dataUrl(href, false), href);
-    const irView = page("");
-    assert.equal(irView.state.dataUrl(href, false), href);
-    const legacyRuns = [{ pass: 1, total: 2 }];
-    assert.equal(irView.state.readData(legacyRuns, "runs", "standalone", false), legacyRuns);
-    assert.throws(() => legacyView.state.readData(legacyRuns, "runs", "standalone", true));
   });
 
   it("names the newest measured run of a lane, whichever file shape it has", async () => {

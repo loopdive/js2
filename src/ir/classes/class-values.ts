@@ -29,6 +29,7 @@ import { BOOLEAN } from "../program/dynamic-value-types.js";
 import type { CaptureCellContext } from "../functions/closure-captures.js";
 import { initializeEntryLexical } from "../functions/entry-lexical-cells.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
+import { functionObjectContract } from "../functions/arguments-object.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
@@ -115,7 +116,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
     ...classRecordContract(member, lane),
-    ...(framed && { leadingFunctionObject: true as const }),
+    ...functionObjectContract(member),
   };
 }
 
@@ -211,8 +212,8 @@ function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, nam
 }
 
 /**
- * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which a
- * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
+ * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which
+ * `super(…)` constructs unless the program changes prototypes) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
  * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record
