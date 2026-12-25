@@ -1738,7 +1738,8 @@
 const s = "hello";
 const n = 42;
 const b = true;
-const x = null;</pre>
+const x = null;</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   string.const "hello"
@@ -1746,7 +1747,8 @@ const x = null;</pre>
   f64.const 42
   global.set $n
   i32.const 1           ;; true
-  global.set $b)</pre>
+  global.set $b)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -1763,7 +1765,8 @@ const x = null;</pre>
 const sum = a + b;
 const eq = x === y;
 const ok = a &gt; 0 &amp;&amp; b &gt; 0;
-const bits = n | 0xFF;</pre>
+const bits = n | 0xFF;</pre
+                    >
                     <pre class="wat">
 (func $example (param f64 f64)
     (result f64)
@@ -1772,7 +1775,8 @@ const bits = n | 0xFF;</pre>
   f64.add               ;; a + b
 )
 ;; x === y → f64.eq (or ref.eq)
-;; n | 0xFF → i32.or</pre>
+;; n | 0xFF → i32.or</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/expressions/typeof,language/expressions/instanceof">
@@ -1784,13 +1788,15 @@ const bits = n | 0xFF;</pre>
                     <summary></summary>
                     <pre>
 typeof x === "string";
-obj instanceof Array;</pre>
+obj instanceof Array;</pre
+                    >
                     <pre class="wat">
 ;; typeof x === "string"
 ;; compiles to tag check on struct
 local.get $x
 ref.test (ref $String)
-;; instanceof → ref.test</pre>
+;; instanceof → ref.test</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/expressions/delete">
@@ -1802,12 +1808,14 @@ ref.test (ref $String)
                     <summary></summary>
                     <pre>
 const obj = { a: 1, b: 2 };
-delete obj.b;</pre>
+delete obj.b;</pre
+                    >
                     <pre class="wat">
 ;; delete obj.b
 local.get $obj
 ref.null extern
-struct.set $Obj $b</pre>
+struct.set $Obj $b</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/expressions/comma">
@@ -1823,7 +1831,8 @@ f64.const 1
 drop
 f64.const 2
 drop
-f64.const 3</pre>
+f64.const 3</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/statements/labeled">
@@ -1838,7 +1847,8 @@ outer: for (let i = 0; i &lt; 3; i++) {
   for (let j = 0; j &lt; 3; j++) {
     if (j === 1) continue outer;
   }
-}</pre>
+}</pre
+                    >
                     <pre class="wat">
 (block $outer
   (loop $outer_loop
@@ -1848,7 +1858,8 @@ outer: for (let i = 0; i &lt; 3; i++) {
         br $outer_loop
       ))
     br $outer_loop
-  ))</pre>
+  ))</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/statements/for-in">
@@ -1861,12 +1872,14 @@ outer: for (let i = 0; i &lt; 3; i++) {
                     <pre>
 for (const key in obj) {
   console.log(key);
-}</pre>
+}</pre
+                    >
                     <pre class="wat">
 local.get $obj
 call $Object.keys
 local.set $keys
-;; iterate keys array</pre>
+;; iterate keys array</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/arguments-object" data-sloppy>
@@ -1880,7 +1893,8 @@ local.set $keys
 function legacy() {
   return arguments.length;
 }
-// prefer rest params: (...args)</pre>
+// prefer rest params: (...args)</pre
+                    >
                     <div class="feat-explain">
                       Rest parameters (...args) are the preferred form and are fully compiled; the legacy full arguments
                       object is the more limited path.
@@ -1897,7 +1911,8 @@ function legacy() {
                     <summary></summary>
                     <pre>
 eval("1 + 2");    // constant: parsed and spliced at compile time
-eval(readLine()); // dynamic: runs on the embedded interpreter</pre>
+eval(readLine()); // dynamic: runs on the embedded interpreter</pre
+                    >
                     <div class="feat-explain">
                       A compile-time-constant source string is parsed and spliced inline, so it costs nothing at
                       runtime. A source string only known at runtime falls back to a WasmGC-native interpreter linked in
@@ -1935,7 +1950,8 @@ eval(readLine()); // dynamic: runs on the embedded interpreter</pre>
                     <pre>
 let count = 1;
 const name = "hello";
-var legacy = true;</pre>
+var legacy = true;</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   (local $count f64)
@@ -1946,7 +1962,8 @@ var legacy = true;</pre>
   string.const "hello"
   local.set $name
   i32.const 1
-  local.set $legacy)</pre>
+  local.set $legacy)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -1963,14 +1980,16 @@ function greet(name) {
   return "Hi " + name;
 }
 
-const add = (a, b) =&gt; a + b;</pre>
+const add = (a, b) =&gt; a + b;</pre
+                    >
                     <pre class="wat">
 (func $greet (param (ref null $str))
     (result (ref null $str))
   string.const "Hi "
   local.get 0         ;; name
   string.concat
-  return)</pre>
+  return)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -1991,7 +2010,8 @@ if (x &gt; 0) {
 
 for (let i = 0; i &lt; 10; i++) {
   process(i);
-}</pre>
+}</pre
+                    >
                     <pre class="wat">
 (func $test (param f64)
     (result f64)
@@ -2000,7 +2020,8 @@ for (let i = 0; i &lt; 10; i++) {
   f64.gt
   (if (result f64)
     (then local.get 0 return)
-    (else local.get 0 f64.neg return)))</pre>
+    (else local.get 0 f64.neg return)))</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/statements/try">
@@ -2016,7 +2037,8 @@ try {
   handle(e);
 } finally {
   cleanup();
-}</pre>
+}</pre
+                    >
                     <pre class="wat">
 (func $safe (result f64)
   (try
@@ -2024,7 +2046,8 @@ try {
     (catch 0
       local.set $e
       f64.const -1
-      return)))</pre>
+      return)))</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/statements/throw">
@@ -2039,7 +2062,8 @@ try {
   i32.const 1
   string.const "something went wrong"
   struct.new $Error
-  throw 0)</pre>
+  throw 0)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/expressions/object,built-ins/Object">
@@ -2053,7 +2077,8 @@ const obj = {
   name: "js2wasm",
   version: 1,
   greet() { return this.name; }
-};</pre>
+};</pre
+                    >
                     <pre class="wat">
 (type $obj (struct
   (field $__tag i32)
@@ -2064,7 +2089,8 @@ const obj = {
     (result externref)
   local.get 0
   struct.get $obj $name
-  return)</pre>
+  return)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/String,built-ins/StringIteratorPrototype">
@@ -2076,7 +2102,8 @@ const obj = {
                     <pre>
 "hello".toUpperCase();   // "HELLO"
 "a,b,c".split(",");
-"hello".slice(1, 3);      // "el"</pre>
+"hello".slice(1, 3);      // "el"</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; "hello".toUpperCase()
@@ -2085,7 +2112,8 @@ const obj = {
   ;; "hello".slice(1, 3)
   string.const "hello"
   i32.const 1  i32.const 3
-  string.substring)</pre>
+  string.substring)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/Number,built-ins/Math">
@@ -2097,7 +2125,8 @@ const obj = {
                     <pre>
 Math.max(1, 2);
 parseInt("42");
-(3.14).toFixed(1);</pre>
+(3.14).toFixed(1);</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   (local $a f64) (local $b f64)
@@ -2107,7 +2136,8 @@ parseInt("42");
   local.set $b
   local.get $a  local.get $b
   f64.max
-  drop)</pre>
+  drop)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/JSON">
@@ -2118,12 +2148,14 @@ parseInt("42");
                     <summary></summary>
                     <pre>
 const obj = JSON.parse('{"a": 1}');
-const str = JSON.stringify({ a: 1 });</pre>
+const str = JSON.stringify({ a: 1 });</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   global.get 0
   call $JSON.parse
-  global.set $obj)</pre>
+  global.set $obj)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2137,13 +2169,15 @@ const str = JSON.stringify({ a: 1 });</pre>
                     <summary></summary>
                     <pre>
 throw new TypeError("expected string");
-throw new RangeError("out of bounds");</pre>
+throw new RangeError("out of bounds");</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   i32.const 2
   string.const "expected string"
   struct.new $TypeError
-  throw 0)</pre>
+  throw 0)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2160,14 +2194,16 @@ const doubled = [1, 2,
   3].map(x =&gt; x * 2);
 const sum = arr.reduce((a,
   b) =&gt; a + b, 0);
-const found = arr.find(x =&gt; x &gt; 5);</pre>
+const found = arr.find(x =&gt; x &gt; 5);</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; [1, 2, 3].map(x =&amp;gt; x...
   f64.const 1  f64.const 2  f64.const 3
   array.new_fixed 3
   ref.func $callback
-  call $__arr_map</pre>
+  call $__arr_map</pre
+                    >
                     <div class="feat-explain">
                       Most built-in methods work. Some iterator edge cases and sparse array handling incomplete.
                     </div>
@@ -2181,12 +2217,14 @@ const found = arr.find(x =&gt; x &gt; 5);</pre>
                     <summary></summary>
                     <pre>
 /hello/i.test("Hello World");
-"abc123".match(/\d+/);</pre>
+"abc123".match(/\d+/);</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   global.get $re
   string.const "Hello World"
-  call $regexp_test)</pre>
+  call $regexp_test)</pre
+                    >
                     <div class="feat-explain">
                       Basic patterns work; named groups and lookbehind are the harder cases.
                     </div>
@@ -2203,7 +2241,8 @@ const obj = {
   _v: 0,
   get value() { return this._v; },
   set value(v) { this._v = v; }
-};</pre>
+};</pre
+                    >
                     <pre class="wat">
 (func $get_value (param (ref null $obj))
     (result f64)
@@ -2214,7 +2253,8 @@ const obj = {
 (func $set_value (param (ref null $obj)) (param f64)
   local.get 0
   local.get 1
-  struct.set $obj $_v)</pre>
+  struct.set $obj $_v)</pre
+                    >
                     <div class="feat-explain">
                       Basic get/set accessors work; Object.defineProperty covers the common descriptors.
                     </div>
@@ -2230,7 +2270,8 @@ const obj = {
 Object.defineProperty(obj, "x", {
   enumerable: false,
   writable: false
-});</pre>
+});</pre
+                    >
                     <div class="feat-explain">Property descriptor system not yet fully emitted in Wasm structs.</div>
                   </details>
                 </div>
@@ -2249,7 +2290,8 @@ Object.defineProperty(obj, "x", {
                     <pre>
 const add = (a, b) =&gt; a + b;
 const square = x =&gt; x * x;
-const greet = () =&gt; "hello";</pre>
+const greet = () =&gt; "hello";</pre
+                    >
                     <pre class="wat">
 (func $add (param f64 f64)
     (result f64)
@@ -2261,7 +2303,8 @@ const greet = () =&gt; "hello";</pre>
     (result f64)
   local.get 0
   local.get 0
-  f64.mul)</pre>
+  f64.mul)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2280,7 +2323,8 @@ const greet = () =&gt; "hello";</pre>
   local.get $name
   string.concat
   string.const "!"
-  string.concat)</pre>
+  string.concat)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/destructuring">
@@ -2292,14 +2336,16 @@ const greet = () =&gt; "hello";</pre>
                     <pre>
 const { name, age } = person;
 const [first, ...rest] = items;
-const { a: x = 0 } = opts;</pre>
+const { a: x = 0 } = opts;</pre
+                    >
                     <pre class="wat">
 ;; typed object → direct struct ...
 (func $__module_init
   local.get $obj
   struct.get $Obj $a     ;; a
   local.get $obj
-  struct.get $Obj $b)    ;; b</pre>
+  struct.get $Obj $b)    ;; b</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/rest-parameters">
@@ -2311,13 +2357,15 @@ const { a: x = 0 } = opts;</pre>
                     <pre>
 const merged = [...a, ...b];
 const clone = { ...original };
-function sum(...args) { }</pre>
+function sum(...args) { }</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; [...arr, 4]
   f64.const 1  f64.const 2  f64.const 3
   f64.const 4
-  array.new_fixed $f64arr 4)</pre>
+  array.new_fixed $f64arr 4)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/statements/function/default-parameter">
@@ -2336,7 +2384,8 @@ function sum(...args) { }</pre>
     global.get 1
     local.set 0))
   local.get 0
-  return)</pre>
+  return)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/computed-property-names">
@@ -2347,13 +2396,15 @@ function sum(...args) { }</pre>
                     <summary></summary>
                     <pre>
 const key = "id";
-const obj = { [key]: 42 };</pre>
+const obj = { [key]: 42 };</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; { [key]: 42 }
   global.get $key          ;; "id"
   f64.const 42
-  struct.new $obj)</pre>
+  struct.new $obj)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/statements/for-of">
@@ -2373,7 +2424,8 @@ const obj = { [key]: 42 };</pre>
     local.get $i
     array.get $data
     ;; ... process x
-    br_if $for_of))</pre>
+    br_if $for_of))</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2390,7 +2442,8 @@ function* range(n) {
   for (let i = 0; i &lt; n; i++) {
     yield i;
   }
-}</pre>
+}</pre
+                    >
                     <pre class="wat">
 (func $range (param f64)
     (result (ref $Gen))
@@ -2407,7 +2460,8 @@ function* range(n) {
       ;; i++, br $loop
     )))
   local.get $buf
-  struct.new $Generator)</pre>
+  struct.new $Generator)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2429,7 +2483,8 @@ class Animal {
   }
 }
 
-class Dog extends Animal { }</pre>
+class Dog extends Animal { }</pre
+                    >
                     <pre class="wat">
 (type $Animal (struct
   (field $__tag i32)
@@ -2439,7 +2494,8 @@ class Dog extends Animal { }</pre>
     (result (ref null $Animal))
   struct.new $Animal
   local.get 0
-  struct.set $Animal $name)</pre>
+  struct.set $Animal $name)</pre
+                    >
                     <div class="feat-explain">
                       Constructor, methods, extends, super work. Dynamic prototype lookup is partial.
                     </div>
@@ -2459,7 +2515,8 @@ const m = new Map();
 m.set("key", 42);
 
 const s = new Set([1, 2, 3]);
-s.has(2); // true</pre>
+s.has(2); // true</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   call $Map_new
@@ -2467,7 +2524,8 @@ s.has(2); // true</pre>
   global.get $m
   string.const "key"
   f64.const 42
-  call $Map_set)</pre>
+  call $Map_set)</pre
+                    >
                     <div class="feat-explain">Core operations work. Some iteration edge cases incomplete.</div>
                   </details>
                 </div>
@@ -2480,7 +2538,8 @@ s.has(2); // true</pre>
                     <summary></summary>
                     <pre>
 const id = Symbol("id");
-obj[id] = 42;</pre>
+obj[id] = 42;</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   global.get $nextId
@@ -2488,7 +2547,8 @@ obj[id] = 42;</pre>
   i32.add
   global.set $nextId
   global.get $nextId
-  global.set $id)</pre>
+  global.set $id)</pre
+                    >
                     <div class="feat-explain">
                       Creation and basic use work. Well-known symbols (Symbol.iterator) partial.
                     </div>
@@ -2507,7 +2567,8 @@ obj[id] = 42;</pre>
                     <pre>
 const buf = new ArrayBuffer(16);
 const view = new Int32Array(buf);
-view[0] = 42;</pre>
+view[0] = 42;</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   i32.const 16
@@ -2517,7 +2578,8 @@ view[0] = 42;</pre>
   global.get $view
   i32.const 0
   f64.const 42
-  call $TypedArray_set)</pre>
+  call $TypedArray_set)</pre
+                    >
                     <div class="feat-explain">Int8 through Float64 arrays work. BigInt64Array not yet.</div>
                   </details>
                 </div>
@@ -2529,12 +2591,14 @@ view[0] = 42;</pre>
                     <summary></summary>
                     <pre>
 import { foo } from "./mod";
-export function bar() { return 1; }</pre>
+export function bar() { return 1; }</pre
+                    >
                     <pre class="wat">
 (func $bar (export "bar")
     (result f64)
   f64.const 1
-  return)</pre>
+  return)</pre
+                    >
                     <div class="feat-explain">Static imports work. Dynamic import() not yet.</div>
                   </details>
                 </div>
@@ -2546,7 +2610,8 @@ export function bar() { return 1; }</pre>
                     <summary></summary>
                     <pre>
 Reflect.get(obj, "k");      // works
-new Proxy(t, handler);      // trap dispatch not yet</pre>
+new Proxy(t, handler);      // trap dispatch not yet</pre
+                    >
                     <div class="feat-explain">
                       Reflect is largely supported. Proxy trap interception needs runtime dispatch, so handler traps
                       don't compile ahead of time yet.
@@ -2581,13 +2646,15 @@ new Proxy(t, handler);      // trap dispatch not yet</pre>
                     <summary></summary>
                     <pre>
 await fetchValue();          // works on a JS host
-await import("./module");    // dynamic import not yet</pre>
+await import("./module");    // dynamic import not yet</pre
+                    >
                     <pre class="wat">
 (func $fetchData (result f64)
   f64.const 42
   call $Promise.resolve
   call $__await
-  return)</pre>
+  return)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/Object/entries,built-ins/Object/values">
@@ -2601,13 +2668,15 @@ Object.entries({ a: 1, b: 2 });
 // [["a", 1], ["b", 2]]
 
 Object.values({ x: 10 });
-// [10]</pre>
+// [10]</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   f64.const 1  f64.const 2
   struct.new $obj
   extern.convert_any
-  call $Object.entries)</pre>
+  call $Object.entries)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/SharedArrayBuffer,built-ins/Atomics">
@@ -2633,14 +2702,16 @@ Object.values({ x: 10 });
                     <pre>
 const clone = { ...original,
   extra: 1 };
-const { a, ...rest } = obj;</pre>
+const { a, ...rest } = obj;</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; { ...original, extra: 2 }
   local.get $original
   struct.get $Obj $x
   f64.const 2
-  struct.new $Clone)</pre>
+  struct.new $Clone)</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2662,7 +2733,8 @@ const { a, ...rest } = obj;</pre>
     local.get $iter
     call $__iterator_next
     ;; ... process chunk
-    br_if $for_await))</pre>
+    br_if $for_await))</pre
+                    >
                     <div class="feat-explain">Basic patterns work. Some async generator edge cases incomplete.</div>
                   </details>
                 </div>
@@ -2684,7 +2756,8 @@ const { a, ...rest } = obj;</pre>
   (if (result externref)
     (then ref.null extern)
     (else local.get 0
-          call $__extern_get_name)))</pre>
+          call $__extern_get_name)))</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/expressions/coalesce">
@@ -2701,7 +2774,8 @@ const { a, ...rest } = obj;</pre>
   call $__is_nullish
   (if (result f64)
     (then f64.const 0)
-    (else local.get 0)))</pre>
+    (else local.get 0)))</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/global,built-ins/globalThis">
@@ -2714,7 +2788,8 @@ const { a, ...rest } = obj;</pre>
                     <pre class="wat">
 (func $__module_init
   call $__get_globalThis
-  global.set $g)</pre>
+  global.set $g)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/BigInt">
@@ -2726,7 +2801,8 @@ const { a, ...rest } = obj;</pre>
                     <summary></summary>
                     <pre>
 const big = 9007199254740993n;
-const sum = big + 1n;</pre>
+const sum = big + 1n;</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   i64.const 9007199254740993
@@ -2734,7 +2810,8 @@ const sum = big + 1n;</pre>
   global.get $big
   i64.const 1
   i64.add
-  global.set $sum)</pre>
+  global.set $sum)</pre
+                    >
                     <div class="feat-explain">Basic arithmetic works. BigInt typed arrays not yet.</div>
                   </details>
                 </div>
@@ -2780,7 +2857,8 @@ class Counter {
   count = 0;
   #secret = 42;
   static instances = 0;
-}</pre>
+}</pre
+                    >
                     <pre class="wat">
 (type $Counter (struct
   (field $__tag i32)
@@ -2790,7 +2868,8 @@ class Counter {
     (result (ref null $Counter))
   i32.const 0     ;; __tag
   f64.const 0     ;; count = 0
-  struct.new $Counter)</pre>
+  struct.new $Counter)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/Error/cause">
@@ -2808,7 +2887,8 @@ class Counter {
   i32.const 1
   string.const "fail"
   struct.new $ErrorCause
-  throw 0)</pre>
+  throw 0)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="built-ins/Array/prototype/at,built-ins/String/prototype/at">
@@ -2819,7 +2899,8 @@ class Counter {
                     <summary></summary>
                     <pre>
 [1, 2, 3].at(-1);  // 3
-"hello".at(0);      // "h"</pre>
+"hello".at(0);      // "h"</pre
+                    >
                     <pre class="wat">
 (func $__module_init
   ;; [1,2,3].at(-1)
@@ -2827,7 +2908,8 @@ class Counter {
   i32.const -1
   local.get $len
   i32.add
-  array.get $data)         ;; → 3</pre>
+  array.get $data)         ;; → 3</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/module-code/top-level-await">
@@ -2839,7 +2921,8 @@ class Counter {
                     <summary></summary>
                     <pre>
 const data = await fetch(url);
-export { data };</pre>
+export { data };</pre
+                    >
                     <div class="feat-explain">Requires a module-level async execution model.</div>
                   </details>
                 </div>
@@ -2863,7 +2946,8 @@ struct.get $Vec $data
   local.get $target
   f64.eq
   br_if $found
-  br $scan)</pre>
+  br $scan)</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/expressions/exponentiation">
@@ -2877,7 +2961,8 @@ struct.get $Vec $data
                     <pre class="wat">
 f64.const 2
 f64.const 10
-call $Math.pow</pre>
+call $Math.pow</pre
+                    >
                   </details>
                 </div>
               </div>
@@ -2892,12 +2977,14 @@ call $Math.pow</pre>
                     <summary></summary>
                     <pre>
 try { riskyOp(); }
-catch { handleError(); }</pre>
+catch { handleError(); }</pre
+                    >
                     <pre class="wat">
 (try
   (do call $riskyOp)
   (catch_all
-    call $handleError))</pre>
+    call $handleError))</pre
+                    >
                   </details>
                 </div>
                 <div
@@ -2913,7 +3000,8 @@ catch { handleError(); }</pre>
                     <summary></summary>
                     <pre>
 [[1, 2], [3]].flat();
-// → [1, 2, 3]</pre>
+// → [1, 2, 3]</pre
+                    >
                     <div class="feat-explain">
                       Basic flat() works via host import. Deep flattening and flatMap partial.
                     </div>
@@ -2930,7 +3018,8 @@ catch { handleError(); }</pre>
                     <pre>
 const obj = Object.fromEntries(
   [["a", 1], ["b", 2]]
-);</pre>
+);</pre
+                    >
                     <div class="feat-explain">Uses host import to construct object from entries array.</div>
                   </details>
                 </div>
@@ -2951,7 +3040,8 @@ const obj = Object.fromEntries(
                     <pre>
 [1, 2, 3,
   2].findLast(x =&gt; x === 2);
-// → 2 (last match)</pre>
+// → 2 (last match)</pre
+                    >
                     <div class="feat-explain">Iterates WasmGC array from end. Callback via host import.</div>
                   </details>
                 </div>
@@ -2968,7 +3058,8 @@ const obj = Object.fromEntries(
                     <summary></summary>
                     <pre>
 const sorted = arr.toSorted();
-const rev = arr.toReversed();</pre>
+const rev = arr.toReversed();</pre
+                    >
                     <div class="feat-explain">
                       Immutable array operations require allocating and copying into a new array.
                     </div>
@@ -2983,10 +3074,12 @@ const rev = arr.toReversed();</pre>
                     <summary></summary>
                     <pre>
 #!/usr/bin/env node
-console.log("hello");</pre>
+console.log("hello");</pre
+                    >
                     <pre class="wat">
 ;; hashbang stripped at parse time
-;; no Wasm output for comments</pre>
+;; no Wasm output for comments</pre
+                    >
                   </details>
                 </div>
               </div>
@@ -3002,7 +3095,8 @@ console.log("hello");</pre>
                     <summary></summary>
                     <pre>
 const { promise, resolve, reject }
-  = Promise.withResolvers();</pre>
+  = Promise.withResolvers();</pre
+                    >
                     <div class="feat-explain">Static Promise helper; the standalone path needs a host import.</div>
                   </details>
                 </div>
@@ -3017,7 +3111,8 @@ const { promise, resolve, reject }
                     <pre>
 const buf = new ArrayBuffer(8,
   { maxByteLength: 16 });
-buf.resize(16);</pre>
+buf.resize(16);</pre
+                    >
                     <div class="feat-explain">Growable buffers require linear-memory integration.</div>
                   </details>
                 </div>
@@ -3050,7 +3145,8 @@ buf.resize(16);</pre>
                     <pre>
 const a = new Set([1, 2, 3]);
 const b = new Set([2, 3, 4]);
-a.union(b); // {1,2,3,4}</pre>
+a.union(b); // {1,2,3,4}</pre
+                    >
                     <div class="feat-explain">
                       ES2025 Set methods, compiled natively — no host import is involved, and a standalone build emits a
                       module with no imports.
@@ -3069,7 +3165,8 @@ a.union(b); // {1,2,3,4}</pre>
 function* nums() { yield 1; yield 2; yield 3; }
 nums().filter(x =&gt; x &gt; 1)
       .take(1)
-      .toArray();</pre>
+      .toArray();</pre
+                    >
                     <div class="feat-explain">Lazy iterator protocol. Requires iterator helper host imports.</div>
                   </details>
                 </div>
@@ -3082,7 +3179,8 @@ nums().filter(x =&gt; x &gt; 1)
                     <summary></summary>
                     <pre>
 /(?&lt;v&gt;a)|(?&lt;v&gt;b)/.exec("b");
-// v === "b"</pre>
+// v === "b"</pre
+                    >
                     <div class="feat-explain">Same named group in alternatives. Requires regex engine update.</div>
                   </details>
                 </div>
@@ -3098,7 +3196,8 @@ nums().filter(x =&gt; x &gt; 1)
                     <summary></summary>
                     <pre>
 Error.isError(new TypeError("boom")); // true
-Error.isError({ name: "TypeError" }); // false</pre>
+Error.isError({ name: "TypeError" }); // false</pre
+                    >
                     <div class="feat-explain">
                       Brand check, not a shape check — a plain object that looks like an error is rejected.
                     </div>
@@ -3113,7 +3212,8 @@ Error.isError({ name: "TypeError" }); // false</pre>
                     <summary></summary>
                     <pre>
 const counts = new Map&lt;string, number&gt;();
-counts.getOrInsert("a", 0);</pre>
+counts.getOrInsert("a", 0);</pre
+                    >
                     <div class="feat-explain">Replaces the has/get/set dance with a single lookup.</div>
                   </details>
                 </div>
@@ -3205,7 +3305,8 @@ counts.getOrInsert("a", 0);</pre>
                     <summary></summary>
                     <pre>
 console.log(x); // undefined
-var x = 5;</pre>
+var x = 5;</pre
+                    >
                     <pre class="wat">
 ;; var hoisted to function scope
 (local $x f64)
@@ -3213,7 +3314,8 @@ f64.const 0
 local.set $x
 ;; ... later
 f64.const 5
-local.set $x</pre>
+local.set $x</pre
+                    >
                   </details>
                 </div>
                 <div class="feat-row" data-t262-paths="language/arguments-object/callee" data-sloppy>
@@ -3225,7 +3327,8 @@ local.set $x</pre>
                     <pre>
 function f() {
   return arguments.callee;
-}</pre>
+}</pre
+                    >
                     <div class="feat-explain">Forbidden in strict mode. All modules run strict.</div>
                   </details>
                 </div>
@@ -3249,7 +3352,8 @@ function f() {
                     <summary></summary>
                     <pre>
 "hello".substr(1, 3); // "ell"
-// use .slice() or .substring()</pre>
+// use .slice() or .substring()</pre
+                    >
                     <div class="feat-explain">Deprecated. Use .slice() which is fully supported.</div>
                   </details>
                 </div>
@@ -3261,7 +3365,8 @@ function f() {
                     <summary></summary>
                     <pre>
 const n = 0777;
-const ok = 0o777;</pre>
+const ok = 0o777;</pre
+                    >
                     <div class="feat-explain">Legacy octal forbidden in strict mode. ES2015 0o prefix works.</div>
                   </details>
                 </div>
@@ -3273,7 +3378,8 @@ const ok = 0o777;</pre>
                     <summary></summary>
                     <pre>
 escape("hello world");
-// use encodeURIComponent()</pre>
+// use encodeURIComponent()</pre
+                    >
                     <div class="feat-explain">Deprecated globals. Use encodeURIComponent / decodeURIComponent.</div>
                   </details>
                 </div>
@@ -3286,7 +3392,8 @@ escape("hello world");
                     <pre>
 function f() {
   return f.caller;
-}</pre>
+}</pre
+                    >
                     <div class="feat-explain">Forbidden in strict mode. Not available in Wasm.</div>
                   </details>
                 </div>
@@ -3301,7 +3408,8 @@ function f() {
                     <summary></summary>
                     <pre>
 "text".bold();   // deprecated
-"text".anchor("name");</pre>
+"text".anchor("name");</pre
+                    >
                     <div class="feat-explain">Deprecated Annex B legacy HTML-wrapper string methods.</div>
                   </details>
                 </div>
@@ -3313,7 +3421,8 @@ function f() {
                     <summary></summary>
                     <pre>
 /(\d+)/.exec("abc123");
-RegExp.$1; // "123" — deprecated</pre>
+RegExp.$1; // "123" — deprecated</pre
+                    >
                     <div class="feat-explain">Legacy static properties. Use match result array instead.</div>
                   </details>
                 </div>
@@ -3330,7 +3439,8 @@ RegExp.$1; // "123" — deprecated</pre>
                     <pre>
 const now = Temporal.Now.instant();
 const date = Temporal.PlainDate
-  .from("2026-04-06");</pre>
+  .from("2026-04-06");</pre
+                    >
                     <div class="feat-explain">Stage 3 proposal. Large API surface — not yet in scope.</div>
                   </details>
                 </div>
@@ -3345,7 +3455,8 @@ const date = Temporal.PlainDate
 @logged
 class MyClass {
   @bound method() { }
-}</pre>
+}</pre
+                    >
                     <div class="feat-explain">Stage 3 proposal. Requires compile-time decorator application.</div>
                   </details>
                 </div>
@@ -3361,7 +3472,8 @@ match (value) {
   when ({ x, y }): return x + y;
   when (String): return value.length;
   default: return 0;
-}</pre>
+}</pre
+                    >
                     <div class="feat-explain">Stage 1 proposal. Structural pattern matching not yet in scope.</div>
                   </details>
                 </div>
@@ -3469,7 +3581,8 @@ function fibonacci(n) {
 
 export function run() {
   return fibonacci(10);
-}</pre>
+}</pre
+            >
             <span class="how-code-label">app.js</span>
           </div>
           <div class="how-arrow">
@@ -3504,7 +3617,8 @@ export function run() {
 
 (func $run (export "run") (result f64)
   f64.const 10
-  call $fibonacci)</pre>
+  call $fibonacci)</pre
+            >
             <span class="how-code-label">app.wat</span>
           </div>
         </div>
