@@ -8,13 +8,18 @@
  */
 import type { ts } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { dynamicImportHelper, evaluateModuleHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import {
+  dynamicImportHelper,
+  evaluateModuleHelper,
+  type ImportPhase,
+} from "../../shared/contracts/dynamic-import-helper.js";
 import type { ModuleType } from "../../shared/contracts/typed-module.js";
 import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { emitCoroutineStart } from "../async/generator-closures.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { throwRealmError } from "../functions/function-object-lowering.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrFuncRef, type IrType, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
@@ -67,16 +72,16 @@ export interface DeferredModule {
   readonly namespace: ModuleBindingGlobal;
 }
 
-/** The `import()` calls of one source. */
+/** The `import()` calls of one source in one phase. */
 export interface SourceImports {
   readonly modules: readonly ImportedModule[];
-  /** (#9089) The modules the program holds and does not prepare for these calls: to name one is the run-time abort. */
+  /** (#9089) The modules the program holds and does not prepare for these calls (`answerUnloadable`). */
   readonly unloadable: readonly ModuleNames[];
   readonly takeOptions: boolean;
 }
 
 export interface ImportCallPlan {
-  importsOf(source: number): SourceImports;
+  importsOf(source: number, phase: ImportPhase): SourceImports;
   deferredModule(source: number): DeferredModule;
 }
 
@@ -90,7 +95,7 @@ export function liftDynamicImport(
   if (helper === undefined) return undefined;
   return helper.kind === "evaluate"
     ? liftModuleEvaluation(host, plan.deferredModule(helper.source))
-    : liftImportCall(host, plan.importsOf(helper.source));
+    : liftImportCall(host, plan.importsOf(helper.source, helper.phase), helper.phase);
 }
 
 const PARAMETERS = [
@@ -104,9 +109,9 @@ const REQUEST = [
   ["type", STRING],
 ] as const;
 
-function liftImportCall(host: LiftedFunctionHost, imports: SourceImports): IrFuncRef {
+function liftImportCall(host: LiftedFunctionHost, imports: SourceImports, phase: ImportPhase): IrFuncRef {
   const load = liftFunction(host, "__load_module", REQUEST, [DYNAMIC], (builder, [specifier, type]) => [
-    loadModule(builder, specifier!, type!, imports),
+    loadModule(builder, specifier!, type!, imports, phase),
   ]);
   const steps = liftFunction(host, "__import_module", PARAMETERS, [DYNAMIC], (builder, [specifier, options]) => {
     builder.setFuncKind("generator");
@@ -121,12 +126,22 @@ function liftImportCall(host: LiftedFunctionHost, imports: SourceImports): IrFun
   ]);
 }
 
+/**
+ * The answer for a module the program holds and does not prepare. (#9323) A JavaScript module has no source object
+ * (GetModuleSource of a Source Text Module Record), which is a SyntaxError. A deferred namespace is not implemented.
+ */
+function answerUnloadable(builder: IrFunctionBuilder, phase: ImportPhase): void {
+  if (phase === "source") throwRealmError("%SyntaxError%", "Module has no source representation", builder);
+  else builder.emitIntrinsic("js.value.unsupported", []);
+}
+
 /** Evaluate the module a request names and answer its namespace object; a TypeError where the program holds none. */
 function loadModule(
   builder: IrFunctionBuilder,
   specifier: IrValueId,
   requestedType: IrValueId,
   { modules, unloadable }: SourceImports,
+  phase: ImportPhase,
 ): IrValueId {
   const where = ({ specifiers, type }: ModuleNames, answer: () => void): void => {
     for (const text of specifiers) {
@@ -145,7 +160,7 @@ function loadModule(
         builder.emitCall(irRuntimeFuncRef(evaluateModuleHelper(evaluated)), [], null);
       builder.emitEarlyReturn(builder.emitGlobalGet(module.namespace.globalRef, module.namespace.type));
     });
-  for (const module of unloadable) where(module, () => void builder.emitIntrinsic("js.value.unsupported", []));
+  for (const module of unloadable) where(module, () => answerUnloadable(builder, phase));
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
 }

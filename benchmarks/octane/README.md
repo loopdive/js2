@@ -14,8 +14,8 @@ pnpm run benchmark:octane -- --only richards --tamper   # self-test: must report
 ```
 
 Output: `benchmarks/results/octane-latest.json` + `octane-<timestamp>.json`
-(both gitignored; committing a snapshot is a later slice's decision). No CI is
-wired to this harness.
+(both gitignored; committing a snapshot is a later slice's decision). CI does
+not run this harness; the merge queue's speed guard (`benchmarks/speed-guard/`, #9322) builds on its driver.
 
 ## What is fetched, and why nothing is vendored
 

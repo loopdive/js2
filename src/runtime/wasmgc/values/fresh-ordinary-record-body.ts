@@ -12,7 +12,7 @@ import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutra
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
-import { localGet as get, localSet as set, i32Const as num } from "./emit-idioms.js";
+import { blockLoop, i32Const as num, ifEmpty, increment, localGet as get, localSet as set } from "./emit-idioms.js";
 
 type Lookup = {
   readonly objectType: TypeHandle;
@@ -33,21 +33,64 @@ const field = (d: Pick<Lookup, "objectType">, receiver: number, fieldIdx: number
   { op: "record.get", type: d.objectType, field: fieldIdx },
 ];
 
-/** Run `fail` unless the object in the local `receiver` is a plain one: the realm fills its own objects on demand. */
+/**
+ * Run `fail` unless the object in the local `receiver` is a plain one: the realm fills its own objects on demand. It
+ * may have the flags of `allowed`.
+ */
 export function guardOrdinaryObject(
   d: Pick<Lookup, "objectType" | "stringWrapperType">,
   receiver: number,
   fail: NeutralInstr = failIf,
+  allowed: number = flags.nullPrototype,
 ): NeutralInstr[] {
   return [
     ...(d.stringWrapperType === undefined
       ? []
       : [get(receiver), { op: "object.is", type: d.stringWrapperType } as const, fail]),
     ...field(d, receiver, OBJECT_FIELD.flags),
-    num(~flags.nullPrototype),
+    num(~allowed),
     { op: "i32.and" },
     fail,
   ];
+}
+
+/** How {@link eachOrdinaryParent} goes on. */
+interface ParentWalk {
+  /** Leaves the walk, behind an i32 that says so, where `depth` blocks lie between it and the code around the walk. */
+  readonly fail: (depth: number) => NeutralInstr;
+  /** Another test, an i32, for the object at the end of the chain than its mark. */
+  readonly endsAt?: readonly NeutralInstr[];
+  /** Flags a parent may have ({@link guardOrdinaryObject}). */
+  readonly allowed?: number;
+  /** Runs for each parent, which is in `cursor` then, two blocks deep. */
+  readonly body: readonly NeutralInstr[];
+}
+
+/** Walks the prototypes of the object in `cursor`, all of them plain ones, up to a null link that says it is the end. */
+export function eachOrdinaryParent(
+  d: Pick<Lookup, "objectType" | "stringWrapperType">,
+  { cursor, next }: { readonly cursor: number; readonly next: number },
+  { fail, endsAt, allowed, body }: ParentWalk,
+): NeutralInstr {
+  return blockLoop<NeutralInstr>([
+    ...field(d, cursor, OBJECT_FIELD.proto),
+    { op: "local.tee", index: next },
+    { op: "object.is_null" },
+    ifEmpty<NeutralInstr>([
+      ...field(d, cursor, OBJECT_FIELD.flags),
+      num(flags.nullPrototype),
+      { op: "i32.and" },
+      ...(endsAt ? [...endsAt, { op: "i32.or" } as const] : []),
+      { op: "i32.eqz" },
+      fail(3),
+      { op: "br", depth: 2 },
+    ]),
+    get(next),
+    set(cursor),
+    ...guardOrdinaryObject(d, cursor, fail(2), allowed),
+    ...body,
+    { op: "br", depth: 0 },
+  ]);
 }
 
 /** Every prototype must explicitly hold none of the keys. A partial/exotic walk declines before changing the receiver. */
@@ -70,61 +113,22 @@ export function guardRecordPrototypes(
     ];
     return probe ? probe.checkAt(index, fullLookup) : fullLookup;
   };
-  return [
-    get(object),
-    set(cursor),
-    {
-      op: "block",
-      blockType: empty,
-      body: [
-        {
-          op: "loop",
-          blockType: empty,
-          body: [
-            ...field(d, cursor, OBJECT_FIELD.proto),
-            { op: "local.tee", index: next },
-            { op: "object.is_null" },
-            {
-              op: "if",
-              blockType: empty,
-              then: [
-                ...field(d, cursor, OBJECT_FIELD.flags),
-                num(flags.nullPrototype),
-                { op: "i32.and" },
-                { op: "i32.eqz" },
-                failIf,
-                { op: "br", depth: 2 },
-              ],
-            },
-            get(next),
-            set(cursor),
-            ...guardOrdinaryObject(d, cursor),
-            get(depth),
-            num(4),
-            { op: "i32.ge_u" },
-            failIf,
-            get(depth),
-            num(1),
-            { op: "i32.add" },
-            set(depth),
-            ...field(d, cursor, OBJECT_FIELD.count),
-            {
-              op: "if",
-              blockType: empty,
-              then: [
-                ...field(d, cursor, OBJECT_FIELD.props),
-                ...(probe ? [{ op: "local.tee" as const, index: probe.map }] : []),
-                { op: "object.is_null" },
-                failIf,
-                ...keys.flatMap(checkKey),
-              ],
-            },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+  const body: NeutralInstr[] = [
+    get(depth),
+    num(4),
+    { op: "i32.ge_u" },
+    failIf,
+    ...increment(depth),
+    ...field(d, cursor, OBJECT_FIELD.count),
+    ifEmpty<NeutralInstr>([
+      ...field(d, cursor, OBJECT_FIELD.props),
+      ...(probe ? [{ op: "local.tee" as const, index: probe.map }] : []),
+      { op: "object.is_null" },
+      failIf,
+      ...keys.flatMap(checkKey),
+    ]),
   ];
+  return [get(object), set(cursor), eachOrdinaryParent(d, { cursor, next }, { fail: () => failIf, body })];
 }
 
 /** The first insertion stores the canonical key and a data value, with no accessor halves. */
