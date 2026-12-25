@@ -441,4 +441,17 @@ export function waitFor(n: number): number { return wait("n" + n).length; }
     // They were 750 MB in all.
     expect(bytes()).toBeLessThan(200 * MEGABYTE);
   });
+
+  it("leave what a call threw in place until JavaScript has read it", { timeout: 60_000 }, async () => {
+    const { api, bytes } = (
+      await linearProgramOnPage(`let last;
+export function fail(text, n) { last = { text }; throw new RangeError(text + n); }
+export function failAt(n: number): void { last = { text: "x".repeat(100000) }; throw new TypeError("at " + n); }`)
+    )();
+    for (let n = 0; n < 1000; n++) {
+      expect(() => api.fail!(LONG, n)).toThrow(new RangeError(LONG + n));
+      expect(() => api.failAt!(n)).toThrow(new TypeError(`at ${n}`));
+    }
+    expect(bytes()).toBeLessThan(100 * MEGABYTE);
+  });
 });

@@ -132,6 +132,11 @@ with JavaScript also with a collection before almost every call. It found, now f
 the next collection came only after 2 GB, where none can run any more, and a program with a variable `__calls_waiting` did not
 compile.
 
+Since #9543 a module exports readers for what it throws, and their parameter is a reference. JavaScript only hands the value back,
+so such a module still counts as one with a numeric interface. The entries of the readers collect nothing, because the
+collector does not know that value; a test fails without that. Where no call can throw, the readers do not count as code
+that keeps something.
+
 ## Limits, and what comes next
 
 - One call that takes the heap above 2 GB ends the collections for good, even if it keeps little: the copies have no room.

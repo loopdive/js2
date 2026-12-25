@@ -8,6 +8,7 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/module-records.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
+import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
@@ -71,9 +72,13 @@ function usesObjects({ types, functions, globals }: PhysicalModuleStorage<Neutra
   return found;
 }
 
-/** Whether the exports take and give plain numbers only, so that no reference leaves the module or enters it. */
+/**
+ * Whether the exports take and give plain numbers only, so that no reference leaves the module or enters it. A thrown
+ * value does not count: JavaScript only hands it back to the module, before any other call.
+ */
 function hasNumericInterface(program: PhysicalModuleStorage<NeutralInstr>): boolean {
-  return program.exports.every(({ desc }) => {
+  return program.exports.every(({ name, desc }) => {
+    if (readsThrownValue(name)) return true;
     if (desc.kind === "global") {
       const { type, mutable } = program.globals[desc.index]!;
       // A writable f64 global could import arbitrary NaN payloads without the parameter check.

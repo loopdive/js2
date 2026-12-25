@@ -7,6 +7,7 @@
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Instr } from "../../wasm/model/instructions.js";
 import { CALLS_WAITING } from "../../shared/contracts/page-abi.js";
+import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { VALUES_BEGIN, VALUES_END } from "../../shared/contracts/value-bridge-abi.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { Collector } from "./collector.js";
@@ -29,18 +30,22 @@ interface MovingObjects {
   readonly nested: boolean;
 }
 
+const zeroGlobal = (sink: ModuleSink, name: string): number =>
+  sink.addGlobal({ name, type: I32, mutable: true, init: [i32(0)] });
+
 export class HostRegions {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #regions: MemoryRegions;
   readonly #allocator: BumpAllocator;
+  readonly #keepsNothing: boolean;
   readonly #collector: Collector | undefined;
   /** The global with the region around several calls, or 0; undefined in a module that has none. */
   readonly #around: number | undefined;
   /** The globals that are not zero while something refers to objects that the collector does not know of. */
   readonly #busy: number[] = [];
   /** The global with the top of the heap when the call began, or 0, in a program that keeps nothing. */
-  readonly #callStart: number | undefined;
+  #callStart: number | undefined;
 
   /** `exported`: the names of the module's exports. */
   constructor(
@@ -55,13 +60,12 @@ export class HostRegions {
     this.#types = types;
     this.#regions = regions;
     this.#allocator = allocator;
-    const zeroGlobal = (name: string): number => sink.addGlobal({ name, type: I32, mutable: true, init: [i32(0)] });
-    if (exported.includes(VALUES_BEGIN)) this.#around = zeroGlobal("__region_around_calls");
-    if (between === "nothing") this.#callStart = zeroGlobal("__call_start");
+    if (exported.includes(VALUES_BEGIN)) this.#around = zeroGlobal(sink, "__region_around_calls");
+    this.#keepsNothing = between === "nothing";
     if (typeof between === "string") return;
     this.#collector = between.collector;
     if (this.#around !== undefined) this.#busy.push(this.#around);
-    if (between.nested) this.#busy.push(zeroGlobal(CALLS_WAITING));
+    if (between.nested) this.#busy.push(zeroGlobal(sink, CALLS_WAITING));
   }
 
   /** The function a host calls as `name`. The program itself calls `callee`. */
@@ -69,7 +73,9 @@ export class HostRegions {
     const around = this.#around;
     if (around !== undefined && name === VALUES_BEGIN) return this.#begin(callee, around);
     if (around !== undefined && name === VALUES_END) return this.#end(callee, around);
-    return this.#callStart === undefined ? this.#call(callee) : this.#callKeepingNothing(callee, this.#callStart);
+    if (this.#keepsNothing) return this.#callKeepingNothing(callee);
+    // The collector does not know the value that JavaScript hands to a reader.
+    return this.#call(callee, readsThrownValue(name) ? [] : this.#collect());
   }
 
   /** `[] -> []`, before any region begins. */
@@ -94,11 +100,12 @@ export class HostRegions {
    * All that the call allocated goes when it ends. An exception may have ended the last call, whose memory goes now. No
    * region of a loop is open between two calls, but the last one may have left its loop without a word.
    */
-  #callKeepingNothing(callee: Callee, callStart: number): number {
+  #callKeepingNothing(callee: Callee): number {
     const { params, results } = callee.signature;
     const { top } = this.#allocator;
-    const start: Instr = { op: "global.get", index: callStart };
-    const setStart: Instr = { op: "global.set", index: callStart };
+    this.#callStart ??= zeroGlobal(this.#sink, "__call_start");
+    const start: Instr = { op: "global.get", index: this.#callStart };
+    const setStart: Instr = { op: "global.set", index: this.#callStart };
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [], () => [
       ...[start, when(this.#allocator.release([start])), ...this.#regions.forget()],
       ...[top, setStart],
@@ -108,13 +115,13 @@ export class HostRegions {
     ]);
   }
 
-  #call(callee: Callee): number {
+  #call(callee: Callee, before: readonly Instr[]): number {
     const { params, results } = callee.signature;
     const held = results.map((type, result) => ({ type, read: get(params.length + result) }));
     const region = params.length + results.length;
     const locals = [...results.map((type) => this.#types.carrier(type)), I32];
     return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
-      ...this.#collect(),
+      ...before,
       ...this.#beginCall(region),
       ...this.#forward(callee),
       ...results.map((_, result) => set(params.length + result)).reverse(),
