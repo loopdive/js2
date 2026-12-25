@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { isLiteralDynamicCodeName } from "../ir/eval/literal-dynamic-code.js";
+import { isLiteralDynamicCodeFile } from "../ir/eval/literal-dynamic-code.js";
 import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { ts } from "../ts-api.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
@@ -31,7 +31,7 @@ export function sourceEarlyErrors(sf: ts.SourceFile, options: CompileOptions): C
   if (isLibrarySource(sf)) return detectEarlyErrors(sf, { moduleGoal: true });
   return detectEarlyErrors(sf, {
     // (#9265) A literal `Function` text is a Script beside a Module entry too.
-    moduleGoal: options.inferModuleStrictArguments === true && !isLiteralDynamicCodeName(sf.fileName),
+    moduleGoal: options.inferModuleStrictArguments === true && !isLiteralDynamicCodeFile(sf),
     scriptGoal: options.scriptGoal === true,
     scriptTopLevel: options.inferModuleStrictArguments === false,
   });

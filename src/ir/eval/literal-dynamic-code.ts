@@ -22,7 +22,7 @@
  *
  *   (#9132) A `function` site stands in any source of the program, every other kind in the entry.
  *
- * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js`; this module owns the
+ * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js` beside the file of the site; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
 import { localEvalVar, type LocalEvalVar } from "./local-eval-var.js";
@@ -268,13 +268,17 @@ function privateDeclarations(script: ParsedEvalScript): "empty" | "tdz" | false 
   return bindings.size > 0 && "empty";
 }
 
-/** The script name of the entry's `index`-th qualifying site of `kind`, in source order. */
-export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: number): string {
-  return `<${kind}:${index}>.js`;
-}
+/** Whether `file` is the source of such a text (`literalDynamicCodeFileName`). */
+export const isLiteralDynamicCodeFile = ({ fileName }: Pick<ts.SourceFile, "fileName">): boolean =>
+  /(?:^|\/)<[a-z-]+:\d+>\.js$/.test(fileName);
 
-/** Whether `name` is one `literalDynamicCodeFileName` makes. */
-export const isLiteralDynamicCodeName = (name: string): boolean => /^<[\w-]+:\d+>\.js$/.test(name);
+/**
+ * The script name of the program's `index`-th qualifying site of `kind`, in source order: beside `holder`, the file of the
+ * site, since the specifier of an `import()` in the text is relative to that (§13.3.10, GetActiveScriptOrModule).
+ */
+export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: number, holder: string): string {
+  return `${holder.slice(0, holder.lastIndexOf("/") + 1)}<${kind}:${index}>.js`;
+}
 
 /**
  * The scripts of the program's qualifying sites: the entry's in source order, read from a parse of its text alone,
@@ -303,7 +307,7 @@ function functionSitesBeside(
   return functionTextsOf(files, first).map((row, index) => ({
     ...row,
     kind: "function",
-    name: literalDynamicCodeFileName("function", first + index),
+    name: literalDynamicCodeFileName("function", first + index, row.site.getSourceFile().fileName),
   }));
 }
 
@@ -755,7 +759,8 @@ function qualifyingSites(
     pieces?: readonly string[],
   ) => {
     if (text === undefined) return;
-    sites.push({ site, kind, name: literalDynamicCodeFileName(kind, counts[kind]++), text, ...(pieces && { pieces }) });
+    const name = literalDynamicCodeFileName(kind, counts[kind]++, file.fileName);
+    sites.push({ site, kind, name, text, ...(pieces && { pieces }) });
   };
   const addFunctions = (site: QualifyingSite["site"]) => {
     for (const { text, pieces } of functionSiteTexts(site, counts.function, allowStringBindings))

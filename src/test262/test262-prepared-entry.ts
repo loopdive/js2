@@ -31,7 +31,7 @@ import { freezePreparedIrValue } from "../ir/prepared-program/program.js";
 import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
-  isLiteralDynamicCodeName,
+  isLiteralDynamicCodeFile,
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   sourcesBesideEntry,
@@ -457,7 +457,7 @@ type GraphCompile = (
 ) => CompileResult;
 /**
  * (#7363, #7487) The compile of `files` plus one script per qualifying literal dynamic-code site of the entry
- * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first, then the ones that are no candidates
+ * (`literalDynamicCodeFileName`) that succeeds, trying every text first, then the ones that are no candidates
  * (#8907), and then the eval texts alone; otherwise the compile of `files` with `without`, its analysis, where every
  * site keeps its refusal at select. A candidate is a guess, so it takes no other text with it. The last try keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
  * texts alone (#7363). A failure with texts falls back this way, whatever its cause: a text the IR cannot lower fails
@@ -608,7 +608,7 @@ function present(
     options.allowJs !== true
       ? []
       : literalDynamicCodeTexts(
-          entryKey,
+          normalizeMultiFileName(entryKey),
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
@@ -659,7 +659,7 @@ class ConsoleLibraryDemand {
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
-  new Set(Object.keys(graph).filter((name) => !isLiteralDynamicCodeName(name)).map(normalizeMultiFileName));
+  new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => !isLiteralDynamicCodeFile({ fileName })));
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
   readonly exactFiles: Record<string, string>;
