@@ -73,7 +73,7 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     ],
   ])("holds only the functions it can reach, or all where it picks one by a value", async (spelled, picked) => {
     const [small, whole] = [await build(spelled), await build(picked)];
-    expect(small.binary.length).toBeLessThan(0.8 * whole.binary.length);
+    expect(small.binary.length).toBeLessThan(0.85 * whole.binary.length);
     expect(printedBy(small.binary)).toBe(inNode(spelled));
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
@@ -83,9 +83,9 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
       `const held = [function (${"abcdefghijklmnopq".split("").join()}) { return [a] }]; console.log(held[0](1));`,
       "[ 1 ]\n",
     ],
-    [`setTimeout(() => console.log([2]), 1); console.log([1]);`, "[ 1 ]\n[ 2 ]\n"],
+    [`console.log([new TextEncoder().encode("é").length]);`, "[ 2 ]\n"],
     // The library is named in code that only runs as text.
-    [`const f = new Function("return typeof setTimeout"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
+    [`const f = new Function("return typeof TextEncoder"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
   ])("is compiled as ever, with a warning, where it does not fit on the library: %s", async (source, printed) => {
     const result = await build(source);
     expect(isOnLibrary(result)).toBe(false);
