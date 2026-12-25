@@ -141,7 +141,7 @@ export function measureStandalonePerf(sampleOp, wasmBatch, nodeBatch, options = 
   }
   return measuredResult(
     sampleOp,
-    "standalone",
+    options.placement ?? "standalone",
     options.inputMode ?? inputModeForPlacement("standalone"),
     iterations,
     wasmSamplesUs,
@@ -224,7 +224,10 @@ export const O4_TRY_TABLE_FLATTEN_OMISSION =
 export const O4_BR_ON_FLATTEN_OMISSION =
   "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed.";
 
-/** (#8054) One package's perf record: the two standalone lanes, keyed `standalone` and `standaloneDynamic`. */
+/**
+ * (#8054) One package's perf record: the two standalone lanes, keyed `standalone` and `standaloneDynamic`, and for
+ * Acorn the linear-memory lane `linearDynamic`.
+ */
 export function packagePerfRecord(sampleOp, lanes) {
   return { sampleOp, lanes };
 }
@@ -236,6 +239,7 @@ export function npmPerfRows(packages) {
     for (const [key, label] of [
       ["standalone", "standalone · compile-time static"],
       ["standaloneDynamic", "standalone · runtime dynamic"],
+      ["linearDynamic", "linear memory · runtime dynamic"],
     ]) {
       const lane = pkg.perf.lanes[key];
       if (lane?.status !== "measured") continue;
@@ -269,6 +273,14 @@ function measuredRatio(lane) {
   return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
 }
 
+/** Where the history keeps each lane's ratio: `packages[name][target][input]`. */
+const PERF_HISTORY_SERIES = [
+  { lane: "jsHost", target: "jsHost", input: "dynamic" },
+  { lane: "standalone", target: "standalone", input: "static" },
+  { lane: "standaloneDynamic", target: "standalone", input: "dynamic" },
+  { lane: "linearDynamic", target: "linear", input: "dynamic" },
+];
+
 /**
  * Reduce one full npm-compat report to the relative-speed values needed by
  * the per-package history charts. Older reports predate `perf.lanes`; their
@@ -287,20 +299,15 @@ export function npmPerfHistoryPoint(packages, generatedAt, sourceRevision = null
     const perf = pkg?.perf;
     if (!perf) continue;
     const lanes = perf.lanes ?? { jsHost: perf };
-    const jsHostDynamic = measuredRatio(lanes.jsHost);
-    const standaloneStatic = measuredRatio(lanes.standalone);
-    const standaloneDynamic = measuredRatio(lanes.standaloneDynamic);
-    if (jsHostDynamic === null && standaloneStatic === null && standaloneDynamic === null) continue;
-
-    snapshots[pkg.name] = {
-      jsHost: {
-        ...(jsHostDynamic === null ? {} : { dynamic: jsHostDynamic }),
-      },
-      standalone: {
-        ...(standaloneStatic === null ? {} : { static: standaloneStatic }),
-        ...(standaloneDynamic === null ? {} : { dynamic: standaloneDynamic }),
-      },
-    };
+    const snapshot = { jsHost: {}, standalone: {} };
+    let measured = false;
+    for (const { lane, target, input } of PERF_HISTORY_SERIES) {
+      const ratio = measuredRatio(lanes[lane]);
+      if (ratio === null) continue;
+      snapshot[target] = { ...snapshot[target], [input]: ratio };
+      measured = true;
+    }
+    if (measured) snapshots[pkg.name] = snapshot;
   }
 
   return {

@@ -17,6 +17,7 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
+import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
@@ -25,7 +26,7 @@ import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
-import { splitNumberJoins } from "../passes/split-number-joins.js";
+import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
@@ -106,9 +107,7 @@ export function optimizePreparedIrProgramIr(
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = nativeNumbers
-      ? forwardBoxedNumbers(splitNumberJoins(projectConversion(fn, "js.number.unbox")))
-      : fn;
+    const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validate(clean);
   });
@@ -174,8 +173,8 @@ export function optimizePreparedIrProgramIr(
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const slotless = hygiene(slotsToValues(batched));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(slotless) : slotless));
+      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(batched))));
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
