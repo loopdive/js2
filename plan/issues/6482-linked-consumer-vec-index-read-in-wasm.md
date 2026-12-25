@@ -1,10 +1,10 @@
 ---
 id: 6482
 title: "Linked test262 harness: a provider reading a consumer array by index is lowered in-wasm and misses the consumer's vec type"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-15
-updated: 2026-09-18
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -1190,3 +1190,7 @@ lost a cycle to `[12]` (f64 carrier) where the row used `[undefined]`
 (externref); round 8 lost one to a hand-written `15.2.3.6-4-191` that also poked
 `Array.prototype[0]` and failed on that unrelated concern. Copy the body, or
 assert the rule without the row's incidental setup — do not paraphrase.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-18. The open points above are unchanged.

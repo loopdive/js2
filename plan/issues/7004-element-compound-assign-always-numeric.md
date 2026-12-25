@@ -1,10 +1,11 @@
 ---
 id: 7004
 title: "codegen: compound assignment on `any[]` / `(string|number)[]` ELEMENTS is always numeric — `a[0] += 1` with `a[0] === "5"` traps `dereferencing a null pointer` on standalone and yields `""` on gc (node `"51"`); `o.n += 1` on the same values is correct"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-15
-updated: 2026-10-15
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: easy
@@ -47,3 +48,7 @@ export function test(): string { const a: any[] = ["5"]; a[0] += 1; return Strin
 - Scoped checks before pushing: the new test file, the nearest existing equivalence files for the touched area, `npx tsc --noEmit -p .` if it is fast enough, and the chained gates from CLAUDE.md (`check-loc-budget`, `check-func-budget`, `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`).
 - Keep gc output byte-identical where the change is standalone-only; if a shared path changes, say so in the PR body and name the equivalence files that cover it.
 - Do not widen scope: one root cause per PR. Record anything adjacent you notice as a note in this file, not as code.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7004.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

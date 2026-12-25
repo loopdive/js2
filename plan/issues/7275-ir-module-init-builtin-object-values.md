@@ -1,10 +1,10 @@
 ---
 id: 7275
 title: "IR module-init: builtin prototype objects / builtin functions as values (`Object.getOwnPropertyDescriptor(Date.prototype, \"x\")`, `<Ctor>.prototype.<m>.length`, `Object.create(<proto>)`)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-06
-updated: 2026-11-07
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -146,3 +146,7 @@ value kind or provider, stop at that shape") applies to all three shapes.
 No code in this slice: measurement only. Scratch probes are reproducible from
 the shapes above. The experimental admission was reverted and is not
 committed.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-07. The open points above are unchanged.

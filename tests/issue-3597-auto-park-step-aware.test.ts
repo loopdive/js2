@@ -20,8 +20,14 @@
  * direction costs one label removal. So anything we cannot positively classify
  * as infra must still park.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { classifyRun, isInfraStep, renderFailureLines } from "../scripts/auto-park-merge-group-failure.mjs";
+import {
+  classifyRun,
+  DERIVATIVE_AGGREGATE_STEPS,
+  isInfraStep,
+  renderFailureLines,
+} from "../scripts/auto-park-merge-group-failure.mjs";
 
 interface Step {
   name: string;
@@ -122,6 +128,14 @@ describe("#3597 — auto-park step awareness", () => {
     it("an empty jobs list does not park", () => {
       expect(classifyRun([]).shouldPark).toBe(false);
     });
+  });
+
+  it("#9548: every collecting step it knows by name exists in a workflow", () => {
+    const workflows = ["ci.yml", "test262-sharded.yml"].map((file) =>
+      readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8"),
+    );
+    const steps = workflows.flatMap((text) => [...text.matchAll(/^\s*- name: (.+)$/gm)].map((match) => match[1]!));
+    for (const pattern of DERIVATIVE_AGGREGATE_STEPS) expect(steps.some((name) => pattern.test(name))).toBe(true);
   });
 
   describe("isInfraStep — tight by design", () => {

@@ -1,10 +1,10 @@
 ---
 id: 7233
 title: "IR class members: static private fields and shape-less JS classes block every stride class unit"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -226,3 +226,7 @@ What changed:
   template literal is admitted.
 - Flat-dir budget: the helper file lives in `src/codegen/classes/`, not at
   the top of `src/codegen/` (the `quality` job's flat-dir gate).
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-05. The open points above are unchanged.

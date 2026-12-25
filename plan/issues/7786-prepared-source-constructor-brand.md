@@ -1,9 +1,10 @@
 ---
 id: 7786
 title: "Skip held builtin identity scans for source constructors"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-25
 priority: high
 feasibility: easy
 horizon: s
@@ -38,3 +39,7 @@ Node 25.9.0 ran one process per lane, with 20 warmups and 48 interleaved blocks 
 | Reverse | 117.07 ms | 111.97 ms | −4.43% (−5.54% to −3.01%) | 45/48 |
 
 The SHA-256 digests of the uninstrumented O4 modules were `7128e0a1377e310bfd3858816f2984dba80cba6f91e14c563d47b2a530d5c417` for the control and `7db86ba8428a5ccdd2a5914a4ff5a3c2a24d35e145a67064d35d3c8c4896aa5e` for the candidate.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `b776be16f1` (2026-12-04); covered by `tests/issue-7688-prepared-construct-callees.test.ts`.

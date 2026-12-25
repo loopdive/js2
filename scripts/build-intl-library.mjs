@@ -29,15 +29,19 @@ import {defineType} from './src/stdlib/intl/index.js'
 ${FORMATJS[name].flatMap((data) => Object.keys(LOCALES).map((locale) => `import 'locale:${locale}/${data}'`)).join("\n")}
 defineType('${name}', ${name})`;
 
+/** The module for a type of `src/stdlib/intl`. */
+const ownModule = (name) => `import {defineType} from './src/stdlib/intl/index.js'
+import {${name}} from './src/stdlib/intl/${name.toLowerCase()}.js'
+defineType('${name}', ${name})`;
+
 /** The module that adds each member to Intl which only some programs need. */
 const MEMBERS = {
   supportedValuesOf: `import {defineMember} from './src/stdlib/shared/define-member.js'
 import {intl} from './src/stdlib/intl/index.js'
 import {supportedValuesOf} from './src/stdlib/intl/supported-values.js'
 defineMember(intl, 'supportedValuesOf', supportedValuesOf)`,
-  Locale: `import {defineType} from './src/stdlib/intl/index.js'
-import {Locale} from './src/stdlib/intl/locale.js'
-defineType('Locale', Locale)`,
+  Locale: ownModule("Locale"),
+  Segmenter: ownModule("Segmenter"),
   ...Object.fromEntries(Object.keys(FORMATJS).map((name) => [name, formatjsModule(name)])),
 };
 
