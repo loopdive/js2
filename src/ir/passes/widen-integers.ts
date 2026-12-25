@@ -5,7 +5,7 @@
  */
 import { numberComparisonOperator, type NumberRelation } from "../../shared/contracts/number-comparisons.js";
 import { indexTestOf } from "../analysis/index-conversions.js";
-import { isWordOperator } from "../analysis/operator-ranges.js";
+import { isWordOperator } from "../core/number-operators.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WIDE_ARITHMETIC, WideValues } from "../analysis/wide-values.js";

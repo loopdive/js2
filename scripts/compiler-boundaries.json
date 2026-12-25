@@ -4400,6 +4400,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/number-operators.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/instruction-fields.ts",
       "state": "clean",
       "layer": "ir-core"

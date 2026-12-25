@@ -8,7 +8,8 @@
 // surfaces a localized diagnostic instead of a late raw-emitter throw or
 // malformed Wasm/bytecode.
 
-import { forEachNestedBuffer, type IrBinop, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { numberOperator } from "../core/number-operators.js";
 import { asVal, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrFnctorShape } from "../core/fnctor-shapes.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -232,9 +233,10 @@ function bytecodeInstrError(instr: IrInstr): string | null {
           return `bytecode backend does not support const '${instr.value.kind}'`;
       }
     case "binary":
-      return bytecodeBinopLegal(instr.op) ? null : `bytecode backend does not support binary op '${instr.op}'`;
     case "unary":
-      return instr.op === "f64.neg" ? null : `bytecode backend does not support unary op '${instr.op}'`;
+      return numberOperator(instr.op).experimental.includes("bytecode")
+        ? null
+        : `bytecode backend does not support ${instr.kind} op '${instr.op}'`;
     case "intrinsic":
       return `bytecode backend does not support semantic intrinsic '${instr.id}'`;
     case "call":
@@ -249,30 +251,6 @@ function bytecodeInstrError(instr: IrInstr): string | null {
       return null;
     default:
       return `bytecode backend does not support IR instruction '${instr.kind}'`;
-  }
-}
-
-function bytecodeBinopLegal(op: IrBinop): boolean {
-  switch (op) {
-    case "f64.add":
-    case "f64.sub":
-    case "f64.mul":
-    case "f64.div":
-    case "f64.gt":
-    case "f64.lt":
-    case "f64.ge":
-    case "f64.le":
-    case "f64.eq":
-    case "f64.ne":
-    case "i32.gt_s":
-    case "i32.lt_s":
-    case "i32.ge_s":
-    case "i32.le_s":
-    case "i32.eq":
-    case "i32.ne":
-      return true;
-    default:
-      return false;
   }
 }
 
@@ -293,11 +271,10 @@ function porfforInstrError(instr: IrInstr): string | null {
           return `porffor backend does not support const '${instr.value.kind}'`;
       }
     case "binary":
-      return porfforBinopLegal(instr.op)
-        ? null
-        : `porffor backend does not support binary op '${instr.op}' before typed composite-op lowering`;
     case "unary":
-      return instr.op === "ref.is_null" ? `porffor backend does not support unary op '${instr.op}'` : null;
+      return numberOperator(instr.op).experimental.includes("porffor")
+        ? null
+        : `porffor backend does not support ${instr.kind} op '${instr.op}'`;
     case "intrinsic":
       return `porffor backend does not support semantic intrinsic '${instr.id}'`;
     case "call":
@@ -332,53 +309,6 @@ function porfforInstrError(instr: IrInstr): string | null {
       return null;
     default:
       return `porffor backend does not support IR instruction '${instr.kind}' before typed Porffor lowering`;
-  }
-}
-
-function porfforBinopLegal(op: IrBinop): boolean {
-  switch (op) {
-    case "f64.add":
-    case "f64.sub":
-    case "f64.mul":
-    case "f64.div":
-    case "f64.copysign":
-    case "f64.eq":
-    case "f64.ne":
-    case "f64.lt":
-    case "f64.le":
-    case "f64.gt":
-    case "f64.ge":
-    case "i32.eq":
-    case "i32.ne":
-    case "i32.and":
-    case "i32.or":
-    case "i32.lt_s":
-    case "i32.le_s":
-    case "i32.gt_s":
-    case "i32.ge_s":
-    case "i32.lt_u":
-    case "i32.le_u":
-    case "i32.gt_u":
-    case "i32.ge_u":
-    // (#3758) native i32 arithmetic — `binaryOp` (porffor/sink.ts) maps
-    // these to a plain typed `+`/`-`/`*` Porffor node over i32 operands, the
-    // same shape as any other typed scalar op in this profile.
-    case "i32.add":
-    case "i32.sub":
-    case "i32.mul":
-    case "i64.rem_s":
-    // #3499: lower.ts expands these through backend-neutral typed scalar
-    // primitives (ToInt32, native i32 bitwise op, and signed/unsigned result
-    // conversion). No raw Wasm instruction reaches the Porffor sink.
-    case "js.bitand":
-    case "js.bitor":
-    case "js.bitxor":
-    case "js.shl":
-    case "js.shr_s":
-    case "js.shr_u":
-      return true;
-    default:
-      return false;
   }
 }
 

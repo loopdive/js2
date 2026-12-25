@@ -77,9 +77,6 @@ const BITWISE: ReadonlyMap<IrBinop, (left: Range, right: Range) => IntegerRange>
   ],
 ]);
 
-/** The operator reads the low 32 bits of its operands only. */
-export const isWordOperator = (op: IrBinop): boolean => BITWISE.has(op);
-
 function isNatural(range: Range): range is IntegerRange {
   return int32Range(range) !== undefined && range!.min >= 0;
 }

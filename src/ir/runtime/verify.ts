@@ -64,6 +64,7 @@ import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
+import { numberOperator } from "../core/number-operators.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -1605,106 +1606,6 @@ function valKindOf(typeOf: ReadonlyMap<IrValueId, IrType>, v: IrValueId): ValTyp
   return av ? av.kind : null;
 }
 
-/** The Wasm scalar kind an `IrBinop` produces, or null if not a fixed scalar. */
-function binopResultKind(op: import("../core/nodes.js").IrBinop): ValType["kind"] | null {
-  // f64 arithmetic → f64; every comparison / logical / i32 op → i32.
-  switch (op) {
-    case "f64.add":
-    case "f64.sub":
-    case "f64.mul":
-    case "f64.div":
-    case "f64.copysign":
-      return "f64";
-    // js.bit* result is f64 by default but may be narrowed to i32 (Stage 3) —
-    // both are valid, so it has no single fixed result kind. Return null to
-    // skip result-kind validation for these (operand rule still applies).
-    case "js.bitand":
-    case "js.bitor":
-    case "js.bitxor":
-    case "js.shl":
-    case "js.shr_s":
-    case "js.shr_u":
-      return null;
-    // (#3758) native i32 arithmetic — genuine i32 values (not bool), but the
-    // `ValType.kind` is still "i32" like every other i32-domain binop below.
-    case "i32.add":
-    case "i32.sub":
-    case "i32.mul":
-    case "i32.div_s":
-      return "i32";
-    case "i64.add":
-    case "i64.sub":
-    case "i64.mul":
-    case "i64.rem_s":
-      return "i64";
-    default:
-      // All remaining binops are comparisons / i32 logical → i32 (bool).
-      return "i32";
-  }
-}
-
-/**
- * Expected operand `ValType.kind`s for an `IrBinop`, or null if the op accepts
- * mixed/!either domains (js.bit* takes i32 OR f64 per the lowerer's Stage-3
- * fast path, so we don't constrain it).
- */
-function binopOperandKind(op: import("../core/nodes.js").IrBinop): ValType["kind"] | null {
-  if (op.startsWith("f64.")) return "f64";
-  if (op.startsWith("i32.")) return "i32";
-  if (op.startsWith("i64.")) return "i64";
-  // js.bit* — operands may be i32 or f64; no single required kind.
-  return null;
-}
-
-/** The Wasm scalar kind an `IrUnop` produces, or null if not a fixed scalar. */
-function unopResultKind(op: import("../core/nodes.js").IrUnop): ValType["kind"] | null {
-  switch (op) {
-    case "f64.neg":
-    case "f64.reinterpret_i64":
-    // (#3168) boolean → f64 ToNumber for unary `+`/`-`.
-    case "f64.convert_i32_s":
-    case "f64.convert_i64_s":
-      return "f64";
-    case "i32.eqz":
-    case "ref.is_null":
-      return "i32";
-    case "i32.trunc_sat_f64_s":
-      return "i32";
-    case "i32.wrap_i64":
-      return "i32";
-    case "i64.trunc_f64_s":
-    case "i64.extend_i32_s":
-    case "i64.extend_i32_u":
-      return "i64";
-    default:
-      return op === "i64.reinterpret_f64" ? "i64" : null;
-  }
-}
-
-/** Expected operand kind for an `IrUnop`, or null if unconstrained. */
-function unopOperandKind(op: import("../core/nodes.js").IrUnop): ValType["kind"] | null {
-  switch (op) {
-    case "f64.neg":
-    case "i32.trunc_sat_f64_s":
-    case "i64.trunc_f64_s":
-      return "f64";
-    case "f64.reinterpret_i64":
-      return "i64";
-    case "i32.eqz":
-    // (#3168) the boolean-ToNumber conversion consumes the i32 0/1.
-    case "f64.convert_i32_s":
-    case "i64.extend_i32_s":
-    case "i64.extend_i32_u":
-      return "i32";
-    case "f64.convert_i64_s":
-    case "i32.wrap_i64":
-      return "i64";
-    // ref.is_null takes a ref/externref/funcref — not a fixed scalar; skip.
-    default:
-      return op === "i64.reinterpret_f64" ? "f64" : null;
-  }
-}
-
 /**
  * (#4603) The Wasm scalar kind a `const` literal materializes, or `null` when
  * the literal is reference-shaped and carries its own IrType.
@@ -2719,80 +2620,29 @@ function verifyInstrTypeRules(
         }
         break;
       }
-      case "binary": {
-        const want = binopOperandKind(instr.op);
-        for (const [label, v] of [
-          ["lhs", instr.lhs],
-          ["rhs", instr.rhs],
-        ] as const) {
-          if (isDynamicValue(v)) {
-            errors.push({
-              message: `${instr.op} ${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${v})`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        if (want) {
-          for (const [label, v] of [
-            ["lhs", instr.lhs],
-            ["rhs", instr.rhs],
-          ] as const) {
-            const k = valKindOf(typeOf, v);
-            if (k !== null && k !== want) {
-              errors.push({
-                message: `${instr.op} ${label} must be ${want}, got ${k} (value ${v})`,
-                func: func.name,
-                block: blockId,
-              });
-            }
-          }
-        }
-        // resultType must match the op's fixed result kind, when both known.
-        const rk = binopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
-        }
-        break;
-      }
+      case "binary":
       case "unary": {
-        // #2949 R4 — see the binary case; unary scalar ops (and ref.is_null,
-        // conservatively, until a slice needs it) reject dynamic operands.
-        if (isDynamicValue(instr.rand)) {
-          errors.push({
-            message: `${instr.op} operand is dynamic — requires an explicit unbox (#2949) (value ${instr.rand})`,
-            func: func.name,
-            block: blockId,
-          });
-        }
-        const want = unopOperandKind(instr.op);
-        if (want) {
-          const k = valKindOf(typeOf, instr.rand);
-          if (k !== null && k !== want) {
-            errors.push({
-              message: `${instr.op} operand must be ${want}, got ${k} (value ${instr.rand})`,
-              func: func.name,
-              block: blockId,
-            });
+        const { operand, result } = numberOperator(instr.op);
+        const operands =
+          instr.kind === "unary"
+            ? ([["operand", instr.rand]] as const)
+            : ([
+                ["lhs", instr.lhs],
+                ["rhs", instr.rhs],
+              ] as const);
+        const mismatches: string[] = [];
+        for (const [label, value] of operands) {
+          const kind = valKindOf(typeOf, value);
+          if (isDynamicValue(value)) {
+            mismatches.push(`${label} is dynamic — scalar ops require an explicit unbox (#2949) (value ${value})`);
+          } else if (operand && kind !== null && kind !== operand) {
+            mismatches.push(`${label} must be ${operand}, got ${kind} (value ${value})`);
           }
         }
-        const rk = unopResultKind(instr.op);
-        if (rk !== null && instr.result !== null && instr.resultType) {
-          const got = asVal(instr.resultType)?.kind ?? null;
-          if (got !== null && got !== rk) {
-            errors.push({
-              message: `${instr.op} resultType must be ${rk}, got ${got}`,
-              func: func.name,
-              block: blockId,
-            });
-          }
+        const got = instr.result === null || !instr.resultType ? null : asVal(instr.resultType)?.kind;
+        if (result && got && got !== result) mismatches.push(`resultType must be ${result}, got ${got}`);
+        for (const mismatch of mismatches) {
+          errors.push({ message: `${instr.op} ${mismatch}`, func: func.name, block: blockId });
         }
         break;
       }
