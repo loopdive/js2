@@ -67598,6 +67598,66 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-25T17:10:41.054Z",
+      "sourceRevision": "20aa2758eb13c79b6ca103c8f7659a7d326b7dd0",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.1287044966344524,
+            "dynamic": 1.1066112584305
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.34924444271442817
+          },
+          "linear": {
+            "dynamic": 0.3126734329296959
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15656859516797927,
+            "dynamic": 0.1880198906296543
+          }
+        },
+        "prettier": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.216193351890957
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14798206711667888,
+            "dynamic": 0.18031487049719577
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.0711625150013483,
+            "dynamic": 0.05810782006768354
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.10582065741007825,
+            "dynamic": 0.10148415687330743
+          }
+        }
+      }
     }
   ]
 }
