@@ -4,7 +4,7 @@
  * `elementsOf`: IsCallable of comparefn first, the receiver step and its length, SortIndexedProperties (the elements
  * into a list, {@link mergeSort} of it), then each sorted value Set back from index 0. The two differ in their
  * {@link SortOrder}: an Array's holes are skipped (and deleted after the sorted values), a TypedArray has none. (#8580)
- * Array.prototype.toSorted (§23.1.3.34) is the same algorithm that answers the sorted list instead ({@link Placing}).
+ * toSorted (§23.1.3.34, #9198: §23.2.3.33) is the same algorithm that answers a sorted copy ({@link Placing}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -16,6 +16,7 @@ import {
   presentElement,
   setOrThrow,
   STRING_ELEMENTS,
+  typedArrayElements,
   type ElementsOf,
 } from "./dynamic-array-like.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -24,6 +25,7 @@ import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT } from "./dynamic-operand-kinds.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { allocated, copyElements, ofSameType } from "./dynamic-typed-array-elements.js";
 import { type Arm, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
@@ -143,13 +145,29 @@ const inPlace: Placing = (b, instr, order, object, length, after) => (r) => {
 };
 
 /**
- * (#8580) toSorted's answer: the sorted list itself. ArrayCreate(`length`) (step 4) makes the list, so its RangeError
- * precedes every read, and every index is present.
+ * (#8580) Array.prototype.toSorted's answer: the sorted list itself. ArrayCreate(`length`) (step 4) makes the list, so
+ * its RangeError precedes every read, and every index is present.
  */
 const inCopy: Placing = (b, instr, order, object, length, after) => (r) => {
   const list = b.fresh();
   const { sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
   return [realmCall("js.object.create-array", [length], list), ...instrs, carried(sorted, r)];
+};
+
+/**
+ * (#9198) %TypedArray%.prototype.toSorted's answer: a new TypedArray of the receiver's element type (step 4, whose
+ * RangeError precedes every read) with the sorted values Set.
+ */
+const inSameType: Placing = (b, instr, order, object, length, after) => (r) => {
+  const [copy, list] = [b.fresh(), b.fresh()];
+  const { zero, count, sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
+  return [
+    ...ofSameType(b, object, allocated(length))(copy),
+    ...emptyArray(b, list),
+    ...instrs,
+    ...copyElements(b, instr, "toSorted write index", sorted, [zero, count], copy, zero),
+    carried(copy, r),
+  ];
 };
 
 /** comparefn's order: ToNumber of its answer for `x` and `y` (with `this` undefined) above +0; NaN is not. */
@@ -270,3 +288,6 @@ export const arrayToSorted = sortOf("toSorted", arrayLikeElements, { ...ARRAY_OR
 
 /** %TypedArray.prototype%.sort over a validated TypedArray's elements. */
 export const typedArraySort = (elementsOf: ElementsOf) => sortOf("sort", elementsOf, TYPED_ARRAY_ORDER, inPlace);
+
+/** (#9198) %TypedArray.prototype%.toSorted over a validated TypedArray's elements. */
+export const typedArrayToSorted = sortOf("toSorted", typedArrayElements, TYPED_ARRAY_ORDER, inSameType);
