@@ -2,12 +2,11 @@
 //
 // (#9441) Linear memory frees what a program no longer keeps from one call to the next, and has no collector for a
 // program that keeps nothing.
-import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
-import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
+import { compiledForLinearMemory, type WithMemory } from "./helpers/linear-memory.js";
 import {
   constant,
   EMPTY,
@@ -24,7 +23,6 @@ import {
 
 const ANY: ValType = { kind: "anyref" };
 const MEGABYTE = 2 ** 20;
-type WithMemory = Exports & { memory: WebAssembly.Memory };
 
 /** A list of boxes in a global and `waste`, which leaves a sequence of as many zeros behind as its input says. */
 function chain(tx: PhysicalModuleReservations): void {
@@ -200,20 +198,6 @@ describe("#9441 a loop that is left while it still looks for memory to give back
   });
 });
 
-async function compiled(source: string, names: readonly string[]): Promise<WithMemory> {
-  const program = typedEntryProgram(
-    source,
-    names.map((name) => ({ name, arity: 1 })),
-  );
-  const built = await compilePreparedBenchmark(program, { target: "linear" });
-  if (!built.ok) throw new Error(built.error);
-  const module = binaryen.readBinary(built.binary);
-  module.addMemoryExport("0", "memory");
-  const binary = module.emitBinary();
-  module.dispose();
-  return instantiate(binary) as WithMemory;
-}
-
 /** Each way an object can stay between two calls, and `waste`, whose garbage makes the heap grow until it is collected. */
 const SOURCE = `
   function digits(n) { return "" + n; }
@@ -255,7 +239,7 @@ const NAMES = "waste text number list shape map set key cycle restart step fail 
 
 describe("#9441 random calls agree with JavaScript", () => {
   it("whatever stays between them", { timeout: 120_000 }, async () => {
-    const actual = await compiled(`${SOURCE}\nexport { ${NAMES.join(", ")} };`, NAMES);
+    const actual = await compiledForLinearMemory(`${SOURCE}\nexport { ${NAMES.join(", ")} };`, NAMES);
     const expected = new Function(`${SOURCE} return { ${NAMES.join(", ")} };`)() as Exports;
     let seed = 1;
     const next = (limit: number): number => (seed = (seed * 48271) % 0x7fffffff) % limit;

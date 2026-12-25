@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9441, ADR-0017) The collector for what a program keeps from one call of the host to the next. A region gives back all
-// that a call allocated or nothing, so a call that keeps one object keeps the rest of its memory too. The collector runs
-// before a call begins. No function of the module is active then: only globals and static objects lead to others, and no
-// code pays for finding variables.
+// (#9441, #9466, ADR-0017) The collector for what a program keeps. A region gives back all that a call or the passes of a
+// loop allocated, or nothing, so one object that stays keeps the rest of the memory too. The collector runs at two places
+// where it can find every reference without help from the code that made it:
+// - before a call of the host begins. No function of the module is active then, and it can move the whole heap;
+// - before a pass of a loop. It moves only what lies behind the place where the heap ended when the loop began to run. The
+//   functions that called this one, and the operands below the loop, got their values before, so they refer to nothing
+//   there. That leaves the variables of the function itself, globals and older objects.
 //
 // It copies what can be reached behind the top of the heap, in the order in which it finds it, and moves the copies down
-// to where the heap begins. Every reference is written once, with the address the object has in the end.
+// to where the first object that may move was. Every reference is written once, with the address the object has in the end.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../wasm/model/module-records.js";
@@ -17,7 +20,7 @@ import { call, get, I32, I64, i32, i64, loop, op, set, tee, when } from "./emit.
 import type { LoweredGlobal } from "./function-lowering.js";
 import type { ModuleSink } from "./module-sink.js";
 import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
-import { FIRST_ADDRESS } from "./static-image.js";
+import { FIRST_ADDRESS, REGION_SIZE } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 
@@ -47,6 +50,24 @@ function copyBlock(to: number, from: number, bytes: number): Instr[] {
   return [get(bytes), i32(FEW_BYTES), op("i32.gt_u"), when(all, [words])];
 }
 
+type GlobalGet = Extract<Instr, { op: "global.get" }>;
+const write = ({ index }: GlobalGet): Instr => ({ op: "global.set", index });
+interface HeapGlobals {
+  /** Where the static objects end. */
+  readonly base: GlobalGet;
+  /** Up to where the heap may grow. */
+  readonly limit: GlobalGet;
+  /** Objects from here on move, */
+  readonly from: GlobalGet;
+  /** and their copies lie so many bytes behind their place for a while. */
+  readonly shift: GlobalGet;
+}
+/** A variable of the function that collects. */
+export interface LocalVariable {
+  readonly type: ValType;
+  readonly local: number;
+}
+
 const address = (name: string, mutable: boolean, start: number): GlobalDef => ({
   name,
   type: I32,
@@ -62,8 +83,8 @@ export class Collector {
   readonly #roots: readonly ModuleVariable[];
   readonly #blocks: TypeSwitch;
   readonly #staticEnd: number;
-  /** The globals of a program with a call that can collect: where the heap begins, and up to where it may grow. */
-  #heap: { readonly base: number; readonly limit: number } | undefined;
+  /** The globals of a program that can collect; undefined in one that cannot. */
+  #globals: HeapGlobals | undefined;
 
   constructor(
     sink: ModuleSink,
@@ -82,54 +103,101 @@ export class Collector {
     this.#staticEnd = staticEnd;
   }
 
+  get #heap(): HeapGlobals {
+    const add = (name: string, mutable: boolean, start: number): GlobalGet => ({
+      op: "global.get",
+      index: this.#sink.addGlobal(address(`__heap_${name}`, mutable, start)),
+    });
+    return (this.#globals ??= {
+      base: add("base", false, this.#staticEnd),
+      limit: add("limit", true, firstLimit(this.#staticEnd)),
+      from: add("from", true, 0),
+      shift: add("shift", true, 0),
+    });
+  }
+
   /** The globals that change when the static data ends at `staticEnd` instead, and what they start with then. */
   startingAt(staticEnd: number): (readonly [global: number, value: number])[] {
-    if (!this.#heap) return [];
+    if (!this.#globals) return [];
+    const { base, limit } = this.#globals;
     return [
-      [this.#heap.base, staticEnd],
-      [this.#heap.limit, firstLimit(staticEnd)],
+      [base.index, staticEnd],
+      [limit.index, firstLimit(staticEnd)],
     ];
+  }
+
+  /** `[] -> [address]`: behind it the heap has grown enough to be collected. */
+  get limit(): Instr {
+    return this.#heap.limit;
   }
 
   /** `[] -> []`, between two calls of the host. */
   beforeCall(): Instr[] {
-    this.#heap ??= {
-      base: this.#sink.addGlobal(address("__heap_base", false, this.#staticEnd)),
-      limit: this.#sink.addGlobal(address("__heap_limit", true, firstLimit(this.#staticEnd))),
-    };
     const { base, limit } = this.#heap;
-    const collect = this.#collect({ op: "global.get", index: base }, limit);
-    return [this.#allocator.top, { op: "global.get", index: limit }, op("i32.gt_u"), when([call(collect)])];
+    return [this.#allocator.top, limit, op("i32.gt_u"), when(this.#collect([base], []))];
   }
 
-  #collect(base: Instr, limit: number): number {
+  /**
+   * `[] -> [i32]`: whether the pass of a loop that began to run when the heap ended at `start` should collect. A loop
+   * that has allocated less than half of the heap leaves it to one around it, which can free more.
+   */
+  isDue(start: number): Instr[] {
     const { top } = this.#allocator;
-    const [copies, shift, block] = [0, 1, 2];
-    const follow = (from: Instr, to: Instr): Instr[] => [
-      from,
-      set(block),
+    const { base, limit } = this.#heap;
+    const body = (): Instr[] => [
+      ...[top, limit, op("i32.gt_u")],
+      ...[top, get(0), op("i32.sub"), get(0), base, op("i32.sub"), op("i32.ge_u"), op("i32.and")],
+    ];
+    return [get(start), call(this.#sink.helper("__collect_is_due", [I32], [I32], [], body))];
+  }
+  /**
+   * `[] -> []`: collects what a loop has allocated since the heap ended at `start`. `live` are the variables that are read
+   * again. Those of the functions that called this one were filled before, so they refer to nothing that moves.
+   */
+  inLoop(start: number, live: readonly LocalVariable[]): Instr[] {
+    return this.#collect([get(start)], live);
+  }
+
+  #collect(from: Instr[], live: readonly LocalVariable[]): Instr[] {
+    const locals = live.flatMap(({ type, local }) => [get(local), ...this.#moved(type), set(local)]);
+    return [...from, call(this.#begin()), when([...locals, call(this.#end())])];
+  }
+  /** `[from] -> [i32]`: the globals move. Answers zero without room for the copies; then everything stays where it is. */
+  #begin(): number {
+    const { top } = this.#allocator;
+    const heap = this.#heap;
+    return this.#sink.helper("__collect", [I32], [I32], [], () => [
+      ...[get(0), write(heap.from), top, get(0), op("i32.sub"), write(heap.shift)],
+      // The copies take no more than what they are copied from.
+      ...this.#allocator.reserve([heap.shift]),
+      ...[op("i32.eqz"), when([...this.#nextLimit(), write(heap.limit), i32(0), op("return")])],
+      ...this.#roots.flatMap(({ type, index }): Instr[] => [
+        { op: "global.get", index },
+        ...this.#moved(type),
+        { op: "global.set", index },
+      ]),
+      i32(1),
+    ]);
+  }
+  /** `[] -> []`: what the older objects and the copies refer to moves, and the copies move to their place. */
+  #end(): number {
+    const { top } = this.#allocator;
+    const { from, shift, limit } = this.#heap;
+    const [copies, block] = [0, 1];
+    const follow = (first: Instr, end: Instr): Instr[] => [
+      ...[first, set(block)],
       loop([
-        ...[get(block), to, op("i32.ge_u"), { op: "br_if", depth: 1 } as Instr],
-        ...[get(block), get(shift), call(this.#follow()), set(block)],
+        ...[get(block), end, op("i32.ge_u"), { op: "br_if", depth: 1 } as Instr],
+        ...[get(block), call(this.#follow()), set(block)],
       ]),
     ];
-    return this.#sink.helper("__collect", [], [], [I32, I32, I32], () => [
-      // The copies take no more than the heap does now. Without room for that everything stays where it is.
-      ...this.#allocator.reserve([top, base, op("i32.sub")]),
-      when([
-        ...[top, tee(copies), base, op("i32.sub"), set(shift)],
-        ...this.#roots.flatMap(({ type, index }): Instr[] => [
-          { op: "global.get", index },
-          ...this.#moved(type, shift),
-          { op: "global.set", index },
-        ]),
-        ...follow(i32(FIRST_ADDRESS), base),
-        ...follow(get(copies), top),
-        ...[base, get(copies), top, get(copies), op("i32.sub"), op("memory.copy")],
-        ...this.#allocator.release([top, get(shift), op("i32.sub")]),
-      ]),
-      ...this.#nextLimit(),
-      { op: "global.set", index: limit },
+    return this.#sink.helper("__collect_rest", [], [], [I32, I32], () => [
+      ...[from, shift, op("i32.add"), set(copies)],
+      ...follow(i32(FIRST_ADDRESS), from),
+      ...follow(get(copies), top),
+      ...[from, get(copies), top, get(copies), op("i32.sub"), op("memory.copy")],
+      ...this.#allocator.release([top, shift, op("i32.sub")]),
+      ...[...this.#nextLimit(), write(limit)],
     ]);
   }
   /** `[] -> [address]`: the last one where there is no other. */
@@ -140,15 +208,15 @@ export class Collector {
   }
 
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */
-  #moved(type: ValType, shift: number): Instr[] {
-    return [get(shift), call(this.#types.isValue(type) ? this.#moveValue() : this.#move())];
+  #moved(type: ValType): Instr[] {
+    return [call(this.#types.isValue(type) ? this.#moveValue() : this.#move())];
   }
-  /** `[address, shift] -> [address]`: a copy lies `shift` bytes behind its place. Null and static objects stay. */
+  /** `[address] -> [address]`: a copy lies `shift` bytes behind its place. Null and older objects stay. */
   #move(): number {
-    const base: Instr = { op: "global.get", index: this.#heap!.base };
-    const [address, shift, bytes, copy] = [0, 1, 2, 3];
-    return this.#sink.helper("__move", [I32, I32], [I32], [I32, I32], () => [
-      ...[get(address), base, op("i32.lt_u"), when([get(address), op("return")])],
+    const { from, shift } = this.#heap;
+    const [address, bytes, copy] = [0, 1, 2];
+    return this.#sink.helper("__move", [I32], [I32], [I32, I32], () => [
+      ...[get(address), from, op("i32.lt_u"), when([get(address), op("return")])],
       ...[get(address), ...load(HEADER_TYPE), i32(MOVED), op("i32.eq")],
       when([get(address), ...load(HEADER_COUNT), op("return")]),
       ...[get(address), get(address), call(this.#size()), op("i32.add"), ...blockEnd(), get(address), op("i32.sub")],
@@ -159,20 +227,20 @@ export class Collector {
       ...copyBlock(copy, address, bytes),
       // The header of the old block names the new one.
       ...[get(address), i32(MOVED), ...store({ storage: "i32", offset: BLOCK_HEADER.blockIndex })],
-      ...[get(address), get(copy), i32(BLOCK_HEADER.size), op("i32.add"), get(shift), op("i32.sub"), tee(copy)],
+      ...[get(address), get(copy), i32(BLOCK_HEADER.size), op("i32.add"), shift, op("i32.sub"), tee(copy)],
       ...store({ storage: "i32", offset: BLOCK_HEADER.refCount }),
       get(copy),
     ]);
   }
-  /** `[jsvalue, shift] -> [jsvalue]`. */
+  /** `[jsvalue] -> [jsvalue]`. */
   #moveValue(): number {
-    const [value, shift] = [0, 1];
-    return this.#sink.helper("__move_value", [I64, I32], [I64], [], () => [
+    const value = 0;
+    return this.#sink.helper("__move_value", [I64], [I64], [], () => [
       ...isAddress(this.#types.encoding, value),
       when(
         [
           ...[get(value), i64(-1n << 32n), op("i64.and")],
-          ...[get(value), ...unboxAddress(), get(shift), call(this.#move()), op("i64.extend_i32_u"), op("i64.or")],
+          ...[get(value), ...unboxAddress(), call(this.#move()), op("i64.extend_i32_u"), op("i64.or")],
         ],
         [get(value)],
         I64,
@@ -180,40 +248,40 @@ export class Collector {
     ]);
   }
 
-  /** `[block, shift] -> [next block]`: what the block refers to moves. */
+  /** `[block] -> [next block]`: what the block refers to moves. */
   #follow(): number {
-    const [address, shift] = [0, 1];
-    return this.#sink.helper("__follow", [I32, I32], [I32], [], () => [
+    const address = 0;
+    return this.#sink.helper("__follow", [I32], [I32], [], () => [
       ...[get(address), i32(BLOCK_HEADER.size), op("i32.add"), set(address)],
-      ...this.#blocks.on([get(address), ...load(HEADER_TYPE)], (type) => this.#references(type, address, shift)),
+      ...this.#blocks.on([get(address), ...load(HEADER_TYPE)], (type) => this.#references(type, address)),
       ...[get(address), get(address), call(this.#size()), op("i32.add")],
       ...blockEnd(),
     ]);
   }
   /** `[] -> []`: the references of the block of `type` in `address` move. */
-  #references(type: number, address: number, shift: number): Instr[] {
-    if (this.#types.definition(type).kind === "array") return this.#elements(type, address, shift);
+  #references(type: number, address: number): Instr[] {
+    if (this.#types.definition(type).kind === "array") return this.#elements(type, address);
     return this.#layouts
       .record(type)
       .references.flatMap(({ type: field, place }) => [
         ...[get(address), get(address), ...load(place)],
-        ...[...this.#moved(field, shift), ...store(place)],
+        ...[...this.#moved(field), ...store(place)],
       ]);
   }
-  #elements(type: number, address: number, shift: number): Instr[] {
+  #elements(type: number, address: number): Instr[] {
     const { element } = this.#types.sequence(type);
     if (!this.#types.isReference(element)) return [];
     const { elements, elementSize, length } = this.#layouts.sequence(type);
-    const [at, , end] = [0, 1, 2];
-    const each = this.#sink.helper(`__follow_${elements.storage}`, [I32, I32], [], [I32], () => [
+    const [at, end] = [0, 1];
+    const each = this.#sink.helper(`__follow_${elements.storage}`, [I32], [], [I32], () => [
       ...[get(at), get(at), ...load(length), i32(elementSize), op("i32.mul"), op("i32.add"), set(end)],
       loop([
         ...[get(at), get(end), op("i32.eq"), { op: "br_if", depth: 1 } as Instr],
-        ...[get(at), get(at), ...load(elements), ...this.#moved(element, shift), ...store(elements)],
+        ...[get(at), get(at), ...load(elements), ...this.#moved(element), ...store(elements)],
         ...[get(at), i32(elementSize), op("i32.add"), set(at)],
       ]),
     ]);
-    return [get(address), get(shift), call(each)];
+    return [get(address), call(each)];
   }
 
   /** `[address] -> [bytes behind the header]`. */
@@ -227,7 +295,12 @@ export class Collector {
         const bytes = [get(address), ...load(length), i32(elementSize), op("i32.mul")];
         return [...bytes, i32(elements.offset), op("i32.add"), set(size)];
       };
-      return [...this.#blocks.on([get(address), ...load(HEADER_TYPE)], sizeOf), get(size)];
+      return [
+        // The block of a region has no type.
+        ...[i32(REGION_SIZE), set(size)],
+        ...this.#blocks.on([get(address), ...load(HEADER_TYPE)], sizeOf),
+        get(size),
+      ];
     });
   }
 }

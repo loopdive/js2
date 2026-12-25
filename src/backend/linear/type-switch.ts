@@ -17,7 +17,7 @@ export class TypeSwitch {
     this.#types = types.byNumber();
   }
 
-  /** `[] -> []`: `codeOf` the type whose number `number` pushes. No other number may come. */
+  /** `[] -> []`: `codeOf` the type whose number `number` pushes. Any other number does nothing. */
   on(number: readonly Instr[], codeOf: (type: number) => Instr[]): Instr[] {
     const arms: Instr[][] = [];
     const places = new Map<string, number>();
@@ -36,8 +36,8 @@ export class TypeSwitch {
     const empty = { kind: "empty" } as const;
     let body: Instr[] = [...number, i32(first), op("i32.sub"), { op: "br_table", targets, defaultDepth: none }];
     arms.forEach((code, index) => {
-      body = [{ op: "block", blockType: empty, body }, ...code, { op: "br", depth: arms.length - index }];
+      body = [{ op: "block", blockType: empty, body }, ...code, { op: "br", depth: none - 1 - index }];
     });
-    return [{ op: "block", blockType: empty, body: [{ op: "block", blockType: empty, body }, op("unreachable")] }];
+    return [{ op: "block", blockType: empty, body }];
   }
 }

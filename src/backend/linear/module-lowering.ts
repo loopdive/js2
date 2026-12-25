@@ -93,8 +93,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #allocator: BumpAllocator;
   /** Whether nothing that a call of the host allocates is there in the next one. */
   readonly #keepsNothing: boolean;
-  /** Undefined where nothing is kept, or where a host may hold an address, which must stay what it is. */
-  readonly #collector: Collector | undefined;
+  /** Whether no host holds an address, so that every object may move between two calls. */
+  readonly #closed: boolean;
+  readonly #collector: Collector;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
@@ -111,11 +112,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
+    this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image.end);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, this.#collector);
     const calls = new CallGraph(program);
+    this.#closed = closed;
     this.#keepsNothing = closed && !keepsObjects(program, this.types, calls);
-    if (closed && !this.#keepsNothing)
-      this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image.end);
     this.allocating = new AllocatingCode(program, this.types, calls);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
@@ -160,7 +161,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const image = heap.image(room);
     if (!image) return undefined;
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
-    for (const [index, value] of this.#collector?.startingAt(image.length) ?? []) globals.set(index, value);
+    for (const [index, value] of this.#collector.startingAt(image.length)) globals.set(index, value);
     return { image, globals };
   }
 
@@ -171,7 +172,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const callee = this.callee(desc.index);
     const index = this.#keepsNothing
       ? this.regions.entryKeepingNothing(callee)
-      : this.regions.entry(callee, this.#collector?.beforeCall() ?? []);
+      : this.regions.entry(callee, this.#closed ? this.#collector.beforeCall() : []);
     return { ...desc, index };
   }
 

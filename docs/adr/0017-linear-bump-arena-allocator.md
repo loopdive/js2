@@ -99,3 +99,11 @@ tracing collector, not reference counts, and it is not pluggable.
   counts references nor describes its variables, and pays nothing.
 - A module whose calls provably keep no object, and one that hands references to its host, gets none.
 - Regions stay the first choice: they free memory at a known place and need no search.
+
+## Amendment 2026-12-25 (#9466): the collector also runs in loops
+
+A loop that runs for the whole life of a program never gets to the end of a call. The collector therefore also runs before
+a pass of a loop, for what the loop has allocated since it began to run. The functions that called this one got their
+values before that, so their variables need no description. An inner loop leaves the work to one around it unless it
+allocated at least half of the heap. This place also exists in modules whose host holds references: those objects are
+older, and stay where they are.
