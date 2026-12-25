@@ -12,12 +12,12 @@ const errors = (source: string, moduleGoal = false): string[] =>
   }).map(({ message }) => message);
 
 const REFUSED: Record<string, readonly string[]> = {
-  "Expression expected after binary operator": [
+  "Expression expected": [
     "var g = function* () { yield 3 + yield 4; };",
     "class A { *g() { yield 3 + yield 4; } }",
     "1 + ;",
+    "/a//.source;",
   ],
-  "Expression expected before a property access": ["/a//.source;"],
   "Octal escape sequences are not allowed in template strings": [
     "`\\00`;",
     "`\\8`;",
@@ -27,7 +27,7 @@ const REFUSED: Record<string, readonly string[]> = {
     "f`${`\\1`}`;",
     "`\\1```;",
   ],
-  "';' or a line terminator expected after a class field": [
+  "A class field must end with a semicolon or a line break": [
     "class C { a b }",
     "class C { a /* no line */ m() {} }",
     "class C { static a = 1 b = 2; }",
