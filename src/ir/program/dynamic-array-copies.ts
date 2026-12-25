@@ -2,11 +2,12 @@
 /**
  * (#8580) Array.prototype's methods that answer a changed copy: toReversed (§23.1.3.33), toSpliced (§23.1.3.35) and
  * with (§23.1.3.39); toSorted stands with sort (`dynamic-array-sort.ts`). The copy is ArrayCreate's, whatever the
- * receiver's species, and owns every index: a hole of the receiver becomes the value its Get answers.
+ * receiver's species, and owns every index: a hole of the receiver becomes the value its Get answers. (#9198)
+ * toReversed is %TypedArray%.prototype's too, into that receiver's {@link CopyTarget}.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { arrayLikeElements, type ElementsOf } from "./dynamic-array-like.js";
 import { splicing } from "./dynamic-array-splice.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
@@ -16,50 +17,88 @@ import { operand, rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, booleanOf, carried, difference, numberConst, sum } from "./dynamic-value-types.js";
 
-/** A copying method: ToObject of the receiver and its length, then `copy` of the two. */
+/** The copy a method answers of the receiver `object`: a new one of `length` elements, and the write of one of them. */
+export interface CopyTarget {
+  readonly create: (b: ObjectStaticBuilders, object: IrValueId, length: IrValueId) => Arm;
+  readonly put: (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    copy: IrValueId,
+    index: IrValueId,
+    value: IrValueId,
+  ) => IrInstr[];
+}
+
+/** A copying method: the receiver step of `elementsOf` and its length, then `copy` of the two. */
 const copying =
-  (method: string, copy: (b: ObjectStaticBuilders, call: BuiltinCall, object: IrValueId, length: IrValueId) => Arm) =>
+  (
+    method: string,
+    copy: (b: ObjectStaticBuilders, call: BuiltinCall, object: IrValueId, length: IrValueId) => Arm,
+    elementsOf: ElementsOf = arrayLikeElements,
+  ) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const elements = elementsOf(b, call, method);
     const read =
       (object: IrValueId): Arm =>
       (r) => {
         const length = b.fresh();
-        return [...lengthOfArrayLike(b, call.instr, object, length).instrs, ...copy(b, call, object, length)(r)];
+        return [...elements.length(object, length), ...copy(b, call, object, length)(r)];
       };
-    return arrayLikeReceiver(b, call, method, undefined, read, result);
+    return elements.receive(read, result);
   };
 
-/** Defines on `target` the value `valueAt` answers for each index from `from` before `to`, in order. */
+/** Writes by `put` the value `valueAt` answers for each index from `from` before `to`, in order. */
 const defineEach = (
   b: ObjectStaticBuilders,
   name: string,
-  target: IrValueId,
+  put: (index: IrValueId, value: IrValueId) => IrInstr[],
   from: IrValueId,
   to: IrValueId,
   valueAt: (index: IrValueId) => Arm,
 ): IrInstr[] =>
   indexLoop(b, name, from, to, (index) => {
     const value = b.fresh();
-    return [...valueAt(index)(value), createIndex(target, index, value)];
+    return [...valueAt(index)(value), ...put(index, value)];
   });
 
 /** ArrayCreate(`length`) into `array`: a RangeError past 2^32 - 1. */
 const createArray = (length: IrValueId, array: IrValueId): IrInstr =>
   realmCall("js.object.create-array", [length], array);
 
-export const arrayToReversed = copying("toReversed", (b, _call, object, length) => (r) => {
-  const [zero, one, last] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    createArray(length, r),
-    numberConst(0, zero),
-    numberConst(1, one),
-    difference(length, one, last),
-    ...defineEach(b, "toReversed index", r, zero, length, (index) => (value) => {
-      const from = b.fresh();
-      return [difference(last, index, from), ...getIndex(b, object, from, value)];
-    }),
-  ];
-});
+/** CreateDataProperty of a value at an index of the new Array `array`. */
+const onArray =
+  (array: IrValueId) =>
+  (index: IrValueId, value: IrValueId): IrInstr[] => [createIndex(array, index, value)];
+
+const ARRAY_COPY: CopyTarget = {
+  create: (_b, _object, length) => (r) => [createArray(length, r)],
+  put: (_b, _instr, copy, index, value) => onArray(copy)(index, value),
+};
+
+/** toReversed over `elementsOf`, into `target`'s copy. */
+export const toReversedOf = (elementsOf: ElementsOf, target: CopyTarget) =>
+  copying(
+    "toReversed",
+    (b, { instr }, object, length) =>
+      (r) => {
+        const [copy, zero, one, last] = Array.from({ length: 4 }, b.fresh);
+        const put = (index: IrValueId, value: IrValueId) => target.put(b, instr, copy, index, value);
+        return [
+          ...target.create(b, object, length)(copy),
+          numberConst(0, zero),
+          numberConst(1, one),
+          difference(length, one, last),
+          ...defineEach(b, "toReversed index", put, zero, length, (index) => (value) => {
+            const from = b.fresh();
+            return [difference(last, index, from), ...getIndex(b, object, from, value)];
+          }),
+          carried(copy, r),
+        ];
+      },
+    elementsOf,
+  );
+
+export const arrayToReversed = toReversedOf(arrayLikeElements, ARRAY_COPY);
 
 /** The elements before `start`, the items, then the elements behind the skipped ones, under splice's own range. */
 export const arrayToSpliced = copying(
@@ -89,7 +128,7 @@ export const arrayToSpliced = copying(
             ...defineEach(
               b,
               "toSpliced index",
-              array,
+              onArray(array),
               zero,
               start,
               (index) => (value) => getIndex(b, object, index, value),
@@ -97,7 +136,7 @@ export const arrayToSpliced = copying(
             difference(start, firstPosition, firstItem),
             ...given.each(item),
             sum(start, items, afterItems),
-            ...defineEach(b, "toSpliced index behind", array, afterItems, end, behind),
+            ...defineEach(b, "toSpliced index behind", onArray(array), afterItems, end, behind),
           ];
         },
       r,
@@ -115,7 +154,7 @@ export const arrayWith = copying("with", (b, call, object, length) => (r) => {
       createArray(length, array),
       ...replacement.instrs,
       numberConst(0, zero),
-      ...defineEach(b, "with index", array, zero, length, (index) => (value) => {
+      ...defineEach(b, "with index", onArray(array), zero, length, (index) => (value) => {
         const here = b.fresh();
         return [
           booleanOf("f64.eq", index, position, here),

@@ -51,12 +51,16 @@ describe("#7500 — Prepared path refuses unresolved exports by name", () => {
     await refusedAs("export-target-unsupported", source);
   });
 
-  it.each([
-    ["declare function f(): void; export { f };"],
-    ["type T = number; export { T };"],
-    ["import x = require('m'); export { x };"],
-  ])("refuses an unresolved local export (.ts): %s", async (source) => {
-    await refusedAs("export-target-unsupported", source, "test.ts");
+  it.each([["declare function f(): void; export { f };"], ["import x = require('m'); export { x };"]])(
+    "refuses an unresolved local export (.ts): %s",
+    async (source) => {
+      await refusedAs("export-target-unsupported", source, "test.ts");
+    },
+  );
+
+  it("has nothing to export for a type (#9018)", async () => {
+    const answer = await codes("type T = number; export { T };", "test.ts", "refuse");
+    expect(answer).toEqual({ success: true, codes: [] });
   });
 
   it("locates a unit-less refusal at the export specifier", async () => {

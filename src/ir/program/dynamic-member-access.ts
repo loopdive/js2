@@ -69,7 +69,15 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
-import { constantIndex, deleteBy, getBy, setBy, whereIndex, type PropertyName } from "./dynamic-index-operations.js";
+import {
+  constantIndex,
+  convertingSet,
+  deleteBy,
+  getBy,
+  setBy,
+  whereIndex,
+  type PropertyName,
+} from "./dynamic-index-operations.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
@@ -730,7 +738,7 @@ function putValue(
   const set: Arm = (r) => {
     if (receiver !== undefined && "key" in property)
       return [sharedObjectOperation("set", [recv, property.key, value, receiver], r)];
-    return b.typedArrayWrite ? b.typedArrayWrite(instr, recv, property, value, ordinary, r) : ordinary(r);
+    return convertingSet(b, instr, recv, property, value, ordinary)(r);
   };
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);
