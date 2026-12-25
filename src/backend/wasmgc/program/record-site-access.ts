@@ -5,6 +5,7 @@
  * Every other receiver takes the original call, with the original operands.
  */
 import { ifEmpty, localGet as get, nullableRef as nullable } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -191,6 +192,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
         return;
       const stored = target === targets.set ? value : undefined;
       if (stored && (stored.op !== "local.get" || !slotsOf(key.index).length)) return;
+      if (forcesMiss()) return;
       out.length -= count;
       if (first.op === "local.tee") out.push({ op: "local.set", index: first.index });
       at ??= allocate();

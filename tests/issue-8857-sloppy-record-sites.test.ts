@@ -3,6 +3,8 @@
 // #8857 — the constructors of sloppy code allocate compact records, and a named site remembers the shape it read last.
 // Every row reads one site before and after the change that must not be missed, and is checked against node.
 import { describe, expect, it } from "vitest";
+import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
@@ -11,7 +13,8 @@ const SLOW = 300_000;
 
 // Three constructors with one key at two slots, one chain of three prototypes, one method at every level. `held` keeps the
 // accessors from being inlined: a copy at each call would be a site of its own, which reads once and remembers nothing.
-const CLASSES = `var out = "";
+const CLASSES = `${ORDINARY_INSTANCES}
+var out = "";
 function put(v) { out += String(v) + ";"; }
 function A(x, y) { this.x = x; this.y = y; }
 A.prototype.name = function () { return "A" + this.x; };
@@ -253,6 +256,22 @@ describe("#8857 named sites of sloppy compact records", () => {
   );
 
   it(
+    "(#9022) the program answers the same without its site caches",
+    async () => {
+      const program = CLASSES + ROWS[1]![1];
+      // The first check is the literal fields of a constructor.
+      const options = { ...runnerOptions(), forcedMisses: { every: 1, first: 1 } };
+      const siteCaches = async (compiled: Test262CompileOptions) =>
+        (await compileAfterRpc(program, { ...compiled, emitWat: true })).wat!.match(/\(global \$\S*propertySite\S*/g) ??
+        [];
+      expect(await siteCaches(runnerOptions())).not.toEqual([]);
+      expect(await siteCaches(options)).toEqual([]);
+      await agreesWithNode(program, true, options, freshRealmOut);
+    },
+    SLOW,
+  );
+
+  it(
     "a sloppy method opens with one receiver call, and its constructors allocate records",
     async () => {
       const result = await compileAfterRpc(CLASSES, { ...runnerOptions(), emitWat: true });
@@ -311,7 +330,7 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
   ] as const)(
     "compact records: %s",
     async (_, source, holds) => {
-      const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      const result = await compileAfterRpc(ORDINARY_INSTANCES + source, { ...runnerOptions(), emitWat: true });
       const functions = watFunctionNames(result.wat!);
       for (const name of ["__create_compact_record", "__fill_property_site"])
         expect(functions.includes(name)).toBe(holds);
@@ -322,7 +341,8 @@ var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + 
   it(
     "a module without a site of a module variable leaves out what fills one",
     async () => {
-      const source = `(function () {
+      const source = `${ORDINARY_INSTANCES}
+(function () {
 function T(x, y, z) { this.x = x; this.y = y; this.z = z; } function get(o) { return o.y; }
 if (get(new T(1, 2, 3)) !== 2) throw 1; })();`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });

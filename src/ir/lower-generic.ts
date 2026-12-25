@@ -63,6 +63,7 @@ import {
   type IrFunction,
   type IrGlobalRef,
   type IrInstr,
+  type IrSlotDef,
   type IrType,
   type IrValueId,
   asVal,
@@ -175,6 +176,20 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
     })),
     results: func.resultTypes.map((type, index) => convertSlots(type, `result ${index}`)),
   };
+}
+
+/** A type whose Wasm carrier only the resolver knows, so a null of it is lowered on that carrier. */
+const hasResolvedCarrier = (type: IrType): boolean =>
+  type.kind === "vec" || type.kind === "dynamic" || (type.kind === "val" && type.typeRef !== undefined);
+
+/** The local of a slot. A reference slot names its type (`typeRef`), whose index is known only now. */
+function slotTypes(
+  { type: val, typeRef }: IrSlotDef,
+  resolver: Parameters<typeof lowerIrTypeToValType>[1],
+  fn: string,
+) {
+  const logicalType: IrType = { kind: "val", val, ...(typeRef && { typeRef }) };
+  return { type: lowerIrTypeToValType(logicalType, resolver, fn), logicalType };
 }
 
 /**
@@ -606,7 +621,7 @@ export function lowerIrFunctionBody<S, Slot>(
   const slotBase = func.params.length + locals.length;
   const slotDefs = func.slots ?? [];
   for (const slot of slotDefs) {
-    locals.push({ name: `$slot_${slot.name}`, type: slot.type, logicalType: { kind: "val", val: slot.type } });
+    locals.push({ name: `$slot_${slot.name}`, ...slotTypes(slot, resolver, func.name) });
   }
   const slotWasmIdx = (slotIndex: number): number => slotBase + slotIndex;
 
@@ -1017,7 +1032,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // otherwise fully lowerable.
         // (#7106) A `dynamic` null resolves the same way, to the lane's carrier.
         const nullCarrierType =
-          instr.value.kind === "null" && (instr.resultType?.kind === "vec" || instr.resultType?.kind === "dynamic")
+          instr.value.kind === "null" && instr.resultType && hasResolvedCarrier(instr.resultType)
             ? ({ kind: "val", val: lowerIrTypeToValType(instr.resultType, resolver, func.name) } as IrType)
             : null;
         emitter.emitConst(nullCarrierType ? { ...instr, resultType: nullCarrierType } : instr, func.name, out);

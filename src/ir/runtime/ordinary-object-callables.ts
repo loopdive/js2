@@ -61,6 +61,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
   "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  "js.object.is-export": declaration("js.object.is-export", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
@@ -85,6 +86,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
+  // place of such elements, NaN where there is none.
+  "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
+  "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-backward-mask-scan": declaration(
     "js.object.try-array-backward-mask-scan",
@@ -113,6 +119,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL],
   ),
   "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
+  "js.object.try-write-own-data": declaration(
+    "js.object.try-write-own-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",

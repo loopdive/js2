@@ -1,3 +1,4 @@
+import "../../scripts/lib/direct-path.mjs";
 import { performance } from "node:perf_hooks";
 import { readFileSync } from "node:fs";
 

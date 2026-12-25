@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -1418,9 +1419,12 @@ function prepareInitializedSources(
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
+    const own = ownSources(sourceFiles);
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
+      sealedFacts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
@@ -1529,7 +1533,6 @@ function prepareInitializedSources(
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
-    const own = ownSources(sourceFiles);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
@@ -1540,6 +1543,8 @@ function prepareInitializedSources(
     );
     for (const global of blockFunctionHomes?.globals ?? [])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
+    const storage = { startup, globalById, sourceMapRequest };
+    const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
@@ -1556,6 +1561,8 @@ function prepareInitializedSources(
       callGraph.uses,
       dynamicContracts,
       diagnostic,
+      startupSources,
+      imports.deferred,
     );
     const units: SourceUnitLowering = {
       input,
@@ -1570,6 +1577,7 @@ function prepareInitializedSources(
       globals,
       globalByDeclaration,
       postStartupUnits,
+      sealed,
       moduleInitStatements,
       moduleExports,
       exportedUnits,
@@ -1612,12 +1620,8 @@ function prepareInitializedSources(
     if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
-      derivedUnits.push({
-        ...readOrigin,
-        id: sharedReadBase.unitId,
-        sourceId: entryId,
-        terminalOwnerId: entryOwner.id,
-      });
+      const { unitId: id } = sharedReadBase;
+      derivedUnits.push({ ...readOrigin, id, sourceId: entryId, terminalOwnerId: entryOwner.id });
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;

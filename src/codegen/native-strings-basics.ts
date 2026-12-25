@@ -45,7 +45,7 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
     ctx.nativeStrHelpers.set("__str_concat", funcIdx);
 
     const definition = buildStringConcatDefinition(
-      { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx },
+      { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx, hashedStrTypeIdx: -1 },
       { flattenIdx, emptyIdentity: process.env.JS2WASM_STR_CONCAT_EMPTY_IDENTITY !== "0" },
     );
     pushDefinedFunc(ctx, funcIdx, {

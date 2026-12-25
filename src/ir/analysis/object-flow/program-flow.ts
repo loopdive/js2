@@ -3,6 +3,7 @@
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
 // `evaluation.ts` walks the code and reports each value here.
 import type ts from "typescript";
+import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { BuiltIns } from "./built-ins.js";
 import type { Audit } from "./audit.js";
 import type { Machine } from "./machine.js";
@@ -10,7 +11,7 @@ import { PROMISE } from "./built-ins/calls.js";
 import { Clock } from "./clock.js";
 import { Contexts } from "./contexts.js";
 import { CONVERSIONS, Conversions, NUMBERS } from "./conversions.js";
-import { Functions } from "./functions.js";
+import { Functions, HEIR } from "./functions.js";
 import {
   From,
   isNullish,
@@ -45,13 +46,12 @@ import {
   SYMBOL,
 } from "./objects.js";
 import { Outside } from "./outside.js";
-import { handedTo } from "./provenance.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
 
 /** Objects that the code itself creates, and not each call of what it creates. */
-const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal"]);
+const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal", "created", HEIR]);
 
 const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
 
@@ -84,12 +84,15 @@ export class ProgramFlow implements Machine {
     /** What the walked code gave an expression. */
     readonly valueAt: (node: ts.Expression) => Known,
     keysAt: BuiltIns["keysAt"],
+    private readonly isScript: boolean,
     readonly audit?: Audit,
   ) {
     this.at = source;
     this.outside = new Outside(this, source);
     this.builtIns = new BuiltIns(this, source, keysAt);
   }
+
+  isStrict = (code: ts.Node): boolean => isStrictContext(code, !this.isScript);
 
   cell = (): Cell => new Cell(this.growth);
 
@@ -103,10 +106,11 @@ export class ProgramFlow implements Machine {
 
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject {
     const site = this.#site(at);
+    const context = typeof at === "string" ? undefined : this.contexts.at(at);
     if (!this.#objects.has(site)) this.#objects.set(site, new Map());
     const roles = this.#objects.get(site)!;
     if (!roles.has(role))
-      roles.set(role, new AbstractObject({ at, site, isOnlyOne: this.#isOnlyOne(at, role) }, shape, this));
+      roles.set(role, new AbstractObject({ at, site, context, isOnlyOne: this.#onlyOne(at, role) }, shape, this));
     const object = roles.get(role)!;
     object.born = Math.min(object.born, this.clock.now);
     if (shape.prototype)
@@ -123,8 +127,14 @@ export class ProgramFlow implements Machine {
     return this.#objects.get(origin.site)?.get(role);
   }
 
-  #isOnlyOne(at: ts.Node | string, role: string): boolean {
-    return typeof at === "string" || (MADE_ONCE.has(role) && this.contexts.isOnlyOne(at));
+  /** What calls a function can still grow, so the answer is found when it is asked for. */
+  #onlyOne(at: ts.Node | string, role: string): () => boolean {
+    if (typeof at === "string") return () => true;
+    if (!MADE_ONCE.has(role)) return () => false;
+    const { contexts, functions } = this;
+    const { current } = contexts;
+    const isMadeAtOnce = (): boolean => role !== "created" || functions.isOnlyCallee(at, "Object.create");
+    return () => isMadeAtOnce() && contexts.within(current, () => contexts.isOnlyOne(at, functions.isRunOnce));
   }
 
   #site(at: ts.Node | string): object | string {
@@ -283,7 +293,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
       this.outside.call(self, args);
-      this.outside.giveAway(handedTo(callee, join(self, argumentsFrom(args, 0))));
+      this.outside.passTo(callee, join(self, argumentsFrom(args, 0)));
       results.push(this.outside.given(this.audit ? this.audit.reportCall(callee, self, args, at) : unknown));
     }
     return join(...results);
@@ -317,7 +327,7 @@ export class ProgramFlow implements Machine {
     if (isElsewhere(callee)) {
       const made = open("object that a function outside the file makes", at);
       this.outside.call(NONE, args);
-      this.outside.giveAway(handedTo(callee, argumentsFrom(args, 0)));
+      this.outside.passTo(callee, argumentsFrom(args, 0));
       results.push(this.outside.given(this.audit ? this.audit.reportNew(callee, args, at) : made));
     }
     return join(...results);

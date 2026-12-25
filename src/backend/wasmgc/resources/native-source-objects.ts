@@ -24,7 +24,7 @@ import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
 } from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
-import { bindExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
+import { bindExportDefinition, isExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
@@ -74,6 +74,7 @@ import {
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
   buildSourceObjectUnheldDefinition,
+  unheldKeyHashes,
   buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
@@ -939,6 +940,10 @@ const ROWS = {
         defineAccessor: descriptors.defineAccessor.handle,
       }),
   },
+  "js.object.is-export": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel, layouts }) => isExportDefinition(layouts.propEntry.typeIndex, kernel.functions.findOwn.handle),
+  },
   "js.object.read-parameter": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, false),
@@ -1189,8 +1194,7 @@ const ROWS = {
     body: (dependencies, tx) => {
       const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
-      const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
-      return buildSourceObjectUnheldDefinition(operands, {
+      return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, kernel), unheldKeyHashes(unheld), {
         error: unheld.error.map(key),
         boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
@@ -1433,7 +1437,10 @@ export function fillNativeSourceObjectResources(
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
     const { servedAs } = helper;
-    tx.fillFunction(token, servedAs ? withTypedArrayAccessOf(owner.dependencies, servedAs, definition) : definition);
+    tx.fillFunction(
+      token,
+      servedAs ? withTypedArrayAccessOf(tx, owner.dependencies, servedAs, definition) : definition,
+    );
   }
   const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {
@@ -1441,7 +1448,7 @@ export function fillNativeSourceObjectResources(
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body }));
+    tx.fillFunction(token, withTypedArrayAccessOf(tx, owner.dependencies, feature, { ...rest, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

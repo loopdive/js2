@@ -24,11 +24,12 @@ export interface RegExpSearchOperands {
   /** Throws for a poisoned program (`nSlots == 0`); must not fall through. */
   poisonThrow: readonly NeutralInstr[];
   /**
-   * The matcher for the indexed literal-alternation representation, which only
-   * the runtime pattern compiler produces. It runs ahead of every generic path
-   * and owns the locals that follow the scan's own (`altBodyLen` is the last).
+   * The matchers of programs that are no bytecode: the indexed literal
+   * alternation, which only the runtime pattern compiler produces, and (#8988) a
+   * literal with a function of its own. They run ahead of every generic path and
+   * own the locals that follow the scan's own (`altBodyLen` is the last).
    */
-  indexedLiteralAlt: { readonly locals: readonly LocalDef[]; readonly body: readonly NeutralInstr[] };
+  head: { readonly locals: readonly LocalDef[]; readonly body: readonly NeutralInstr[] };
 }
 type Operands = Readonly<RegExpSearchOperands>;
 
@@ -49,7 +50,7 @@ const ALT_POS = 12,
   ALT_INDEX = 13,
   ALT_MATCH = 14,
   ALT_BODY_LEN = 15;
-/** First local index after the scan's own: where `indexedLiteralAlt`'s locals start. */
+/** First local index after the scan's own: where `head`'s locals start. */
 const EXTENSION_LOCAL = ALT_BODY_LEN + 1;
 
 /** Returns from the function when `prog` is the raw literal-alternation representation. */
@@ -494,8 +495,8 @@ function scanPositions(operands: Operands, runResult: number): NeutralInstr[] {
  * tried. `caps` is re-initialised to -1 before each attempt.
  */
 export function buildRegExpSearchBody(operands: Readonly<RegExpSearchOperands>): RegExpVmBody {
-  const { poisonThrow, indexedLiteralAlt, linearSearchFuncIdx } = operands;
-  const runResult = EXTENSION_LOCAL + indexedLiteralAlt.locals.length;
+  const { poisonThrow, head, linearSearchFuncIdx } = operands;
+  const runResult = EXTENSION_LOCAL + head.locals.length;
   const fallbackLocals: LocalDef[] =
     linearSearchFuncIdx === undefined ? [] : [{ name: "runResult", type: { kind: "i32" } }];
   return {
@@ -507,7 +508,7 @@ export function buildRegExpSearchBody(operands: Readonly<RegExpSearchOperands>):
       { name: "altIndex", type: { kind: "i32" } },
       { name: "altMatch", type: { kind: "i32" } },
       { name: "altBodyLen", type: { kind: "i32" } },
-      ...indexedLiteralAlt.locals,
+      ...head.locals,
       ...fallbackLocals,
     ],
     body: [
@@ -520,7 +521,7 @@ export function buildRegExpSearchBody(operands: Readonly<RegExpSearchOperands>):
       { op: "local.get", index: NSLOTS },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [...poisonThrow] },
-      ...indexedLiteralAlt.body,
+      ...head.body,
       ...rawLiteralAltSearch(operands),
       ...detectLeadingOp(operands),
       ...scanPositions(operands, runResult),

@@ -41,6 +41,8 @@ import {
   IrVecAccess,
   irFnctor,
   irTypeEquals,
+  mapDirectUses,
+  mapTerminatorUses,
 } from "./nodes.js";
 import { irFnctorShapeEquals, validateIrFnctorShape, type IrFnctorShape } from "./fnctor-abi.js";
 import { copyIrPreparationData, type AllocSiteRegistry } from "./alloc-registry.js";
@@ -261,7 +263,8 @@ export class IrFunctionBuilder {
     return cur.blockArgs[slot];
   }
 
-  terminate(terminator: IrTerminator): void {
+  terminate(given: IrTerminator): void {
+    const terminator = mapTerminatorUses(given.kind === "return" ? this.convertedReturn(given) : given, this.made);
     const cur = this.requireBlock();
     this.finished.push({
       id: cur.id,
@@ -271,6 +274,12 @@ export class IrFunctionBuilder {
       terminator: loweringTrace.placed(terminator),
     });
     this.current = null;
+  }
+
+  private convertedReturn(terminator: Extract<IrTerminator, { kind: "return" }>): IrTerminator {
+    const [given = null] = terminator.values;
+    const value = this.returned(given);
+    return value === given ? terminator : { ...terminator, values: value === null ? [] : [value] };
   }
 
   // --- instructions -------------------------------------------------------
@@ -424,14 +433,16 @@ export class IrFunctionBuilder {
     elseValue: IrValueId;
     resultType: IrType;
   }): IrValueId {
+    const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
+    const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
     const result = this.freshValue(args.resultType);
     this.pushInstr({
       kind: "if",
       cond: args.cond,
-      then: args.then,
-      thenValue: args.thenValue,
-      else: args.else,
-      elseValue: args.elseValue,
+      then,
+      thenValue,
+      else: orElse,
+      elseValue,
       result,
       resultType: args.resultType,
     });
@@ -584,7 +595,49 @@ export class IrFunctionBuilder {
     const result = this.freshValue(toType);
     const alloc = this.allocId("box", toType);
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
+    this.noteBox(result, value);
     return result;
+  }
+
+  private readonly deferred = new Map<IrValueId, () => IrValueId>();
+
+  /**
+   * (#9045) A value that `make` emits at each use, so one that only a rare path uses costs nothing elsewhere. `make` has
+   * no effect, and depends on nothing but values that are in scope here.
+   */
+  deferValue(type: IrType, make: () => IrValueId): IrValueId {
+    const value = this.freshValue(type);
+    this.deferred.set(value, make);
+    return value;
+  }
+
+  private made = (value: IrValueId): IrValueId => this.deferred.get(value)?.() ?? value;
+
+  /** An arm's value is made in the arm. */
+  private madeInArm(body: readonly IrInstr[], value: IrValueId): [readonly IrInstr[], IrValueId] {
+    let result = value;
+    const making = this.collectBodyInstrs(() => {
+      result = this.made(value);
+    });
+    return result === value ? [body, value] : [[...body, ...making], result];
+  }
+
+  private readonly boxOperands = new Map<IrValueId, IrValueId>();
+
+  /** (#9045) The value that the dynamic `box` was made of, which is in scope wherever `box` is. */
+  boxOperand(box: IrValueId): IrValueId | undefined {
+    return this.boxOperands.get(box);
+  }
+
+  noteBox(box: IrValueId, operand: IrValueId): void {
+    this.boxOperands.set(box, operand);
+  }
+
+  private returned = (value: IrValueId | null): IrValueId | null => value;
+
+  /** (#9045) Every later return gives what `convert` makes of its value: the function's result, or null for none. */
+  convertReturns(convert: (value: IrValueId | null) => IrValueId | null): void {
+    this.returned = convert;
   }
 
   /**
@@ -1706,8 +1759,9 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
+    const complete = this.deferred.size > 0 ? mapDirectUses(instr, this.made) : instr;
     const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
-    buffer.push(loweringTrace.placed(instr));
+    buffer.push(loweringTrace.placed(complete));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------
@@ -1717,7 +1771,7 @@ export class IrFunctionBuilder {
    * the slot's stable index, usable with `slot.read` / `slot.write`.
    * `type` must be a primitive ValType (no struct refs in slice 6).
    */
-  declareSlot(name: string, type: ValType, role: Pick<IrSlotDef, "stringBuilder"> = {}): number {
+  declareSlot(name: string, type: ValType, role: Pick<IrSlotDef, "stringBuilder" | "typeRef"> = {}): number {
     const index = this.slotDefs.length;
     this.slotDefs.push({ index, name, type, ...role });
     return index;
@@ -2093,7 +2147,8 @@ export class IrFunctionBuilder {
    * `IrInstrEarlyReturn` for the soundness scope (no try/finally, no
    * iterator-protocol for-of, no generators — selector/from-ast enforced).
    */
-  emitEarlyReturn(value: IrValueId | null): void {
+  emitEarlyReturn(given: IrValueId | null): void {
+    const value = this.returned(given);
     this.pushInstr({ kind: "early.return", value, result: null, resultType: null });
   }
 

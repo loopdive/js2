@@ -13,6 +13,7 @@
 // Native string declarations are borrowed from the canonical backend recipe;
 // no resource allocation, codegen context or frontend code enters this plan.
 
+import type { PhysicalSealedClass } from "./program-sealed-classes.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import {
   planNativeInvocationInput,
@@ -76,7 +77,7 @@ import {
 import { nativeStringTypeKeys } from "../../backend/wasmgc/resources/native-string-literals.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { numberFormatRadixSupportDeclarations, numberFormatSetupAssociations } from "../program/formatter-support.js";
-import type { IrBindingId, IrUnitId } from "../identity.js";
+import type { IrBindingId, IrClassId, IrUnitId } from "../identity.js";
 import type { IrFunction, IrType, IrInstrIntrinsic } from "../nodes.js";
 import type { IrPreparationFailure } from "../outcomes.js";
 import {
@@ -91,6 +92,7 @@ import {
 } from "./program.js";
 import type { ValType } from "../types.js";
 import { planF64Leaves, type PhysicalF64Leaf } from "./program-f64-leaves.js";
+import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { deriveNativeVectorResourcePlan, type NativeVectorResourcePlan } from "../program/native-vector-resources.js";
 import { assertPreparedIrProgram } from "../program-validation.js";
 import {
@@ -102,6 +104,7 @@ import {
 
 import { holdsFrames, planAsyncFrameSetup, type AsyncFrameSetup } from "../program/async-frame-setup.js";
 import { nativeRefCellScalarInner } from "../program/native-ref-cell-requirements.js";
+import { THROWN_VALUE_EXPORTS } from "../../shared/contracts/thrown-value-abi.js";
 import { planNativePromiseInventoryPreflight } from "./program-native-async-resources.js";
 import {
   planNativeSourceClosureRequirements,
@@ -111,7 +114,9 @@ import {
 /** Vector/string carriers stay logical until the consumer reserves their shared types. */
 export type PhysicalSignatureType =
   | ValType
-  | Extract<IrType, { kind: "vec" | "string" | "support-ref" | "closure" | "callable" | "boxed" }>;
+  | Extract<IrType, { kind: "vec" | "string" | "support-ref" | "closure" | "callable" | "boxed" }>
+  /** (#9045) A nullable reference to a sealed instance. */
+  | { readonly kind: "sealed-instance"; readonly classId: IrClassId };
 
 export interface NativeStringValueAbiBinding {
   readonly resourceKey: string;
@@ -231,6 +236,7 @@ export interface PhysicalSetupPlan {
   readonly importedFunctions: readonly PhysicalImportedFunction[];
   readonly importedGlobals: readonly PhysicalImportedGlobal[];
   readonly definedGlobals: readonly PhysicalDefinedGlobal[];
+  readonly sealedClasses?: readonly PhysicalSealedClass[];
   /** Projection order; every physical body gets exactly one slot. */
   readonly functions: readonly PhysicalFunctionSlot[];
   readonly exports: readonly PhysicalExport[];
@@ -897,6 +903,10 @@ function physicalSignatureConverter(
   return (types: readonly IrType[], where: string, unitId?: IrUnitId): PhysicalSignatureType[] => {
     const out: PhysicalSignatureType[] = [];
     for (const type of types) {
+      if (type.kind === "val" && type.typeRef?.binding.kind === "class") {
+        out.push({ kind: "sealed-instance", classId: type.typeRef.binding.classId });
+        continue;
+      }
       const cellInner = nativeRefCellScalarInner(type);
       if (
         type.kind === "boxed" &&
@@ -940,7 +950,7 @@ function physicalSignatureConverter(
         !type.layout &&
         type.elementType.kind === "val" &&
         !type.elementType.typeRef &&
-        (type.elementType.val.kind === "f64" || type.elementType.val.kind === "externref") &&
+        isVectorCallableElement(type.elementType.val.kind) &&
         vectors.layouts.includes(type.elementType.val.kind)
       ) {
         out.push(type);
@@ -1259,6 +1269,7 @@ export function planPhysicalSetup(
   const importedFunctions: PhysicalImportedFunction[] = [];
   const importedGlobals: PhysicalImportedGlobal[] = [];
   const definedGlobals: PhysicalDefinedGlobal[] = [];
+  const sealedClasses: PhysicalSealedClass[] = [];
   const exports: PhysicalExport[] = [];
   for (const entry of program.abi.entries) {
     const { plan, contract } = entry;
@@ -1335,7 +1346,11 @@ export function planPhysicalSetup(
       }
       continue;
     }
-    if (contract.kind === "type" || contract.kind === "class") {
+    if (contract.kind === "class") {
+      sealedClasses.push({ bindingId: plan.id, shape: contract.shape });
+      continue;
+    }
+    if (contract.kind === "type") {
       gaps.add(`${contract.kind} layout ${contract.ref.name} needs type materialization`);
       continue;
     }
@@ -1343,8 +1358,7 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
-  if (options.exceptionKindExport)
-    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
+  if (options.exceptionKindExport) for (const name of Object.values(THROWN_VALUE_EXPORTS)) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
@@ -1453,6 +1467,7 @@ export function planPhysicalSetup(
     importedFunctions,
     importedGlobals,
     definedGlobals,
+    ...(sealedClasses.length && { sealedClasses }),
     functions,
     exports,
     startup,

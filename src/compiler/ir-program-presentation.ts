@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isInstanceViewed } from "../ir/core/frame-forms.js";
 import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
@@ -38,6 +39,7 @@ import {
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
+import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
@@ -587,11 +589,14 @@ function checkAbiExports(
   if (entries.size !== program.abi.entries.length)
     gap("abi", "duplicate-binding", "prepared ABI binding identities are not unique");
   const joinedExports = new Set<string>(nativePublishedExportNames(emittedPhysicalSetupPlan(emission).nativeStrings));
-  // (#7354 D1, H, Str) Internal callables and unexported globals may carry the dynamic externref; callables a string.
+  // (#7354 D1, H, Str) Internal callables and unexported globals may carry the dynamic externref; callables a string,
+  // and (#9091) a typed array.
   const native = nativeDynamicLane(capture.backend);
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
-  const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  // (#9045) A direct call passes a sealed instance as the reference it is; the function object's entry never does.
+  const inCall = (type: IrType) =>
+    type.kind === "string" || carried(type) || (native && (type.kind === "vec" || isInstanceViewed(type)));
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
@@ -1080,7 +1085,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
-    const receiverLayout = runtime?.receiverLayout;
+    const receiverLayout = runtime?.receiverLayout && {
+      ...runtime.receiverLayout,
+      ...(emittedPhysicalSetupPlan(emission).sealedClasses && {
+        sealedAllocations: sealedAllocations(program.ir.functions),
+      }),
+    };
     if (get) {
       // Numeric consumers need the read identity even when no compact allocation is possible.
       const probes = slots!
@@ -1092,11 +1102,13 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
             feature === "js.object.try-read-function-prototype-data",
         )
         .map(({ index }) => index);
-      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
+      const globalVariables = runtime?.globalVariables;
+      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes, globalVariables };
       if (guard && normalize?.space === "function")
         registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
       else if (
         probes.length ||
+        globalVariables ||
         (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor || receiverLayout.hintedLookups))
       )
         registerPropertyReadSlots(mod.types, reads);

@@ -44,6 +44,7 @@ import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { numberCompoundBinaryOperator } from "../analysis/operand-admissibility.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
+import type { SealedFacts } from "../classes/sealed-facts.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
@@ -53,7 +54,7 @@ import {
   type IrModuleBindingResolverOptions,
   type IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { answersRealmNumber, realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
+import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
@@ -139,7 +140,11 @@ type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...inf
 
 function provenanceWith(
   provenVectors: SourceNumberVectors | undefined,
-  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  {
+    checker,
+    oracle,
+    holdsScalar,
+  }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle } & Partial<Pick<SealedFacts, "holdsScalar">>,
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
@@ -199,6 +204,7 @@ function provenanceWith(
     moduleExports,
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
+    holdsScalar,
   );
   const solved = leastFixpointOfQuestions();
   const locals = sourceDynamicLocals(
@@ -328,8 +334,8 @@ function provenanceWith(
     const node = skipOuterExpressions(expression);
     // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
-    if (numberVectors.isVector(node) || numberVectors.readsNumber(node) || numberVectors.readsBoolean(node))
-      return false;
+    const known = numberVectors.isDynamic(node);
+    if (known !== undefined) return known;
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
@@ -337,9 +343,8 @@ function provenanceWith(
     // Asked before the node's type: the checker types a nested operator by typing everything below it again.
     if (yieldsOperandOrSum(node)) return walk(node.left, question) || walk(node.right, question);
     if (ts.isBinaryExpression(node)) return operatorCarries(node);
-    if (typedDynamic(node)) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
-    if (ts.isOptionalChain(node)) return true;
+    if (typedDynamic(node) || ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (answersNumber(node)) return false;
@@ -397,9 +402,10 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
-            calls: lazyCallsInSight(checker, sourceFiles),
+            calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isPristineGlobal: pristine,
+            convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }
         : undefined,
     );
@@ -414,7 +420,6 @@ function provenanceWith(
     parameterIsDynamic,
     isTypedGlobal: (declaration) =>
       isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && !mayCarry(declaration),
-    isPristineGlobal: pristine,
   });
   const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
     isLocal(declaration) && locals.widened(declaration);
