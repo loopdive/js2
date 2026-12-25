@@ -34,6 +34,7 @@ a program with both libraries it found nothing there, for two reasons:
 - `src/compiler/realm-library-supply.ts`: the name of a library's source begins with its place, so libraries start in the order in which they
   are supplied. That also makes `uses` ("one that uses another is after it") true by rule, not by luck of the names.
 - `src/test262/test262-prepared-entry.ts`: `Intl` is the last library.
+- `ToTemporalDurationRecord.js`: the text of a duration is read by the parser of `src/stdlib/temporal`, so also where the program does not name Temporal.
 - `scripts/lib/temporal-library.mjs`: one text that defines the global `Temporal`, for the worker and for the tests in node.
 
 ## Acceptance criteria
