@@ -87,7 +87,19 @@ function npm([rows, { runs }]) {
   return [{ programs: fastestFirst(programs) }];
 }
 
-const octane = ([data]) => [{ programs: fastestFirst(programsOf(SERIES.octane.rows(data))) }];
+/** The published file is the last run, and holds the runs before it. */
+export function octane([data]) {
+  const runs = [...(data.history ?? []), data];
+  const speedOf = (name) => (run) => {
+    const program = run.programs.find((candidate) => candidate.name === name);
+    return relative(program?.jsUs, program?.wasmUs);
+  };
+  const programs = programsOf(SERIES.octane.rows(data)).map(({ name, lanes }) => ({
+    name,
+    lanes: lanes.map((lane) => ({ ...lane, trend: trendOf(runs, ({ generatedAt }) => generatedAt, speedOf(name)) })),
+  }));
+  return [{ programs: fastestFirst(programs) }];
+}
 
 /** The part of a program that is timed, without its imports, settings and playground card. */
 export function measuredPart(source) {

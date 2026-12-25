@@ -2,8 +2,7 @@
 /**
  * (#8120) %TypedArray.prototype%'s methods that write a range of elements into the validated receiver, beside the
  * others (`dynamic-typed-array-methods.ts`): set, from an array-like or another TypedArray, and copyWithin, from the
- * receiver itself. A TypedArray source is copied through a clone (`copyThroughClone`), as it may share the receiver's
- * buffer.
+ * receiver itself. A TypedArray source may share the receiver's buffer (`copyTypedArray`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -14,7 +13,7 @@ import { nonNegative, relativeMove, truncatedNumber } from "./dynamic-number-ste
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
-import { copyElements, copyThroughClone, whereAny } from "./dynamic-typed-array-elements.js";
+import { copyBytes, copyElements, copyTypedArray, whereAny } from "./dynamic-typed-array-elements.js";
 import { moveWithin } from "./dynamic-typed-array-resize.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { isOrdinaryObject, toObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -56,7 +55,7 @@ export const typedArraySet =
           ...requireSameContentType(b, receiver, object),
           arrayLength(object, length),
         ],
-        (count) => copyThroughClone(b, instr, "set index", object, [zero, count], receiver, at),
+        (count) => copyTypedArray(b, instr, object, count, receiver, at),
       );
     const fromArrayLike = (object: IrValueId): Arm =>
       fitting(
@@ -110,18 +109,18 @@ export const typedArrayCopyWithin =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
   (r) => {
     const { instr, receiver, args } = call;
-    const length = b.fresh();
+    const [length, shift] = [b.fresh(), b.fresh()];
     const { to, from, count, last, instrs } = relativeMove(b, instr, args, length);
     return [
       arrayLength(receiver, length),
       ...instrs,
-      ...whereAny(
-        b,
-        count,
-        moveWithin(b, instr, receiver, { from, last, to }, (end) =>
-          copyThroughClone(b, instr, "copyWithin index", receiver, [from, end], receiver, to),
+      ...whereAny(b, count, [
+        ...requireInBounds(b, receiver),
+        { kind: "binary", op: "f64.sub", lhs: to, rhs: from, result: shift, resultType: F64 },
+        ...moveWithin(b, instr, receiver, { from, last, to }, (end) =>
+          copyBytes(b, "count of a clone", receiver, [from, end], receiver, shift, b.fresh()),
         ),
-      ),
+      ]),
       carried(receiver, r),
     ];
   };
