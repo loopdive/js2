@@ -299,13 +299,16 @@ export function uncoerced(value: IrValueId, definitions: ReadonlyMap<IrValueId, 
 
 /**
  * The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver, or
- * (#9204) of an `if` that makes that [[Get]] only where its answer is not known.
+ * (#9204) of an `if` that makes that [[Get]], and (#9231) that receiver, only where its answer is not known.
  */
 export function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
-  const definition = definitions.get(uncoerced(call.args[1]!, definitions));
-  const callee = definition?.kind === "if" ? definitions.get(definition.thenValue) : definition;
-  if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
-  return constantKeyOf(definitions, callee.key);
+  const [receiver, callee] = call.args.slice(0, 2).map((arg) => {
+    const value = uncoerced(arg, definitions);
+    const definition = definitions.get(value);
+    return definition?.kind === "if" ? definition.thenValue : value;
+  });
+  const got = definitions.get(callee!);
+  return got?.kind === "dyn.member_get" && got.recv === receiver ? constantKeyOf(definitions, got.key) : undefined;
 }
 
 /** (#8157) A native getter's call: the kernel runs its algorithm over the call's `this`. */

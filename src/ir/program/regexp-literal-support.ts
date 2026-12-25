@@ -1,12 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrFuncRef, IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
-const createRegExp = irIntrinsicFuncRef("js.object.create-regexp");
+/** What a RegExp literal calls with its row of the table. */
+export const createRegExp = irIntrinsicFuncRef("js.object.create-regexp");
+/** (#9231) What one that `shared` marks calls. */
+export const sharedRegExp = irIntrinsicFuncRef("js.object.shared-regexp");
+const CONSTRUCTORS = new Map<string, IrFuncRef>([
+  ["js.object.create-regexp", createRegExp],
+  ["js.object.shared-regexp", sharedRegExp],
+]);
+
+type IrCall = Extract<IrInstr, { kind: "call" }>;
 
 const fail = (detail: string): never => {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", "regexp literal support: " + detail);
@@ -18,22 +27,19 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
   const selectors: number[] = [];
   for (const fn of functions) {
     const definitions = new Map<IrValueId, IrInstr>();
-    const calls: Extract<IrInstr, { kind: "call" }>[] = [];
+    const calls: { readonly call: IrCall; readonly maker: IrFuncRef }[] = [];
     forEachBodyInstruction(fn, (instruction) => {
       if (instruction.result !== null) definitions.set(instruction.result, instruction);
-      if (
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "intrinsic" &&
-        instruction.target.binding.symbol === "js.object.create-regexp"
-      )
-        calls.push(instruction);
+      if (instruction.kind !== "call" || instruction.target.binding.kind !== "intrinsic") return;
+      const maker = CONSTRUCTORS.get(instruction.target.binding.symbol);
+      if (maker) calls.push({ call: instruction, maker });
     });
-    for (const call of calls) {
+    for (const { call, maker } of calls) {
       const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;
       if (
         definition?.kind !== "const" ||
         definition.value.kind !== "i32" ||
-        preparedIrDataMismatch(call.target, createRegExp) !== undefined
+        preparedIrDataMismatch(call.target, maker) !== undefined
       )
         fail("unproved constructor selector");
       const value = (definition as Extract<IrInstr, { kind: "const" }>).value;

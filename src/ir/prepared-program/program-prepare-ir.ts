@@ -23,7 +23,7 @@ import {
   preparedIrDataMismatch,
   preparedIrReadonlyMap,
 } from "../program/data.js";
-import { recordVerifiedRegExpLiteralTable } from "../program/regexp-literal-support.js";
+import { createRegExp, recordVerifiedRegExpLiteralTable, sharedRegExp } from "../program/regexp-literal-support.js";
 import { recordIssuedTypedIrProgram } from "../program/settled-verdict.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import { validatePreparedStage } from "../program/prepared-validator.js";
@@ -167,7 +167,6 @@ export function prepareTypedIrProgram(
   return { kind: "prepared", program };
 }
 
-const createRegExp = irIntrinsicFuncRef("js.object.create-regexp");
 const i32 = { kind: "val", val: { kind: "i32" } } as const;
 
 /** Compile exact used literals once, then replace the source form with its ordinary realm call. */
@@ -208,7 +207,7 @@ export function realizeRegExpLiteralCalls(functions: readonly IrFunction[], allo
             },
             {
               kind: "call",
-              target: createRegExp,
+              target: instruction.shared ? sharedRegExp : createRegExp,
               result: instruction.result,
               resultType: instruction.resultType,
               args: [selector],

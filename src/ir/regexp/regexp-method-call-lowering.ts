@@ -15,44 +15,56 @@ export const isRegExpMethod = (name: string): name is RegExpMethod => METHODS.so
 
 /** What a call `receiver.method(argument)` does in the ordinary way. */
 export interface OrdinaryCall {
+  /** Evaluates the receiver, once. */
+  readonly receiver: () => IrValueId;
+  /** (#9231) For a literal: an object with the same answers, which nobody else sees, so the receiver may do without. */
+  readonly shared: () => IrValueId | undefined;
   /** The [[Get]] of the method. */
-  readonly callee: () => IrValueId;
+  readonly callee: (receiver: IrValueId) => IrValueId;
   /** The argument, behind the callee. */
   readonly argument: () => IrValueId;
   /** The argument may be evaluated ahead of the callee, and again behind it. */
   readonly argumentRunsNoCode: boolean;
-  readonly call: (callee: IrValueId, argument: IrValueId) => IrValueId;
+  readonly call: (callee: IrValueId, receiver: IrValueId, argument: IrValueId) => IrValueId;
 }
 
 /**
  * (#9204) `receiver.test(argument)` or `receiver.exec(argument)` without a look-up of `test`, `exec` or `lastIndex`
  * where the receiver is a RegExp with the realm's own methods.
  */
-export function lowerRegExpMethodCall(
-  b: IrFunctionBuilder,
-  method: RegExpMethod,
-  receiver: IrValueId,
-  ordinary: OrdinaryCall,
-): IrValueId {
-  const regexp = b.emitCoerceToExternref(receiver);
+export function lowerRegExpMethodCall(b: IrFunctionBuilder, method: RegExpMethod, ordinary: OrdinaryCall): IrValueId {
   const { callee, call } = ordinary;
+  const shared = ordinary.shared();
+  const asked = shared ?? ordinary.receiver();
+  const receiver = () => (shared === undefined ? asked : ordinary.receiver());
+  const regexp = b.emitCoerceToExternref(asked);
   if (ordinary.argumentRunsNoCode) {
     const subject = b.emitCoerceToExternref(ordinary.argument());
-    return answered(b, method, regexp, subject, probe(b, method, regexp, subject), () =>
-      call(callee(), ordinary.argument()),
-    );
+    return answered(b, method, regexp, subject, probe(b, method, regexp, subject), () => {
+      const made = receiver();
+      return call(callee(made), made, ordinary.argument());
+    });
   }
   // The receiver is asked before the argument runs and behind it. Any other call takes the ordinary way, with the callee
   // that was the method's value before.
   const index = b.emitConst({ kind: "i32", value: METHODS.indexOf(method) }, I32);
   const own = b.emitCall(irIntrinsicFuncRef("js.object.own-regexp-method"), [regexp, index], irDynamic())!;
   const isOther = b.emitRefIsNull(b.emitCoerceToExternref(own));
-  const before = b.emitIfElseValue(isOther, callee, () => own, irDynamic());
+  // A literal's object is made as late as a [[Get]] or a call may show it.
+  const ifOther = (then: () => IrValueId, otherwise: () => IrValueId) =>
+    b.emitIfElseValue(isOther, then, otherwise, irDynamic());
+  const got = shared === undefined ? asked : ifOther(ordinary.receiver, () => own);
+  const before = ifOther(
+    () => callee(got),
+    () => own,
+  );
   const argument = ordinary.argument();
   const subject = b.emitCoerceToExternref(argument);
   const missed = () => b.emitConst({ kind: "i32", value: -1 }, I32);
   const result = b.emitIfElseValue(isOther, missed, () => probe(b, method, regexp, subject), I32);
-  return answered(b, method, regexp, subject, result, () => call(before, argument));
+  return answered(b, method, regexp, subject, result, () =>
+    call(before, shared === undefined ? asked : ifOther(() => got, ordinary.receiver), argument),
+  );
 }
 
 /** What `test` answers, 0 or 1, or where `exec` begins; -1 where the call has to take the ordinary way. */

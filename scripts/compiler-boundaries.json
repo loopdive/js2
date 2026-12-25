@@ -451,6 +451,7 @@
         "src/backend/wasmgc/resources/native-regexp-direct.ts",
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
         "src/backend/wasmgc/resources/native-regexp-own-protocol.ts",
+        "src/backend/wasmgc/resources/native-regexp-shared-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
         "src/backend/wasmgc/resources/native-realm-symbols.ts",
@@ -14449,6 +14450,14 @@
       "nextBoundary": "Checker-backed element-family proof plus syntactic selector admission; move the checker query behind the frontend oracle and keep the pure admission rules in ir-core."
     },
     {
+      "path": "src/ir/array-methods/holey-filter.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7108-ir-array-search-join",
+      "nextBoundary": "Source-node driven lowering into one symbolic call; goes with vec-search-join.ts."
+    },
+    {
       "path": "src/ir/array-methods/vec-search-join.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19458,6 +19467,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-regexp-own-protocol.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-regexp-shared-literals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

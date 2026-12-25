@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-literals.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -680,7 +681,16 @@ function reserveKernelRegExp(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
-  return { regexp, regexpMatch, regexpCompiler, regexpAccessors };
+  // (#9231) The RegExp of a literal that js2 asks by itself.
+  const regexpShared =
+    regexp && regexpLiterals && features.includes("js.object.shared-regexp")
+      ? reserveSharedRegExpLiterals(tx, key + ":regexp-shared", {
+          carrier: regexp.carrier,
+          create: regexp.create,
+          count: regexpLiterals.programs.length,
+        })
+      : undefined;
+  return { regexp, regexpMatch, regexpCompiler, regexpAccessors, regexpShared };
 }
 
 /**
@@ -867,7 +877,7 @@ function reserveKernelResources(
   const families = reserveKernelFamilies(tx, pack, held, values, objects);
   const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
-  const { regexp, regexpMatch, regexpAccessors } = regexps;
+  const { regexp, regexpMatch, regexpAccessors, regexpShared } = regexps;
   const { collections, generators, iterators, proxies, promises, disposables, realmSymbols, species } = families;
   const { iteratorAccessors, sumPrecise, joinStack, sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
@@ -928,6 +938,7 @@ function reserveKernelResources(
     ...(unheld ? { unheld } : {}),
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
+    ...(regexpShared ? { regexpShared } : {}),
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
     ...(falseBoolean ? { falseBoolean } : {}),
     ...(number.booleanBoxes ? { boxBoolean: number.booleanBoxes.boxBoolean } : {}),
@@ -1009,6 +1020,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexp ? [k.regexp.wrap, k.regexp.create, k.regexp.isRegExp] : []),
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
+    ...(k.regexpShared ? [k.regexpShared.shared] : []),
     ...(k.regexpCompiler?.functions ?? []),
     ...(k.regexpAccessors?.functions ?? []),
     ...(k.collections?.functions ?? []),
@@ -1045,6 +1057,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
+    ...(k.regexpShared ? [k.regexpShared.array] : []),
     ...(k.regexpCompiler?.types ?? []),
     ...(k.sourceBag ? [k.sourceBag] : []),
     ...(k.sumPrecise?.types ?? []),
@@ -1061,6 +1074,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.globals ?? []),
     ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
+    ...(k.regexpShared ? [k.regexpShared.made] : []),
     ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
     ...(k.joinStack?.globals ?? []),
@@ -1118,6 +1132,7 @@ function fillRealmRegExp(
     lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "value.from_object" }],
     boxNumber: pack.strings.number!.values.functions.boxNumber,
   });
+  k.regexpShared?.fill();
   k.regexpMatch?.fill({
     kernel,
     ...(k.arrays ? { arrays: k.arrays } : {}),

@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
 import { ownRegExpProtocol, regExpStart } from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
@@ -250,6 +251,7 @@ export interface NativeSourceObjectDependencies
   readonly bigints: NativeBigIntReservations;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
@@ -642,6 +644,10 @@ function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { bod
 const ROWS = {
   "js.object.create-regexp": {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
+  },
+  "js.object.shared-regexp": {
+    binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
     literals: ["lastIndex"],
   },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
