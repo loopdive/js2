@@ -17659,6 +17659,14 @@
       "nextBoundary": "Frontend source-shape certifier for the uncurried Object.prototype predicate aliases; move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/legacy/ir-bridge/scalar-local-proof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "legacy-ir-bridge",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Goes with the legacy pipeline, the only one that coerces an any to a scalar (#9382)."
+    },
+    {
       "path": "src/legacy/ir-bridge/stored-static-alias-providers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -65,8 +65,56 @@ export type OperandFamily =
   | "other"
   | "unknown";
 
-/** The checker's number / string / boolean proof of a value (from-ast's `classifyPrimitiveProof`). */
+/** The checker's number / string / boolean proof of a value ({@link classifyPrimitiveProof}). */
 export type PrimitiveProof = "number" | "string" | "boolean" | "unprovable";
+
+/**
+ * #2781 (hybrid Row 7) — TS-type-keyed primitive classifier. The reusable
+ * operand-type proof shared by the binary fast paths (and, going forward, rows
+ * 3 packed-`i32` and 5 unboxed-number-locals, which need the same "provably
+ * number / does-not-escape-to-`any`" judgement).
+ *
+ * Returns the provable primitive class of a TS type for the purpose of
+ * discharging a fast-path safety predicate `P`:
+ *   - `"number"`  — provably a pure number: `NumberLike` (`Number |
+ *     NumberLiteral`, incl. numeric enum literals), or a union whose EVERY
+ *     constituent is provably number.
+ *   - `"string"`  — provably a pure string: `StringLike` (`String |
+ *     StringLiteral`), template-literal / string-mapping types (always strings
+ *     at runtime), or an all-string union.
+ *   - `"boolean"` — provably a pure boolean: `BooleanLike`, or an all-boolean
+ *     union (the intrinsic `boolean` is `true | false`).
+ *   - `"unprovable"` — `any` / `unknown` / `object` / `bigint` / `symbol` /
+ *     `null` / `undefined` / a MIXED union / intersections / anything else.
+ *     Only the SAFE dynamic lowering is correct.
+ *
+ * CRITICAL (the Row-7 trap that parked two prior attempts): this keys on the TS
+ * *type*, NEVER the lowered Wasm kind. `number`, `boolean` and `symbol` all
+ * collapse to `i32` / `f64` at the Wasm level, so the kind cannot distinguish a
+ * numeric-add operand from a boolean / `any` one.
+ */
+export const STRING_PROOF_FLAGS = ts.TypeFlags.StringLike | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping;
+
+export function classifyPrimitiveProof(t: ts.Type): PrimitiveProof {
+  // Union (incl. the intrinsic `boolean`, which is internally `true | false`):
+  // every constituent must share the SAME provable class. Any unprovable
+  // constituent, a mixed union, or an empty (`never`) union → unprovable.
+  if (t.isUnion()) {
+    let acc: PrimitiveProof | null = null;
+    for (const c of t.types) {
+      const cc = classifyPrimitiveProof(c);
+      if (cc === "unprovable") return "unprovable";
+      if (acc === null) acc = cc;
+      else if (acc !== cc) return "unprovable";
+    }
+    return acc ?? "unprovable";
+  }
+  const f = t.flags;
+  if (f & ts.TypeFlags.NumberLike) return "number";
+  if (f & STRING_PROOF_FLAGS) return "string";
+  if (f & ts.TypeFlags.BooleanLike) return "boolean";
+  return "unprovable";
+}
 
 /**
  * The `+` operand proof (#2781): the checker's primitive proof, or the operand

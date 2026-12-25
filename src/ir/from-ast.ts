@@ -149,6 +149,8 @@ import {
   conditionalJoinArmFamily,
   conditionalJoinFamily,
   throwOperandAdmissible,
+  classifyPrimitiveProof,
+  STRING_PROOF_FLAGS,
   type AdditiveLane,
   type AdditiveProof,
   type NumberBinaryOperator,
@@ -1203,12 +1205,14 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
    */
   readonly oracle?: TypeOracle;
   /**
-   * (#3765) Direct-codegen's whole-program proof that an implicit-any local
-   * always contains a number. IR consumes the same proof before rejecting an
-   * unboxed f64 local: the checker type remains `any` for ordinary JavaScript
-   * even when every definition is grounded numeric.
+   * (#2782, #3765) Whether a local whose value lowered to an unboxed scalar surely holds a number, or a boolean where the
+   * scalar is one; only a pipeline that coerces an `any` to a scalar has to ask (`legacy/ir-bridge/scalar-local-proof.ts`).
    */
-  readonly numericLocalScalarForDecl?: (decl: ts.VariableDeclaration) => "number" | undefined;
+  readonly scalarLocalProof?: (
+    declaration: ts.VariableDeclaration,
+    kind: "f64" | "i32",
+    isBound: (name: string) => boolean,
+  ) => boolean;
   /**
    * #1586: module-global allocation-site registry. When supplied, the builder
    * mints a stable `AllocSiteId` for every value-creating instr (object.new,
@@ -1794,7 +1798,7 @@ export function lowerFunctionAstToIr(
     // #4177 — outer function only; lifted-closure contexts deliberately omit
     // it (see the LowerCtx field doc).
     latticeParamFacts: collectLatticeParamFacts(fn, params),
-    numericLocalScalarForDecl: options.numericLocalScalarForDecl,
+    scalarLocalProof: options.scalarLocalProof,
     allocRegistry: options.allocRegistry,
     moduleBindings: options.moduleInitUnit ? options.moduleBindings : undefined,
     hostDynamicClassMethodNames: options.hostDynamicClassMethodNames,
@@ -2889,8 +2893,7 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    * argument: src/ir/numeric/lattice-param-facts.ts.
    */
   readonly latticeParamFacts?: LatticeParamFacts;
-  /** See {@link AstToIrOptions.numericLocalScalarForDecl}. */
-  readonly numericLocalScalarForDecl?: (decl: ts.VariableDeclaration) => "number" | undefined;
+  readonly scalarLocalProof?: AstToIrOptions["scalarLocalProof"];
   /** Host-lane dynamic method names observed while lowering IR. */
   readonly hostDynamicClassMethodNames?: Set<string>;
   /**
@@ -4197,22 +4200,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       );
     }
   }
-  // #2782 / #2790 — an `f64` / `i32` local stays unboxed only where its TS type is provably a number or, for an `i32`,
-  // a boolean ({@link proveUnboxedNumberLocal}): the Wasm kind alone cannot tell those from an `any` that a scalar
-  // hint coerced. An `annotated` mismatch already threw above.
-  const scalarVecValue =
-    cx.resolver?.isVecValueExpression?.(d.initializer) === true ||
-    cx.emptyArrayInference.isResolvedVectorExpression(d.initializer);
-  // A checker-certified Date snapshot is deliberately carried as raw f64
-  // milliseconds. The snapshot resolver proves this exact `const` has no
-  // aliases, writes, escapes, or uses outside the three supported getters,
-  // so it has a closed representation contract even though its TS type is
-  // `Date`, not `number`. Keep the general scalar proof gate for every other
-  // f64 local.
-  const hostDateSnapshotCarrier =
-    ts.isNewExpression(d.initializer) && cx.hostDateSnapshots?.has(d.initializer) === true;
-  const unproven = !scalarVecValue && !hostDateSnapshotCarrier && !proveUnboxedNumberLocal(d, inferred, cx);
-  if (unproven) value = unprovenNumberLocal(value, d.initializer, name, cx);
+  refuseUnprovenScalarLocal(d, d.initializer, inferred, cx);
   if (moduleBinding) {
     loweringTrace.typed(d, moduleBinding.type);
     storeModuleBinding(name, moduleBinding, value, cx, stringEncoding);
@@ -4231,26 +4219,32 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     return;
   }
   bindLocalName(d, name, value, isConst, cx, {
-    widenDynamic: widenDynamic || unproven,
+    widenDynamic,
     promoteI32Slot,
     stringEncoding,
   });
 }
 
-/**
- * An initializer that lowered to a number or boolean the checker does not type as one, so nothing says how to box a
- * later read of it. (#8941) The Prepared lane boxes it here instead: `const t = b + 5` with a boolean `b`.
- */
-function unprovenNumberLocal(value: IrValueId, initializer: ts.Expression, name: string, cx: LowerCtx): IrValueId {
-  const carried = functionObjects.onPreparedDynamicLane(cx.resolver)
-    ? carrierOperand(value, initializer, functionObjectLoweringHost(cx))
-    : null;
-  if (carried !== null) return carried;
+/** (#2782, #2790) Refuse a local whose unboxed scalar may stand for another value ({@link AstToIrOptions.scalarLocalProof}). */
+function refuseUnprovenScalarLocal(
+  declaration: ts.VariableDeclaration,
+  initializer: ts.Expression,
+  type: IrType,
+  cx: LowerCtx,
+): void {
+  const kind = asVal(type)?.kind;
+  if (!cx.scalarLocalProof || (kind !== "f64" && kind !== "i32")) return;
+  const isVectorValue =
+    cx.resolver?.isVecValueExpression?.(initializer) === true ||
+    cx.emptyArrayInference.isResolvedVectorExpression(initializer);
+  // The milliseconds of a `Date` that never escapes: a closed representation, though its type is `Date`.
+  const isDateSnapshot = ts.isNewExpression(initializer) && cx.hostDateSnapshots?.has(initializer) === true;
+  if (isVectorValue || isDateSnapshot || cx.scalarLocalProof(declaration, kind, (name) => cx.scope.has(name))) return;
   // (#3784) Typed `unsupported`, never a plain `Error`: an untyped throw is classified `invariant` and hard-fails.
   throw new IrUnsupportedError(
     "unboxed-number-local-unprovable",
     "build",
-    `ir/from-ast: local '${name}' is bound as an unboxed ${describeIrType(cx.builder.typeOf(value))} but its TS type ` +
+    `ir/from-ast: local '${declaration.name.getText()}' is bound as an unboxed ${describeIrType(type)} but its TS type ` +
       `is not provably a number or boolean in ${cx.funcName} (#2782/#2790)`,
   );
 }
@@ -13808,54 +13802,6 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
 }
 
 /**
- * #2781 (hybrid Row 7) — TS-type-keyed primitive classifier. The reusable
- * operand-type proof shared by the binary fast paths (and, going forward, rows
- * 3 packed-`i32` and 5 unboxed-number-locals, which need the same "provably
- * number / does-not-escape-to-`any`" judgement).
- *
- * Returns the provable primitive class of a TS type for the purpose of
- * discharging a fast-path safety predicate `P`:
- *   - `"number"`  — provably a pure number: `NumberLike` (`Number |
- *     NumberLiteral`, incl. numeric enum literals), or a union whose EVERY
- *     constituent is provably number.
- *   - `"string"`  — provably a pure string: `StringLike` (`String |
- *     StringLiteral`), template-literal / string-mapping types (always strings
- *     at runtime), or an all-string union.
- *   - `"boolean"` — provably a pure boolean: `BooleanLike`, or an all-boolean
- *     union (the intrinsic `boolean` is `true | false`).
- *   - `"unprovable"` — `any` / `unknown` / `object` / `bigint` / `symbol` /
- *     `null` / `undefined` / a MIXED union / intersections / anything else.
- *     Only the SAFE dynamic lowering is correct.
- *
- * CRITICAL (the Row-7 trap that parked two prior attempts): this keys on the TS
- * *type*, NEVER the lowered Wasm kind. `number`, `boolean` and `symbol` all
- * collapse to `i32` / `f64` at the Wasm level, so the kind cannot distinguish a
- * numeric-add operand from a boolean / `any` one.
- */
-const STRING_PROOF_FLAGS = ts.TypeFlags.StringLike | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping;
-
-function classifyPrimitiveProof(t: ts.Type): PrimitiveProof {
-  // Union (incl. the intrinsic `boolean`, which is internally `true | false`):
-  // every constituent must share the SAME provable class. Any unprovable
-  // constituent, a mixed union, or an empty (`never`) union → unprovable.
-  if (t.isUnion()) {
-    let acc: PrimitiveProof | null = null;
-    for (const c of t.types) {
-      const cc = classifyPrimitiveProof(c);
-      if (cc === "unprovable") return "unprovable";
-      if (acc === null) acc = cc;
-      else if (acc !== cc) return "unprovable";
-    }
-    return acc ?? "unprovable";
-  }
-  const f = t.flags;
-  if (f & ts.TypeFlags.NumberLike) return "number";
-  if (f & STRING_PROOF_FLAGS) return "string";
-  if (f & ts.TypeFlags.BooleanLike) return "boolean";
-  return "unprovable";
-}
-
-/**
  * #2781 — per-operand wrapper around {@link classifyPrimitiveProof}. Returns
  * `"no-checker"` when no TS checker is available, so the caller can leave the
  * existing kind-based dispatch unchanged (mirrors #2780's no-checker arm: with
@@ -14029,99 +13975,6 @@ function checkerProvesUnaryCoercionGap(expr: ts.PrefixUnaryExpression, cx: Lower
   if (family === "unknown") return true;
   if (expr.operator === ts.SyntaxKind.ExclamationToken) return family !== "boolean";
   return family !== "number" && family !== "boolean" && family !== "string";
-}
-
-/**
- * #2790 — is `t` provably a pure `boolean` (the intrinsic `true | false` union,
- * a `true` / `false` literal, or a union thereof)? Mirrors the recursive shape
- * of {@link classifyPrimitiveProof}, but for the boolean brand — which that
- * function deliberately reports as `"unprovable"` (a `boolean` is NOT a number,
- * so it must never enter the *number* no-box path). Used by the `i32`-arm of
- * {@link proveUnboxedNumberLocal} to recognise the OTHER sound no-box `i32`
- * brand: an unboxed `boolean` carries no runtime tag either, but #2785 made the
- * escape box brand-aware (`coerceType(i32 → externref)` picks `__box_boolean`
- * for a boolean-branded scalar), so a provably-boolean `i32` local is sound to
- * keep unboxed and boxes correctly on escape. `any` / `unknown` / a mixed union
- * are NOT provably boolean → not recognised here → demoted.
- */
-function isProvablyBoolean(t: ts.Type): boolean {
-  if (t.isUnion()) {
-    // Every constituent must itself be provably boolean; an empty (`never`)
-    // union is not (mirrors classifyPrimitiveProof's `acc ?? unprovable`).
-    return t.types.length > 0 && t.types.every(isProvablyBoolean);
-  }
-  return (t.flags & ts.TypeFlags.BooleanLike) !== 0;
-}
-
-/**
- * #2782 (hybrid Row 5) + #2790 (i32 arm) — the no-box proof for an UNBOXED
- * NUMBER local. Reuses {@link classifyPrimitiveProof} (the #2781 operand-type
- * proof) to discharge the fast-path safety predicate `P` for the "keep a number
- * local unboxed" specialization.
- *
- * `lowerVarDecl` binds a local with a native, UNBOXED scalar representation
- * whenever its value lowers to (or is annotated) `f64` / `i32`. Per the Hybrid
- * Invariant that no-box specialization is only sound when the local's value
- * provably cannot be anything but a pure number: an unboxed scalar carries no
- * runtime tag, so at any later `any` / union / externref use it would be read
- * with the wrong identity (e.g. `typeof`, `===` against a string, a
- * boxed-`Number` round-trip). When the local's TS type is NOT provably a pure
- * number — `any` / `unknown` / `number | string` / etc. — the no-box path is
- * unsound and codegen must demote to the SAFE boxed legacy lowering (which
- * carries the dynamic tag).
- *
- * Returns `true` to KEEP the no-box fast path, `false` to DEMOTE.
- *
- * CRITICAL (the trap that parked two prior Row-1 attempts): this keys on the TS
- * *type* via `classifyPrimitiveProof`, NEVER the lowered Wasm kind. `number`,
- * `boolean` and `symbol` all collapse to `f64` / `i32`, so the Wasm kind cannot
- * tell a genuine numeric local from a boolean / `any` one.
- *
- * Scope by representation:
- *   - `f64` (#2782): keep ONLY when the TS type is provably a pure `number`;
- *     anything else (`any` / `number | string` opaquely coerced by the f64 hint)
- *     is unsound → demote.
- *   - `i32` (#2790): the `i32` representation hosts TWO sound, brand-determinable
- *     primitives — a `number` (e.g. `arr.length`, a native-`i32` typed number;
- *     boxes via `__box_number`) AND a `boolean` (boxes via `__box_boolean` since
- *     #2785 made `coerceType(i32 → externref)` brand-aware). Keep BOTH unboxed;
- *     demote only a genuinely-unprovable `i32` local (`any` / `unknown` / a mixed
- *     union — no determinable brand for the escape box). CRITICAL: a `boolean` is
- *     recognised by {@link isProvablyBoolean}, NOT by the number proof — it must
- *     never enter the *number* no-box path (which would box it via
- *     `__box_number`, corrupting it). Demoting every boolean (the naive
- *     "gate i32 on `classifyPrimitiveProof === 'number'`" trap that deferred this
- *     arm in #2782) would route every boolean-local function to legacy and grow
- *     an IR-fallback bucket — explicitly avoided here.
- *   - `i64` (bigint) / reference / string locals are out of scope (unaffected).
- *
- * No checker → there is no specialization whose unsoundness we would be masking
- * (every boundary use is still type-checked), so keep the existing behavior
- * unchanged (mirrors #2780 / #2781's no-checker arm).
- */
-function proveUnboxedNumberLocal(decl: ts.VariableDeclaration, boundType: IrType, cx: LowerCtx): boolean {
-  const bv = asVal(boundType);
-  if (!bv || (bv.kind !== "f64" && bv.kind !== "i32")) return true; // not a no-box scalar NUMBER representation — out of scope.
-  if (cx.numericLocalScalarForDecl?.(decl) === "number") return true;
-  const checker = cx.checker;
-  if (!checker) return true; // no checker → leave behavior unchanged.
-  const tsType = checker.getTypeAtLocation(decl.name);
-  if (classifyPrimitiveProof(tsType) === "number") return true; // provable number — keep (boxes __box_number on escape).
-  // f64 hosts only the number brand: a non-number f64 was opaquely coerced and
-  // is unsound to keep unboxed → demote.
-  if (bv.kind === "f64") return false;
-  // i32 arm (#2790): the OTHER sound i32 brand is a provable `boolean`, kept
-  // unboxed and boxed via `__box_boolean` (#2785) at the escape edge. Anything
-  // else i32 (`any` / mixed union — no determinable brand) → demote.
-  if (isProvablyBoolean(tsType)) return true;
-  // (#7106 S1g) `var had = __hasOwnProperty(o, n)`: the checker types the
-  // alias call `any`, but a certified boolean alias is boolean by
-  // construction (`dyn.own_property` / `__extern_is_array` → i32 bool).
-  return (
-    decl.initializer !== undefined &&
-    ts.isCallExpression(decl.initializer) &&
-    certifiedAliasCall(decl.initializer, (name) => cx.scope.has(name))?.result === "boolean"
-  );
 }
 
 /**
@@ -15922,7 +15775,7 @@ const liftedBodyContext = (cx: LowerCtx, fn: ts.FunctionLikeDeclaration) => ({
   funcKind: "regular" as const,
   checker: cx.checker,
   oracle: cx.oracle,
-  numericLocalScalarForDecl: cx.numericLocalScalarForDecl,
+  scalarLocalProof: cx.scalarLocalProof,
   allocRegistry: cx.allocRegistry,
 });
 

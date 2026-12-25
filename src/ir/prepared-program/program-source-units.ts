@@ -424,11 +424,6 @@ function lowerUnitOnce(
           ),
         }
       : { paramTypeOverrides: signature!.params, returnTypeOverride: lowering.bodyResults.get(unit.id)! }),
-    numericLocalScalarForDecl: (declaration) =>
-      checkerScalar(input.checker, declaration)?.kind === "val" &&
-      (input.checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.NumberLike) !== 0
-        ? "number"
-        : undefined,
   });
   assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
   if (

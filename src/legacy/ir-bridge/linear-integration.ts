@@ -186,6 +186,7 @@ import type {
   LinearVecLowering,
 } from "../../ir/backend/handles.js";
 import { readEnv } from "../../env.js";
+import { checkerWithScalarProof } from "./scalar-local-proof.js";
 
 /** One function routed to the direct path, and its stable bucketed reason. */
 export interface LinearIrRejection {
@@ -1308,12 +1309,10 @@ export function compileLinearIrFunctions(
           signaturesByUnitId,
           ownerByUnitId,
         );
-        // Build through the SAME shared from-ast as WasmGC. The narrowed
-        // linear resolver exposes the landed L2 vec/aggregate and L3 string
-        // shapes; every other representation-dependent family still throws a
-        // typed IrUnsupportedError and demotes.
+        // The shared from-ast, as for WasmGC. The narrowed linear resolver exposes the landed L2 vec/aggregate and L3
+        // string shapes; every other representation-dependent family still throws a typed IrUnsupportedError and demotes.
         const { main, lifted, countedStringAppendPlans } = lowerFunctionAstToIr(decl, {
-          checker: evidenceChecker,
+          ...checkerWithScalarProof(evidenceChecker),
           oracle: prepared.oracle,
           exported,
           funcName: name,
