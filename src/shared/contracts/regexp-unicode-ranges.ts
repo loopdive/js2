@@ -15,28 +15,17 @@ export function complementRanges(ranges: readonly (readonly [lo: number, hi: num
   return out;
 }
 
-/** One string containing every non-surrogate code point (U+0000…U+10FFFF),
- *  concatenated in order. Adjacent entries can never combine into surrogate
- *  pairs (no lone surrogates present), so a `g`-mode scan visits each code
- *  point exactly once. ~2.2M code units; built lazily, once per process. */
-let allCodePointsString: string | null = null;
-
-function getAllCodePointsString(): string {
-  if (allCodePointsString !== null) return allCodePointsString;
-  const chunks: string[] = [];
-  let chunk: number[] = [];
-  for (let cp = 0; cp <= 0x10ffff; cp++) {
-    if (cp >= 0xd800 && cp <= 0xdfff) continue; // lone surrogates probed separately
-    chunk.push(cp);
-    if (chunk.length === 4096) {
-      chunks.push(String.fromCodePoint(...chunk));
-      chunk = [];
-    }
-  }
-  if (chunk.length > 0) chunks.push(String.fromCodePoint(...chunk));
-  allCodePointsString = chunks.join("");
-  return allCodePointsString;
+/** Every code point, U+0000 to U+10FFFF, in order, 1024 to a text: so the two halves of the surrogates form no pairs. */
+function* codePointTexts(): Generator<string> {
+  for (let first = 0; first <= 0x10ffff; first += 1024)
+    yield String.fromCodePoint(...Array.from({ length: 1024 }, (_, offset) => first + offset));
 }
+
+/** Every code point but the surrogates, which are probed separately: a `g`-mode scan visits each exactly once. About
+ *  2.2M code units; built lazily, once per process. */
+let allCodePointsString: string | null = null;
+const getAllCodePointsString = (): string =>
+  (allCodePointsString ??= [...codePointTexts()].filter((text) => !/^\p{Cs}/u.test(text)).join(""));
 
 /** Enumeration cache: `source \0 flags` → ranges. Property escapes and
  *  common classes repeat heavily across a compile. */
@@ -107,17 +96,23 @@ export function hostUnicodeClassRanges(
 }
 
 const generalCategoryTables = new WeakMap<readonly string[], readonly number[]>();
-/** The General_Category partition as `start << 5 | category`, sorted. */
+/**
+ * The General_Category partition as `start << 5 | category`, sorted. A code point has one category, so one scan for all
+ * of them at once finds the runs; a scan for each reads all of Unicode thirty times (#9293).
+ */
 export function generalCategorySpans(categories: readonly string[]): readonly number[] {
   const prior = generalCategoryTables.get(categories);
   if (prior !== undefined) return prior;
-  const spans: Array<[number, number]> = [];
-  categories.forEach((short, index) => {
-    for (const [lo] of hostUnicodeClassRanges(`\\p{${short}}`, "u", (reason) => new RangeError(reason)))
-      spans.push([lo, index]);
-  });
-  spans.sort((a, b) => a[0] - b[0]);
-  const packed = spans.map(([lo, cat]) => (lo << 5) | cat);
+  const runs = new RegExp(categories.map((short) => `(\\p{${short}}+)`).join("|"), "gu");
+  const packed: number[] = [];
+  let current = -1;
+  for (const text of codePointTexts()) {
+    for (const [run, ...byCategory] of text.matchAll(runs)) {
+      const category = byCategory.findIndex((match) => match !== undefined);
+      if (category !== current) packed.push((run.codePointAt(0)! << 5) | category);
+      current = category;
+    }
+  }
   generalCategoryTables.set(categories, packed);
   return packed;
 }
