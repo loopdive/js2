@@ -2445,6 +2445,14 @@
       "nextBoundary": "The arity plan of a direct call whose argument count differs from its callee's formals (#7106 S1i, #7354 L0b); the TypeScript half moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/lowering/source-sites.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Source positions of the AST lowering, split out of src/ir/from-ast.ts (#9286); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/control-flow/switch-dispatch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -23637,6 +23645,14 @@
       "nextBoundary": "Source scan of the built-in method names a program spells behind a prefix (#8805); moves with its one caller, source-plain-objects.ts, under frontend/ts."
     },
     {
+      "path": "src/ir/objects/inherited-member-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The syntax questions which reads of `constructor` and the conversion methods hand on what the realm holds (#9147); moves with source-plain-objects.ts, its only user, under frontend/ts."
+    },
+    {
       "path": "src/ir/objects/new-target-survey.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -25292,6 +25308,27 @@
       "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/run/run-program.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
+    },
+    {
+      "path": "src/run/program-files.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9316",
+      "nextBoundary": "Moves with src/run/run-program.ts; the module graph it reads is the frontend's."
+    },
+    {
+      "path": "src/shared/contracts/native-output.ts",
+      "state": "clean",
+      "layer": "foundation"
     }
   ]
 }
