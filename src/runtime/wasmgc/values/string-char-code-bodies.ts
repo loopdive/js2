@@ -2,6 +2,7 @@
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 
 /** Convert the f64 on the stack to a UTF-16 code unit. Use a scratch f64 local for the truncated input. */
 export function toUint16Body(scratch: number): NeutralInstr[] {
@@ -37,8 +38,11 @@ export function stringFromCharCodeBody(
 
 type FlatStringLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
 
-/** Allocate the unpublished flat string at its final length. */
-export function buildStringBuffer(layout: FlatStringLayout): { locals: LocalDef[]; body: NeutralInstr[] } {
+/** Allocate the unpublished flat string at its final length. It keeps its hash, as it may become a property's name. */
+export function buildStringBuffer(layout: FlatStringLayout & Pick<NativeStringLayout, "hashedStrTypeIdx">): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   return {
     locals: [{ name: "length", type: { kind: "i32" } }],
     body: [
@@ -48,7 +52,7 @@ export function buildStringBuffer(layout: FlatStringLayout): { locals: LocalDef[
       { op: "i32.const", value: 0 },
       { op: "local.get", index: 1 },
       { op: "sequence.new_default", type: layout.nativeStrDataTypeIdx },
-      { op: "record.new", type: layout.nativeStrTypeIdx },
+      ...wrapNativeWtf16String(layout, 0),
       { op: "value.from_object" },
     ],
   };
