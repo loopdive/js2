@@ -69,6 +69,16 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
   return { entries, recordRanges, explicitGroups };
 }
 
+/** The function type at a flattened index of `entries`; a type that is no function throws `refusal`. */
+export function physicalFunctionSignatures(entries: readonly PhysicalTypeEntry[], refusal: string) {
+  return (typeIndex: number): Extract<TypeDef, { kind: "func" }> => {
+    const definition = entries[typeIndex]!.definition;
+    const type = definition.kind === "sub" ? definition.type : definition;
+    if (type.kind !== "func") throw new Error(refusal);
+    return type;
+  };
+}
+
 /**
  * The definition at one flattened type index, or undefined outside the index space, without building the whole index.
  * Reads the live records and does not check them: malformed records are {@link indexPhysicalTypes}'s to refuse.

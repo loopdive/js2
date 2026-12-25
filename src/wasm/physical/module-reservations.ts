@@ -239,6 +239,8 @@ export class PhysicalModuleReservations {
     FunctionReservation,
     { locals: LocalDef[]; body: Instr[]; snapshot: PhysicalDataSnapshot }
   >();
+  /** The functions each body named as a value at its fill. A library's own bodies were checked when it was made. */
+  readonly #functionValues: (readonly [name: string, targets: ReadonlySet<number>])[] = [];
   readonly #ownedFunctions = createOwnedFunctionSnapshotStore<FunctionReservation, PhysicalDataSnapshot>();
   readonly #filledGlobals = new Map<GlobalReservation, { init: Instr[]; text: string }>();
   readonly #publications = new Map<Element | WasmExport, string>();
@@ -990,12 +992,14 @@ export class PhysicalModuleReservations {
   #validateFunctionDefinition(name: string, definition: { locals: LocalDef[]; body: Instr[] }): void {
     this.#check(() => {
       for (const local of definition.locals) assertPhysicalValue(this.#module, local.type);
-      this.#assertBody(name, definition.body);
+      const targets = new Set<number>();
+      this.#assertBody(name, definition.body, targets);
+      if (targets.size) this.#functionValues.push([name, targets]);
     });
   }
 
-  #assertBody(name: string, body: Instr[]): void {
-    assertPhysicalInstructions(this.#module, body);
+  #assertBody(name: string, body: Instr[], functionValues?: Set<number>): void {
+    assertPhysicalInstructions(this.#module, body, functionValues);
     if (this.#keepsNeutral) assertNeutralInstructions(name, neutralBody(body));
   }
 
@@ -1188,7 +1192,7 @@ export class PhysicalModuleReservations {
       if ((token.kind === "function" || token.kind === "global") && !this.#isCompleted(token))
         this.#fail(`missing ${token.kind} fill ${token.key}`);
     }
-    this.#check(() => assertDeclaredFunctionReferences(this.#module, this.#held?.settled()));
+    this.#check(() => assertDeclaredFunctionReferences(this.#module, this.#functionValues));
     this.#state = "sealed";
     const m = this.#module;
     return Object.freeze({

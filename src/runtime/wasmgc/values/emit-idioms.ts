@@ -18,7 +18,13 @@
 // body of GC instructions alike: `I` is the instruction type of the caller.
 
 import type { BlockType, LocalDef } from "../../../wasm/model/instructions.js";
-import type { Conditional, LoweredInstr, NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  COMPARABLE_OBJECT,
+  type Conditional,
+  type LoweredInstr,
+  type NeutralInstr,
+  type PlainInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 
 /** `block { loop { … } }` over the instruction type of the caller. */
 type BlockLoop<I> = {
@@ -151,6 +157,19 @@ export const shifted = (local: number, shift: number, mask: number): PlainInstr[
   { op: "i32.shr_u" },
   i32Const(mask),
   { op: "i32.and" },
+];
+
+/** (#7844) The object or null in the dynamic `value` as a reference `object.same` compares. */
+export const asEq = (...value: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...value,
+  { op: "value.to_object" },
+  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+];
+/** Whether the object or null in the dynamic `value` is the dynamic `held`: SameValue of objects is identity. */
+export const isHeldObject = (value: readonly NeutralInstr[], held: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...asEq(...value),
+  ...asEq(...held),
+  { op: "object.same" },
 ];
 
 /**

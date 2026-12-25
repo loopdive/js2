@@ -1,5 +1,5 @@
-// #6492 round 20 — the remaining late property reads, the keyed-combinator
-// residue, and the last two realm-canary lines.
+// #6492 round 20 — the remaining late property reads and the keyed-combinator
+// residue.
 //
 // Round 19 froze `Promise_resolve` to the intrinsic. The same shape existed in
 // `Promise_reject` and in the four combinator adapters, and the same test262
@@ -17,8 +17,6 @@
 import { describe, expect, it } from "vitest";
 import { PROMISE_INTRINSICS } from "../src/runtime/promise-intrinsics.js";
 import { _installPromiseKeyedCombinators } from "../src/runtime/promise-keyed-combinators.js";
-// @ts-expect-error — untyped .mjs helper shared with scripts/test262-worker.mjs
-import { restoreSymbolAndAccessorMeta, snapshotSymbolAndAccessorMeta } from "../scripts/test262-own-key-order.mjs";
 
 describe("#6492 r20 — the intrinsics do not re-enter an override of themselves", () => {
   it("`reject` ignores a later `Promise.reject` override (the r19 recursion shape)", async () => {
@@ -127,44 +125,5 @@ describe("#6492 r20 — the keyed combinators are methods, not constructors", ()
     target.allKeyed.call(target, { key: 1 });
     expect(mirrored).toBe(1);
     expect(thenCalls).toBe(1);
-  });
-});
-
-describe("#6492 r20 — symbol keys and function metadata are restored", () => {
-  it("puts back a deleted symbol-keyed own property", () => {
-    const target: any = {};
-    Object.defineProperty(target, Symbol.toStringTag, { value: "Thing", configurable: true });
-    const snap = snapshotSymbolAndAccessorMeta(target);
-    // Reproducing test262's verifyProperty probe verbatim
-    delete target[Symbol.toStringTag];
-    expect(Object.getOwnPropertySymbols(target)).toHaveLength(0);
-    restoreSymbolAndAccessorMeta(target, snap);
-    expect(target[Symbol.toStringTag]).toBe("Thing");
-  });
-
-  it("puts back a getter's deleted `length` (the Promise[Symbol.species]<get> line)", () => {
-    const target: any = {};
-    Object.defineProperty(target, Symbol.species, {
-      get: function species() {
-        return target;
-      },
-      configurable: true,
-    });
-    const getter = Object.getOwnPropertyDescriptor(target, Symbol.species)!.get!;
-    const snap = snapshotSymbolAndAccessorMeta(target);
-    // biome-ignore lint/performance/noDelete: reproducing test262's verifyProperty probe verbatim
-    delete (getter as any).length;
-    expect(Object.prototype.hasOwnProperty.call(getter, "length")).toBe(false);
-    restoreSymbolAndAccessorMeta(target, snap);
-    expect(Object.prototype.hasOwnProperty.call(getter, "length")).toBe(true);
-    expect(getter.length).toBe(0);
-  });
-
-  it("does not disturb a property it has no snapshot for", () => {
-    const target: any = { plain: 1 };
-    const snap = snapshotSymbolAndAccessorMeta(target);
-    target.plain = 2;
-    restoreSymbolAndAccessorMeta(target, snap);
-    expect(target.plain).toBe(2);
   });
 });

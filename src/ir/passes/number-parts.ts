@@ -2,10 +2,13 @@
 
 /** (#9048) A value of unknown type in parts, a number and any other value, and the code that makes and joins them. */
 import type { Side } from "../analysis/number-homes.js";
+import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import type { IrConst, IrInstr, IrInstrIntrinsic, IrValueId } from "../core/nodes.js";
 import { irVal, type IrType } from "../core/types.js";
 
-export const [I32, F64, CARRIER] = [irVal({ kind: "i32" }), irVal({ kind: "f64" }), irVal({ kind: "externref" })];
+export const [F64, CARRIER] = [irVal({ kind: "f64" }), irVal({ kind: "externref" })];
+/** What the number test answers. */
+export const BOOLEAN = INTRINSIC_DEFINITIONS["js.value.is_number"].signature.result;
 
 /** What stands for a value: where `cond` leads to `side` the number `raw`, else `rest`. */
 export interface Parts {
@@ -34,9 +37,10 @@ export class PartsCode {
     return [[{ kind: "const", value, result, resultType, site }], result];
   }
 
-  intrinsic(id: IrInstrIntrinsic["id"], arg: IrValueId, resultType: IrType, { site }: Where): Arm {
+  intrinsic(id: IrInstrIntrinsic["id"], arg: IrValueId, { site }: Where): Arm {
     const result = this.fresh();
-    return [[{ kind: "intrinsic", id, version: 1, args: [arg], result, resultType, site }], result];
+    const { version, result: resultType } = INTRINSIC_DEFINITIONS[id].signature;
+    return [[{ kind: "intrinsic", id, version, args: [arg], result, resultType, site }], result];
   }
 
   /** `number` where `cond` leads to `side`, else `other`, into the result of `into`. */
@@ -48,7 +52,7 @@ export class PartsCode {
 
   /** The number that `value` is where `cond` holds. */
   numberWhere(cond: IrValueId, value: IrValueId, where: Where): Arm {
-    const unboxed = this.intrinsic("js.number.unbox", value, F64, where);
+    const unboxed = this.intrinsic("js.number.unbox", value, where);
     const zero = this.constant({ kind: "f64", value: 0 }, F64, where);
     const result = this.fresh();
     return [
@@ -59,7 +63,7 @@ export class PartsCode {
 
   /** The value in `parts` as one again, at the end of `out`. */
   whole(parts: Parts, where: Where, out: IrInstr[]): IrValueId {
-    const box = this.intrinsic("js.number.box", parts.raw, CARRIER, where);
+    const box = this.intrinsic("js.number.box", parts.raw, where);
     const result = this.fresh();
     out.push(this.choose(parts, box, [[], parts.rest], { result, resultType: CARRIER, site: where.site }));
     return result;

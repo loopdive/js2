@@ -304,6 +304,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.sqrt%",
       "%Math.floor%",
       "%Math.fround%",
+      "%Math.f16round%",
       "%Math.ceil%",
       "%Math.clz32%",
       "%Math.imul%",
