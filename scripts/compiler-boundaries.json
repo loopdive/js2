@@ -25053,6 +25053,30 @@
       "path": "src/runtime/wasmgc/values/string-prototype-data.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/cli-cache-directory.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/ir-option/compiled-library-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
+    },
+    {
+      "path": "src/ir-option/on-compiled-console.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls."
     }
   ]
 }
