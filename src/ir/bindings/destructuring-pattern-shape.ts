@@ -8,14 +8,13 @@ import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { isStoringVarHeadList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { type BindingLeaf, bindingDeclarationList, isBindingLeaf } from "./binding-pattern-plan.js";
+import {
+  type AssignmentPattern,
+  isAssignmentPattern,
+  isAssignmentPatternPart,
+  isPlainAssignment,
+} from "./assignment-patterns.js";
 import { demoteToLegacy } from "../outcomes.js";
-
-/** An array or object literal read as an AssignmentPattern. */
-export type AssignmentPattern = ts.ArrayLiteralExpression | ts.ObjectLiteralExpression;
-
-export function isAssignmentPattern(node: ts.Node): node is AssignmentPattern {
-  return ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node);
-}
 
 /** What an element stores into: a nested pattern, or a leaf. */
 export type PatternTarget<Pattern, Leaf> = { readonly pattern: Pattern } | { readonly leaf: Leaf };
@@ -156,34 +155,4 @@ function isForOfVarHeadName(target: ts.Expression): boolean {
   if (!(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) || declaration.name !== target)
     return false;
   return isStoringVarHeadList(bindingDeclarationList(declaration));
-}
-
-/**
- * Whether `node` is an assignment pattern, a pattern nested in one or a target of one: written, never read, so
- * TypeScript types it by the pattern. Each target's store checks the value it gets.
- */
-export function isAssignmentPatternPart(node: ts.Node): boolean {
-  const parent = node.parent;
-  if (isAssignmentPattern(node) && isPatternRootPosition(node, parent)) return true;
-  if (ts.isArrayLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isParenthesizedExpression(parent))
-    return isAssignmentPatternPart(parent);
-  if (isPlainAssignment(parent) && parent.left === node) return isAssignmentPatternPart(parent);
-  if (
-    (ts.isPropertyAssignment(parent) && parent.initializer === node) ||
-    (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
-    ts.isSpreadAssignment(parent)
-  )
-    return isAssignmentPatternPart(parent.parent);
-  return false;
-}
-
-function isPatternRootPosition(pattern: AssignmentPattern, parent: ts.Node): boolean {
-  return (
-    (isPlainAssignment(parent) && parent.left === pattern) ||
-    ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === pattern)
-  );
-}
-
-function isPlainAssignment(node: ts.Node): node is ts.BinaryExpression {
-  return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 }

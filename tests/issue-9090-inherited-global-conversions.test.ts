@@ -65,6 +65,15 @@ with (Promise.resolve()) { out += constructor.name; } with (Object.create(null))
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
+it.each([
+  `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`,
+  `var g = globalThis; g.toString = function () { return "mine"; }; var out = toString();`,
+])(
+  "(#9254) a name the program puts on the global object is read from there: %s",
+  (shadowed) => agreesWithNode(shadowed, true, runnerOptions()),
+  SLOW,
+);
+
 // `agreesWithNode` runs node's side as a function body, where a `var` makes no property.
 it(
   "a script's var of such a name is a property of the global object's own",

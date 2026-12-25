@@ -79,6 +79,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** (#8635) The sources are a library, or a program on one. */
+  readonly sharesRealm?: true;
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -629,7 +631,12 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
+        ...(standalone &&
+          standaloneSourceAnalysis({
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+          })),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -716,7 +723,9 @@ function presentWithTexts(
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources);
     joins(libraries);
-    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programFiles = libraries.length
+      ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
+      : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),

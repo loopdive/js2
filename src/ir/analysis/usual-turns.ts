@@ -8,6 +8,7 @@
  * converts its sum to an int32, which the next turn waits for. The turns of a copy that begins with integers, and that is
  * left at the first element that is none, have ranges, and `narrowIntegers` computes them without an f64.
  */
+import { isBranch } from "../core/node-questions.js";
 import {
   directUses,
   forEachInstrDeep,
@@ -17,11 +18,11 @@ import {
   type IrInstrIfStmt,
   type IrValueId,
 } from "../core/nodes.js";
+import { isWordOperator } from "../core/number-operators.js";
 import { asVal, type IrType } from "../core/types.js";
 import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
-import { isWordOperator } from "./operator-ranges.js";
 import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { definitionsOf } from "./value-ranges.js";
 import { irValueTypes, forEachInstr } from "./value-types.js";
@@ -47,8 +48,7 @@ export function usualArm(branch: IrBranch) {
   return { holds, instrs: holds ? branch.then : branch.else, value };
 }
 
-export const hasRareArm = (instr: IrInstr): instr is IrBranch =>
-  (instr.kind === "if" || instr.kind === "if.stmt") && instr.rare !== undefined;
+export const hasRareArm = (instr: IrInstr): instr is IrBranch => isBranch(instr) && instr.rare !== undefined;
 
 const bodyOf = (loop: IrLoop): readonly IrInstr[] =>
   loop.kind === "for.loop" ? [...loop.body, ...loop.update] : loop.body;

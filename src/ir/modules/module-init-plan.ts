@@ -11,6 +11,7 @@ import { createIrBindingId, type BuildIrUnitInventoryOptions, type IrBindingId, 
 import {
   declarationValueBindings,
   exportsAsValue,
+  globalFunctionBindings,
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
@@ -40,7 +41,6 @@ import type {
   IrModuleInitEvaluationKind,
   IrModuleInitEvaluationEntry,
   IrModuleInitExportIntent,
-  IrModuleInitPlanGapCode,
   IrModuleInitPlanGap,
   IrModuleInitPlan,
 } from "../program/startup.js";
@@ -102,7 +102,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly scriptVarModel: ScriptVarModel;
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
-  readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
+  readonly scriptVarProperty?: (declaration: IrModuleBindingDeclaration | ts.FunctionDeclaration) => boolean;
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
@@ -384,6 +384,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     });
   };
 
+  const objectPropertyOf = objectProperties(input);
   for (let statementOrdinal = 0; statementOrdinal < sourceFile.statements.length; statementOrdinal++) {
     const statement = sourceFile.statements[statementOrdinal]!;
     const pushStatement = (kind: IrModuleInitEvaluationKind): void => {
@@ -416,14 +417,13 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
         }
         const canonical = redeclared.get(declaration);
         if (canonical !== undefined) {
-          if (!input.evalVarProperty && !input.scriptVarProperty?.(declaration))
-            statementBindingIds.push(irModuleGlobalBindingId(sourceId, canonical));
+          if (!objectPropertyOf(declaration)) statementBindingIds.push(irModuleGlobalBindingId(sourceId, canonical));
           declarationOrdinal++;
           continue;
         }
         const names = bindingNames(declaration.name);
         const identifier = ts.isIdentifier(declaration.name);
-        const objectProperty = input.evalVarProperty ? "eval" : input.scriptVarProperty?.(declaration);
+        const objectProperty = objectPropertyOf(declaration);
         const globalBindingId =
           identifier && !objectProperty ? irModuleGlobalBindingId(sourceId, declarationOrdinal) : null;
         const tdzBindingId = identifier ? irModuleTdzGlobalBindingId(sourceId, declarationOrdinal) : null;
@@ -556,9 +556,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     // A re-export declaration has no source-local evaluation. Its target
     // binding belongs to the referenced module, so it must not manufacture an
     // executable module-init plan for this source.
-    if (ts.isExportDeclaration(statement)) continue;
-
     if (
+      ts.isExportDeclaration(statement) ||
       ts.isInterfaceDeclaration(statement) ||
       ts.isTypeAliasDeclaration(statement) ||
       ts.isImportDeclaration(statement) ||
@@ -587,11 +586,14 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       declarationOrder,
       declarationOrdinal,
       (binding) => redeclared.has(binding) || input.repeatsGlobal?.(binding) === true,
-      input.evalVarProperty === true,
+      objectPropertyOf,
     ),
   );
   bindings.push(...valueBindings);
   bindings.push(...blockFunctionHomes(input, sourceId, declarationValues));
+  bindings.push(
+    ...globalFunctionBindings(sourceFile, sourceId, declarationValues, bindings.length, input.scriptVarProperty),
+  );
   bindings.push(...templateBindings(sourceFile, sourceId, input.templateSites ?? [], bindings));
 
   collectLiveSeeds(input, liveSeeds);
@@ -653,6 +655,12 @@ function redeclaredScriptVarOrdinals(
   return redeclared;
 }
 
+/** Which property of the global object a `var` of the source is, if it is one. */
+const objectProperties =
+  ({ evalVarProperty, scriptVarProperty }: Pick<BuildIrModuleInitPlanInput, "evalVarProperty" | "scriptVarProperty">) =>
+  (declaration: IrModuleBindingDeclaration): IrModuleInitBindingIntent["objectProperty"] =>
+    evalVarProperty ? "eval" : scriptVarProperty?.(declaration) || undefined;
+
 /**
  * (#7372) The bindings of the script `var`s a nested modelled list declares (a block, branch, loop, `try` or
  * `switch` of top-level code) and of pattern leaves, where they are module-init globals
@@ -666,7 +674,7 @@ function nestedVarBindings(
   declarationOrder: readonly IrModuleBindingDeclaration[],
   firstOrdinal: number,
   ownsNoBinding: (declaration: IrModuleBindingDeclaration) => boolean,
-  evalProperty: boolean,
+  objectPropertyOf: ReturnType<typeof objectProperties>,
 ): IrModuleInitBindingIntent[] {
   return declarationOrder.slice(firstOrdinal).flatMap((binding, index) => {
     if (ownsNoBinding(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
@@ -675,6 +683,7 @@ function nestedVarBindings(
     // A leaf of a top-level `let`/`const` pattern is lexical; every other binding here is a `var`.
     const list = bindingDeclarationList(binding);
     const kind = list ? declarationKind(list) : "var";
+    const objectProperty = objectPropertyOf(binding);
     return [
       frozen({
         declarationOrdinal,
@@ -682,8 +691,8 @@ function nestedVarBindings(
         declarationKind: kind,
         mutable: kind !== "const",
         initialization: kind === "var" ? ("undefined-at-instantiation" as const) : ("tdz" as const),
-        ...(evalProperty ? { objectProperty: "eval" as const } : {}),
-        globalBindingId: evalProperty ? null : irModuleGlobalBindingId(sourceId, declarationOrdinal),
+        ...(objectProperty ? { objectProperty } : {}),
+        globalBindingId: objectProperty ? null : irModuleGlobalBindingId(sourceId, declarationOrdinal),
         tdzBindingId: kind === "var" ? null : irModuleTdzGlobalBindingId(sourceId, declarationOrdinal),
         ...sourceRange(binding, sourceFile),
       }),

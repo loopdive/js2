@@ -1,5 +1,5 @@
 // #9357: every number, vector and memory instruction gives the bits that V8 gives.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { assemble, nativeProgram, writtenInV8 } from "./native-helpers.js";
 
 type Type = "i32" | "i64" | "f32" | "f64" | "v128";
