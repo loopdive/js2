@@ -8,7 +8,10 @@
  */
 import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { NUMERIC_MATH_METHODS, mathParameters, type NumericMathMethod } from "../../shared/contracts/math-methods.js";
-import type { HeldStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
+import type {
+  HeldStringFunctionName,
+  NumberStringFunctionName,
+} from "../../shared/contracts/realm-string-functions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
@@ -27,7 +30,7 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
-import { numberConst } from "./dynamic-value-types.js";
+import { F64, numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -172,6 +175,27 @@ export const heldStringFunction =
   (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
     const string = b.fresh();
     return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
+  };
+
+/** (#9206) A call of `parseInt` or `parseFloat` through its value (§19.2.5, §19.2.4): ToString, then ToInt32 of the radix. */
+export const heldNumberParser =
+  (name: NumberStringFunctionName) =>
+  (b: ObjectStaticBuilders, { instr, args: [text, radix] }: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const [string, parsed] = [b.fresh(), b.fresh()];
+    const operands = [string];
+    const body = argumentString(b, instr, text, string);
+    if (name === "parseInt") {
+      const [number, zero, int32] = [b.fresh(), b.fresh(), b.fresh()];
+      body.push(...(radix === undefined ? [numberConst(0, number)] : b.toNumber(instr, radix, number)));
+      body.push(numberConst(0, zero));
+      body.push({ kind: "binary", op: "js.bitor", lhs: number, rhs: zero, result: int32, resultType: F64 });
+      operands.push(int32);
+    }
+    return [
+      ...body,
+      realmCall(REALM_STRING_FUNCTIONS[name], operands, parsed),
+      b.intrinsic(instr, "js.number.box", [parsed], result),
+    ];
   };
 
 /** An arm that answers `undefined`. */

@@ -94,6 +94,7 @@ import {
   isRawJson,
   isError,
   isView,
+  heldNumberParser,
   heldStringFunction,
   mathFixed,
   mathRandom,
@@ -189,7 +190,10 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
-import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import {
+  HELD_STRING_FUNCTION_NAMES,
+  NUMBER_STRING_FUNCTION_NAMES,
+} from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
   GLOBAL_NUMBER_PREDICATES,
@@ -544,6 +548,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [
           ...HELD_STRING_FUNCTION_NAMES.map((name) =>
             identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+          ),
+          // (#9206) `["1"].map(parseFloat)`
+          ...NUMBER_STRING_FUNCTION_NAMES.map((name) =>
+            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, heldNumberParser(name), { name, thisless: true }),
           ),
           ...GLOBAL_NUMBER_PREDICATES.map((name) =>
             identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
