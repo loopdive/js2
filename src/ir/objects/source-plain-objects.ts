@@ -787,11 +787,7 @@ export function programObjects(
       for (const key of presenceKeys) (conversionPresenceKeys ??= new Set()).add(key);
     }
     readsString ||= ctor?.name === "String";
-    parsesJson ||=
-      ts.isIdentifier(node) &&
-      read?.object?.family === "json" &&
-      (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
-      !ts.isTypeOfExpression(outermostParenthesized(node).parent);
+    parsesJson ||= mayParseJson(node, read);
     // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = spreadsArguments(node);
     iteratorKey ||= spreadCall;
@@ -985,6 +981,12 @@ export function programObjects(
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
+
+/** Whether `read`, which `node` is, may lead to `JSON.parse` or `JSON.rawJSON`. */
+const mayParseJson = (node: ts.Node, read?: { readonly object?: RealmObject; readonly member?: string }): boolean =>
+  read?.object?.family === "json" &&
+  (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
+  !ts.isTypeOfExpression(outermostParenthesized(node as ts.Identifier).parent);
 
 /** The facts that hold, as the properties a {@link ProgramObjects} has only then. */
 const whereTrue = <Fact extends string>(facts: Readonly<Record<Fact, boolean>>): { readonly [F in Fact]?: true } =>
