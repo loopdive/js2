@@ -57,7 +57,7 @@ Before the reviews' corrections the sum on the library was 712: a program now as
 ## Limits
 
 - The interpreter runs every RegExp literal of a library and of a program on it. The search they share calls the function
-  of a literal (#8988) by a number that only one text could give out. Main refused each such program since #8988.
+  of a literal (#8988) by a number that only one text could give out.
 - A literal `eval` is refused by name on the library, which may have replaced it. No Temporal file spells `eval`.
 - The worker needs the source checkout's compiler bundle. The packaged one has no `decodeLibrary`.
 - From the text, a top-level statement that reads a library's global with a name TypeScript does not know is refused by name, on
