@@ -5,6 +5,7 @@ import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
 import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM } from "./shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
 import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
 
@@ -122,20 +123,26 @@ const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
   );
 
 /** A capability that is one function of the embedder. */
+interface EmbedderFunction {
+  readonly providerId: CapabilityProviderId;
+  readonly module: string;
+  readonly name: string;
+}
+
+const f64Provider = (
+  { providerId, module, name }: EmbedderFunction,
+  params: readonly "f64"[],
+  results: readonly "f64"[],
+): CapabilityProviderDefinition =>
+  provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true);
+
 const f64Service = (
-  {
-    capabilityId,
-    providerId,
-    module,
-    name,
-  }: { capabilityId: string; providerId: CapabilityProviderId; module: string; name: string },
+  service: EmbedderFunction & { readonly capabilityId: string },
   permissions: readonly string[],
   params: readonly "f64"[],
   results: readonly "f64"[],
 ): PlatformCapabilityDefinition =>
-  capability(capabilityId, permissions, [
-    provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true),
-  ]);
+  capability(service.capabilityId, permissions, [f64Provider(service, params, results)]);
 
 const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
   Object.freeze({
@@ -206,6 +213,7 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       provider("wasi-preview1", ["wasi", "none"], "wasi_snapshot_preview1", [
         { name: "random_get", kind: "func", params: ["i32", "i32"], results: ["i32"] },
       ]),
+      f64Provider(EMBEDDER_RANDOM, [], ["f64"]),
     ],
   ),
   timers: capability(
@@ -493,7 +501,9 @@ export function validatePlatformCapabilityRequirements(
 
 /** The capabilities that only an import made by the compiler asks for. */
 const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
-  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE].map(({ capabilityId }) => capabilityId),
+  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, EMBEDDER_RANDOM].map(
+    ({ capabilityId }) => capabilityId,
+  ),
 );
 
 /** Build the explicit platform-capability requirement set for one module. */

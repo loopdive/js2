@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** The hosts of the services a program imports from its embedder: (#9168) its page and (#9257) its alarm clock. */
+/** The hosts of the services a program imports from its embedder: (#9168) its page, (#9257) its alarm clock and
+ * (#9387) its random bits. */
 import { PageHost, type PageHostOptions } from "./page-host.js";
+import { createRandomHost } from "./random-host.js";
 import { settleAfterCall } from "./value-bridge.js";
 import { createWakeHost, type WakeHostOptions } from "./wake-host.js";
 
@@ -13,5 +15,6 @@ export function embedderHostImport(
 ): ((number: number) => unknown) | undefined {
   if (intent === "page_exchange") return new PageHost({ root, exports, afterCall: settleAfterCall }).exchange;
   if (intent === "wake_after") return createWakeHost({ exports, afterCall: settleAfterCall, toHostError });
+  if (intent === "random_bits") return createRandomHost();
   return undefined;
 }

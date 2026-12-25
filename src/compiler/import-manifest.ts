@@ -1,11 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../shared/contracts/host-time.js";
+import { EMBEDDER_RANDOM } from "../shared/contracts/host-random.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
+
+/** The services of an embedder that only an import made by the compiler asks for. */
+const EMBEDDER_INTENTS: ReadonlyMap<string, ImportIntent> = new Map([
+  [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
+  [EMBEDDER_WAKE.name, { type: "wake_after" }],
+  [EMBEDDER_PAGE.name, { type: "page_exchange" }],
+  [EMBEDDER_RANDOM.name, { type: "random_bits" }],
+]);
 
 function classifyImport(name: string, mod: WasmModule): ImportIntent {
   // String literals
@@ -43,9 +52,8 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   // Date
   if (name === "Date_new") return { type: "date_new" };
   if (name === "__date_now") return { type: "date_now" };
-  if (name === EMBEDDER_MONOTONIC_CLOCK.name) return { type: "monotonic_now" };
-  if (name === EMBEDDER_WAKE.name) return { type: "wake_after" };
-  if (name === EMBEDDER_PAGE.name) return { type: "page_exchange" };
+  const service = EMBEDDER_INTENTS.get(name);
+  if (service) return service;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 
   // Extern classes — check mod.externClasses

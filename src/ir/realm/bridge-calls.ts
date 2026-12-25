@@ -7,10 +7,12 @@
  *   what a call queued.
  * - (#9257) `RESUME_REALM()` runs what is due: the host of a program with timers calls it.
  * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
+ * - (#9387) `RANDOM_CALL()` answers random bits of the host.
  * - (#9287) `host-io.ts` and `system-calls.ts` name those that ask the host of a command.
  */
 import { ts } from "../../ts-api.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
+import { HOST_RANDOM, RANDOM_CALL } from "../../shared/contracts/host-random.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
 import { SYSTEM_FUNCTIONS } from "../../shared/contracts/system-calls.js";
 import { RESUME_REALM, RUN_REALM_JOBS } from "../../shared/contracts/value-bridge-abi.js";
@@ -35,6 +37,7 @@ const REALM_CALLS: Readonly<Record<string, string | undefined>> = {
 const HOST_CALLS: Readonly<Record<string, string | undefined>> = {
   __proto__: null as never,
   [EXCHANGE_CALL]: PAGE_EXCHANGE,
+  [RANDOM_CALL]: HOST_RANDOM,
   ...ENDING_FUNCTIONS,
   ...SYSTEM_FUNCTIONS,
 };

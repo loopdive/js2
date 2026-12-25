@@ -20792,6 +20792,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/random-host.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/value-bridge.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
@@ -23201,6 +23206,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/host-random.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/build-preference.ts",
       "state": "clean",
       "layer": "foundation"
@@ -23232,6 +23242,11 @@
     },
     {
       "path": "src/runtime/platform/wasi/host-time.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
+      "path": "src/runtime/platform/wasi/host-random.ts",
       "state": "clean",
       "layer": "standalone-platform"
     },
@@ -24607,6 +24622,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-page.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-random.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

@@ -365,6 +365,8 @@ function classifyIntrinsicHostImport(descriptor: ImportDescriptor, environment?:
       );
     case "page_exchange":
       return policy("platform-capability", "page", 9168, false, "explicit embedder page capability");
+    case "random_bits":
+      return policy("platform-capability", "randomness", 9387, false, "explicit embedder source of secure random bits");
     case "declared_global":
       // (#6890) `global_console` is the console capability read as a VALUE.
       return intent.name === "console"

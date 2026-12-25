@@ -629,6 +629,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
+  /** (#9387) `() -> bits`: 32 random bits of the host. */
+  "js.object.host-random": declaration("js.object.host-random", [], [FLAGS]),
   // (#9157) The host's part in what the program prints (`host-io.ts`).
   "js.object.host-flush": declaration("js.object.host-flush", [FLAGS], [FLAGS]),
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
