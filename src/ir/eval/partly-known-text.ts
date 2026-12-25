@@ -7,9 +7,8 @@
 import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
-import { namesBeforeScript } from "../analysis/ast-scope.js";
+import { bindsNameAt, isInWith } from "./literal-eval-site.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 interface PartlyKnownText {
@@ -63,9 +62,9 @@ export function partlyKnownRun(
 
 /** Whether the names that the cases use mean the realm's own functions at `source`. */
 const readsBuiltins = (source: ts.Expression): boolean =>
-  !namesBeforeScript(source).has("RegExp") &&
-  !["RegExp", "exec", "test", "indexOf"].some((name) => sourceWritesMemberNamed(source.getSourceFile(), name)) &&
-  !scriptGlobalDeclarations(source.getSourceFile()).names.includes("RegExp");
+  !isInWith(source) &&
+  !bindsNameAt(source, "RegExp") &&
+  !["RegExp", "exec", "test", "indexOf"].some((name) => sourceWritesMemberNamed(source.getSourceFile(), name));
 
 const isRegExpBody = ({ before, after }: PartlyKnownText): boolean => before === "/" && after === "/";
 

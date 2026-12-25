@@ -2,6 +2,7 @@
 //
 // (#9259) More `eval` and `Function` texts that run where they stand, on the Prepared entry against Node.
 import { describe, it } from "vitest";
+import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const agree = (rows: Record<string, string>) => {
@@ -59,6 +60,20 @@ describe("#9259 a name that an eval declares after the code that reads it", () =
     "is a ReferenceError before the eval": `
       function F() { this.id = 0; this.id = func(); eval("function func(){return 'x';}"); }
       try { new F(); } catch (e) { print(e.name); }`,
+    "is not defined, as the error says": `
+      function F() { try { q1; } catch (e) { print(e.message); } eval("var q1 = 1;"); print(q1); }
+      F();`,
+    "is one of two that a statement declares": `
+      function F() {
+        try { a1; } catch (e) { print(e.name); } try { b1; } catch (e) { print(e.name); }
+        eval("var a1 = 1;"), eval("var b1 = 2;"); print(a1 + b1);
+      }
+      F();
+      F();`,
+    "is the inherited property of the global object before the eval": `
+      Object.prototype.foo9 = 7;
+      function F() { print("" + foo9); eval("var foo9 = 1;"); print("" + foo9); }
+      F();`,
     "is one binding in each call": `
       function F() { try { fuu; } catch (e) { print(e.name); } eval("var fuu = 1;"); print(fuu); }
       F();
@@ -79,6 +94,9 @@ describe("#9259 an eval inside with", () => {
       t();
       var o2 = { x2: 2 };
       with (o2) { print(eval("x2")); }`,
+    "takes the object's RegExp for none of a literal": `
+      var x = "ab";
+      with ({ RegExp: function (p) { this.source = "with" + p; } }) { print(eval("/" + x + "/").source); }`,
     "does not see the object where it is indirect": `
       var x1 = "g";
       with ({ x1: 2 }) { print((0, eval)("x1")); }`,
@@ -109,4 +127,9 @@ describe("#9259 a function an eval declares in a catch with a parameter of its n
       }
       print(typeof err);`,
   });
+});
+
+it("#9259 a function made before the eval that reads its name ends at the run-time abort", async () => {
+  const source = `function F() { var h = () => x7; try { h(); } catch (e) {} eval("var x7 = 1;"); return h(); } var out = F();`;
+  await abortsAtRunTime(source, runnerOptions(), undefined);
 });

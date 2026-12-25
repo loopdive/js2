@@ -7,6 +7,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
+import { isInWith } from "./literal-eval-site.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
@@ -20,8 +21,7 @@ const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
  */
 export function guardedEvalCall(call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string {
   const args = call.arguments.map((argument) => argument.getText()).join(", ");
-  const other =
-    declaresInCaller || ts.findAncestor(call, ts.isWithStatement) ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
+  const other = declaresInCaller || isInWith(call) ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
   return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
 }
 

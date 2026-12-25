@@ -4,13 +4,14 @@
  * that may be used before its declaration ran has a second cell that says whether it did; each read and write asks it
  * and throws a ReferenceError (§9.1.1.1.5, §9.1.1.1.6). Closures capture both.
  */
+import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
-import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
+import { emitBindingReferenceError, emitThrowNativeError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
 import { entryLexicals, lexicalListOf, type LexicalDeclaration } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
@@ -82,9 +83,19 @@ export function writeCell(binding: CellBinding, name: string, value: IrValueId, 
 function requireInitialized({ entry }: CellBinding, name: string, builder: IrFunctionBuilder): void {
   if (entry?.initialized === undefined) return;
   const cond = builder.emitUnary("i32.eqz", builder.emitRefCellGet(entry.initialized, BOOLEAN), BOOLEAN);
-  const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, true));
+  const then = builder.collectBodyInstrs(() =>
+    entry.declaration && standsForNoBinding(entry.declaration)
+      ? emitThrowNativeError(builder, "ReferenceError", `${name} is not defined`)
+      : emitBindingReferenceError(builder, name, true),
+  );
   builder.emitIfStmt({ cond, then, else: [] });
 }
+
+/** (#9259) A `let` that `eval-name-places.ts` wrote for a name that is unresolvable until an eval declares it. */
+const standsForNoBinding = (declaration: ts.Node): boolean =>
+  ts.isVariableDeclaration(declaration) &&
+  !declaration.initializer &&
+  isBroughtIn(declaration.getSourceFile(), declaration.getStart());
 
 const flag = (value: number, builder: IrFunctionBuilder): IrValueId =>
   builder.emitConst({ kind: "i32", value }, BOOLEAN);

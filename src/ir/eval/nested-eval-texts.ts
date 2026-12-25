@@ -32,9 +32,12 @@ export function withOwnEvals(text: string, mayReplaceEval: boolean, isFunction: 
   return applyEdits(text, edits);
 }
 
+/** Whether the code around the outer eval, which `ownText` does not see, may say if `text` is valid. */
+const asksCaller = (text: string): boolean => /\bsuper\b|\btarget\b|[#\\]/.test(text);
+
 function ownText(call: ts.CallExpression, mayReplaceEval: boolean): string | undefined {
   const literal = literalEvalSite(call);
-  if (literal && rejectsEvalSite(call, literal)) return INVALID_TEXT;
+  if (literal && !asksCaller(literal.text) && rejectsEvalSite(call, literal)) return INVALID_TEXT;
   const site = literal?.direct
     ? evalTextSite(call, true, withOwnEvals(literal.text, mayReplaceEval, false))
     : undefined;

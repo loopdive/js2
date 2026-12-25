@@ -47,12 +47,24 @@ question, no second parse or walk, no form that is recognized by the name of a t
 
 These end at the run-time abort or refuse by name, as before:
 
-- a late name that an arrow function reads, or that is also a global;
+- a late name that a function made before the eval reads, that the eval's own statement reads, or that is also a global;
+- a nested text that is no program, where `super`, `new.target` or a private name may make it one;
 - an eval in `with` whose object holds its own `eval`; an indirect eval by another name in `with`;
 - a text in a `catch` that both declares a function and stores into the parameter.
 
+`catch ([x]) { eval("var x") }` runs: B.3.4 exempts the scope of every catch clause. V8 throws a SyntaxError.
+
 ## Result
 
-RESULT
+Measured 2026-12-25 on the IR path, standalone, on top of #9143 (PR 9023): of 526 files of test262 with `eval`, a
+`Function` text or `with`, 484 pass. Of the 42 others none passes on the base.
+
+An independent review ran 133 small programs against node. It found eight kinds of wrong answers, two of them right on
+the base; all are fixed or refused now, with tests: an inherited global read before the eval, the text of the
+ReferenceError, reads in the statement of the eval, two evals in one statement, nested texts with `new.target` or
+`super`, a `RegExp` of a `with` object, and a local called `eval`.
+
+`INVALID_TEXT` repeats `INVALID_SCRIPT` of `further-script.ts`, which PR 9076 changes at the same time; fold them once
+both are on main.
 
 Tests: `tests/issue-9259-more-eval-texts.test.ts`.

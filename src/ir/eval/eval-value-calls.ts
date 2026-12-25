@@ -5,6 +5,7 @@ import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes
 import { constantTexts, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { isInWith } from "./literal-eval-site.js";
 
 const isEvalName = (expression: ts.Expression): boolean => {
   const node = stripParens(expression);
@@ -36,10 +37,9 @@ export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
 export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<string>): boolean {
   if (call.questionDotToken) return false;
   const callee = stripParens(call.expression);
-  const inWith = ts.findAncestor(call, ts.isWithStatement) !== undefined;
   // The object of a `with` may hold another `eval`, or give a function of another name a receiver.
   if (ts.isIdentifier(callee))
-    return inWith ? isEvalName(callee) && !resolvesToSourceBinding(callee) : holders.has(callee.text);
+    return isInWith(call) ? isEvalName(callee) && !resolvesToSourceBinding(callee) : holders.has(callee.text);
   return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
 }
 

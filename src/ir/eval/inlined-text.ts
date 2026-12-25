@@ -65,7 +65,10 @@ export function inlinedText(
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
-  if (lateNames.length > 0) late.set(statementRunningOnce(body!.parent, call)!, lateNames);
+  if (lateNames.length > 0) {
+    const statement = statementRunningOnce(body!.parent, call)!;
+    late.set(statement, [...(late.get(statement) ?? []), ...lateNames]);
+  }
   if (isSloppy) {
     const edits = [...declarations.edits, ...argumentsStores];
     const body = completionEdits(script, !discardsValue(call), { ...declarations, edits });

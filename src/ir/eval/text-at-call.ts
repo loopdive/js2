@@ -13,7 +13,7 @@ import {
 } from "../analysis/ast-scope.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { heldString, textMayName } from "./eval-name-places.js";
-import type { EvalTextSite } from "./literal-eval-site.js";
+import { type EvalTextSite, isInWith } from "./literal-eval-site.js";
 
 /** What the caller's place gives another meaning: `await` and `yield`, or a further direct eval of the text's scopes. */
 export const hasOtherMeaningInCaller = (node: ts.Node): boolean =>
@@ -64,7 +64,7 @@ export function bindsTheSameAtCall(
   { script }: EvalTextSite,
   fresh: ReadonlyMap<ts.Node, ReadonlySet<string>>,
 ): boolean {
-  if (ts.isExternalModule(call.getSourceFile()) || ts.findAncestor(call, ts.isWithStatement)) return false;
+  if (ts.isExternalModule(call.getSourceFile()) || isInWith(call)) return false;
   const between = new Set(namesBeforeScript(call));
   for (let body = callerBody(call); body; body = callerBody(body.parent.parent)) {
     between.add("arguments");

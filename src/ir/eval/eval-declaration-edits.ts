@@ -38,13 +38,11 @@ export function declarationEdits(
       if (!places.has(text) && !isStoredInto(sourceFile, text)) return true;
       functions.delete(text);
       const value = functionExpression(node, sourceFile);
-      const isHidden = places.get(text) === "hidden";
-      functions.set(
-        text,
-        isHidden
+      const stored =
+        places.get(text) === "hidden"
           ? `${receiver}.${text} = ({ ${text}: ${value} }).${text};`
-          : `${places.has(text) ? "" : "var "}${text} = ${value};`,
-      );
+          : `${places.has(text) ? "" : "var "}${text} = ${value};`;
+      functions.set(text, stored);
       edits.push({ pos: node.getStart(sourceFile), end: node.end, text: ";" });
       return true;
     }

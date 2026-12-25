@@ -76,7 +76,7 @@ function functionTextIsValid(text: string, name: string, parameters: string, sto
 
 /**
  * The declaration of the function that `texts` make where it may not run as a separate script of the program, because
- * it reads `eval` or stores into a global, or has no lowering as one: a declaration has no home that gives it an arguments object.
+ * it reads `eval` or stores into a global, or where it needs an arguments object, which no such script's function gets.
  */
 export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDeclaration | undefined {
   const pieces = functionPieces(texts);

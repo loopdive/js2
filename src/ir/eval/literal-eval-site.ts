@@ -10,12 +10,30 @@ import {
   type ParsedEvalScript,
 } from "../../frontend/eval/script.js";
 import { isCommaExpression } from "../../shared/binding-writes.js";
-import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
+import {
+  foldedEvalDeclarationNames,
+  type FoldedEvalDeclarationNames,
+  scriptGlobalDeclarations,
+} from "../../shared/eval-declaration-names.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
-import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
+import { namesBeforeScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
+
+/** The object of a `with` around `node` may give a name there another meaning, or a callee a receiver. */
+export const isInWith = (node: ts.Node): boolean => ts.findAncestor(node, ts.isWithStatement) !== undefined;
+
+/** Whether a scope around `node`, other than a `with`, or its script binds `name`, which no identifier there spells. */
+export function bindsNameAt(node: ts.Node, name: string): boolean {
+  const script = node.getSourceFile();
+  return (
+    namesBeforeScript(node).has(name) ||
+    scriptGlobalDeclarations(script).names.includes(name) ||
+    scriptGlobalLexicalNames(script).some(({ text }) => text === name)
+  );
+}
 
 /** The site calls (or constructs) the global `name`, unshadowed: no scope of its source and no `with` binds it. */
 export function calleeIsUnshadowedGlobal(
@@ -28,7 +46,7 @@ export function calleeIsUnshadowedGlobal(
     ts.isIdentifier(callee) &&
     callee.text === name &&
     !resolvesToSourceBinding(callee) &&
-    ts.findAncestor(site, ts.isWithStatement) === undefined
+    !isInWith(site)
   );
 }
 

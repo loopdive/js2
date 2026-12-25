@@ -17,7 +17,13 @@ import { furtherScript } from "./further-script.js";
 import { guessedTexts } from "./guessed-texts.js";
 import { asksForBuiltInEval, BUILT_IN_EVAL_CAPTURE, callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { inlinedText, type TextKind } from "./inlined-text.js";
-import { calleeIsUnshadowedGlobal, evalTextSite, INVALID_TEXT, rejectsEvalSite } from "./literal-eval-site.js";
+import {
+  bindsNameAt,
+  calleeIsUnshadowedGlobal,
+  evalTextSite,
+  INVALID_TEXT,
+  rejectsEvalSite,
+} from "./literal-eval-site.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { partlyKnownRun } from "./partly-known-text.js";
 import { heldText, suspendsCaller } from "./text-at-call.js";
@@ -65,6 +71,8 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   const callee = globalEvalCallee(call);
   if (!isHeld && !(callee && calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier))) return undefined;
   if (callee && !facts.isBuiltin(callee.evalIdentifier)) return undefined;
+  // What the held eval is written as names `eval` itself.
+  if (isHeld && bindsNameAt(call, "eval")) return undefined;
   const [source, ...ignored] = call.arguments;
   if (!constantTexts(ignored)) return undefined;
   if (!source) return "void 0";

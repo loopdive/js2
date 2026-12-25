@@ -15,7 +15,7 @@ import { opensVarScope } from "../../shared/var-scopes.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
-import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
+import { type EvalTextSite, isInWith, literalEvalSite } from "./literal-eval-site.js";
 
 /**
  * - `caller`: the binding the caller's function or script declares already;
@@ -49,36 +49,33 @@ export function placeNames(
     .map(({ declaration }) => declaration.name.text);
   const declared = new Set([...names.varNames, ...blockNames]);
   // The object of a `with` around the call may hold the name.
-  if (declared.size > 0 && (deletesName(script.sourceFile) || ts.findAncestor(call, ts.isWithStatement)))
-    return undefined;
+  if (declared.size > 0 && (deletesName(script.sourceFile) || isInWith(call))) return undefined;
   const owner = (direct && ts.findAncestor(call, opensVarScope)) || call.getSourceFile();
   const isGlobal = ts.isSourceFile(owner);
   const everyGlobalSeen = isGlobal && (observesGlobalObject || readsReceiver(script.sourceFile));
   const runsAgain = mayRunAgain(call, owner);
   const functionNames = new Set([...blockNames, ...topLevelFunctionNames(script.sourceFile)]);
-  for (const name of declared) {
-    // A function is stored into the variable environment, past a binding in between that the name means at the call.
-    const isHidden = !atScript && nameBoundBelow(call, name, owner);
-    const isHiddenFunction = isHidden && functionNames.has(name);
-    if (isHiddenFunction && (!isGlobal || blockNames.includes(name))) return undefined;
+  const placeOf = (name: string): NamePlace | "text" | undefined => {
+    const isFunction = functionNames.has(name);
     const isCallers =
       freshBefore.has(name) ||
       callerDeclares(owner, call, name) ||
-      (isGlobal && !functionNames.has(name) && realmKeeps(owner, name));
+      (isGlobal && !isFunction && realmKeeps(owner, name));
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;
+    const isHidden = !atScript && nameBoundBelow(call, name, owner);
+    // A function is stored into the variable environment, past the binding that the name means at the call.
+    if (isHidden && isFunction) return isGlobal && !isCallers && !blockNames.includes(name) ? "hidden" : undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
-    if (!isSeen && !isHidden && !runsAgain) continue;
-    const place = isHiddenFunction
-      ? "hidden"
-      : isCallers
-        ? "caller"
-        : isGlobal
-          ? "global"
-          : !isSeen || namedOnlyAfter(owner, call, name)
-            ? "fresh"
-            : !observesGlobalObject && isUnresolvableBefore(owner, call, name) && "late";
+    if (!isSeen && !isHidden && !runsAgain) return "text";
+    if (isCallers) return "caller";
+    if (isGlobal) return "global";
+    if (!isSeen || namedOnlyAfter(owner, call, name)) return "fresh";
+    return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
+  };
+  for (const name of declared) {
+    const place = placeOf(name);
     if (!place) return undefined;
-    places.set(name, place);
+    if (place !== "text") places.set(name, place);
   }
   return places;
 }
@@ -134,15 +131,23 @@ export function statementRunningOnce(owner: ts.Node, call: ts.CallExpression): t
 }
 
 /**
- * Whether `name` means nothing until `call` runs: no code beside means a global of it, and the function `owner`,
- * which runs the call once, only reads it. `typeof` of such a name does not throw, and a store makes a global.
+ * Whether `name` means nothing until `call` runs: no code beside means a global of it, and the function `owner`, which
+ * runs the call once, only reads it in statements before that of the call. `typeof` of such a name does not throw, a
+ * store makes a global, and a function made before the call may read the name after it.
  */
 function isUnresolvableBefore(owner: ts.Node, call: ts.CallExpression, name: string): boolean {
-  if (realmGlobalMayHold(name) || !statementRunningOnce(owner, call)) return false;
-  if (namesOutside(owner.getSourceFile(), owner, name)) return false;
+  const statement = statementRunningOnce(owner, call);
+  const script = owner.getSourceFile();
+  if (!statement || realmGlobalMayHold(name) || definesOnObjectPrototype(script, name)) return false;
+  if (namesOutside(script, owner, name)) return false;
   const doesMore = (node: ts.Node): boolean => {
     if (node === call) return false;
     if (identifierWritesOf(node).some(({ target }) => target.text === name) || codeMayName(node, name)) return true;
+    if (ts.isIdentifier(node) && node.text === name && !isNonReferenceName(node)) {
+      const maker = ts.findAncestor(node, ts.isFunctionLike)!;
+      if (maker !== owner && (maker.pos < call.pos || ts.isFunctionDeclaration(maker))) return true;
+      if (node.pos >= statement.pos && node.pos < call.pos) return true;
+    }
     const operand =
       (ts.isTypeOfExpression(node) || ts.isDeleteExpression(node)) && skipOuterExpressions(node.expression);
     return (operand && ts.isIdentifier(operand)) || ts.forEachChild(node, doesMore) === true;
@@ -184,8 +189,8 @@ const deletesName = (node: ts.Node): boolean =>
   ts.forEachChild(node, deletesName) === true;
 
 /**
- * Whether code of the variable scope `owner` outside its part `call` may mean a binding `name` of that scope: a reference or a
- * declaration no scope inside it binds, a member of the receiver, or a text it runs.
+ * Whether code of the variable scope `owner` outside its part `call` may mean a binding `name` of that scope: a
+ * reference or a declaration no scope inside it binds, a member of the receiver, or a text it runs.
  */
 function namesOutside(owner: ts.Node, call: ts.Node, name: string): boolean {
   const visit = (node: ts.Node): boolean => {
