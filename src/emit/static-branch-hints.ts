@@ -14,7 +14,7 @@ interface Arm {
 
 interface Frame {
   readonly opener?: number;
-  /** For an `if`: its position in the result, and what the comparison in front of it usually answers. */
+  /** For an `if`: its position in the result, and what the test in front of it usually answers. */
   readonly branch?: { readonly site: number; readonly answer: Direction };
   /** The finished then arm of an `if` that has an else. */
   then?: Arm;
@@ -27,36 +27,57 @@ const THROW_REF = 0x0a;
 const ABANDONING: ReadonlySet<number> = new Set([OP.unreachable, OP.throw, OP.rethrow, THROW_REF]);
 
 /**
- * What a comparison with a constant usually answers. A kind (an i32) is the expected one. A whole value (an i64 on linear
+ * What a test usually answers, by its last instruction. Most tests are guards of the compiler, and a guard holds:
+ * the kind (an i32) is the expected one or in the expected range, a flag is not set, a whole value (an i64 on linear
  * memory) is not the exception, null. `i64.lt_u` asks for the common small numbers: for a small integer among the
  * values, or for a double with a small exponent.
  */
-const ANSWERS: ReadonlyMap<number, 0 | 1> = new Map([
+const AGAINST_CONSTANT: ReadonlyMap<number, 0 | 1> = new Map([
   [OP.i32_eq, 1],
+  [OP.i32_ne, 0],
+  [OP.i32_le_u, 1],
+  [OP.i32_gt_u, 0],
+  [OP.i32_and, 0],
   [OP.i64_eq, 0],
   [OP.i64_lt_u, 1],
 ]);
-/** `operand` and `test` are the last two instructions in front of the `if`. */
-function usualAnswer(operand: number | undefined, test: number | undefined): Direction {
+/**
+ * Nothing is missing, and of two facts both are true. The comparison of two values is not here: `index < length` usually
+ * holds, `limit < address` does not.
+ */
+const OTHERWISE: ReadonlyMap<number, 0 | 1> = new Map([
+  [OP.i32_eqz, 0],
+  [OP.i64_eqz, 0],
+  [OP.i32_and, 1],
+]);
+
+/** The usual answer of the test that ends in front of `end`. */
+function usualAnswer(opcodes: readonly number[], end: number): Direction {
+  const kept = opcodes[end - 1] === OP.local_tee;
+  const last = kept ? end - 2 : end - 1;
+  const test = opcodes[last]!;
+  // An address that is loaded, tested and kept is the one of an object.
+  if (kept && test === OP.i32_load) return 1;
+  const operand = opcodes[last - 1];
   const withConstant = operand === OP.i32_const || operand === OP.i64_const;
-  return withConstant ? (ANSWERS.get(test!) ?? null) : null;
+  return (withConstant ? AGAINST_CONSTANT : OTHERWISE).get(test) ?? null;
 }
 
 /**
- * The rules for an `if`; the first that applies decides (#8977 has their measurements):
+ * The rules for an `if`; the first that applies decides (#8977 and #9402 have the measurements):
  *
  * 1. An arm that abandons the function is rare.
- * 2. The body of a loop, `loop … if (more) { … br $loop } end`, is likely where it holds the only call: leaving the loop
- *    is rare. The decoder keeps no depths, so any `br` at that place counts as the one to the loop.
- * 3. The comparison answers what it usually does.
+ * 2. The body of a loop, `loop … if (more) { … br $loop } end`, is likely: leaving the loop is rare. The decoder keeps
+ *    no depths, so any `br` at that place counts as the one to the loop.
+ * 3. The test answers what it usually does.
  * 4. An arm that holds the only call is rare.
  */
 function likelyArm(answer: Direction, then: Arm, otherwise: Arm, closesLoop: boolean): Direction {
   if (then.abandons !== otherwise.abandons) return then.abandons ? 0 : 1;
-  const caller = then.calls === otherwise.calls ? undefined : then.calls ? then : otherwise;
-  if (closesLoop && caller?.last === OP.br) return caller === then ? 1 : 0;
-  if (answer !== null || !caller) return answer;
-  return caller === then ? 0 : 1;
+  const goesRound = then.last === OP.br;
+  if (closesLoop && goesRound !== (otherwise.last === OP.br)) return goesRound ? 1 : 0;
+  if (answer !== null || then.calls === otherwise.calls) return answer;
+  return then.calls ? 0 : 1;
 }
 
 /**
@@ -64,7 +85,8 @@ function likelyArm(answer: Direction, then: Arm, otherwise: Arm, closesLoop: boo
  * time, never correctness.
  *
  * `br_if; drop` is a jump that takes a value along: it leaves a block early with the result of its quick test, and that
- * is the usual case. Any other `br_if` gets no direction: V8 gains nothing from it.
+ * is the usual case. A `br_if` at the end of a loop goes round it, and nothing tells how often. Any other one leaves the
+ * code that usually runs, and is rare.
  */
 export function staticBranchDirections(opcodes: readonly number[]): Direction[] {
   const directions: Direction[] = [];
@@ -98,12 +120,15 @@ export function staticBranchDirections(opcodes: readonly number[]): Direction[] 
       if (op === OP.if) {
         frames.push({
           opener: op,
-          branch: { site: directions.length, answer: usualAnswer(opcodes[i - 2], opcodes[i - 1]) },
+          branch: { site: directions.length, answer: usualAnswer(opcodes, i) },
           arm: emptyArm(),
         });
         directions.push(null);
       } else if (opensBlock(op)) frames.push({ opener: op, arm: emptyArm() });
-      else if (op === OP.br_if) directions.push(opcodes[i + 1] === OP.drop ? 1 : null);
+      else if (op === OP.br_if) {
+        const next = opcodes[i + 1];
+        directions.push(next === OP.drop ? 1 : next === OP.end && frame.opener === OP.loop ? null : 0);
+      }
     }
   }
   return directions;
