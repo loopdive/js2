@@ -15,7 +15,7 @@ export function complementRanges(ranges: readonly (readonly [lo: number, hi: num
   return out;
 }
 
-/** Every code point, U+0000 to U+10FFFF, in order, 1024 to a text: so the two halves of the surrogates form no pairs. */
+/** Every code point in order, 1024 to a text. High and low surrogates are in separate texts, where they form no pairs. */
 function* codePointTexts(): Generator<string> {
   for (let first = 0; first <= 0x10ffff; first += 1024)
     yield String.fromCodePoint(...Array.from({ length: 1024 }, (_, offset) => first + offset));
@@ -97,8 +97,8 @@ export function hostUnicodeClassRanges(
 
 const generalCategoryTables = new WeakMap<readonly string[], readonly number[]>();
 /**
- * The General_Category partition as `start << 5 | category`, sorted. A code point has one category, so one scan for all
- * of them at once finds the runs; a scan for each reads all of Unicode thirty times (#9293).
+ * The General_Category partition as `start << 5 | category`, sorted; `categories` are all of them. A code point has
+ * one category, so one scan finds the runs of all; a scan for each reads all of Unicode thirty times (#9293).
  */
 export function generalCategorySpans(categories: readonly string[]): readonly number[] {
   const prior = generalCategoryTables.get(categories);
