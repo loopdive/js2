@@ -7,7 +7,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, type Known, only } from "../analysis/object-flow/known.js";
+import { isNullish, join, type Known, only, UNDEFINED } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayout, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { isPlainClass } from "./sealed-classes.js";
@@ -21,7 +21,10 @@ export interface SealedConstructor {
   readonly ordinal: number;
   /** Whether every instance inherits from the same object. */
   readonly hasOnePrototype: boolean;
-  /** Keys of its accesses that every instance finds on its prototypes, always with the same value. */
+  /**
+   * Keys of its accesses that every instance finds on its prototypes, always with the same value. (#9454) Or first with
+   * nothing, and with the same function or other object from some moment on.
+   */
   readonly keptKeys: ReadonlySet<string>;
 }
 
@@ -62,12 +65,15 @@ export class SealedConstructors {
 
   /** Notes that an access reaches `key` on the instances. */
   reach(instance: AbstractObject, key: string): void {
-    if (keepsInherited(instance, key)) this.#byInstance.get(instance)!.keptKeys.add(key);
+    if (keepsInherited(instance, key) || valueFromLater(instance, key))
+      this.#byInstance.get(instance)!.keptKeys.add(key);
   }
 
-  /** What every instance finds under one of the `keptKeys`, which is there when the first one is made. */
+  /** What every instance finds under one of the `keptKeys`: also undefined, where that is so until the value is stored. */
   keptValue(maker: SealedConstructor, key: string): Known {
-    return valueWhenBorn(this.#instances.get(maker)!, key, this.known);
+    const instance = this.#instances.get(maker)!;
+    if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, this.known);
+    return join(only(valueFromLater(instance, key)!), UNDEFINED);
   }
 }
 
@@ -113,12 +119,22 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
   );
 }
 
+/** The prototypes on which every instance looks for `key`, always the same ones, where nothing hides or deletes it. */
+function prototypesWith(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
+  if (instance.names()!.includes(key)) return undefined;
+  const [, ...above] = instance.chain();
+  const isOneChain = [instance, ...above].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
+  return isOneChain && above.every((each) => !each.isHandedOut && !each.listed && !each.isRemoved(key))
+    ? above
+    : undefined;
+}
+
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
-export function keepsInherited(instance: AbstractObject, key: string): boolean {
-  if (instance.names()!.includes(key)) return false;
-  const chain = [...instance.chain()];
-  const isOneChain = chain.every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
-  const isSettled = (above: AbstractObject): boolean =>
-    !above.isHandedOut && !above.listed && (!above.offers(key) || above.lastStore(key) < instance.born);
-  return isOneChain && chain.every((object) => object === instance || isSettled(object));
+export const keepsInherited = (instance: AbstractObject, key: string): boolean =>
+  prototypesWith(instance, key)?.every((each) => !each.offers(key) || each.lastStore(key) < instance.born) === true;
+
+/** (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before. */
+function valueFromLater(instance: AbstractObject, key: string): AbstractObject | undefined {
+  const [holder, ...others] = prototypesWith(instance, key)?.filter((each) => each.offers(key)) ?? [];
+  return others.length === 0 ? holder?.onlyValue(key) : undefined;
 }

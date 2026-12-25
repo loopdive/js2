@@ -295,8 +295,21 @@ export class AbstractObject {
 
   /** The one moment at which this object gets a value for `name`, as a plain property and from the file's own code. */
   onlyStore(name: string): number | undefined {
+    return this.#isOnlyFromStores(name) ? this.#properties.onlyStore(name) : undefined;
+  }
+
+  /** (#9454) The one object that every store under `name` gives. */
+  onlyValue(name: string): AbstractObject | undefined {
+    const { types, open } = this.#properties.get(name) ?? NONE;
+    const [value, ...others] = types;
+    const isOne = !open && others.length === 0 && typeof value === "object" && value.origin.isOnlyOne();
+    return isOne && this.#isOnlyFromStores(name) ? value : undefined;
+  }
+
+  /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */
+  #isOnlyFromStores(name: string): boolean {
     const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined;
-    return isPlain && this.origin.isOnlyOne() && !this.#isGiven(name) ? this.#properties.onlyStore(name) : undefined;
+    return isPlain && this.origin.isOnlyOne() && !this.#isGiven(name);
   }
 
   /** Whether a read can find `name` without a store in this object: a store then fails where that is read-only. */

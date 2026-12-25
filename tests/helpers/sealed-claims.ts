@@ -139,7 +139,9 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const keep = (maker: SealedConstructor, what: string, value: unknown): void => {
     if (!kept.has(maker)) kept.set(maker, new Map());
     const own = kept.get(maker)!;
-    if (own.has(what) && !Object.is(own.get(what), value)) wrong.add(`${maker.layout.name}.${what} changes`);
+    // (#9454) What is not there yet can come later.
+    const before = own.get(what);
+    if (before !== undefined && !Object.is(before, value)) wrong.add(`${maker.layout.name}.${what} changes`);
     own.set(what, value);
   };
   /** Whether `value` is the function: the first check that its text holds is its own. */
@@ -151,7 +153,8 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
     called++;
     const maker = call.access && made.get(receivers.get(call.access) as object);
     const target = call.targets.find((each) => !call.access || each.receivers.includes(maker!));
-    const isRight = target ? isFunction(method, target.callable) : call.mayLackMethod && method == null;
+    const mayLack = call.lacksMethod === "until stored" || (call.lacksMethod === "on others" && !target);
+    const isRight = method == null ? mayLack : target !== undefined && isFunction(method, target.callable);
     if (!isRight) wrong.add(`${place(node)}: another function`);
   };
   /** The access is the callee of a direct call. */

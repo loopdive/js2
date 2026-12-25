@@ -24,11 +24,16 @@ export interface SealedTarget {
   readonly callable: SealedCallable;
 }
 
+/**
+ * When the call finds no method and throws: never, or on the receivers that are in none of the targets, or (#9454) also
+ * on the others, until the program has stored the method. Only the value that the access finds tells the last.
+ */
+export type MethodAbsence = "never" | "on others" | "until stored";
+
 export interface SealedCall {
   /** At least one. Each receiver is in one of them, or finds undefined or null under the key. */
   readonly targets: readonly SealedTarget[];
-  /** Whether there are receivers without the method, on which the call throws. */
-  readonly mayLackMethod: boolean;
+  readonly lacksMethod: MethodAbsence;
   /** The access of the method on its receiver, or undefined where the one target is there without looking. */
   readonly access: Access | undefined;
   readonly mayBeNullish: boolean;
@@ -86,21 +91,25 @@ export function sealedInvocations(
     key,
     receivers,
     hasOtherReceivers,
-  }: SealedAccess): Pick<SealedCall, "targets" | "mayLackMethod"> | undefined => {
+  }: SealedAccess): Pick<SealedCall, "targets" | "lacksMethod"> | undefined => {
     if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return undefined;
     const byFunction = new Map<AbstractObject | "none" | undefined, SealedConstructor[]>();
+    let isStoredLater = false;
     for (const maker of receivers) {
-      const kept = constructors.keptValue(maker, key);
-      const isNone = !kept.open && kept.types.size > 0 && [...kept.types].every(isNullish);
-      const fn = isNone ? "none" : functionOf(kept);
+      const { types, open } = constructors.keptValue(maker, key);
+      const present = new Set([...types].filter((type) => !isNullish(type)));
+      const isNone = !open && types.size > 0 && present.size === 0;
+      isStoredLater ||= !isNone && present.size < types.size;
+      const fn = isNone ? "none" : functionOf({ types: present, open });
       byFunction.set(fn, [...(byFunction.get(fn) ?? []), maker]);
     }
-    const mayLackMethod = byFunction.delete("none");
+    const hasOthers = byFunction.delete("none");
+    const lacksMethod = isStoredLater ? "until stored" : hasOthers ? "on others" : "never";
     const targets = [...byFunction].flatMap(([fn, makers]) => {
       const callable = fn && fn !== "none" && callableOf(fn);
       return callable ? [{ receivers: makers, callable }] : [];
     });
-    return targets.length > 0 && targets.length === byFunction.size ? { targets, mayLackMethod } : undefined;
+    return targets.length > 0 && targets.length === byFunction.size ? { targets, lacksMethod } : undefined;
   };
 
   const steadyCall = ({ callee, self, args, isPlain }: Form): SealedCall | undefined => {
@@ -111,7 +120,7 @@ export function sealedInvocations(
     const isNeeded = !isPlain || callable.self !== undefined;
     return {
       targets: [{ receivers: [], callable }],
-      mayLackMethod: false,
+      lacksMethod: "never",
       access: undefined,
       mayBeNullish: false,
       self: isNeeded ? self : undefined,
@@ -131,7 +140,7 @@ export function sealedInvocations(
     const run = access && targetsOf(access);
     if (!run) return steadyCall(form);
     // `undefined.call(…)` throws before it evaluates its arguments.
-    if (!isPlain && run.mayLackMethod) return undefined;
+    if (!isPlain && run.lacksMethod !== "never") return undefined;
     return { ...run, access: callee, mayBeNullish: access.mayBeNullish, self, args };
   };
   const addend = (operand: ts.Expression): readonly SealedTarget[] | undefined => {
