@@ -13,7 +13,7 @@ import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
 import { evaluationOrder } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
-import { moduleRequests } from "./module-requests.js";
+import { moduleRequests } from "../../shared/module-requests.js";
 
 export type ImportCall = ts.CallExpression & { readonly expression: ts.ImportExpression };
 

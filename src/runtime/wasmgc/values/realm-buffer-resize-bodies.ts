@@ -8,9 +8,9 @@
  */
 import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { MAX_BYTE_LENGTH } from "../../contracts/realm-buffer-family.js";
 import { i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
-  MAX_BYTE_LENGTH,
   REALM_BUFFER_LITERALS,
   byteBufferOf,
   byteBufferOn,

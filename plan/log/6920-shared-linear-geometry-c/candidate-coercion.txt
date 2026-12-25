@@ -1,1 +1,0 @@
-coercion-sites gate: OK (no net vocabulary growth across 0 changed codegen file(s); base: merge-base(origin)).

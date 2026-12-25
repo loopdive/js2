@@ -52,11 +52,32 @@ describe("#4365 agent texts as programs with numeric holes", () => {
   it("refuses an agent that suspends where no generator is, or depends on being a script", () => {
     expect(programs("`const wait = Atomics.wait; wait(a, 0, 0);`")).toBe(0);
     expect(programs("`function f() { Atomics.load(a, 0); }`")).toBe(0);
-    expect(programs("`Atomics.waitAsync(a, 0, 0);`")).toBe(0);
-    expect(programs("`$262.agent.receiveBroadcast((sab) => {});`")).toBe(0);
+    expect(programs("`$262.agent.receiveBroadcast((sab) => 1);`")).toBe(0);
     expect(programs("`this.x = 1;`")).toBe(0);
     expect(programs("`var yield = 1;`")).toBe(0);
     expect(programs("`function f() { return this; } f();`")).toBe(1);
+  });
+
+  it("(#9146) polls the wait an async callback or a last async call awaits", () => {
+    const callback = agentProgramsSource(
+      "$262.agent.start(`$262.agent.receiveBroadcast(async (sab) => {\n" +
+        "  $262.agent.report(await Atomics.waitAsync(new Int32Array(sab), 0, 0).value);\n});`);",
+    );
+    expect(callback).toContain("receiveBroadcast(function* (sab) {");
+    expect(callback).toContain(
+      "report((yield* __js2wasm_agent.outcome((yield, Atomics.waitAsync(new Int32Array(sab), 0, 0)).value)));",
+    );
+    expect(agentProgramsSource("$262.agent.start(`(async () => { Atomics.load(a, 0); })();`);")).toContain(
+      "yield* (function* () { (yield, Atomics.load(",
+    );
+  });
+
+  it("(#9146) refuses an await that could need a job, or an async call the agent runs beside its text", () => {
+    expect(programs("`$262.agent.receiveBroadcast(async (sab) => { await sab; });`")).toBe(0);
+    expect(programs("`$262.agent.receiveBroadcast(async (sab) => { for await (const a of sab); });`")).toBe(0);
+    expect(programs("`async function f(a) { await Atomics.waitAsync(a, 0, 0).value; }`")).toBe(0);
+    expect(programs("`(async () => { Atomics.load([], 0); })(); $262.agent.leaving();`")).toBe(0);
+    expect(programs("`$262.agent.receiveBroadcast(async (sab) => { this.x = 1; });`")).toBe(0);
   });
 
   it("refuses a text that names a binding of the main program or the global object", () => {
@@ -90,7 +111,9 @@ async function preparedVerdict(body: string): Promise<string> {
   (instance.exports.__module_init as () => void)();
   const printed: string[] = [];
   drainAndCaptureNativeStdout(instance.exports, [], (line: string) => printed.push(line));
-  return printed.find((line) => line.startsWith("fail ")) ?? "pass";
+  const failed = printed.find((line) => line.startsWith("fail ") || line.startsWith("Test262:AsyncTestFailure"));
+  if (failed !== undefined) return failed;
+  return meta.flags?.includes("async") && !printed.includes("Test262:AsyncTestComplete") ? "fail: no $DONE" : "pass";
 }
 
 /** The verdict of `body` on Node with worker-thread agents, run apart so that the worker stays responsive. */
@@ -112,6 +135,8 @@ describe("#4365 Atomics agent tests agree with Node", () => {
     ["wait/false-for-timeout-agent.js", (body) => body],
     ["wait/waiterlist-order-of-operations-is-fifo.js", (body) => body],
     ["wait/bigint/value-not-equal.js", (body) => body],
+    ["waitAsync/bigint/no-spurious-wakeup-on-or.js", (body) => body],
+    ["waitAsync/undefined-for-timeout-agent.js (timed out)", (body) => body.replace("'A ok',", "'A timed-out',")],
     [
       "notify/notify-in-order.js (reversed order)",
       (body) => body.replace("notified.join('')", "notified.reverse().join('')"),
