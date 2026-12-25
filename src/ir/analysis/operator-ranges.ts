@@ -158,7 +158,8 @@ function decided(relation: NumberRelation, left: IntegerRange, right: IntegerRan
 const negated = (answer: boolean | undefined): boolean | undefined => (answer === undefined ? undefined : !answer);
 
 export const HOLDS: IntegerRange = { min: 1, max: 1 };
-const FAILS: IntegerRange = { min: 0, max: 0 };
+const ZERO: IntegerRange = { min: 0, max: 0 };
+const FAILS = ZERO;
 
 function comparisonRange(op: IrBinop, left: Range, right: Range): Range {
   const comparison = numberComparisonOf(op);
@@ -212,7 +213,7 @@ export function unaryRange(
   const operand = withoutNaN(number);
   switch (op) {
     case "i32.eqz":
-      return TRUTH;
+      return comparisonRange("i32.eq", operand, ZERO);
     case "f64.convert_i32_s":
       return operand ?? INT32;
     case "i32.trunc_sat_f64_s":

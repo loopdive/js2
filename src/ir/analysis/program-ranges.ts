@@ -24,6 +24,7 @@ import { asVal } from "../core/types.js";
 import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./integer-range.js";
 import { functionsWithKnownCallers } from "./known-callers.js";
 import {
+  globalsReadOnceWritten,
   parameterPlace,
   placeReadBy,
   placesReturnedTo,
@@ -42,7 +43,7 @@ type StorageAccess = IrInstrGlobalGet | IrInstrGlobalSet | IrInstrBufferGet | Ir
 
 interface Place {
   readonly join: RangeJoin;
-  /** Absent for a parameter and a result. */
+  /** Absent for a parameter and a result, and where nobody sees it. */
   readonly initial?: Found;
   /** Present for a buffer. */
   readonly buffer?: IrNumberBuffer;
@@ -64,6 +65,7 @@ export class ProgramRanges {
   private readonly known: KnownFunctions;
   /** A parameter or a result has one if it is an f64. */
   private readonly places = new Map<PlaceKey, Place>();
+  private readonly startsUnseen: ReadonlySet<PlaceKey>;
   private readonly zeros: ProgramZeros;
   private readonly functions = new Map<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
@@ -74,6 +76,7 @@ export class ProgramRanges {
       for (const [index, { type }] of params.entries()) this.addNumber(parameterPlace(unitId, index), [type]);
       this.addNumber(resultPlace(unitId), resultTypes);
     }
+    this.startsUnseen = globalsReadOnceWritten(functions);
     this.zeros = new ProgramZeros(functions, this.known);
     for (const fn of functions) this.addFunction(fn);
     const waiting = new Set(this.functions.values());
@@ -170,10 +173,8 @@ export class ProgramRanges {
   private addStorage(key: PlaceKey | undefined, access: StorageAccess): void {
     if (key === undefined || this.places.has(key)) return;
     const buffer = "buffer" in access ? access.buffer : undefined;
-    this.places.set(
-      key,
-      newPlace(buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO, buffer),
-    );
+    const start = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+    this.places.set(key, newPlace(this.startsUnseen.has(key) ? undefined : start, buffer));
   }
 }
 

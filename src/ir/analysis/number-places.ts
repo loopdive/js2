@@ -4,7 +4,10 @@
  * parameters and results of the functions whose callers are all known (#8891, #8963).
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import { irModuleGlobalBindingId, parseIrModuleGlobalBindingId } from "../abi-bindings.js";
+import { irSourceGlobalBindingKey } from "../core/binding-key-primitives.js";
 import { irGlobalBindingKey } from "../core/global-binding-keys.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import type { IrFunction, IrGlobalRef, IrInstr, IrValueId } from "../core/nodes.js";
 import { ofCallee } from "./known-callers.js";
 
@@ -19,6 +22,21 @@ export const resultPlace = (unitId: IrUnitId): PlaceKey => `result|${unitId}`;
 /** Only the program itself reads and writes a global of its source. */
 const globalPlace = ({ binding }: IrGlobalRef): PlaceKey | undefined =>
   binding.kind === "source" ? irGlobalBindingKey(binding) : undefined;
+
+/**
+ * The globals whose binding throws for a read in front of its first write, as those of `let` and `const` do. The write
+ * sets a flag for that, so nobody sees what the global holds at the start (#9305).
+ */
+export function globalsReadOnceWritten(functions: readonly IrFunction[]): ReadonlySet<PlaceKey> {
+  const places = new Set<PlaceKey>();
+  const addFlagged = (instr: IrInstr): void => {
+    const flag = instr.kind === "global.set" ? parseIrModuleGlobalBindingId(instr.target.binding.bindingId) : undefined;
+    if (flag?.role !== "module-tdz") return;
+    places.add(irSourceGlobalBindingKey(irModuleGlobalBindingId(flag.sourceId, flag.declarationOrdinal)));
+  };
+  for (const fn of functions) forEachBodyInstruction(fn, addFlagged);
+  return places;
+}
 
 /** The place that `instr` reads. */
 export function placeReadBy(instr: IrInstr, known: KnownFunctions): PlaceKey | undefined {
