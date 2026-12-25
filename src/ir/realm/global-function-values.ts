@@ -4,6 +4,7 @@ import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import { enclosingWithStatements } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { ownSources } from "../realm-library/program-parts.js";
@@ -49,11 +50,11 @@ export function detachedGlobalFunctions(
       if (!isNonReferenceName(node) && !isGlobalFunctionValueSite(node)) called.add(node.text);
     ts.forEachChild(node, visit);
   };
-  // A realm library's call means the built-in whatever the program writes, so it asks for nothing here, and (#9560) what
-  // it declares is no property of the global object.
-  const own = ownSources(sourceFiles);
-  own.forEach(visit);
-  const declared = new Set(own.flatMap((file) => scriptGlobalDeclarations(file).names));
+  // A realm library's call means the built-in whatever the program writes, so it asks for nothing here.
+  ownSources(sourceFiles).forEach(visit);
+  // (#9567) No property holds a module's own names, a realm library's included.
+  const scripts = sourceFiles.filter((file) => !isModuleSourceFile(file));
+  const declared = new Set(scripts.flatMap((file) => scriptGlobalDeclarations(file).names));
   const names = [...GLOBAL_FUNCTION_IDS.keys()];
   return {
     unseeded: names.filter((name) => declared.has(name)),

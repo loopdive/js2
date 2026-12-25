@@ -13,7 +13,7 @@ area: ir
 es_edition: ES2019
 goal: ir-full-coverage
 sprint: current
-related: [8213, 8718, 8873, 9279]
+related: [8213, 8718, 8873, 9279, 9567]
 ---
 
 # #9560 — Names of libraries on the global object
@@ -30,7 +30,8 @@ the Intl library (#8873) is on main. Two causes, each a stop in small programs t
 
 ## Implementation Plan
 
-- `global-function-values.ts`: only the program's own sources (`ownSources`) are asked for their declarations.
+- `global-function-values.ts`: #9567 fixed the first cause on main in the meantime, for the names of every module; this issue
+  adds the test with a library.
 - `script-var-properties.ts`: `realmOwnsGlobal`, which `declared-global-keys.ts` and two others ask already, replaces the
   pair of tests that counted `Temporal`, `Intl`, `window` and the later TypedArrays among the realm's names.
 
