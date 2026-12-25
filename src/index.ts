@@ -548,7 +548,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   /**
    * (#9314) With `ir: true` and target `standalone`: copy each string that JavaScript passes or gets in one call, through
    * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
-   * engine that has them, instantiated with `{ builtins: ["js-string"] }`.
+   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
+   * it. Without `ir` the option does nothing.
    */
   jsStringBuiltins?: boolean;
   /**

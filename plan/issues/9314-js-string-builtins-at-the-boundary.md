@@ -39,7 +39,8 @@ engine, never inside the program. This is an exception to "no new host imports";
   units to a helper of their own. The helper is a service of the host like the clock and the page
   (`src/runtime/platform/embedder/host-services.ts`): only that file knows the import.
 - `src/runtime/value-bridge.ts` uses the mailbox where a module exports one.
-- Without the option the bridge has no such functions, so the module stays byte-identical and imports nothing.
+- Without the option the bridge has no such functions, so the module stays byte-identical and imports nothing. (Programs
+  that use `document` do change, see the next point.)
 - The requests of a web page (#9168) use the string operations of #9300 instead of `text += String.fromCharCode(c)`.
 - Quality: no second import mechanism, no second driver; the declarations of `TEXT_CALLS` exist once (`TEXT_CALL_TYPES`).
 
@@ -53,8 +54,8 @@ Microseconds per call, fastest of 12 series, 2026-12-25. "In" is `(s) => s.lengt
 | 1,024 | 12 → 2.0 | 15 → 2.0 | 14 → 3.1 | 17 → 2.6 |
 | 16,384 | 177 → 17 | 222 → 14 | 350 → 22 | 245 → 13 |
 
-At 8 units both ways take 1 to 3 µs, which is not the copy. 50 small objects in and out: 824 → 755 µs. The option adds about
-1.3 kB to the module.
+At 8 units both ways take 1 to 3 µs, which is not the copy. 50 small objects in and out: 824 → 755 µs. The module of
+`(x) => x` and `(s) => s.length` is 0.9 kB smaller with the option (139,461 → 138,595 bytes).
 
 A program in a web page, Chromium 159, µs per operation on a real element, before → after (without the option, which makes no
 difference there):
@@ -65,7 +66,7 @@ difference there):
 | read `p.textContent` of 8 / 64 / 1,024 units | 8.0 / 15 / 116 | 5.4 / 6.7 / 30 |
 | build a list of 100 rows (ms) | 3.95 | 2.95 |
 
-Tests: `tests/issue-9314-js-string-copy.test.ts`. The calls run where the engine has the functions (Node 24 and later).
+Tests: `tests/issue-9314-js-string-copy.test.ts`. The calls run where the engine has the functions (for example Node 22.24).
 
 ## Not part of this
 

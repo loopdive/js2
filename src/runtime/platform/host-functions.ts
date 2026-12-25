@@ -15,13 +15,14 @@ export interface HostFunction {
 
 /** A copy of `program` to add to. The functions its instructions name may be renumbered in place: it is used up. */
 export function openModule<M extends PhysicalModuleStorage>(program: M): M {
-  const { types, imports, functions, globals, funcOrdinalToPosition } = program;
+  const { types, imports, functions, globals, exports, funcOrdinalToPosition } = program;
   return {
     ...program,
     types: [...types],
     imports: [...imports],
     functions: [...functions],
     globals: [...globals],
+    exports: [...exports],
     funcOrdinalToPosition: [...funcOrdinalToPosition],
   };
 }

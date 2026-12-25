@@ -198,26 +198,27 @@ What it does not do yet:
 - A function whose result you declare as `number` or `boolean`, or that is called
   without `wrapCompiledExports`, answers a number even where it returns something
   else: `NaN` for a string.
+- The module can be larger and slower. TypeScript types do not speed it up: code
+  with typed arrays took 9 times as long as on the default path in our test, and a
+  recursive number function 8 times.
+- `createIncrementalCompiler` and `compileToObject` ignore the option.
 
 ### `--js-string-builtins`
 
 With `--ir` and `--target standalone`: a string that JavaScript passes to an export
 or gets from one is copied in one call, by the engine's own `wasm:js-string`
-functions. From JavaScript: `compile(source, { ir: true, jsStringBuiltins: true })`.
-Off by default, because the module then has two imports and runs only in an engine
-that has these functions, such as Chrome 130 or Node 24. Instantiate it with
+functions. From JavaScript: `compile(source, { ir: true, jsStringBuiltins: true })`;
+without `ir` the option does nothing. Off by default, because the module then has two
+imports and runs only in an engine that has these functions, such as Chrome 130 or
+Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
 
 ```js
 await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
 ```
 
 It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
-Chrome. Below about 100 characters it makes no difference. Inside the program strings
-stay as they are.
-- The module can be larger and slower. TypeScript types do not speed it up: code
-  with typed arrays took 9 times as long as on the default path in our test, and a
-  recursive number function 8 times.
-- `createIncrementalCompiler` and `compileToObject` ignore the option.
+Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
+they are.
 
 ### `--utf8-storage`
 

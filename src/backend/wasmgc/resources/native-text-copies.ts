@@ -4,6 +4,7 @@
  * `runtime/platform/embedder/host-services.ts` connects to the engine; a program without a mailbox does nothing there.
  */
 import { FILL_UNITS, SEND_UNITS, TEXT_FROM_MAILBOX, TEXT_TO_MAILBOX } from "../../../shared/contracts/text-copy-abi.js";
+import { flatStringUnits } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import { stringLayout } from "./native-builtin-function-requests.js";
@@ -27,19 +28,10 @@ export const TEXT_COPY_ROWS: Readonly<
   [TEXT_FROM_MAILBOX]: {
     signature: { params: [EXTERNREF], results: [] },
     own: [mailboxHelper(FILL_UNITS, [])],
-    body: ({ kernel }, tx, _helpers, [fill]) => {
-      const { nativeStrTypeIdx: type } = stringLayout(tx, kernel);
-      return {
-        locals: [],
-        body: [
-          { op: "local.get", index: 0 },
-          { op: "value.to_object" },
-          { op: "object.as", type },
-          { op: "record.get", type, field: 2 },
-          { op: "call", funcIdx: fill! },
-        ],
-      };
-    },
+    body: ({ kernel }, tx, _helpers, [fill]) => ({
+      locals: [],
+      body: [...flatStringUnits(stringLayout(tx, kernel)), { op: "call", funcIdx: fill! }],
+    }),
   },
   [TEXT_TO_MAILBOX]: {
     signature: { params: [EXTERNREF], results: [] },

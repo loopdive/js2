@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9314) `jsStringBuiltins`: the engine's `wasm:js-string` functions copy a string between JavaScript and the module. */
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { compile, type CompileOptions } from "../src/index.js";
-import { wrapCompiledExports } from "../src/runtime.js";
+import { buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { MAILBOX } from "../src/shared/contracts/text-copy-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../src/shared/contracts/value-bridge-abi.js";
 
@@ -92,6 +93,23 @@ describe("#9314 strings copied by the engine", async () => {
       expect((exports[MAILBOX_EXPORT] as WebAssembly.Global).value).toBeNull();
       expect(api.count!("text")).toBe(4);
       expect((exports[MAILBOX_EXPORT] as WebAssembly.Global).value).toBeNull();
+    });
+
+    it("works beside the page and the clock, in an optimized module", async () => {
+      const page = await build(
+        `export function show(text) { document.body.textContent = text; return document.body.textContent + Date.now(); }`,
+        { jsStringBuiltins: true, optimize: 3 },
+      );
+      expect(page.errors).toEqual([]);
+      expect(page.capabilityProviderDiagnostics ?? []).toEqual([]);
+      const root = new JSDOM("<main></main>").window.document.querySelector("main")!;
+      const imports = buildCompiledImports(page, { dateNow: () => 1234 }, { domRoot: root });
+      const instance = new Instance(new Module(page.binary, BUILTINS), imports as unknown as WebAssembly.Imports);
+      imports.setInstance!(instance);
+      const { show } = wrapCompiledExports(page, instance.exports) as { show(text: string): string };
+      const text = "\ud800x\u4e00".repeat(500);
+      expect(show(text)).toBe(`${text}1234`);
+      expect(root.textContent).toBe(text);
     });
   });
 });

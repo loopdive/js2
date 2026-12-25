@@ -32,7 +32,7 @@ interface Service {
   /** The runtime function that asks. */
   readonly contract: string;
   /** The host's function, for a runtime function with these parameters. */
-  host(params: readonly ValType[]): HostFunction & Partial<Provenance>;
+  host(params: readonly ValType[]): HostFunction & { readonly provenance?: Provenance };
   /** Its body, with the host's function at `funcIdx`. */
   body(funcIdx: number, module: Module): Instr[];
 }
@@ -41,8 +41,8 @@ const F64 = { kind: "f64" } as const;
 const I32 = { kind: "i32" } as const;
 const EXTERNREF = { kind: "externref" } as const;
 
-/** The global through which JavaScript hands a string over; the module exports it. */
-function mailbox({ globals, exports }: Module): number {
+/** The exported global through which a string goes to and from JavaScript, added for the first service that asks. */
+function ensureMailbox({ globals, exports }: Module): number {
   const name = VALUE_BRIDGE_PREFIX + MAILBOX;
   const known = globals.findIndex((global) => global.name === name);
   if (known >= 0) return known;
@@ -54,13 +54,13 @@ function mailbox({ globals, exports }: Module): number {
 const SERVICES: readonly Service[] = [
   {
     contract: CLOCK_NOW,
-    host: () => ({ ...EMBEDDER_CLOCK, params: [], results: [F64] }),
+    host: () => ({ ...EMBEDDER_CLOCK, params: [], results: [F64], provenance: EMBEDDER_CLOCK }),
     // A time value is a whole number, whatever the embedder answers.
     body: (funcIdx) => [{ op: "call", funcIdx }, { op: "f64.floor" }],
   },
   {
     contract: PAGE_EXCHANGE,
-    host: () => ({ ...EMBEDDER_PAGE, params: [F64], results: [F64] }),
+    host: () => ({ ...EMBEDDER_PAGE, params: [F64], results: [F64], provenance: EMBEDDER_PAGE }),
     body: (funcIdx) => [
       { op: "local.get", index: 0 },
       { op: "call", funcIdx },
@@ -75,15 +75,18 @@ const SERVICES: readonly Service[] = [
       results: [I32],
     }),
     // The mailbox keeps no string alive.
-    body: (funcIdx, module) => [
-      { op: "global.get", index: mailbox(module) },
-      { op: "local.get", index: 0 },
-      { op: "i32.const", value: 0 },
-      { op: "call", funcIdx },
-      { op: "drop" },
-      { op: "ref.null.extern" },
-      { op: "global.set", index: mailbox(module) },
-    ],
+    body: (funcIdx, module) => {
+      const mailbox = ensureMailbox(module);
+      return [
+        { op: "global.get", index: mailbox },
+        { op: "local.get", index: 0 },
+        { op: "i32.const", value: 0 },
+        { op: "call", funcIdx },
+        { op: "drop" },
+        { op: "ref.null.extern" },
+        { op: "global.set", index: mailbox },
+      ];
+    },
   },
   {
     contract: SEND_UNITS,
@@ -98,7 +101,7 @@ const SERVICES: readonly Service[] = [
       { op: "local.get", index: 1 },
       { op: "local.get", index: 2 },
       { op: "call", funcIdx },
-      { op: "global.set", index: mailbox(module) },
+      { op: "global.set", index: ensureMailbox(module) },
     ],
   },
 ];
@@ -125,8 +128,8 @@ export function withHostServices<M extends Module>(program: M): M {
   );
   module.platformCapabilityImportProvenance = new Map(
     imports.flatMap((entry, index) => {
-      const { capabilityId, providerId } = asked[index]!.host;
-      return capabilityId && providerId ? [[entry, { capabilityId, providerId }] as const] : [];
+      const { provenance } = asked[index]!.host;
+      return provenance ? [[entry, provenance] as const] : [];
     }),
   );
   asked.forEach(({ at, body }, index) => replaceBody(module, at, { locals: [], body: body(index, module) }));
