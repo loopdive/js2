@@ -15,7 +15,7 @@ import { I32, irTypeOf } from "./machine-code.js";
 import { type ProgramFunction, type ProgramInput, programInput, sourceUnitId } from "./program-input.js";
 
 /** The stack lies below the data and grows down, so that one that is too deep leaves the memory. */
-export const STACK_SIZE = 1 << 20;
+export const STACK_SIZE = 8 << 20;
 /** The stack pointer is a multiple of it. */
 export const STACK_ALIGNMENT = 16;
 

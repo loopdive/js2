@@ -52,7 +52,7 @@ function moved(base: Expression, by: Expression, sign: 1 | -1, places: StaticPla
 function staticPlace(expression: Expression, places: StaticPlaces): PlacedVariable | undefined {
   switch (expression.kind) {
     case "name":
-      return places.variable(expression.name);
+      return expression.local === undefined ? places.variable(expression.name) : undefined;
     case "index": {
       const element = moved(expression.base, expression.index, 1, places);
       return element?.type.kind === "pointer" ? { type: element.type.to, address: element.address } : undefined;

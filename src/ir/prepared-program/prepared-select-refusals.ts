@@ -12,7 +12,6 @@ import { localExportSpecifiers, localExportTargets } from "../modules/module-ini
 import { nodeLocation } from "../planning-identity.js";
 import { failureAt, locatedFailure, ownerAt } from "../program/owner.js";
 import {
-  classDefinitionRefusal,
   classValueRefusal,
   constructorUnit,
   type ClassRefusal,
@@ -22,8 +21,6 @@ import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js"
 
 /**
  * (#7446) The inventory's own select-stage refusals (`directFailure`).
- * (#7488) A top-level class whose definition runs code: `<module-init>` lowers the script's statements, not its class
- * definitions, so the `extends` expression, a computed key or a decorator would never run.
  * (#7500) A local `export { x }` whose `x` has no planned target (`buildIrModuleInitPlan` would record it as an
  * `unresolved-export-target` gap), which crashed after selection.
  * (#7840) Then each class whose value the path does not make yet (`prepared-class-refusals.ts`).
@@ -66,11 +63,6 @@ export function preparedSelectRefusal(
     // (#8825) A class's target is its home, which `classValueRefusal` answers for.
     const classes = new Set(file.statements.filter(isClassValueDeclaration).map(({ name }) => name?.text));
     for (const statement of file.statements) {
-      if (isClassValueDeclaration(statement)) {
-        const refusal = classDefinitionRefusal(statement);
-        if (!refusal) continue;
-        return classFailure(statement, refusal);
-      }
       const unresolved = localExportSpecifiers(statement)?.find(({ localName, indirect }) =>
         indirect
           ? moduleOf(indirect.moduleSpecifier) === undefined

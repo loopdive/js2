@@ -67,7 +67,7 @@ import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
-import { MEMORY_ACCESSES, type MemoryAccess } from "./core/memory-access.js";
+import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias } from "./core/memory-access.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -1923,15 +1923,21 @@ export class IrFunctionBuilder {
   }
 
   /** Read a number `offset` bytes behind `address` in the memory that the program addresses itself. */
-  emitMemoryLoad(access: MemoryAccess, address: IrValueId, offset = 0): IrValueId {
+  emitMemoryLoad(access: MemoryAccess, address: IrValueId, offset = 0, alias: MemoryAlias = "any"): IrValueId {
     const resultType = irVal({ kind: MEMORY_ACCESSES[access].value });
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "memory.load", access, address, offset, result, resultType });
+    this.pushInstr({ kind: "memory.load", access, alias, address, offset, result, resultType });
     return result;
   }
 
-  emitMemoryStore(access: MemoryAccess, address: IrValueId, newValue: IrValueId, offset = 0): void {
-    this.pushInstr({ kind: "memory.store", access, address, offset, newValue, result: null, resultType: null });
+  emitMemoryStore(
+    access: MemoryAccess,
+    address: IrValueId,
+    newValue: IrValueId,
+    offset = 0,
+    alias: MemoryAlias = "any",
+  ): void {
+    this.pushInstr({ kind: "memory.store", access, alias, address, offset, newValue, result: null, resultType: null });
   }
 
   emitMemoryBulk(operation: "copy" | "fill", address: IrValueId, source: IrValueId, length: IrValueId): void {

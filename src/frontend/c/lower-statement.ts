@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Translates the statements of C. */
-import type { IrInstr } from "../../ir/core/nodes.js";
+import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { NOTHING } from "./builtins.js";
 import { refuse } from "./diagnostics.js";
 import { initializerOf } from "./initializers.js";
 import type { FunctionBody } from "./lower-function.js";
 import { conditionOf, lowerExpression } from "./lower-expression.js";
-import { addressOf, type Place, write } from "./places.js";
+import { addressOf, type AddressedPlace, write } from "./places.js";
 import type { Expression, Statement, SwitchClause, Variable } from "./syntax.js";
 import { type CType, INT, isScalar, sizeOf } from "./types.js";
 
@@ -15,7 +15,7 @@ export function lowerStatement(body: FunctionBody, statement: Statement): boolea
   const { builder, inside } = body.code;
   switch (statement.kind) {
     case "block":
-      return body.inBlock(() => lowerStatements(body, statement.statements));
+      return lowerStatements(body, statement.statements);
     case "declaration":
       for (const variable of statement.variables) declare(body, variable);
       return true;
@@ -40,7 +40,7 @@ export function lowerStatement(body: FunctionBody, statement: Statement): boolea
     case "switch":
       return lowerSwitch(body, statement.value, statement.clauses);
     case "return":
-      lowerReturn(body, statement.value, statement);
+      builder.emitEarlyReturn(returnedValue(body, statement));
       return false;
     case "break": {
       const target = body.targets.at(-1);
@@ -58,70 +58,82 @@ export function lowerStatement(body: FunctionBody, statement: Statement): boolea
 }
 
 /** What stands behind a statement that leaves is never run, and is left out. */
-function lowerStatements(body: FunctionBody, statements: readonly Statement[]): boolean {
+export function lowerStatements(body: FunctionBody, statements: readonly Statement[]): boolean {
   return statements.every((statement) => lowerStatement(body, statement));
 }
 
+type ReturnStatement = Extract<Statement, { kind: "return" }>;
 type Loop = Extract<Statement, { kind: "while" | "do" | "for" }>;
 
 function lowerLoop(body: FunctionBody, loop: Loop): boolean {
   const { code } = body;
   const { builder, inside } = code;
-  return body.inBlock(() => {
-    if (loop.kind === "for" && loop.first) lowerStatement(body, loop.first);
-    const loopLabel = builder.freshLoopLabel();
-    let condValue = NOTHING;
-    const cond = inside(() => {
-      condValue = loop.condition ? conditionOf(body, loop.condition) : code.word(1);
-    });
-    body.targets.push({ break: loopLabel, continue: loopLabel });
-    const inner = inside(() => lowerStatement(body, loop.body));
-    body.targets.pop();
-    if (loop.kind === "for") {
-      const { step } = loop;
-      const update = step ? inside(() => lowerExpression(body, step)) : [];
-      builder.emitForLoop({ cond, condValue, body: inner, update, loopLabel });
-    } else builder.emitWhileLoop({ cond, condValue, body: inner, loopLabel, postCond: loop.kind === "do" });
-    return true;
+  if (loop.kind === "for" && loop.first) lowerStatement(body, loop.first);
+  const loopLabel = builder.freshLoopLabel();
+  let condValue = NOTHING;
+  const cond = inside(() => {
+    condValue = loop.condition ? conditionOf(body, loop.condition) : code.word(1);
   });
+  body.targets.push({ break: loopLabel, continue: loopLabel });
+  const inner = inside(() => lowerStatement(body, loop.body));
+  body.targets.pop();
+  if (loop.kind === "for") {
+    const { step } = loop;
+    const update = step ? inside(() => lowerExpression(body, step)) : [];
+    builder.emitForLoop({ cond, condValue, body: inner, update, loopLabel });
+  } else builder.emitWhileLoop({ cond, condValue, body: inner, loopLabel, postCond: loop.kind === "do" });
+  return true;
 }
 
 function lowerSwitch(body: FunctionBody, value: Expression, clauses: readonly SwitchClause[]): boolean {
   const { code } = body;
-  const disc = code.converted(lowerExpression(body, value), INT, value).id;
+  const given = lowerExpression(body, value);
+  if (sizeOf(given.type) === 8) refuse("a switch over a number of 64 bits is not supported", value);
+  const disc = code.converted(given, INT, value).id;
   const breakLabel = code.builder.freshLoopLabel();
   const discSlot = code.builder.declareSlot("switch", { kind: "i32" });
   body.targets.push({ break: breakLabel });
-  const bodies = body.inBlock(() => clauses.map((clause) => code.inside(() => lowerStatements(body, clause.body))));
+  const bodies = clauses.map((clause) => code.inside(() => lowerStatements(body, clause.body)));
   body.targets.pop();
   const tests = clauses.map(({ test }) => (test === undefined ? null : test | 0));
   code.builder.emitSwitch({ disc, discSlot, tests, bodies, breakLabel });
   return true;
 }
 
-function lowerReturn(body: FunctionBody, value: Expression | undefined, at: Statement): void {
+/** What `return` hands to the caller, with the frame already given back. */
+export function returnedValue(body: FunctionBody, { value, ...at }: ReturnStatement): IrValueId | null {
   const { code, returns } = body;
   const given = value && lowerExpression(body, value);
   if (returns.kind !== "void" && !given) refuse("the function has to return a value", at);
   const result = given && isScalar(returns) ? code.converted(given, returns, at).id : null;
   body.leave();
-  code.builder.emitEarlyReturn(result);
+  return result;
 }
 
 function declare(body: FunctionBody, variable: Variable): void {
   const { initializer, storage } = variable;
+  if (body.isSettled(variable)) {
+    const value = lowerExpression(body, onlyValue(variable));
+    body.settle(variable, value);
+    return;
+  }
   const place = body.declare(variable);
   if (!initializer || storage === "static") return;
   if ("slot" in place) {
-    // The value can be written in braces.
-    const [part] = initializerOf(place.type, initializer).parts;
-    if (part) write(body.code, place, lowerExpression(body, part.value), variable);
-  } else fill(body, place, initializerOf(place.type, initializer).parts, variable);
+    write(body.code, place, lowerExpression(body, onlyValue(variable)), variable);
+  } else if ("address" in place) fill(body, place, initializerOf(place.type, initializer).parts, variable);
+}
+
+/** The value that a scalar begins with, which can be written in braces. */
+function onlyValue(variable: Variable): Expression {
+  const [part] = initializerOf(variable.type, variable.initializer!).parts;
+  if (!part) refuse(`${variable.name} needs a value`, variable);
+  return part.value;
 }
 
 function fill(
   body: FunctionBody,
-  place: Extract<Place, { offset: number }>,
+  place: AddressedPlace,
   parts: ReturnType<typeof initializerOf>["parts"],
   at: Variable,
 ): void {

@@ -20,6 +20,8 @@ export interface NumberExpression extends Node {
 export interface NameExpression extends Node {
   readonly kind: "name";
   readonly name: string;
+  /** The `local` of the variable, if the function has one of that name here. */
+  readonly local: string | undefined;
 }
 export interface CallExpression extends Node {
   readonly kind: "call";
@@ -86,6 +88,8 @@ export interface Variable extends Node {
   readonly type: CType;
   readonly initializer: Initializer | undefined;
   readonly storage: "automatic" | "static" | "extern";
+  /** Tells the variables of functions apart, also those of one name; undefined for one outside of functions. */
+  readonly local: string | undefined;
 }
 
 export type Statement =
@@ -124,7 +128,7 @@ export interface FunctionDefinition extends Node {
   readonly type: FunctionType;
   readonly parameters: readonly Variable[];
   /** Undefined for a declaration. */
-  readonly body: Statement | undefined;
+  readonly body: readonly Statement[] | undefined;
 }
 
 export interface TranslationUnit {

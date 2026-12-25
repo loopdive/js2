@@ -4,7 +4,9 @@ import { constantOf } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { parseExpression } from "./expression-parser.js";
 import { Macros, macroOf } from "./macros.js";
+import { deepMap } from "./syntax-walk.js";
 import { type Token, tokensOf } from "./tokens.js";
+import { LONG_LONG, UNSIGNED_LONG_LONG } from "./types.js";
 
 export interface CSource {
   readonly name: string;
@@ -24,7 +26,7 @@ interface Condition {
 export function preprocess(source: CSource, find: FindInclude, defines: Readonly<Record<string, string>>): Token[] {
   const files = new Preprocessor(find);
   const given = Object.entries(defines).map(([name, value]) => `#define ${name} ${value}\n`);
-  files.read({ name: "<defines>", text: given.join("") });
+  files.read({ name: "<defines>", text: `#define __STDC__ 1\n${given.join("")}` });
   return files.read(source);
 }
 
@@ -154,11 +156,18 @@ class Preprocessor {
     }
     // A name that is left is no macro, and counts as zero.
     const numbers = this.macros.replaced(asked).map((token) => (token.kind === "name" ? number(token, false) : token));
-    const value = constantOf(parseExpression(numbers, directive));
+    const value = constantOf(WIDENED.expression(parseExpression(numbers, directive)));
     if (!value) refuse(`#${directive.text} needs a constant`, directive);
     return Boolean(value.value);
   }
 }
+
+/** `#if` calculates with the widest integers. */
+const WIDENED = deepMap((node) =>
+  node.kind === "number" && node.type.kind === "integer"
+    ? { ...node, type: node.type.signed ? LONG_LONG : UNSIGNED_LONG_LONG }
+    : undefined,
+);
 
 function linesOf(tokens: readonly Token[]): Token[][] {
   const lines: Token[][] = [];

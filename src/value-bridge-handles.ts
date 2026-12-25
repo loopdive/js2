@@ -40,24 +40,29 @@ export interface HandleBridge {
   readonly entry: string;
 }
 
+/** A value has one number however often it crosses, so that JavaScript can tell objects apart. */
 const TABLE = `
 let ${B}values = [];
+let ${B}kept = 0;
 let ${B}numbers = new Map();
+function ${B}keep_primitive(value) {
+  ${B}values[${B}kept] = value;
+  return ${B}kept++;
+}
+function ${B}keep_object(value) {
+  ${B}numbers.set(value, ${B}kept);
+  return ${B}keep_primitive(value);
+}
 function ${B}keep(value) {
-  const shared = (typeof value === "object" && value !== null) || typeof value === "function";
-  if (shared) {
-    const known = ${B}numbers.get(value);
-    if (known !== undefined) return known;
-    ${B}numbers.set(value, ${B}values.length);
-  }
-  ${B}values.push(value);
-  return ${B}values.length - 1;
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return ${B}keep_primitive(value);
+  const known = ${B}numbers.get(value);
+  return known !== undefined ? known : ${B}keep_object(value);
 }
 `;
 
 /** The string that is on its way, whole. */
 const openText = (helper: HelperWriter): string =>
-  [`let ${B}text = "";\n`, TEXT_CALL_TYPES, helper("text_end", {}, "any", `return ${B}text;`)].join("");
+  [`let ${B}text = "";\n`, TEXT_CALL_TYPES, helper("text_end", {}, "any", `return ${B}text;`, "primitive")].join("");
 
 /** Opens the text of a value and answers its length. */
 const openValue = (helper: HelperWriter): string =>
@@ -117,25 +122,21 @@ function memoryHelpers(helper: HelperWriter): string {
 
 /** Lets go of the values from the number `from` on. */
 const FORGET =
-  `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
-  `if (from < ${B}values.length) ${B}values.length = from;`;
+  `for (let i = from; i < ${B}kept; i++) ${B}numbers.delete(${B}values[i]); ` +
+  `if (from < ${B}kept) ${B}values.length = ${B}kept = from;`;
 
 /**
  * (#9352) With linear memory the values of a call go together, so nothing older may refer to them: the table is one of them,
  * unless a promise of an earlier call still has a value there.
  */
 function addMemoryScope(sources: BridgeSources): void {
-  sources.number(
-    VALUES_BEGIN,
-    [],
-    "void",
-    `if (${B}numbers === undefined || ${B}values.length === 0) { ${B}values = []; ${B}numbers = new Map(); }`,
-  );
+  sources.number(VALUES_BEGIN, [], "void", `if (${B}kept === 0) { ${B}values = []; ${B}numbers = new Map(); }`);
   sources.number(
     VALUES_END,
     ["from"],
     "void",
-    `if (from > 0) { ${FORGET} } else ${B}values = ${B}numbers = undefined; ${B}text = ""; ${B}box = undefined;`,
+    `if (from > 0) { ${FORGET} } else { ${B}values = ${B}numbers = undefined; ${B}kept = 0; } ` +
+      `${B}text = ""; ${B}box = undefined;`,
   );
 }
 
@@ -173,7 +174,7 @@ class BridgeSources {
   }
 
   /** A helper of the bridge under its own name, and its form that takes and returns the numbers of values. */
-  readonly helper: HelperWriter = (name, params, result, body) => {
+  readonly helper: HelperWriter = (name, params, result, body, made) => {
     const list = Object.keys(params);
     const args = list.map((param) => (isValue(params[param]!) ? `${B}values[${param}]` : param));
     const call = `${B}${name}(${args.join(", ")})`;
@@ -183,7 +184,9 @@ class BridgeSources {
       publicName.startsWith(PLAIN_NUMBERS_PREFIX) ? publicName.slice(PLAIN_NUMBERS_PREFIX.length) : publicName,
       list,
       result === "void" ? "void" : "number",
-      result === "void" ? `${call};` : `return ${isValue(result) ? `${B}keep(${call})` : call};`,
+      result === "void"
+        ? `${call};`
+        : `return ${isValue(result) ? `${B}keep${made ? `_${made}` : ""}(${call})` : call};`,
     );
     return "";
   };

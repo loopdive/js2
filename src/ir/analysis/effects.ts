@@ -33,6 +33,7 @@ import {
   globalMemory,
   joinMemory,
   memoryOf,
+  addressedMemory,
   memoryOverlaps,
   NO_MEMORY,
   touchesMemory,
@@ -204,17 +205,17 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       fx.writes = memoryOf(bufferMemory(instr.buffer));
       break;
     case "memory.load":
-      fx.reads = memoryOf("addressed");
+      fx.reads = addressedMemory(instr);
       break;
     case "memory.store":
-      fx.writes = memoryOf("addressed");
+      fx.writes = addressedMemory(instr);
       break;
     case "memory.bulk":
-      fx.writes = memoryOf("addressed");
+      fx.writes = addressedMemory();
       if (instr.operation === "copy") fx.reads = fx.writes;
       break;
     case "memory.grow":
-      fx.reads = fx.writes = memoryOf("addressed");
+      fx.reads = fx.writes = addressedMemory();
       break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
     // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,

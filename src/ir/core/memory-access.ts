@@ -28,3 +28,10 @@ export const MEMORY_ACCESSES = {
 } as const satisfies Readonly<Record<string, MemoryAccessForm>>;
 
 export type MemoryAccess = keyof typeof MEMORY_ACCESSES;
+
+/**
+ * What the program promises about an access. `same`: what lies there was written with an access of the same width and
+ * kind of number, and will be read with one, unless that other access is one of `any`. A language makes the promise for
+ * its programs, as C does with its types.
+ */
+export type MemoryAlias = "same" | "any";

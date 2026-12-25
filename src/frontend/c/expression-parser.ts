@@ -6,7 +6,7 @@ import { bytesOf, characterOf, numberOf } from "./literals.js";
 import { Scope } from "./scope.js";
 import type { ArithmeticOperator, BinaryOperator, Expression, Node } from "./syntax.js";
 import type { Token } from "./tokens.js";
-import type { CType } from "./types.js";
+import { CHAR, type CType } from "./types.js";
 
 /** How strongly an operator binds; those with a higher number are calculated first. */
 const STRENGTH: Readonly<Record<string, number>> = {
@@ -97,7 +97,7 @@ export class ExpressionParser {
   }
 
   protected constant(expression: Expression): number {
-    const constant = constantOf(expression, (name) => this.scope.constant(name));
+    const constant = constantOf(expression, ({ name }) => this.scope.constant(name));
     if (typeof constant?.value !== "bigint") refuse("this has to be a constant integer", expression);
     return Number(constant.value);
   }
@@ -164,7 +164,10 @@ export class ExpressionParser {
 
   private size(): Expression {
     const { position } = this.take();
-    return { kind: "size", of: this.typeInParentheses() ?? this.unary(), position };
+    const of = this.typeInParentheses() ?? this.unary();
+    // A string is an array of characters.
+    const isText = of.kind === "text";
+    return { kind: "size", of: isText ? { kind: "array", of: CHAR, length: of.bytes.length } : of, position };
   }
 
   private postfix(value: Expression): Expression {
@@ -202,7 +205,9 @@ export class ExpressionParser {
       }
       case "name": {
         const enumerator = this.scope.enumerator(token.text);
-        return enumerator ? { kind: "number", ...enumerator, position } : { kind: "name", name: token.text, position };
+        return enumerator
+          ? { kind: "number", ...enumerator, position }
+          : { kind: "name", name: token.text, local: this.scope.local(token.text), position };
       }
     }
     if (token.text !== "(") refuse(`${token.text} is not expected here`, token);
