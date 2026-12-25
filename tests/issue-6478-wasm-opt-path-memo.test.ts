@@ -37,9 +37,9 @@ describe("#6478 wasm-opt path probe memoisation", () => {
   it("probes --version once across repeated optimize calls", async () => {
     const { optimizeBinaryAsync } = await import("../src/optimize.js");
 
-    // Force the binaryen-package fallback (the expensive branch) deterministically:
-    // with no PATH, `which` itself cannot be spawned, so resolution falls through
-    // to `binaryen/bin/wasm-opt` + its `--version` probe.
+    // With no PATH the lookup goes on to the packages: the native build where npm
+    // installed it (#9368), else binaryen's JavaScript build. Either is probed with
+    // `--version`.
     const savedPath = process.env.PATH;
     process.env.PATH = "";
     try {

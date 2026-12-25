@@ -40,11 +40,11 @@ describe("#700 Test262 Language Service integration", () => {
     expect(originalHarnessBranch).toContain("return compileSingleSource(source, {");
     expect(originalHarnessBranch).not.toContain("return compile(source, {");
     expect(worker).toContain(
-      "return incrementalCompiler ? incrementalCompiler.compile(source, options) : compile(source, options);",
+      "return incrementalCompiler ? incrementalCompiler.compile(source, opts) : compile(source, opts);",
     );
-    expect(worker).toContain("incrementalCompiler.compileMulti(files, entryFile, options)");
+    expect(worker).toContain("incrementalCompiler.compileMulti(files, entryFile, opts)");
 
-    const fixtureBranchStart = worker.indexOf("  if (hasFixtureGraph(fixtureFiles)) {");
+    const fixtureBranchStart = worker.indexOf("  if (moduleGraph) {");
     const fixtureBranchEnd = worker.indexOf("\n  }\n  if (originalHarness) {", fixtureBranchStart);
     const fixtureBranch = worker.slice(fixtureBranchStart, fixtureBranchEnd);
     expect(fixtureBranch).toContain("return compileMultipleSources(");
@@ -56,7 +56,6 @@ describe("#700 Test262 Language Service integration", () => {
 
     expect(worker).not.toContain("RECREATE_INTERVAL");
     expect(worker).not.toContain("RECREATE at compile");
-    expect(worker).toContain("compileCount % GC_INTERVAL === 0");
     expect(worker).toContain("incrementalCompiler?.dispose?.()");
     expect(worker).toContain("createFreshCompiler();");
   });

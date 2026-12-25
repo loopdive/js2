@@ -413,13 +413,31 @@ export function sharedJsonSerialize(b: ObjectStaticBuilders, instr: Call): IrIns
 }
 
 /**
- * One-argument `JSON.stringify(v)` (`dyn.json_stringify`): its string, or `undefined`.
+ * `JSON.stringify(value)` without a replacer and a space: its string, or `undefined`. (#9239) An object is written by the
+ * realm at once where it is plain data; the realm answers null for any other.
  */
+export function jsonText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const general: Arm = (r) => {
+    const { key, stack, instrs } = root(b);
+    return [...instrs, serialize(instr, value, key, { stack }, r)];
+  };
+  const object = holdsObject(b, instr, value);
+  if (object.known === false) return general(result);
+  const plain = b.fresh();
+  b.kinds.learn(plain, ["string", "null"]);
+  const missing = b.holds(instr, plain, ["null"]);
+  return [
+    realmCall("js.object.json-plain-text", [value], plain),
+    ...missing.instrs,
+    b.branch(missing.cond, general, (r) => [carried(plain, r)], result, CARRIER),
+  ];
+}
+
+/** One-argument `JSON.stringify(v)` (`dyn.json_stringify`): {@link jsonText}. */
 export function dynamicJsonStringify(
   b: ObjectStaticBuilders,
   instr: Extract<IrInstr, { kind: "dyn.json_stringify" }>,
 ): IrInstr[] {
   b.kinds.learn(instr.result!, SERIALIZED);
-  const { key, stack, instrs } = root(b);
-  return [...instrs, serialize(instr, instr.value, key, { stack }, instr.result!)];
+  return jsonText(b, instr, instr.value, instr.result!);
 }

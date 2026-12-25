@@ -52,8 +52,8 @@ WasmGC, within the limits for size and memory. The claims in #641 do not hold.
 
 ## Left open
 
-- Setting a property by a name known only at run time costs about 3,900
-  instructions. It is a third of the instructions of both Shopify Functions.
+- Setting a property by a name known only at run time cost a third of the
+  instructions of both Shopify Functions; #9463 makes it cheaper.
 - The linear memory output grows by 256 pages at once, which alone exceeds
   Shopify's 10 MiB.
 - Linear memory is not freed between calls into the same instance.

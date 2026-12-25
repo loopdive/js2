@@ -7,7 +7,7 @@
 // block of its own (B.3.4). A function body binds a `var` that code reaches outside its statement, or before it, at
 // entry. Strict code and a block `let` of a hoisted name keep aborting.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
@@ -60,17 +60,14 @@ describe("#7354 L0c — Annex B block functions", () => {
     );
   });
 
-  it.each([
-    [
-      "a strict block function read outside its block",
-      "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar r = t();",
-    ],
-    [
-      "a block function reading a block let of a hoisted name",
-      "function t(){ var x = 'o'; { function g(){ return x; } let x = 'i'; return g(); } }\nvar r = t();",
-    ],
-  ])("ends at the run-time abort for %s, never a wrong value", async (_label, source) => {
-    await abortsAtRunTime(source, runnerOptions());
+  it("keeps a strict block function inside its block", async () => {
+    await agrees(
+      "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar out = t();",
+    );
+  });
+
+  it("reads a block let that has the name of a hoisted var", async () => {
+    await agrees("function t(){ var x = 'o'; { function g(){ return x; } let x = 'i'; return g(); } }\nvar out = t();");
   });
 });
 
@@ -90,11 +87,8 @@ describe("#7354 L0c — vars reached outside their statement", () => {
     await agrees("function t(){ var x = 1; { x = 2; } { ; } { var y = x + 1; } return x + ',' + y; }\nvar out = t();");
   });
 
-  it("ends at the run-time abort where a block let shadows a hoisted var", async () => {
-    await abortsAtRunTime(
-      "function t(){ for (var i = 0; i < 2; i++) {} { let i = 'b'; } return i; }\nvar r = t();",
-      runnerOptions(),
-    );
+  it("keeps a hoisted var that a block let shadows", async () => {
+    await agrees("function t(){ for (var i = 0; i < 2; i++) {} { let i = 'b'; } return i; }\nvar out = t() + '';");
   });
 });
 
