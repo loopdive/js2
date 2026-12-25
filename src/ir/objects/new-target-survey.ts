@@ -3,8 +3,8 @@
 import { classHeritage } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import {
-  type HeritageConstructor,
-  isHeritageConstructor,
+  type NamedConstructor,
+  isNamedConstructor,
   type RealmConstructor,
   realmConstructorId,
 } from "../program/builtin-prototype-keys.js";
@@ -28,12 +28,12 @@ export const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
  * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
  * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
  */
-function newTargetConstructor(node: ts.Node): HeritageConstructor | undefined {
+function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
   const callee = newTargetCallee(node);
   const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
   const name = access ? memberKeyOf(callee) : callee;
   const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
-  if (builtin === undefined || !isHeritageConstructor(builtin)) return undefined;
+  if (builtin === undefined || !isNamedConstructor(builtin)) return undefined;
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }
 
@@ -54,9 +54,9 @@ function constructsParameter(node: ts.Node): boolean {
  * function. Under another name still, the construction is the run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
-  const targets = new Set<HeritageConstructor>();
+  const targets = new Set<NamedConstructor>();
   const read = new Set(byName);
-  const values = new Set(byName.filter(isHeritageConstructor));
+  const values = new Set(byName.filter(isNamedConstructor));
   let anyValue = false;
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
@@ -66,7 +66,7 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
       anyValue ||= constructsParameter(node);
       if (global === undefined) return;
       read.add(global);
-      if (asValue && isHeritageConstructor(global)) values.add(global);
+      if (asValue && isNamedConstructor(global)) values.add(global);
     },
     held(bindsFunctions: boolean): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));

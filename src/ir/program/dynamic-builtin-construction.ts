@@ -20,7 +20,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   isTypedArrayFamily,
   realmConstructorId,
-  type HeritageConstructor,
+  type NamedConstructor,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import { argumentArray } from "./dynamic-array-like.js";
@@ -77,10 +77,24 @@ interface Operands {
 const OBJECT = realmConstructorId("Object") as ConcreteConstructor;
 
 /** A constructor whose own construction makes the object. %Iterator%'s makes none for itself (`iteratorConstruct`). */
-type ConcreteConstructor = Exclude<HeritageConstructor, { readonly family: "iterator" }>;
+type ConcreteConstructor = Exclude<NamedConstructor, { readonly family: "iterator" }>;
 /** `ProgramObjects.newTargetConstructors`: what the program "names" as a class heritage or a `Reflect.construct` target. */
 const namedConstructors = (b: ObjectStaticBuilders): ConcreteConstructor[] =>
   [...(b.program.objects.newTargetConstructors ?? [])].filter((ctor) => ctor.family !== "iterator");
+
+/** Whether `callee` is a TypedArray constructor, and its object with the [[Prototype]] `prototype` finds. */
+const typedArrayTest = (
+  b: ObjectStaticBuilders,
+  { instr, callee, list, prototype }: Operands,
+  answer: (construct: Arm) => Arm = (construct) => construct,
+): BuiltinMethodTest =>
+  typedArrayConstructorTest(b, instr, callee, (construct) =>
+    answer(withArguments(b, list, 3, (args) => construct(args, beforeAll(prototype)))),
+  );
+
+/** Whether a `super(…)` may run a realm constructor: one of the {@link namedConstructors}, or a TypedArray's. */
+export const mayExtendBuiltin = ({ program }: ObjectStaticBuilders): boolean =>
+  program.objects.newTargetConstructors !== undefined || holdsFamily(program, "typedArray");
 
 /** The parents' identity tests of a `super(…)`. */
 export function builtinSuperTests(
@@ -96,14 +110,15 @@ export function builtinSuperTests(
     prototype: () => ({ instrs: [], link }),
     object: () => heir,
   };
-  const ownPrototype = (id: string, construct: Arm) =>
-    identityTest(b, instr, id, parent, unlessDefaultPrototype(b, instr, prototype, construct));
+  const withOwnPrototype = (construct: Arm): Arm => unlessDefaultPrototype(b, instr, prototype, construct);
+  const ownPrototype = (id: string, construct: Arm) => identityTest(b, instr, id, parent, withOwnPrototype(construct));
   return [
     () => identityTest(b, instr, OBJECT.id, parent, constructed(b, operands, OBJECT)),
     ...namedConstructors(b)
       .filter(({ id }) => id !== OBJECT.id)
       .map((ctor) => () => ownPrototype(ctor.id, constructed(b, operands, ctor))),
     ...(reachesIteratorConstructor(b.program) ? [() => ownPrototype(ITERATOR_ID, heir)] : []),
+    ...(holdsFamily(b.program, "typedArray") ? [() => typedArrayTest(b, operands, withOwnPrototype)] : []),
   ];
 }
 
@@ -143,14 +158,10 @@ export const constructBuiltin =
       return builtinMethodChain(b, [() => identityTest(b, instr, OBJECT.id, newTarget, intrinsic)], plain, CARRIER);
     };
     const operands: Operands = { instr, callee, list, prototype, object };
-    const typed = () =>
-      typedArrayConstructorTest(b, instr, callee, (construct) =>
-        withArguments(b, list, 3, (args) => construct(args, beforeAll(prototype))),
-      );
     const mayBeTypedArray =
       holdsFamily(b.program, "typedArray") && (known === undefined || isTypedArrayFamily(known.family));
     const named = namedConstructors(b)
-      .filter((ctor) => !isTypedArrayFamily(ctor.family) && ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
+      .filter((ctor) => ctor.family !== "regexp" && (known ?? ctor).id === ctor.id)
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
@@ -158,7 +169,7 @@ export const constructBuiltin =
         : [];
     return builtinMethodChain(
       b,
-      [...(mayBeTypedArray ? [typed] : []), ...named, ...iterator],
+      [...(mayBeTypedArray ? [() => typedArrayTest(b, operands)] : []), ...named, ...iterator],
       (r) => b.abort(instr, "[[Construct]] of a built-in target", r),
       CARRIER,
     );
@@ -272,8 +283,6 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Concrete
       return first(over(3));
     case "buffer":
     case "sharedBuffer":
-    case "typedArray":
-    case "bigintArray":
     case "collection":
     case "promise":
       return over(3, first);
