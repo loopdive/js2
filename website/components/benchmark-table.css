@@ -1,0 +1,300 @@
+/* The rows of the benchmark page (benchmark-table.js). The bars bring their own style (benchmark-bar.js). */
+:host {
+  display: block;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 15px;
+}
+table + table {
+  margin-top: 56px;
+}
+th,
+td {
+  padding: 5px 0 5px 32px;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+}
+th:first-child {
+  padding-left: 0;
+}
+.program {
+  width: 21%;
+}
+.build {
+  width: 116px;
+  padding-left: 0;
+}
+.trend {
+  width: 216px;
+}
+.size {
+  width: 100px;
+}
+tbody {
+  border-top: 1px solid var(--line);
+}
+tbody tr:first-child > * {
+  padding-top: 13px;
+}
+tbody tr:last-child > *,
+tbody th.program {
+  padding-bottom: 13px;
+}
+tbody th.program {
+  vertical-align: top;
+  padding-top: 15px;
+  overflow-wrap: anywhere;
+}
+
+/* Headings */
+.head {
+  padding-bottom: 6px;
+  vertical-align: bottom;
+}
+.head.program {
+  font-size: 22px;
+  font-weight: 650;
+  padding-bottom: 12px;
+}
+.head .title {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-soft);
+}
+.head.cold .title {
+  color: var(--cold);
+}
+.head.warm .title {
+  color: var(--warm);
+}
+.note {
+  display: block;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg-faint);
+}
+.head.size,
+.head.trend {
+  padding-bottom: 6px;
+}
+/* Programs */
+button,
+a {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+button::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 3px 10px;
+  border: solid var(--fg-faint);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+button[aria-expanded="true"]::after {
+  margin-bottom: 0;
+  transform: rotate(-135deg);
+}
+a::after {
+  content: "\00a0↓";
+  color: var(--fg-faint);
+}
+button:hover::after {
+  border-color: var(--fg);
+}
+a:hover::after {
+  color: var(--fg);
+}
+td.build,
+.problem {
+  font-size: 13px;
+  color: var(--fg-faint);
+}
+
+td.size {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+/* Trends */
+.history {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+.change {
+  font-family: var(--mono);
+  font-size: 13px;
+  text-align: right;
+  color: var(--fg-faint);
+}
+.change.faster {
+  color: #3fb950;
+}
+.change.slower {
+  color: #d29922;
+}
+svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.line {
+  fill: none;
+  stroke: var(--warm);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.line.dot {
+  fill: var(--warm);
+  stroke: none;
+}
+.second {
+  stroke: var(--fg);
+  opacity: 0.65;
+}
+.second.dot {
+  fill: var(--fg);
+}
+.baseline {
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-dasharray: 2 3;
+}
+.grid {
+  stroke: var(--line);
+}
+text {
+  fill: var(--fg-faint);
+  font: 11px var(--mono);
+}
+.readout {
+  margin: 10px 0 0 34px;
+  font-size: 13px;
+  color: var(--fg-soft);
+  white-space: pre-wrap;
+}
+.readout i {
+  display: inline-block;
+  width: 14px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--warm);
+}
+.readout i.second {
+  border-color: var(--fg);
+}
+
+/* Details of a program */
+.detail-row td.detail {
+  padding: 12px 0 36px;
+}
+.parts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+}
+.parts > div {
+  min-width: 0;
+}
+h4 {
+  margin: 0 0 14px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+}
+pre {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--fg-soft);
+}
+.message {
+  margin: 0;
+  color: var(--fg-faint);
+}
+
+@media (max-width: 860px) {
+  table,
+  thead,
+  tbody {
+    display: block;
+  }
+  tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 18px;
+  }
+  th,
+  td,
+  tbody tr:first-child > *,
+  tbody tr:last-child > * {
+    width: auto;
+    padding: 4px 0;
+  }
+  tbody {
+    padding: 12px 0;
+  }
+  .program,
+  td.build,
+  .problem,
+  .detail {
+    grid-column: 1 / -1;
+  }
+  tbody th.program {
+    padding: 0 0 4px;
+  }
+  td.build {
+    padding-bottom: 0;
+  }
+  .head.build,
+  .head.trend {
+    display: none;
+  }
+  td.trend {
+    grid-column: 1 / -1;
+  }
+  .trend:empty {
+    display: none;
+  }
+  .history {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 18px;
+  }
+  .sparkline {
+    width: 120px;
+  }
+  .change {
+    text-align: left;
+  }
+  .head.size {
+    padding-bottom: 4px;
+  }
+  td.size {
+    font-size: 12px;
+  }
+  .parts {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+}
