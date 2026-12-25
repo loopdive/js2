@@ -2,10 +2,12 @@
 "use strict";
 // The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
 // lacks of Node 24's `process` is declared below; a program's own files never get this object.
+let nextTick;
 const process = {
   platform: "linux",
   arch: "x64",
-  // js2 has none of the three. Node has no such key then either, but the build asks for a word on each one read.
+  version: "v24.24.0",
+  // js2 has none of the other two. Node has no such key then either, but the build asks for a word on each one read.
   versions: { node: "24.24.0", amaro: undefined, openssl: undefined },
   features: {},
   env: {},
@@ -24,9 +26,8 @@ const process = {
   stderr: { isTTY: false, columns: undefined },
   stdout: { isTTY: false, columns: undefined },
   nextTick(...args) {
-    requireBuiltin("internal/process/task_queues")
-      .setupTaskQueue()
-      .nextTick(...args);
+    nextTick ??= requireBuiltin("internal/process/task_queues").setupTaskQueue().nextTick;
+    nextTick(...args);
   },
   emitWarning(...args) {
     requireBuiltin("internal/process/warning").emitWarning(...args);
@@ -58,7 +59,6 @@ for (const name of LISTENER_METHODS)
 absentValues(process, [
   "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "argv", "config", "debugPort", "domain", "execArgv",
   "execPath", "exitCode", "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
-  "version",
 ]);
 // prettier-ignore
 absentValues(process.features, [

@@ -6,6 +6,7 @@ import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } fro
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { enclosingWithStatements } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
+import { ownSources } from "../realm-library/program-parts.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 
@@ -48,7 +49,8 @@ export function detachedGlobalFunctions(
       if (!isNonReferenceName(node) && !isGlobalFunctionValueSite(node)) called.add(node.text);
     ts.forEachChild(node, visit);
   };
-  sourceFiles.forEach(visit);
+  // A realm library's call means the built-in whatever the program writes, so it asks for nothing here.
+  ownSources(sourceFiles).forEach(visit);
   const declared = new Set(sourceFiles.flatMap((file) => scriptGlobalDeclarations(file).names));
   const names = [...GLOBAL_FUNCTION_IDS.keys()];
   return {
@@ -60,19 +62,21 @@ export function detachedGlobalFunctions(
 }
 
 /**
- * Whether a bare name is a global function's property wherever the program has it: the realm seeds the property and no
- * scope of the program hides it. A direct `eval` checks the property at its own site, or is refused or aborts there.
+ * Whether a bare name is a global function's property wherever the program has it: the realm seeds the property, no call
+ * keeps the built-in's own plan beside a write of it, and no scope of the program hides it. A direct `eval` checks the
+ * property at its own site, or is refused or aborts there.
  */
 export function liveGlobalFunctionNames(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
 ): (name: ts.Identifier) => boolean {
-  const unseeded = new Set(detachedGlobalFunctions(checker, sourceFiles, new Set()).unseeded);
+  const { unseeded, pinned } = detachedGlobalFunctions(checker, sourceFiles, new Set());
+  const detached = new Set([...unseeded, ...pinned]);
   // The checker resolves a script's own `let parseInt` to the library's function.
   const hidden = new Set(sourceFiles.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
   return (name) =>
     GLOBAL_FUNCTION_IDS.has(name.text) &&
-    !unseeded.has(name.text) &&
+    !detached.has(name.text) &&
     !hidden.has(name.text) &&
     identifierValueSymbol(checker, name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile) === true;
 }

@@ -88,21 +88,17 @@ describe("#7980 literal dynamic-code admission", () => {
     await agrees(`${write}if (Function("return this;") !== undefined) throw 1;`);
   }, 30000);
 
-  it.each([
-    ["a function's `prototype`", "function f(){} f.prototype = globalThis; f.prototype.Function = function(){}; "],
-    [
-      "a setter on a function's prototype",
-      "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = String; ",
-    ],
-  ])(
-    "stops at a write of Function through %s",
-    async (_label, setup) => {
-      await abortsAtRunTime(setup + 'Function("return this;");', runnerOptions(), undefined, (source) =>
-        runInNewContext(source, constants.DONT_CONTEXTIFY),
-      );
-    },
-    30000,
-  );
+  it("runs a Function site after a write of Function through a setter on a function's prototype as node does", async () => {
+    const write = "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = String; ";
+    await agrees(`${write}if (Function("return this;") !== "return this;") throw 1;`);
+  }, 30000);
+
+  it("stops at a write of Function through a function's `prototype`", async () => {
+    const write = "function f(){} f.prototype = globalThis; f.prototype.Function = function(){}; ";
+    await abortsAtRunTime(`${write}Function("return this;");`, runnerOptions(), undefined, (source) =>
+      runInNewContext(source, constants.DONT_CONTEXTIFY),
+    );
+  }, 30000);
 
   it.each([
     ["a store to the published binding", 'eval("{ function f() { return 1; } } f = 7;"); if (f !== 7) throw 2;'],

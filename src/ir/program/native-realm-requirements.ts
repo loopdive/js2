@@ -23,6 +23,7 @@ import {
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
   isObjectPrototypeName,
+  OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -938,6 +939,9 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   for (const { feature, constantKey } of uses) {
     const method = feature === "js.object.unheld" ? objectPrototypeConversion(constantKey ?? "") : undefined;
     if (method !== undefined) named.add(OBJECT_PROTOTYPE_ID).add(objectPrototypeMethodId(method));
+    // (#9372, #9422) A `__proto__` access looks for the root's accessor on the chain.
+    if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
+      named.add(OBJECT_PROTOTYPE_ID);
   }
   const used = HELD_FAMILIES.filter(
     (family) =>
@@ -1199,12 +1203,19 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  const { stored: names = [], live: writtenNames = [], unseeded = [], pinned = [] } = globalNamesOf(startup) ?? {};
+  const {
+    stored: names = [],
+    live: writtenNames = [],
+    unseeded: declaredFunctions = [],
+    pinned = [],
+  } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
-  const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
-  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeName(key) && !live.includes(key)))
+  const asked = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeName(key) && !asked.includes(key)))
     fail("a global-object property read names a global the realm holds");
-  const replaceable = live.filter((name) => !pinned.includes(name));
+  // (#8635) The storage of a whole runtime holds each global function, so a write of one that is not live aborts.
+  const [kept, unseeded] = whole ? [[...pinned, ...declaredFunctions], []] : [pinned, declaredFunctions];
+  const live = asked.filter((name) => !kept.includes(name));
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
   const readsNames = whole || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
@@ -1218,13 +1229,13 @@ function globalObjectKeys(
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
     for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
-    return { declared: stored, builtins: names, live: replaceable, unseeded };
+    return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
     declared,
     realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
     builtins: readsNames ? "all" : names,
-    live: replaceable,
+    live,
     unseeded,
   };
 }

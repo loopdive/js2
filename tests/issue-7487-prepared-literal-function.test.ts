@@ -69,6 +69,8 @@ describe("#7487 — the function site predicate", () => {
     expect(
       functionTexts('Function("return 1"); new Function("a", "b", "return a + b"); new Function; Function();'),
     ).toEqual([named(0, "", "return 1"), named(1, "a,b", "return a + b"), named(2, "", ""), named(3, "", "")]);
+    // (#9276) The global Function is not nullish.
+    expect(functionTexts('Function?.("return 1")')).toEqual([named(0, "", "return 1")]);
     // Anywhere in the entry: the function's scope is the global one, whatever the site's.
     expect(functionTexts("function f() { return Function(`return 2`); }")).toEqual([named(0, "", "return 2")]);
   });
@@ -84,7 +86,6 @@ describe("#7487 — the function site predicate", () => {
     ["a local `var Function` shadow", 'var Function; Function("return 1")'],
     ["a parameter named Function", 'function f(Function) { return Function("1"); }'],
     ["a site inside `with`", 'with (o) { Function("return 1"); }'],
-    ["an optional call", 'Function?.("return 1")'],
   ])("no site: %s", (_label, source) => {
     expect(functionTexts(source)).toEqual([]);
   });
