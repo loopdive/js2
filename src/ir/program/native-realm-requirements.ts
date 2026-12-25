@@ -445,6 +445,8 @@ const SPELLED_VALUES: ReadonlySet<string> = new Set(
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
   const computed = uses.filter((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+  /** (#9574) The map of a define may hold a key the source does not spell, and the root is a target any program reaches. */
+  const definesMap = uses.some((use) => use.feature === "js.object.descriptors-define");
   return (id: string, mode: "named" | "computed" | "static", always: readonly string[] = []) => {
     const addresses = (use: Use) =>
       use.receiverIntrinsicSelector === undefined
@@ -452,14 +454,11 @@ function pinDataMethods(uses: readonly Use[]) {
         : NATIVE_INTRINSIC_SELECTORS[use.receiverIntrinsicSelector] === id;
     const all =
       mode === "computed"
-        ? computed.length > 0
+        ? computed.length > 0 || (id === OBJECT_PROTOTYPE_ID && definesMap)
         : mode === "static" &&
           (computed.some(addresses) ||
             uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
-            (id === MATH_ID &&
-              uses.some(
-                (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
-              )));
+            (id === MATH_ID && (definesMap || uses.some((use) => use.feature === "js.object.for-in-keys"))));
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
       !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))
