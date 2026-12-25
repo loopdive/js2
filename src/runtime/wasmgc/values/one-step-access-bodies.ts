@@ -4,8 +4,8 @@
  * of a dense array without a hole there (`dense-array-bodies.ts`). Each answers null where it does not apply, before it
  * has changed anything, and the caller goes the ordinary way. `index-operation-bodies.ts` reads an element at an index.
  */
-import type { LocalDef } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
@@ -16,10 +16,11 @@ import {
   denseLocals,
   dropLastElement,
   LARGEST_DENSE_LENGTH,
+  nullable,
   requireDense,
   writeDenseLength,
 } from "./dense-array-bodies.js";
-import { i32Const, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
+import { f64Const, i32Const, ifEmpty, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 
@@ -206,5 +207,55 @@ export function buildPush(d: DenseArrayOperations): Definition {
       { op: "integer.box" },
       { op: "value.from_object" },
     ]),
+  };
+}
+
+/** (#9074) `(value) -> elements`: the sequence of a dense array. */
+export function buildDenseElements(d: DenseArrayTypes): Definition {
+  const { at, locals } = denseLocals(d, 1);
+  return { locals, body: orNull([...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }]) };
+}
+
+/** (#9074) `(value) -> length: i32`: the length of a dense array, -1 for anything else. */
+export function buildDenseLength(d: DenseArrayTypes): Definition {
+  const { at, locals } = denseLocals(d, 1);
+  const body: NeutralInstr[] = [...requireDense(d, receiver, at), get(at.array), ...denseLength(d), { op: "return" }];
+  return { locals, body: [{ op: "block", blockType: { kind: "empty" }, body }, i32Const(-1)] };
+}
+
+/**
+ * (#9074) `(elements, index: i32) -> f64`: the Number at an index of the sequence of {@link buildDenseElements}, NaN for
+ * everything else, a hole and an index past the end among them.
+ */
+export function buildDenseNumber(d: DenseArrayTypes, boxedNumberTypeIdx: TypeHandle): Definition {
+  const [elements, element] = [2, 3];
+  const held = (type: TypeHandle, number: NeutralInstr[]): NeutralInstr[] => [
+    get(element),
+    { op: "object.is", type },
+    ifEmpty([get(element), { op: "object.as", type }, ...number, { op: "return" }]),
+  ];
+  return {
+    locals: [
+      { name: "elements", type: nullable(d.elementsTypeIdx) },
+      { name: "element", type: { kind: "anyref" } },
+    ],
+    body: [
+      get(1),
+      ...receiver,
+      { op: "object.as", type: d.elementsTypeIdx },
+      tee(elements),
+      { op: "sequence.length" },
+      { op: "i32.lt_u" },
+      ifEmpty([
+        get(elements),
+        get(1),
+        { op: "sequence.get", type: d.elementsTypeIdx },
+        { op: "value.to_object" },
+        set(element),
+        ...held(SMALL_INTEGER, [{ op: "integer.unbox" }, { op: "f64.convert_i32_s" }]),
+        ...held(boxedNumberTypeIdx, [{ op: "record.get", type: boxedNumberTypeIdx, field: 0 }]),
+      ]),
+      f64Const(Number.NaN),
+    ],
   };
 }

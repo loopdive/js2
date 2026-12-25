@@ -107,6 +107,8 @@ export const SHARED_LOOSE_EQUALITY_HELPER = "__ir_dyn_loose_eq_shared";
 
 /** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
 export const CONSTRUCT_HELPER = "__ir_construct:";
+/** (#9073) CreateDataPropertyOrThrow of an element on an object that may be a proxy: the object, the index, the value. */
+export const CREATE_INDEX_HELPER = "__ir_create_index_or_throw";
 
 /** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
 export const ARRAY_FROM_HELPER = "__ir_array_from";
@@ -166,6 +168,14 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
       parameters: ["array", "index", "iterable"],
       parameterTypes: new Map([["index", F64]]),
       result: F64,
+    },
+  ],
+  [
+    CREATE_INDEX_HELPER,
+    {
+      name: "__create_index_or_throw",
+      parameters: ["object", "index", "value"],
+      parameterTypes: new Map([["index", F64]]),
     },
   ],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
