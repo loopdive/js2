@@ -92,6 +92,7 @@ import {
   nativeNumberFormatReservationInventory,
   fillNativeNumberFormatResources,
   requireCompletedNativeNumberFormat,
+  numberToStringFunction,
   type NativeNumberFormatResourceRow,
 } from "../../backend/wasmgc/resources/native-number-format.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
@@ -1375,7 +1376,12 @@ function materializePhysicalProgram(
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
   const realmValues =
     realm &&
-    fillNativeRealmResources(reservations, realm, lowerLibraryFunction, formatterPack?.functions["native-to-string"]);
+    fillNativeRealmResources(
+      reservations,
+      realm,
+      lowerLibraryFunction,
+      numberToStringFunction(reservations, formatterPack),
+    );
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {

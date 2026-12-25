@@ -195,6 +195,17 @@ interface Owner {
   filled: boolean;
   fillStarted: boolean;
 }
+/** The key every formatter is reserved under; a program has at most one. */
+export const NUMBER_FORMAT_KEY = "native-number-format:v1";
+
+/** (#9239) The function that turns a number into text: the program's, or that of the library it is built on. */
+export const numberToStringFunction = (
+  tx: PhysicalModuleReservations,
+  formatter: NativeNumberFormatReservations | undefined,
+): FunctionReservation | undefined =>
+  formatter?.functions["native-to-string"] ??
+  tx.libraryFunctions().find(({ key }) => key === `${NUMBER_FORMAT_KEY}:native-to-string`);
+
 const owners = new WeakMap<NativeNumberFormatReservations, Owner>();
 function ownerFor(tx: PhysicalModuleReservations, pack: NativeNumberFormatReservations): Owner {
   const owner = owners.get(pack);
