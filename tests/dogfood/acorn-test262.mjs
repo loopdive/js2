@@ -27,6 +27,7 @@
 //   pnpm run dogfood:acorn-test262 -- --mismatch-report=/tmp/prior-report.json
 //   pnpm run dogfood:acorn-test262 -- --json
 
+import "../../scripts/lib/direct-path.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";

@@ -8,6 +8,7 @@
 // Wasm module, then the same registered callbacks are run natively and in Wasm
 // so a compile-only card can never masquerade as runtime evidence.
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
