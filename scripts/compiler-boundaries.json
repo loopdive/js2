@@ -23235,8 +23235,11 @@
     },
     {
       "path": "src/ir/dynamic/guarded-keys.ts",
-      "state": "clean",
-      "layer": "ir-ast"
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9190",
+      "nextBoundary": "Decides which computed keys the source spells and lowers the key operand. Move the recognition with the frontend and retain symbolic key lowering in IR."
     },
     {
       "path": "src/ir/program/dynamic-guarded-keys.ts",
