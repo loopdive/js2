@@ -204,6 +204,12 @@ describe("#9336 import.defer()", () => {
 });
 
 describe("#9336 the added module", () => {
+  it("cannot wait for a module that awaits (#9209), which is refused by name", async () => {
+    const entry = `import defer * as ns from "./dep.mjs"; console.log(String(ns.x));`;
+    const files = { "dep.mjs": `export const x = await 1;`, "entry.mjs": entry };
+    expect(await modulesRefusal(files)).toContain("a module awaits in a program that defers one");
+  });
+
   it("alone may write import.evaluate()", async () => {
     const { errors } = await compileAfterRpc(`import.evaluate("./dep.mjs");`, { ...runnerOptions(), moduleGoal: true });
     expect(errors.map(({ message }) => message).join()).toContain("evaluate");
