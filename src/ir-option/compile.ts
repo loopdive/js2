@@ -8,7 +8,7 @@
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
-import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import type { CompileError, CompileOptions, CompileResult, ImportIntent } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import {
@@ -165,6 +165,22 @@ function programLacks(
   }));
   return [...programNeeds(ast, ofPage, system), ...exports];
 }
+
+/** The host's answers that `runtime/platform/still-time.ts` alone asks for. */
+const ASKED_FOR_TIME: ReadonlySet<ImportIntent["type"]> = new Set(["date_now", "wake_after"]);
+
+/** (#9503) An error for every other function of the host that the program calls: `performance` of a page tells the time. */
+const tellsTime = ({ imports }: CompileResult, entry: string): CompileError[] =>
+  imports
+    .filter(({ intent }) => !ASKED_FOR_TIME.has(intent.type))
+    .map(({ intent, name }) => {
+      const what = intent.type === "page_exchange" ? "a page" : `'${name}' of its host`;
+      return entryRow(
+        entry,
+        `'hideTime' forbids this program, which uses ${what}: that could tell it the time.`,
+        "error",
+      );
+    });
 
 /** Whether the program's own code has the word. */
 const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
@@ -334,6 +350,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
   const { result, warnings: libraryWarnings } = await compileOnConsole(ast, compileWith);
+  const forbidden = options.hideTime ? tellsTime(result, given.entry) : [];
+  if (forbidden.length > 0) return failResult(forbidden);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),

@@ -283,6 +283,12 @@ Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings sta
 they are. `--target linear` refuses the option: strings are always copied through its
 memory there, which needs no import.
 
+### `--hide-time`
+
+For code you do not trust, on the IR path with every target: the program cannot measure how long its own code runs.
+From JavaScript: `compile(source, { hideTime: true })`. This makes attacks such as Spectre harder. It does not prevent
+them, so keep secrets in another process. [What it does and what it does not](untrusted-code.md).
+
 ### `--native`
 
 Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
