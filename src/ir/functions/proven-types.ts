@@ -88,20 +88,42 @@ const PASSES_VALUES: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.CallExpression,
   ts.SyntaxKind.NumericLiteral,
   ts.SyntaxKind.EndOfFileToken,
+  // (#9274) What the entry for the host is written with, too (`checker/host-functions.ts`).
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.VoidKeyword,
+  ts.SyntaxKind.ExportDeclaration,
+  ts.SyntaxKind.NamedExports,
+  ts.SyntaxKind.ExportSpecifier,
 ]);
 
+/** Converts its operand, and stores nothing. */
+const isConversion = (node: ts.Node): boolean =>
+  ts.isPrefixUnaryExpression(node) &&
+  (node.operator === ts.SyntaxKind.PlusToken || node.operator === ts.SyntaxKind.ExclamationToken);
+
 /**
- * A module of functions that only call what it imports, and `Number`, with what they get, as the typed entry of a
- * benchmark does. It can change neither an object nor a built-in.
+ * A module of functions that only call what it imports, and `Number`, with what they get, convert it and answer it, as
+ * the typed entry of a benchmark does. It can change neither an object nor a built-in. What it imports it only calls:
+ * an imported object that it passes or exports could be changed by who gets it.
  */
 function onlyPassesValues(source: ts.SourceFile, checker: ts.TypeChecker): boolean {
-  const isKnown = (name: ts.Identifier): boolean =>
-    name.text === "Number" ||
-    identifierValueSymbol(checker, name)?.declarations?.some((each) => each.getSourceFile() === source) === true;
+  const isKnown = (name: ts.Identifier): boolean => {
+    const { parent } = name;
+    const isCalled = ts.isCallExpression(parent) && parent.expression === name;
+    if (isCalled && name.text === "Number") return true;
+    const symbol = ts.isExportSpecifier(parent)
+      ? checker.getExportSpecifierLocalTargetSymbol(parent)
+      : identifierValueSymbol(checker, name);
+    return (
+      symbol?.declarations?.some(
+        (each) => each.getSourceFile() === source && (isCalled || !(symbol.flags & ts.SymbolFlags.Alias)),
+      ) === true
+    );
+  };
   const doesMore = (node: ts.Node): boolean => {
     if (ts.isImportDeclaration(node)) return false;
     if (ts.isIdentifier(node)) return !isKnown(node);
-    return !PASSES_VALUES.has(node.kind) || forEachChild(node, doesMore) === true;
+    return !(PASSES_VALUES.has(node.kind) || isConversion(node)) || forEachChild(node, doesMore) === true;
   };
   return forEachChild(source, doesMore) !== true;
 }
