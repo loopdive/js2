@@ -6,8 +6,6 @@ import {OrdinaryHasInstance} from '#packages/ecma262-abstract/OrdinaryHasInstanc
 
 const defineOwn = Object.defineProperty
 const setPrototype = Object.setPrototypeOf
-const ownKeys = Object.getOwnPropertyNames
-const ownDescriptor = Object.getOwnPropertyDescriptor
 
 /** Gives `Constructor` the static method and the attributes that ECMA-402 asks for. */
 export function defineService(Constructor, length, store) {
@@ -22,16 +20,6 @@ export function defineService(Constructor, length, store) {
   defineOwn(Constructor, 'prototype', {writable: false})
   // A class without a base class takes no prototype object from it.
   setPrototype(Constructor.prototype, Object.prototype)
-}
-
-/** Adds the methods and getters of `members` to a constructor that is no class. */
-export function definePrototype(Constructor, members) {
-  const names = ownKeys(members)
-  for (let index = 0; index < names.length; index++) {
-    const descriptor = ownDescriptor(members, names[index])
-    descriptor.enumerable = false
-    defineOwn(Constructor.prototype, names[index], descriptor)
-  }
 }
 
 const fallbackSymbol = Symbol('IntlLegacyConstructedSymbol')

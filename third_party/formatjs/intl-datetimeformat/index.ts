@@ -10,14 +10,8 @@ import {PartitionDateTimePattern} from '#packages/ecma402-abstract/DateTimeForma
 import {PartitionDateTimeRangePattern} from '#packages/ecma402-abstract/DateTimeFormat/PartitionDateTimeRangePattern.js'
 import {ToDateTimeFormattable} from '#packages/ecma402-abstract/DateTimeFormat/TemporalDateTime.js'
 import {DATE_TIME_PROPS} from '#packages/ecma402-abstract/DateTimeFormat/utils.js'
-import {
-  chainLegacy,
-  definedFields,
-  definePrototype,
-  defineService,
-  unwrapLegacy,
-  withoutName,
-} from '#packages/ecma402-abstract/defineService.js'
+import {definePrototype} from '#packages/ecma402-abstract/definePrototype.js'
+import {chainLegacy, definedFields, defineService, unwrapLegacy, withoutName} from '#packages/ecma402-abstract/defineService.js'
 import {joinParts} from '#packages/ecma402-abstract/utils.js'
 import {createSlots} from '#packages/ecma402-abstract/slots.js'
 import {locales as store} from '#packages/intl-datetimeformat/locales.js'

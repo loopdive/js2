@@ -3,7 +3,8 @@ import {ToString} from '#packages/ecma262-abstract/ToString.js'
 import {CoerceOptionsToObject} from '#packages/ecma402-abstract/CoerceOptionsToObject.js'
 import {GetOption} from '#packages/ecma402-abstract/GetOption.js'
 import {IsUnicodeLocaleIdentifierType} from '#packages/ecma402-abstract/IsUnicodeLocaleIdentifierType.js'
-import {definePrototype, defineService, definedFields, withoutName} from '#packages/ecma402-abstract/defineService.js'
+import {definePrototype} from '#packages/ecma402-abstract/definePrototype.js'
+import {defineService, definedFields, withoutName} from '#packages/ecma402-abstract/defineService.js'
 import {CanonicalizeLocaleList, ResolveLocale, readLocaleMatcher} from '#packages/ecma402-abstract/locales.js'
 import {createSlots} from '#packages/ecma402-abstract/slots.js'
 import {compareCollatorStrings} from '#packages/intl-collator/compare.js'
@@ -79,6 +80,13 @@ function initializeCollator(internalSlots: any, locales: unknown, options: unkno
   // https://www.unicode.org/reports/tr35/tr35-collation.html#Collation_Type_Fallback
   internalSlots.dataLocale = r.dataLocale
   internalSlots.comparisonCollation = usage === 'search' ? 'search' : (r.co ?? localeData.defaultCollation)
+}
+
+/** The slots of a collator without an object, for String.prototype.localeCompare. */
+export function createCollator(locales: unknown, options: unknown): unknown {
+  const slots = objectCreate(null)
+  initializeCollator(slots, locales, options)
+  return slots
 }
 
 // ECMA-402 §10.1 https://tc39.es/ecma402/#sec-the-intl-collator-constructor

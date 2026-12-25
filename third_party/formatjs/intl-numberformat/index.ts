@@ -1,12 +1,6 @@
 import {createFromConstructor, setDataProperty, TypeErrorConstructor} from '#packages/ecma262-abstract/intrinsics.js'
-import {
-  chainLegacy,
-  definedFields,
-  definePrototype,
-  defineService,
-  unwrapLegacy,
-  withoutName,
-} from '#packages/ecma402-abstract/defineService.js'
+import {definePrototype} from '#packages/ecma402-abstract/definePrototype.js'
+import {chainLegacy, definedFields, defineService, unwrapLegacy, withoutName} from '#packages/ecma402-abstract/defineService.js'
 import {joinParts} from '#packages/ecma402-abstract/utils.js'
 import {PartitionNumberRangePattern} from '#packages/ecma402-abstract/NumberFormat/PartitionNumberRangePattern.js'
 import {createSlots} from '#packages/ecma402-abstract/slots.js'

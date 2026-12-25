@@ -1,4 +1,5 @@
 // js2: lists and the reading of the packed tables, for the modules of this folder.
+import {numbers} from '#packages/ecma402-abstract/packed.js'
 import {setDataProperty} from '#packages/ecma262-abstract/intrinsics.js'
 
 const apply = Reflect.apply
@@ -42,4 +43,12 @@ export function rangeBefore(ranges: readonly (readonly number[])[], point: numbe
     else end = middle
   }
   return start - 1
+}
+
+/** Packed ranges: `;` between two, their numbers as `numbers` reads them. */
+export function parseRanges(text: string): number[][] {
+  const ranges: number[][] = []
+  const texts = textParts(text, ';')
+  for (let index = 0; index < texts.length; index++) append(ranges, numbers(texts[index]))
+  return ranges
 }

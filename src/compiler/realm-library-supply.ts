@@ -81,12 +81,16 @@ const sourceOf = (supply: RealmLibrarySupply): SourceSupply[] => {
   return text === undefined ? [] : [{ library, kind: "source", text }];
 };
 
-/** The libraries of `supplies` that a source of the program or a literal dynamic-code text of it names, with those they use. */
+/**
+ * The libraries of `supplies` that a source of the program or a literal dynamic-code text of it names, or that it needs
+ * for another reason (`isNeeded`), with those they use.
+ */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
   dynamicCode: readonly ParsedDynamicCode[],
+  isNeeded: (library: RealmLibrary) => boolean = () => false,
 ): DemandedLibraries {
   const codes = dynamicCode.map(({ code }) => code);
   const files = [...sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile), ...codes];
@@ -96,6 +100,7 @@ export function demandedLibraries(
     isHeld: () => (isHeld ??= holdsGlobalObjectIn(files)),
   };
   const named = supplies.filter(({ library }) => {
+    if (isNeeded(library)) return true;
     const texts = dynamicCode.filter(({ isComposed }) => !(library.isLarge && isComposed)).map(({ code }) => code);
     return sourceFiles.some((source) =>
       namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, globalObject),

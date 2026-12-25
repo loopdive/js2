@@ -24,7 +24,10 @@ describe("the members a program gets", () => {
   /** The constructors in the library for `code`. */
   function members(code: string, dynamicCode: readonly string[] = []): string {
     const parse = (text: string) => ts.createSourceFile("test.ts", text, ts.ScriptTarget.Latest, true);
-    const { text } = intlLibrary({ sourceFiles: [parse(code)] } as unknown as MultiTypedAST, dynamicCode.map(parse));
+    const { text } = intlLibrary(
+      { sourceFiles: [parse(code)] } as unknown as MultiTypedAST,
+      dynamicCode.map(parse),
+    ).supply;
     const added = [...text.matchAll(/^(?:defineType\("(\w+)"|defineMember\(intl, "(supportedValuesOf)")/gm)];
     return added.map(([, type, method]) => type ?? method).join();
   }
