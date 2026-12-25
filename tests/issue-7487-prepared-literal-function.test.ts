@@ -265,17 +265,6 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     expect(await runs('if (Function("return 1")() !== 2) throw 1;')).toBe("threw");
   });
 
-  it.each([
-    ["an assignment", "assignment", "Function = function () {};"],
-    ["a compound assignment", "compound assign", 'Function += "";'],
-    ["a destructuring target", "assignment", "[Function] = [0];"],
-  ])("refuses by name when the program has %s", async (_label, what, rest) => {
-    const source = `Function("return 1");\n${rest}`;
-    expect(errorsOf(await compile(source, SKIP_SEMANTIC, undefined, "refuse"))).toEqual([
-      `ir/from-ast: ${what} to undeclared identifier "Function" in <module-init>`,
-    ]);
-  });
-
   // (#8762) The global object holds the built-in, so a Script's site asks it when it runs.
   it.each([
     ["`delete`", "delete Function;", "typeof Function"],
@@ -285,6 +274,10 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
       'Function("return 1")() + new Function("return 1")()',
     ],
     ["a write through script `this`", "this.Function = String;", 'Function("return 1")'],
+    // (#9307) A write of the bare name goes to the same property.
+    ["an assignment", "Function = function () {};", 'typeof Function("return 1")'],
+    ["a compound assignment", 'Function += "";', "typeof Function"],
+    ["a destructuring target", "[Function] = [0];", "typeof Function"],
   ])("a site makes its function before %s, as in node", async (_label, write, after) => {
     const source = `var f = Function("a", "return a + 1"); ${write} var out = f(1) + " " + (${after});`;
     await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -375,7 +368,7 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 
   it("answers a reached site whose body does not lower with the body's own refusal", async () => {
     expect(errorsOf(await compile('Function("tag", "return tag`x`")();', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: unsupported expression kind TaggedTemplateExpression in __js2wasm_dynamic_function_0",
+      "ir/from-ast: tagged template in code run on demand (__js2wasm_dynamic_function_0)",
     ]);
   });
 });
