@@ -36,6 +36,8 @@ With #9259 three ES5 files of test262 stay open whose texts are known:
   does too. The trampoline already passes it. One rule for the contract, the lowering and the presentation.
 - `function-at-script-start.ts`: where strict code cannot hold the function, `Function` gets the text with its evals
   written, and a mark that gives `toString` the text it had.
+- `guarded-eval-call.ts`: a written eval asks what `eval` holds where the program may replace it. `isGuardedCallee` tells
+  that question from an eval, so such a text may also be one of a strict program's `Function`.
 - `nested-eval-texts.ts`: an eval by a name that the text itself stores `eval` in runs at the script's start, guarded by
   what the name holds. `runInPlace` is the one form a text takes at its call, in the program and in a text.
 
@@ -52,11 +54,14 @@ argument, no second form of a written eval.
 ## Result
 
 Measured 2026-12-25 on the IR path, standalone, on top of #9259: of 526 files of test262 with `eval`, a `Function` text
-or `with`, 486 pass (484 before), none is lost. `S11.1.1_A4.1.js` passes too.
+or `with`, 487 pass (484 before), none is lost. The three files above are the new ones.
 
 A review with fresh context ran 147 programs against node. It found that a store by such an eval could miss its
 variable in strict code, and that `var` without a name was accepted in a `Function` text (older) and in such an eval.
 Both are fixed. A strict program whose `Function` text stores into a global no longer fails to compile where it also
 prints an object (older).
+
+The change to `guarded-eval-call.ts` came after the full measurement; the 77 files with a `Function` text ran again after
+it: 74 pass, none is lost.
 
 Tests: `tests/issue-9348-function-texts-of-strict-code.test.ts`.

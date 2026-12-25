@@ -7,7 +7,6 @@ import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { functionLeavingItsScope } from "./function-site-texts.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
-import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /**
  * The function that `texts` make. One that may not run as a script of its own stands at the script's start. Strict code
@@ -23,9 +22,8 @@ export function functionOfTexts(texts: readonly string[], rewrite: EvalRewrite):
     const expression = code.replace("function anonymous", `function ${textMark(text)}`);
     return runAtScriptStart(rewrite, `({ anonymous: ${expression} }).anonymous`);
   }
-  // The names the rewrite makes are the entry's, which no other script reads.
   const head = text.slice(0, declaration!.body!.getStart() - declaration!.getStart() + "{\n".length);
-  if (code === text || !code.startsWith(head) || code.includes(WRITTEN_NAME_PREFIX)) return asked(texts);
+  if (code === text || !code.startsWith(head)) return asked(texts);
   return asked([...texts.slice(0, -1), textMark(text) + code.slice(head.length, -2)]);
 }
 

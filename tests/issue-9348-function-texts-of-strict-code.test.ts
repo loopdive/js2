@@ -19,6 +19,9 @@ describe("#9348 a Function text of strict code", () => {
       var a = make(), b = make(); var out = "" + (a().callee === a) + (b(1).callee === b) + b(1, 2).length + (a === b);`,
     "holds an eval, and answers the text it had": `"use strict";
       var f = new Function("a", "return eval('this') === a"); var out = "" + f(this) + f(1) + f + f.length;`,
+    "holds an eval beside one whose text is not known, until the program replaces the function": `"use strict";
+var o = { run: function (text) { return eval(text); } }; var f = Function("return eval('this')"), out = String(f() === this);
+globalThis["ev" + "al"] = function (text) { return "own " + text; }; out += f();`,
     "is no program with an unfinished declaration": `"use strict"; var out = "";
       for (var make of [() => Function("arguments = 1; var"), () => Function("return arguments; var a,;")])
         try { make(); out += "made"; } catch (e) { out += e.name; }`,

@@ -6,6 +6,7 @@
  * realm's function is the value the global held before the program's first statement.
  */
 import { ts } from "../../ts-api.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
 import { isInWith } from "./literal-eval-site.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
@@ -23,6 +24,14 @@ export function guardedEvalCall(call: ts.CallExpression, inlined: string, declar
   const args = call.arguments.map((argument) => argument.getText()).join(", ");
   const other = declaresInCaller || isInWith(call) ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
   return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
+}
+
+/** Whether `name` is the callee that {@link guardedEvalCall} reads: it evaluates nothing, for its text is written. */
+export function isGuardedCallee(name: ts.Identifier): boolean {
+  const call = name.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== name) return false;
+  const guard = skipOuterExpressions(call.expression);
+  return ts.isArrowFunction(guard) && guard.parameters[0]?.name.getText() === CALLEE;
 }
 
 /** Whether the written `code` compares a callee with the realm's `eval`. */
