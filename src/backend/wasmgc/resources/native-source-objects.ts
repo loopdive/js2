@@ -17,6 +17,7 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
+import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import {
   ownRegExpMethodBody,
   ownRegExpProtocol,
@@ -250,6 +251,7 @@ export interface NativeSourceObjectDependencies
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
   readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
+  readonly regexpLegacy?: NativeRealmRegExpLegacy;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
@@ -606,6 +608,9 @@ const ROWS = {
   "js.object.shared-regexp": {
     binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
     literals: ["lastIndex"],
+  },
+  "js.object.set-regexp-input": {
+    binds: ({ regexpLegacy }) => regexpLegacy?.setInput ?? fail("missing RegExp.input"),
   },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
   // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
