@@ -27,7 +27,11 @@ const SLOW = 180_000;
 it.each([
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  ["ToPrimitive of a constructor, whose valueOf is read first", 'var s = "" + Array;', "%Array%"],
+  [
+    "a static the realm leaves out, by a key known at run time",
+    'function read(o, k) { return o[k]; } var f = read(Object, "group" + "By");',
+    "%Object%",
+  ],
   // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
   // answers isFrozen and isSealed false before any walk.)
   ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],

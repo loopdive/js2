@@ -13,6 +13,7 @@
 // also be run manually: NODE_OPTIONS=--max-old-space-size=3072 node
 // scripts/build-runtime-eval-provider.mjs
 
+import "./lib/direct-path.mjs";
 import {
   RUNTIME_EVAL_IMPORT_MODULE,
   RUNTIME_EVAL_PROVIDER_COMPILE_OPTIONS,
