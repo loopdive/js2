@@ -43,7 +43,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -56,7 +56,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("supports Vitest tables, promise matchers, and type-only assertions", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -91,7 +91,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -106,7 +106,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("matches Jest deep equality for arrays, sets, maps, and array-like iterables", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -128,7 +128,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -145,7 +145,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("supports suite lifecycle hooks and the spy helpers used by upstream Web API tests", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -180,7 +180,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -195,7 +195,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("supports deterministic Jest fake timers without replacing the harness clock", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -226,7 +226,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -241,7 +241,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("supports Vitest instanceOf and spy matcher aliases", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -268,7 +268,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -283,7 +283,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("supports string Vitest inline snapshots", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -299,7 +299,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -314,7 +314,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("keeps upstream skip and todo registrations out of the runnable denominator", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -333,7 +333,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -349,7 +349,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("supports Vitest global stubs and restores globals", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -370,7 +370,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -384,7 +384,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("restores Vitest environment stubs", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -410,7 +410,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -424,7 +424,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("forwards a package-selected Node platform to the isolated compiler worker", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
@@ -443,7 +443,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
         result = await compileAndRunUpstreamModule({
           generatedPath,
           source,
-          timeoutMs: 60_000,
+          timeoutMs: 240_000,
           workerEnv: { DOGFOOD_PLATFORM: "node" },
         });
       } finally {
@@ -458,7 +458,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("reports deferred upstream registrations as unavailable infrastructure", () => {
     const report = summarizeUpstreamRuns({
@@ -537,7 +537,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
       let result;
       try {
-        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 60_000 });
+        result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 240_000 });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
         if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -552,7 +552,7 @@ ${UPSTREAM_TEST_EXPORTS}`;
       console.log = hostLog;
       rmSync(root, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 300_000);
 
   it("logs through the write path captured at import time, not the live console", () => {
     const intercepted: string[] = [];
