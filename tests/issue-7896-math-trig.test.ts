@@ -6,8 +6,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
-import { TRIG_STORAGE_CONTENTS, TRIG_STORAGE_FUNCTIONS } from "../src/stdlib/math/scratch.js";
-import { mathLibraryClosure } from "../src/stdlib/math/index.js";
+import { mathGlobalsOf, mathLibraryClosure } from "../src/stdlib/math/index.js";
+import { POW_STEPS } from "../src/stdlib/math/pow.js";
+import { TRIG_STORAGE_FUNCTIONS } from "../src/stdlib/math/storage.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -72,19 +73,26 @@ out += Math.tan(p) + "," + sin(p) + "," + Math.cos(p, out += "e") + "," + (Math.
   });
 });
 
-describe("#7896 — the reduction's state is one resource of the modules that reduce", () => {
+describe("#7896 — module state is held only by the modules that use it", () => {
   it("is reached by sin, cos and tan alone, each with every accessor", () => {
     for (const member of ["sin", "cos", "tan"])
       expect(mathLibraryClosure([member])).toEqual(expect.arrayContaining([...TRIG_STORAGE_FUNCTIONS]));
     const others = mathLibraryClosure(["exp", "log", "pow", "atan2", "asin", "acos", "log2", "log10", "sinh"]);
-    expect(others.filter((fn) => "buildOver" in fn)).toEqual([]);
+    expect(others.filter((fn) => TRIG_STORAGE_FUNCTIONS.includes(fn))).toEqual([]);
   });
 
-  const TABLE = TRIG_STORAGE_CONTENTS.table.length;
-  const storageOf = (wat: string) => ({
-    globals: wat.match(/\(global \$__math_trig_\w+/g)?.length ?? 0,
-    tables: wat.match(new RegExp(`array\\.new_fixed \\S+ ${TABLE}\\b`, "g"))?.length ?? 0,
-  });
+  const tableLength = (functions: Parameters<typeof mathGlobalsOf>[0]) =>
+    mathGlobalsOf(functions).flatMap((global) => (global.kind === "table" ? [global.values.length] : []))[0]!;
+  const TRIG_TABLE = tableLength(TRIG_STORAGE_FUNCTIONS);
+  const POW_TABLE = tableLength(POW_STEPS);
+  const storageOf = (wat: string) => {
+    const tablesOf = (length: number) => wat.match(new RegExp(`array\\.new_fixed \\S+ ${length}\\b`, "g"))?.length ?? 0;
+    return {
+      globals: wat.match(/\(global \$__math_\w+/g)?.length ?? 0,
+      trigTables: tablesOf(TRIG_TABLE),
+      powTables: tablesOf(POW_TABLE),
+    };
+  };
 
   // An ordinary module with top-level code seeds the whole `Math` namespace (#7897), so that row exports functions.
   const EXPORT = "export function f(x: number): number { return";
@@ -93,21 +101,26 @@ describe("#7896 — the reduction's state is one resource of the modules that re
       "the ordinary pipeline",
       (source: string) => compile(source, { target: "standalone", emitWat: true }),
       `${EXPORT} Math.sin(x) + Math.cos(x) + Math.tan(x) + Math.sin(x + 1); }`,
+      `${EXPORT} Math.pow(x, 3.5) + Math.pow(x, 0.3); }`,
       `${EXPORT} Math.exp(x); }`,
     ],
     [
       "the Prepared path",
       (source: string) => compileAfterRpc(source, { ...runnerOptions(), emitWat: true }),
       "var a = Math.sin(3) + Math.cos(4) + Math.tan(5) + Math.sin(6);",
+      "var a = Math.pow(3, 3.5) + Math.pow(4, 0.3);",
       "var a = Math.exp(3);",
     ],
-  ])("is held once, and only when needed — %s", { timeout: SLOW }, async (_name, compileIn, using, other) => {
-    const both = await compileIn(using);
-    expect(both.success, JSON.stringify(both.errors)).toBe(true);
-    expect(storageOf(both.wat)).toEqual({ globals: 4, tables: 1 });
-    const none = await compileIn(other);
-    expect(none.success, JSON.stringify(none.errors)).toBe(true);
-    expect(storageOf(none.wat)).toEqual({ globals: 0, tables: 0 });
+  ])("is held once, and only when needed — %s", { timeout: SLOW }, async (_name, compileIn, trig, pow, none) => {
+    for (const [source, storage] of [
+      [trig, { globals: 4, trigTables: 1, powTables: 0 }],
+      [pow, { globals: 1, trigTables: 0, powTables: 1 }],
+      [none, { globals: 0, trigTables: 0, powTables: 0 }],
+    ] as const) {
+      const result = await compileIn(source);
+      expect(result.success, JSON.stringify(result.errors)).toBe(true);
+      expect(storageOf(result.wat)).toEqual(storage);
+    }
   });
 });
 

@@ -37,7 +37,15 @@ export const F64_HIGH_PART: MathLibraryFunction = {
   name: "__f64_high_part",
   arity: 1,
   callees: [],
-  build: buildF64HighPartBody,
+  build: () => buildF64HighPartBody(32),
+};
+
+/** `x` with its low 27 bits cleared: the leading 26 bits of its significand, so a product of two is exact. */
+export const F64_HIGH_26: MathLibraryFunction = {
+  name: "__f64_high_26",
+  arity: 1,
+  callees: [],
+  build: () => buildF64HighPartBody(27),
 };
 
 /** `x` rounded away from zero to 23 bits, by at most two units of the last of them. */
@@ -57,7 +65,7 @@ export const F64_SIGNIFICAND: MathLibraryFunction = {
 };
 
 /**
- * `v * 2^k` for an integer k in [-1075, 1024], rounded once. 2^k itself is not
+ * `v * 2^k` for an integer k in [-1077, 1024], rounded once. 2^k itself is not
  * a double at either end of that range, so those ends take two exact steps.
  */
 export const F64_SCALE: MathLibraryFunction = {

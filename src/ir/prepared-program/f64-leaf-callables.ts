@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // The pure f64 leaf callables of a Prepared program: functions of f64 parameters and one f64 result that need no
-// carrier and call only each other. The trig accessors among them address module storage
-// (`src/wasm/physical/trig-storage.ts`). A program reaches a leaf through the canonical provider that names it by
+// carrier and call only each other. The storage accessors among them address module state
+// (`src/wasm/physical/math-storage.ts`). A program reaches a leaf through the canonical provider that names it by
 // symbol: the remainder recipes behind `%`, and the Math library.
 
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
@@ -11,14 +11,14 @@ import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js
 import { NUMBER_REMAINDER_DECLARATIONS } from "../runtime/number-remainder-callables.js";
 import {
   MATH_LIBRARY,
+  mathGlobalsOf,
   mathLibraryMember,
-  TRIG_STORAGE_CONTENTS,
   withMathCallees,
   type MathLibraryFunction,
 } from "../../stdlib/math/index.js";
 import type { WasmFunction } from "../../wasm/model/module-records.js";
 import { buildNumberRemainderBody } from "../../wasm/physical/number-remainder.js";
-import type { TrigGlobalContents } from "../../wasm/physical/trig-storage.js";
+import type { MathGlobal } from "../../wasm/physical/math-storage.js";
 
 export interface F64LeafCallable {
   /**
@@ -53,13 +53,13 @@ export function f64LeafCallable(symbol: string): F64LeafCallable | undefined {
   return F64_LEAF_CALLABLES.find((leaf) => leaf.ref.name === symbol);
 }
 
-/** What the trig storage of a module holds that emits the leaves `symbols` name; undefined when none addresses it. */
-export function f64LeafStorage(symbols: readonly string[]): TrigGlobalContents | undefined {
-  const addressesStorage = (symbol: string): boolean => {
-    const body = f64LeafCallable(symbol)?.body;
-    return typeof body === "object" && "buildOver" in body;
-  };
-  return symbols.some(addressesStorage) ? TRIG_STORAGE_CONTENTS : undefined;
+/** The library functions among the bodies of `leaves`. */
+const libraryBodies = (leaves: readonly F64LeafCallable[]): readonly MathLibraryFunction[] =>
+  leaves.flatMap(({ body }) => (typeof body === "function" ? [] : [body]));
+
+/** The storage a module holds that emits the leaves `symbols` name. */
+export function f64LeafGlobals(symbols: readonly string[]): readonly MathGlobal[] {
+  return mathGlobalsOf(libraryBodies(symbols.flatMap((symbol) => f64LeafCallable(symbol) ?? [])));
 }
 
 /** Whether `ref` is the binding of a leaf. */
@@ -76,8 +76,6 @@ export function f64LeafSymbol({ implementation }: RuntimeProviderDefinition): st
 /** The leaves the given provider symbols select, with everything those call, in list order. */
 export function f64LeafClosure(symbols: ReadonlySet<string | undefined>): readonly F64LeafCallable[] {
   const selected = F64_LEAF_CALLABLES.filter((leaf) => symbols.has(leaf.ref.name));
-  const called: ReadonlySet<unknown> = withMathCallees(
-    selected.flatMap(({ body }) => (typeof body === "function" ? [] : [body])),
-  );
+  const called: ReadonlySet<unknown> = withMathCallees(libraryBodies(selected));
   return F64_LEAF_CALLABLES.filter((leaf) => selected.includes(leaf) || called.has(leaf.body));
 }

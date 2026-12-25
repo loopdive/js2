@@ -1,169 +1,136 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// The algorithm in this file is ported from V8's src/base/ieee754.cc, which
-// carries these notices:
+// The algorithm in this file is ported from Arm's optimized-routines v24.05
+// (math/pow.c), which carries this notice:
 //
-// The following is adapted from fdlibm (http://www.netlib.org/fdlibm).
-//
-// ====================================================
-// Copyright (C) 1993-2004 by Sun Microsystems, Inc. All rights reserved.
-//
-// Developed at SunSoft, a Sun Microsystems, Inc. business.
-// Permission to use, copy, modify, and distribute this
-// software is freely granted, provided that this notice
-// is preserved.
-// ====================================================
-//
-// The original source code covered by the above license above has been
-// modified significantly by Google Inc.
-// Copyright 2016 the V8 project authors. All rights reserved.
-//
-// V8's licence text is in THIRD_PARTY_NOTICES.md at the repository root.
+// Copyright (c) 2018-2020, Arm Limited.
+// SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 import type { MathLibraryFunction } from "./index.js";
-import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
+import { EXP_STEPS_OFFSET, POW_TABLE } from "./pow-table.js";
+import { storageAccessor } from "./storage.js";
+import { F64_HIGH_26, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE } from "./words.js";
+import type { MathGlobal } from "../../wasm/physical/math-storage.js";
+import {
+  buildPowIntervalEntryBody,
+  buildPowOctaveBody,
+  buildPowReducedBody,
+  buildPowScaleBody,
+  buildPowStepEntryBody,
+} from "../../wasm/physical/pow-steps.js";
+
+const TABLE: MathGlobal = { name: "__math_pow_table", kind: "table", values: POW_TABLE };
+
+const intervalEntry = (name: string, offset: number): MathLibraryFunction =>
+  storageAccessor(name, 1, [TABLE], buildPowIntervalEntryBody(offset));
+const stepEntry = (name: string, offset: number): MathLibraryFunction =>
+  storageAccessor(name, 1, [TABLE], buildPowStepEntryBody(EXP_STEPS_OFFSET + offset));
+
+/** The steps on bits, in library order; `pow-steps.ts` says what each answers. */
+export const POW_STEPS: readonly MathLibraryFunction[] = [
+  { name: "__math_pow_octave", arity: 1, callees: [], build: buildPowOctaveBody },
+  { name: "__math_pow_reduced", arity: 1, callees: [], build: buildPowReducedBody },
+  intervalEntry("__math_pow_inverse", 0),
+  intervalEntry("__math_pow_log", 1),
+  intervalEntry("__math_pow_log_rest", 2),
+  stepEntry("__math_pow_step", 0),
+  stepEntry("__math_pow_step_error", 1),
+  { name: "__math_pow_scale", arity: 2, callees: [], build: buildPowScaleBody },
+];
 
 /**
- * pow(x, y) = 2^(y * log2|x|), signed for a negative x and an odd integer y.
+ * pow(x, y) = exp(y * log|x|), signed for a negative x and an odd integer y.
  *
- *   1. log2|x| = t1 + t2 to about 70 bits: |x| = 2^n * m with m near 1 or 1.5,
- *      then a series in s = (m - bp) / (m + bp). Where |y| >= 2^31 the result
- *      is finite only for |x| within 2^-20 of 1, and a cubic in |x| - 1 does.
- *   2. y * log2|x| = p_h + p_l, with y split at its low word so that the
- *      leading product is exact.
- *   3. 2^(p_h + p_l) = 2^n * exp(the fraction), as in `Math_exp`.
+ *   1. log|x| = hi + lo to about 68 bits: |x| = 2^k * z with z in one of 128
+ *      intervals of [0.7057, 1.4115), whose centre c has 1/c and log(c) in the
+ *      table, then a polynomial in r = z/c - 1.
+ *   2. y * log|x| = p_h + p_l, with both factors split so that the leading
+ *      product is exact.
+ *   3. exp(p_h + p_l) = 2^(n/128) * exp(r), the power of two from the table.
  *
- * The reference tests high words; each test here is the same comparison
- * against the double with that high word and a zero low word. A value "with
- * its low word cleared" is `__f64_high_part(v)`.
+ * `parity` is 0 when x is negative and y is not an integer (the result is NaN
+ * unless x is -0 or -Infinity), 1 when x is negative and y is an odd integer
+ * (the result is negated), 2 otherwise. A y of 2^53 or more is an even integer.
  *
- * `parity` folds the reference's sign test and its `yisint`: 0 when x is
- * negative and y is not an integer (the result is NaN unless x is -0 or
- * -Infinity), 1 when x is negative and y is an odd integer (the result is
- * negated), 2 otherwise. A y of 2^53 or more is an even integer.
+ * A positive normal x and a |y| below 2^63 skip every special case at once.
  *
- * Where |y| is huge and |x| is not near 1, the result overflows when |x| - 1
- * and y have the same sign and underflows otherwise.
+ * Where |y| >= 2^63 the result overflows when |x| - 1 and y have the same sign
+ * and underflows otherwise.
  *
- * In step 3 the reference divides by `(t1 - 2) - (w + z * w)`, where fdlibm
- * computes `(z * t1) / (t1 - 2) - (w + z * w)`. The two differ by one ulp on
- * about 3 % of inputs; node 22 returns the reference's value, so this does.
- *
- * The reference adds n to the exponent field of the result, and calls scalbn
- * where that leaves a subnormal. `__f64_scale` multiplies by 2^n instead: the
- * same double, and the multiplier does not wait for the result's own bits.
+ * The reference scales a subnormal result with one rounding, `__f64_scale` with
+ * a second one. That stays within one ulp and leaves an exact result exact.
  */
 const POW_SOURCE = `
 export function Math_pow(x: number, y: number): number {
-  if (y === 0) return 1;
-  if (x !== x || y !== y) return 0 / 0;
-  let ax: number = Math.abs(x);
-  let ay: number = Math.abs(y);
-  let parity: number = 2;
-  if (__f64_hi(x) < 0 && ay < 9007199254740992) {
-    parity = ay !== Math.trunc(ay) ? 0 : 2 - (ay - 2 * Math.floor(ay / 2));
-  }
-  if (ay > 1.7976931348623157e308) {
-    if (ax === 1) return 0 / 0;
-    if (ax > 1) return y > 0 ? ay : 0;
-    return y < 0 ? ay : 0;
-  }
-  if (y === 1) return x;
-  if (y === -1) return 1 / x;
   if (y === 2) return x * x;
-  if (y === 0.5 && parity === 2) return Math.sqrt(x);
-  let sign: number = parity === 1 ? -1 : 1;
-  if (ax === 0 || ax === 1 || ax > 1.7976931348623157e308) {
-    if (parity === 0 && ax === 1) return 0 / 0;
-    return sign * (y < 0 ? 1 / ax : ax);
-  }
-  if (parity === 0) return 0 / 0;
-  let t1: number = 0;
-  let t2: number = 0;
-  let u: number = 0;
-  let v: number = 0;
-  if (ay >= 2147485696) {
-    if (ay >= 18446761665895596032 || ax < 0.9999995231628418 || ax >= 1.0000009536743164) {
-      return (ax - 1) * y > 0 ? sign / 0 : sign * 0;
+  let ax: number = x;
+  let ay: number = Math.abs(y);
+  let sign: number = 1;
+  let k: number = 0;
+  if (!(x >= 2.2250738585072014e-308 && x <= 1.7976931348623157e308 && ay < 9223372036854775808)) {
+    if (y === 0) return 1;
+    if (x !== x || y !== y) return 0 / 0;
+    ax = Math.abs(x);
+    if (ay > 1.7976931348623157e308) {
+      if (ax === 1) return 0 / 0;
+      if (ax > 1) return y > 0 ? ay : 0;
+      return y < 0 ? ay : 0;
     }
-    let d: number = ax - 1;
-    let q: number = (d * d) * (0.5 - d * (0.3333333333333333 - d * 0.25));
-    u = 1.4426950216293335 * d;
-    v = d * 1.9259629911266175e-8 - q * 1.4426950408889634;
-    t1 = __f64_high_part(u + v);
-    t2 = v - (t1 - u);
-  }
-  if (ay < 2147485696) {
-    let n: number = -1023;
+    let parity: number = 2;
+    if (__f64_hi(x) < 0 && ay < 9007199254740992) {
+      parity = ay !== Math.trunc(ay) ? 0 : 2 - (ay - 2 * Math.floor(ay / 2));
+    }
+    if (parity === 1) sign = -1;
+    if (ax === 0 || ax > 1.7976931348623157e308) return sign * (y < 0 ? 1 / ax : ax);
+    if (parity === 0) return 0 / 0;
+    if (ay >= 9223372036854775808) return ax === 1 ? 1 : (ax - 1) * y > 0 ? 1 / 0 : 0;
     if (ax < 2.2250738585072014e-308) {
-      ax = ax * 9007199254740992;
-      n = -1076;
+      ax = ax * 4503599627370496;
+      k = -52;
     }
-    let hx: number = __f64_hi(ax);
-    let e: number = Math.floor(hx * 9.5367431640625e-7);
-    let j: number = hx - e * 0x100000;
-    n = n + e;
-    let k: number = j > 0x3988e && j < 0xbb67a ? 1 : 0;
-    let ix: number = j + 0x3ff00000;
-    ax = __f64_significand(ax);
-    if (j >= 0xbb67a) {
-      n = n + 1;
-      ix = ix - 0x100000;
-      ax = ax * 0.5;
-    }
-    let bp: number = 1 + 0.5 * k;
-    u = ax - bp;
-    v = 1 / (ax + bp);
-    let ss: number = u * v;
-    let s_h: number = __f64_high_part(ss);
-    let t_h: number = __f64_from_words(Math.floor(ix / 2) + 0x20080000 + k * 0x40000, 0);
-    let t_l: number = ax - (t_h - bp);
-    let s_l: number = v * ((u - s_h * t_h) - s_h * t_l);
-    let s2: number = ss * ss;
-    let r: number = s2 * s2 * (0.5999999999999946 + s2 * (0.4285714285785502 + s2 * (0.33333332981837743 + s2 * (0.272728123808534 + s2 * (0.23066074577556175 + s2 * 0.20697501780033842))))) + s_l * (s_h + ss);
-    s2 = s_h * s_h;
-    t_h = __f64_high_part(3 + s2 + r);
-    t_l = r - ((t_h - 3) - s2);
-    u = s_h * t_h;
-    v = s_l * t_h + t_l * ss;
-    let l_h: number = __f64_high_part(u + v);
-    let l_l: number = v - (l_h - u);
-    let z_h: number = 0.9617967009544373 * l_h;
-    let z_l: number = -7.028461650952758e-9 * l_h + l_l * 0.9617966939259756 + k * 1.350039202129749e-8;
-    let dp_h: number = k * 0.5849624872207642;
-    t1 = __f64_high_part(((z_h + z_l) + dp_h) + n);
-    t2 = z_l - (((t1 - n) - dp_h) - z_h);
   }
-  let y1: number = __f64_high_part(y);
-  let p_l: number = (y - y1) * t1 + y * t2;
-  let p_h: number = y1 * t1;
-  let z: number = p_l + p_h;
-  if (z >= 1024) {
-    if (z > 1024 || p_l + 8.008566259537294e-17 > z - p_h) return sign / 0;
+  if (ay <= 1) {
+    if (y === 0.5) return Math.sqrt(x);
+    if (y === 1) return x;
+    if (y === -1) return 1 / x;
   }
-  if (z <= -1075) {
-    if (z < -1075 || p_l <= z - p_h) return sign * 0;
-  }
-  let m: number = 0;
-  let zh: number = Math.abs(__f64_high_part(z));
-  if (zh >= 0.5000004768371582) {
-    m = Math.floor(zh + 0.5);
-    if (z < 0) m = -m;
-    p_h = p_h - m;
-  }
-  let t: number = __f64_high_part(p_l + p_h);
-  u = t * 0.6931471824645996;
-  v = (p_l - (t - p_h)) * 0.6931471805599453 + t * -1.904654299957768e-9;
-  z = u + v;
-  let w: number = v - (z - u);
-  t = z * z;
-  t1 = z - t * (0.16666666666666602 + t * (-0.0027777777777015593 + t * (0.00006613756321437934 + t * (-0.0000016533902205465252 + t * 4.1381367970572385e-8))));
-  return __f64_scale(sign * (1 - ((z * t1) / ((t1 - 2) - (w + z * w)) - z)), m);
+  k = k + __math_pow_octave(ax);
+  let z: number = __math_pow_reduced(ax);
+  let inverse: number = __math_pow_inverse(ax);
+  let z_h: number = __f64_high_part(z + 2.384185791015625e-7);
+  let r_h: number = z_h * inverse - 1;
+  let r_l: number = (z - z_h) * inverse;
+  let r: number = r_h + r_l;
+  let t1: number = k * 0.6931471805598903 + __math_pow_log(ax);
+  let t2: number = t1 + r;
+  let ar: number = -0.5 * r;
+  let ar2: number = r * ar;
+  let ar_h: number = -0.5 * r_h;
+  let ar2_h: number = r_h * ar_h;
+  let hi: number = t2 + ar2_h;
+  let lo: number = k * 5.497923018708371e-14 + __math_pow_log_rest(ax) + (t1 - t2 + r) + r_l * (ar + ar_h) + (t2 - hi + ar2_h) + r * ar2 * (-0.6666666666666679 + r * 0.5000000000000007 + ar2 * (0.7999999995323976 + r * -0.6666666663487739 + ar2 * (-1.142909628459501 + r * 1.0000415263675542)));
+  let l: number = hi + lo;
+  let l_h: number = __f64_high_26(l);
+  let l_l: number = l - l_h + (hi - l + lo);
+  let y_h: number = __f64_high_26(y);
+  let p_h: number = y_h * l_h;
+  let p_l: number = (y - y_h) * l_h + y * l_l;
+  if (p_h >= 710) return sign / 0;
+  if (p_h <= -746) return sign * 0;
+  let shifted: number = p_h * 184.6649652337873 + 6755399441055744;
+  let n: number = shifted - 6755399441055744;
+  r = p_h + n * -0.005415212348111709 + n * -1.2864023111638346e-14 + p_l;
+  let step: number = __math_pow_step(shifted);
+  t2 = r * r;
+  t1 = __math_pow_step_error(shifted) + r + t2 * (0.49999999999996786 + r * 0.16666666666665886) + t2 * t2 * (0.0416666808410674 + r * 0.008333335853059549);
+  z = sign * (step + step * t1);
+  if (Math.abs(p_h) < 708) return __math_pow_scale(z, shifted);
+  return __f64_scale(z, Math.floor(n * 0.0078125));
 }
 `;
 
 export const MATH_POW: MathLibraryFunction = {
   name: "Math_pow",
   arity: 2,
-  callees: [F64_HIGH_WORD, F64_FROM_WORDS, F64_HIGH_PART, F64_SIGNIFICAND, F64_SCALE],
+  callees: [F64_HIGH_WORD, F64_HIGH_PART, F64_HIGH_26, F64_SCALE, ...POW_STEPS],
   source: POW_SOURCE,
 };
