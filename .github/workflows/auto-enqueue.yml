@@ -103,6 +103,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/enqueue-green-prs.mjs
+            scripts/lib
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v6
         with:
