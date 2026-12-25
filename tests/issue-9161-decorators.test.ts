@@ -75,6 +75,44 @@ describe("#9161 — decorators on the Prepared path", { timeout: 240_000 }, () =
       log.push(error(() => { class B { @(() => "") f; } }));
       var out = log.join();`));
 
+  it("types nothing by the checker's contract of a decorator written in place", () =>
+    agrees(`${LOG}
+      class C {
+        @((g) => function () { return g.call(this) + 1; }) m() { return 1; }
+        @(() => () => "s") n() { return 1; }
+        @((value, { kind, name }) => { if (kind === "getter") return function () { return name + value.call(this); }; })
+        get x() { return 2; }
+        @(() => (function (v) { this.kept = v; })) set y(v) {}
+        @(() => () => 7) #p() { return 1; }
+        p() { return this.#p(); }
+        @(() => (v) => v + "!") f = 1;
+      }
+      var c = new C();
+      c.y = 5;
+      var access = 1;
+      var out = [c.m(), c.n(), c.x, c.kept, c.p(), c.f, access].join();`));
+
+  it("runs static blocks on what the class's decorators answer", () =>
+    agrees(`
+      class D {}
+      var seen;
+      @(() => D) class C { static { seen = this === D; } }
+      var out = [seen, C === D].join();`));
+
+  // Not node's answer: no `super` of a decorator runs on the down-level output.
+  it("reads `super` in an element's decorator from the code around the class", () =>
+    agreesWithNode(
+      `var log = [];
+      class A { static d() { log.push("outer"); } }
+      class Z { d() { log.push("inner"); } }
+      class K extends A { static t() { class C extends Z { @(super.d) m() { return super.d; } @(super.d) f; } } }
+      K.t();
+      var out = log.join();`,
+      true,
+      options,
+      () => "outer,outer",
+    ));
+
   it.each([
     [
       "a context member it does not make",
@@ -82,10 +120,12 @@ describe("#9161 — decorators on the Prepared path", { timeout: 240_000 }, () =
       "addInitializer",
     ],
     ["a decorated auto-accessor", "function d() {} class C { @d accessor x; }", "auto-accessor"],
+    ["a destructured context member", "function d(v, { access }) {} @d class C {}", "access"],
+    ["the class's name in decorator code", "class C { @(() => () => C) static x = 1; }", "code of its decorators"],
     ["a decorated parameter", "function d() {} class C { m(@d x) {} }", "parameter"],
   ])("refuses %s by name", async (_label, source, named) => {
     const result = await compile(source, options, undefined, "refuse");
-    const refusal = result.errors.find(({ code }) => code === "class-definition-evaluation");
-    expect(refusal?.message).toContain(named);
+    expect(result.success).toBe(false);
+    expect(result.errors.map(({ message }) => message).join()).toContain(named);
   });
 });

@@ -11,10 +11,11 @@
  *
  * The context a decorator gets has `kind`, `name` and, for an element, `static` and `private`. `addInitializer`,
  * `access` and `metadata` are not made: select refuses a program that names one, a decorated auto-accessor and
- * TypeScript's decorators of parameters ({@link decoratorRefusal}).
+ * TypeScript's decorators of parameters ({@link decoratorRefusal}). A name the program computes is not found there and
+ * reads `undefined`.
  */
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { decoratorsOf, isDecorated, isStaticElement } from "../../shared/class-syntax.js";
+import { isBindingSiteName, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { decoratorsOf, hasDecorators, isDecorated, isStaticElement } from "../../shared/class-syntax.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -25,6 +26,7 @@ import {
 } from "../functions/function-object-lowering.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { irBool } from "../numeric/boolean-brand.js";
+import { boxedBoolean, boxedString } from "../objects/boxed-constants.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
 import { recordSlot, setRecordSlot } from "../objects/realm-record.js";
@@ -73,9 +75,18 @@ export function evaluateDecorator(
 export const evaluateDecorators = (cx: DecoratorHost, node: ts.Node): readonly EvaluatedDecorator[] =>
   decoratorsOf(node).map(({ expression }) => cx.evaluateDecorator(expression));
 
-/** The elements in the order their decorators are called: methods and accessors before fields, static ones first. */
-export const decorationOrder = (element: ts.ClassElement): number =>
-  (ts.isPropertyDeclaration(element) ? 2 : 0) + (isStaticElement(element) ? 0 : 1);
+/** What calls the decorators of `element` and defines it, once all elements are evaluated. */
+export interface ElementDefinition {
+  readonly element: ts.ClassElement;
+  readonly define: () => void;
+}
+
+/** Defines the elements in the order their decorators are called: methods and accessors before fields, static ones first. */
+export function defineInDecorationOrder(definitions: readonly ElementDefinition[]): void {
+  const order = ({ element }: ElementDefinition) =>
+    (ts.isPropertyDeclaration(element) ? 2 : 0) + (isStaticElement(element) ? 0 : 1);
+  for (const { define } of [...definitions].sort((left, right) => order(left) - order(right))) define();
+}
 
 /** `value`, or the function that the last of `decorators` to answer one put in its place. */
 export function decorateValue(
@@ -142,8 +153,7 @@ function callDecorator(
   const isAccepted = b.emitIfElseValue(
     b.emitTagTest(answer, JS_TAG_IDS.Undefined),
     () => b.emitConst({ kind: "bool", value: true }, irBool()),
-    () =>
-      b.emitDynEq(b.emitBox(b.emitDynTypeof(answer), STRING), b.emitBox(b.emitStringConst("function"), STRING), STRICT),
+    () => b.emitDynEq(b.emitBox(b.emitDynTypeof(answer), STRING), boxedString(b, "function"), STRICT),
     irBool(),
   );
   const message = "A decorator must return a function or undefined";
@@ -162,13 +172,11 @@ function context(b: IrFunctionBuilder, { kind, name, element }: Decorated): IrVa
       b.emitCoerceToExternref(value),
       FULL_DATA_DESCRIPTOR,
     );
-  const flag = (value: boolean) =>
-    b.emitBox(b.emitConst({ kind: "bool", value }, irBool()), irDynamic(JS_TAG_IDS.Boolean));
-  define("kind", b.emitBox(b.emitStringConst(kind), STRING));
+  define("kind", boxedString(b, kind));
   define("name", name);
   if (element) {
-    define("static", flag(isStaticElement(element)));
-    define("private", flag(element.name !== undefined && ts.isPrivateIdentifier(element.name)));
+    define("static", boxedBoolean(b, isStaticElement(element)));
+    define("private", boxedBoolean(b, element.name !== undefined && ts.isPrivateIdentifier(element.name)));
   }
   return object;
 }
@@ -182,13 +190,22 @@ export function decoratorRefusal(node: ts.ClassLikeDeclaration, sources: readonl
     return "a decorator of a parameter";
   if (node.members.some((member) => ts.isAutoAccessorPropertyDeclaration(member) && isDecorated(member)))
     return "a decorator of an auto-accessor";
-  if (![node, ...node.members].some(isDecorated)) return undefined;
-  const named = sources.map(unmadeMemberNamed).find(Boolean);
-  return named && `a decorator in a program that names \`${named}\`, which its context does not have`;
+  if (!hasDecorators(node)) return undefined;
+  for (const source of sources) {
+    const named = unmadeMemberNamed(source);
+    if (named) return `a decorator in a program that names \`${named}\`, which its context does not have`;
+  }
+  return undefined;
 }
 
+/** The first property key or string in `node` that is one of them. */
 function unmadeMemberNamed(node: ts.Node): string | undefined {
-  if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && UNMADE_CONTEXT_MEMBERS.has(node.text))
-    return node.text;
+  const key = ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && isPropertyKey(node)) ? node.text : undefined;
+  if (key !== undefined && UNMADE_CONTEXT_MEMBERS.has(key)) return key;
   return ts.forEachChild(node, unmadeMemberNamed);
 }
+
+const isPropertyKey = (node: ts.Identifier): boolean =>
+  ts.isBindingElement(node.parent)
+    ? (node.parent.propertyName ?? node.parent.name) === node && ts.isObjectBindingPattern(node.parent.parent)
+    : ts.isShorthandPropertyAssignment(node.parent) || (isNonReferenceName(node) && !isBindingSiteName(node));

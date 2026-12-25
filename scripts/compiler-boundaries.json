@@ -2539,6 +2539,14 @@
       "nextBoundary": "Frontend emit helper for CopyDataProperties (object spread, object rest elements); moves with define-data-property.ts when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/objects/boxed-constants.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9161",
+      "nextBoundary": "Emit helpers for boxed String and Boolean constants; moves with define-data-property.ts when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/objects/define-data-property.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

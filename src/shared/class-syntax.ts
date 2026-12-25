@@ -24,6 +24,9 @@ export const decoratorsOf = (node: ts.Node): readonly ts.Decorator[] =>
 
 export const isDecorated = (node: ts.Node): boolean => decoratorsOf(node).length > 0;
 
+/** Whether a class or one of its elements has a decorator. */
+export const hasDecorators = (node: ts.ClassLikeDeclaration): boolean => [node, ...node.members].some(isDecorated);
+
 /**
  * Whether `part`, a child of a function or a class element, is evaluated by the code that defines it: a computed name
  * (§13.2.5.4) or a decorator. Any other part is its own code's.

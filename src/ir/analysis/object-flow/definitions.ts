@@ -2,6 +2,7 @@
 //
 // (#8869) The functions and classes of a file: what evaluating one creates, and what its body does.
 import type ts from "typescript";
+import { decoratorsOf } from "../../../shared/class-syntax.js";
 import { isStrictContext } from "../../../shared/is-strict-function.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Evaluation, Place } from "./evaluation.js";
@@ -103,9 +104,7 @@ export class Definitions {
   /** A decorator can put anything in the place of what it stands on. */
   #decorated(node: ts.ClassLikeDeclaration, objects: Known): Known {
     const { flow, names } = this.evaluation;
-    const decorators = [node, ...node.members].flatMap((each) =>
-      api.canHaveDecorators(each) ? (api.getDecorators(each) ?? []) : [],
-    );
+    const decorators = [node, ...node.members].flatMap(decoratorsOf);
     if (decorators.length === 0) return NONE;
     const replaced = open("class with a decorator", node);
     flow.outside.handOutLoose(

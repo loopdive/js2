@@ -27,7 +27,13 @@ import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-un
 import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { decoratorRefusal } from "./class-decorators.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { classHeritage, isClassDefinition, isErasedField } from "../../shared/class-syntax.js";
+import {
+  classHeritage,
+  hasDecorators,
+  isClassDefinition,
+  isErasedField,
+  runsInitializer,
+} from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
@@ -134,6 +140,8 @@ function classRefusal(
   const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
+  if (topLevel && readsNameInDecoratorCode(program.checker, node) && runsInitializer(node, "static"))
+    return unsupported("is read by code of its decorators, which its static elements may run (#7842)");
   // A read outside a declaration tests its binding: (#8825) the home of a top-level one has a TDZ slot
   // (`readBeforeDefinition`), (#8925) the entry of its block makes any other's (`entry-lexicals.ts`).
   const named =
@@ -180,6 +188,17 @@ function bindingReads(
   return { reads, written: preparedBindingRewritten(checker, name) };
 }
 
+/**
+ * (#9161) Whether a function in a decorator of `node` or of its elements reads the class's name. It reads the inner
+ * binding, which is initialized before the static elements; a top-level class's only home still tests its TDZ then.
+ */
+const readsNameInDecoratorCode = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean =>
+  node.name !== undefined &&
+  symbolReads(checker, checker.getSymbolAtLocation(node.name), node, node.name).some((read) => {
+    const code = ts.findAncestor(read, (each) => ts.isFunctionLike(each) || ts.isDecorator(each) || each === node)!;
+    return ts.isFunctionLike(code) && ts.findAncestor(code, (each) => ts.isDecorator(each) || each === node) !== node;
+  });
+
 /** A class nothing reads takes part where its units are lowered or (#8329) it is nested, whose definition makes a value. */
 const unitsOnly = (
   identity: IrPlanningIdentityContext,
@@ -188,7 +207,7 @@ const unitsOnly = (
   node.members.some(isClassMemberDeclaration) ||
   identity.classInitializersByDeclaration.has(node) ||
   classHeritage(node) ||
-  classDefinitionExpressions(node).some(({ kind }) => kind === "decorator") ||
+  hasDecorators(node) ||
   !ts.isSourceFile(node.parent)
     ? { reads: [], written: false }
     : undefined;

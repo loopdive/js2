@@ -39,7 +39,11 @@ decorators are lowered there, not by a source rewrite.
 - `prepared-class-refusals.ts`: `classDefinitionRefusal` goes; `decoratorRefusal` names what is left.
 
 Not made, and refused by name: `addInitializer`, `access` and `metadata` of the context, a decorated auto-accessor, and
-TypeScript's decorators of parameters.
+TypeScript's decorators of parameters; and, for a top-level class with static elements, its name in a function of a
+decorator, whose read would still meet the TDZ.
+
+Left open (#7842): a method or constructor that a decorator calls before the class is defined reads the class's name as
+`undefined` or as the class, where the proposal throws a ReferenceError.
 
 Acceptance criteria: the 20 files pass; answers equal node's on TypeScript's down-level output; a program without
 decorators compiles to the same bytes; one predicate for the parts a definition evaluates.
@@ -53,5 +57,6 @@ Measured 2026-12-24 on the branch, base main 1684a0b17:
 | 20 decorator files of test262 (IR path, standalone) | 0 pass | 20 pass |
 | `scripts/prepared-byte-identity.mts`, 805 programs without decorators | | same bytes |
 
-`tests/issue-9161-decorators.test.ts` compares order, context, replacement, field initializers, `this` and the refusals
-with node on TypeScript's down-level output.
+`tests/issue-9161-decorators.test.ts` compares order, context, replacement, field initializers, `this` static blocks and
+the refusals with node on TypeScript's down-level output. A static field of a class whose decorator answers another class
+is defined on the answer, as its static blocks run on it; TypeScript leaves the field on the original.

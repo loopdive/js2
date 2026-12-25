@@ -3740,23 +3740,25 @@ function dynamicPatternHost<Leaf>(
   };
 }
 
+const strict = <Cx extends object>(cx: Cx) => ({ ...cx, functionCodeStrict: true });
+
 /**
- * (#8159) The class value's host in `strict` code, which all parts of a class are (§11.2.2). (#8329) A member's closure
+ * (#8159) The class value's host in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure
  * is a function value's, without a function object of its own (its trampoline's is the member's).
  */
-const classValueHost = (cx: LowerCtx, strict: LowerCtx = { ...cx, functionCodeStrict: true }): ClassValueHost => ({
+const classValueHost = (cx: LowerCtx): ClassValueHost => ({
   ...cx,
-  lowerDynamic: (e) => lowerDynamicStoreOperand(e, strict),
-  evaluateDecorator: (e) => evaluateDecorator(e, boundReferenceHost(strict), functionObjectLoweringHost(strict)),
+  lowerDynamic: (e) => lowerDynamicStoreOperand(e, strict(cx)),
+  evaluateDecorator: (e) =>
+    evaluateDecorator(e, boundReferenceHost(strict(cx)), functionObjectLoweringHost(strict(cx))),
   memberClosure: (member, signature) =>
     lowerClosureExpressionWithSignature(member, signature, undefined, cx, dynamicClosureEntry(member, cx)),
   initializerClosure: (initializer) =>
     emitInitializerClosure(cx, initializer, (body) =>
       initializerCode({
-        ...liftedBodyContext(cx, makeUnitSynthetic(body.funcName, [])),
+        ...strict(liftedBodyContext(cx, makeUnitSynthetic(body.funcName, []))),
         ...body,
         returnType: irDynamic(),
-        functionCodeStrict: true,
         mutatedLets: new Set(),
       }),
     ),
@@ -3791,16 +3793,13 @@ const initializerCode = (cx: LowerCtx): InitializerCode => ({
     );
   },
   block: (body) => {
-    const mutatedLets = hoisting.collectMutatedLetNames(body, true);
     // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
     const scope = new Map(cx.scope);
     for (const name of namesBoundInBody(body.parent as ts.ClassStaticBlockDeclaration)) scope.delete(name);
-    const blockCx = { ...cx, scope, mutatedLets };
+    const blockCx = { ...cx, scope, mutatedLets: hoisting.collectMutatedLetNames(body, true) };
     const hoisted = hoistFunctionBody(body, blockCx);
-    lowerBodyStatements(
-      body.statements.filter((statement) => !hoisted.has(statement)),
-      blockCx,
-    );
+    const statements = body.statements.filter((statement) => !hoisted.has(statement));
+    lowerBodyStatements(statements, blockCx);
   },
 });
 

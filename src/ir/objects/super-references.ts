@@ -22,6 +22,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "../lowering/reference-forms.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
+import { boxedString } from "./boxed-constants.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
@@ -96,7 +97,7 @@ export function superReference(operand: ts.Expression, host: SuperReferenceHost)
     const isNull = b.emitTagTest(prototype, JS_TAG_IDS.Null);
     emitThrowTypeErrorIf(b, isNull, "Cannot access property of null", REALM_TYPE_ERROR);
     const key = ts.isPropertyAccessExpression(operand)
-      ? b.emitBox(b.emitStringConst(operand.name.text), irDynamic(JS_TAG_IDS.String))
+      ? boxedString(b, operand.name.text)
       : b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name!], irDynamic())!;
     resolved = [prototype, key];
     return resolved;

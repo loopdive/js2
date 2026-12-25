@@ -42,6 +42,7 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
+import { boxedBoolean, boxedString } from "../objects/boxed-constants.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
@@ -57,9 +58,10 @@ import {
 import {
   decorateField,
   decorateValue,
-  decorationOrder,
+  defineInDecorationOrder,
   evaluateDecorators,
   type DecoratorHost,
+  type ElementDefinition,
 } from "./class-decorators.js";
 import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
@@ -234,7 +236,7 @@ function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, nam
  *
  * (#9161) A class with decorators (`class-decorators.ts`) evaluates them with the class and its elements, and calls them
  * once every element is evaluated. Its elements are defined then too, since a decorator may replace one, and the name
- * binding and the answer are the value the class's own decorators leave; the static elements stay the class's.
+ * binding and the answer are the value the class's own decorators leave, which gets the static fields and is the `this` of the static blocks.
  */
 function defineClass(
   cx: ClassValueHost,
@@ -251,7 +253,7 @@ function defineClass(
   const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
   if (record !== undefined) keepClassOfRecord(b, node, record, classValue);
   // Read before a static element can take the place of the class's `name`.
-  const className = classDecorators.length > 0 ? b.emitDynMemberGet(classValue, nameText(b, "name")) : undefined;
+  const className = classDecorators.length > 0 ? b.emitDynMemberGet(classValue, boxedString(b, "name")) : undefined;
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
@@ -261,56 +263,76 @@ function defineClass(
     prototype:
       elements.every(isStaticElement) && !derived && !isHome
         ? undefined
-        : b.emitCoerceToExternref(b.emitDynMemberGet(classValue, nameText(b, "prototype"))),
+        : b.emitCoerceToExternref(b.emitDynMemberGet(classValue, boxedString(b, "prototype"))),
   };
   if (isHome) keepPrototypeOfRecord(b, record!, homes.prototype!);
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   const keys = record === undefined ? cx : recordScope(cx, node, record);
-  // (#9161) What calls the decorators of an element and defines it, in a class whose elements have any.
-  const decorations: { readonly order: number; readonly run: () => void }[] = [];
-  const define = node.members.some(isDecorated)
-    ? (member: ts.ClassElement, run: () => void) => void decorations.push({ order: decorationOrder(member), run })
-    : (_member: ts.ClassElement, run: () => void) => run();
-  for (const member of node.members) {
-    const decorators = evaluateDecorators(keys, member);
-    const fieldKey = record !== undefined && evaluatedFieldKey(member);
-    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(keys, fieldKey));
-    if (decorators.length > 0 && ts.isPropertyDeclaration(member) && !isErasedField(member))
-      define(member, () => decorateField(b, decorators, member, fieldName(b, member, record!), record!));
-    if (!isClassElement(member)) continue;
-    const functionObject = (functionName?: IrValueId) => {
-      const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
-      return emitSourceCallableObject(cx, element.callable, functionName, element.captures);
-    };
-    const kind = ts.isGetAccessor(member) ? "getter" : ts.isSetAccessor(member) ? "setter" : "method";
-    const decorated = (value: IrValueId, key: IrValueId) =>
-      decorateValue(b, decorators, value, { kind, name: key, element: member });
-    if (record !== undefined && isPrivateMethod(member)) {
-      const callable = functionObject();
-      define(member, () =>
-        setRecordSlot(b, record, privateMethodSlot(member), decorated(callable, text(b, member.name.text))),
-      );
-      continue;
-    }
-    const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
-    const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-    const key = elementKey(keys, member);
-    const callable = functionObject(key.functionName);
-    define(member, () =>
-      defineElement(b, home, key.value, { field, value: decorated(callable, key.value), enumerable: false }),
-    );
+  const evaluation: ElementEvaluation = { cx, keys, homes, record };
+  const pending: ElementDefinition[] = [];
+  const decorated = node.members.some(isDecorated);
+  for (const element of node.members) {
+    const define = evaluateElement(evaluation, element);
+    if (define && decorated) pending.push({ element, define });
+    else define?.();
   }
-  for (const { run } of decorations.sort((left, right) => left.order - right.order)) run();
+  defineInDecorationOrder(pending);
   const answer =
     className === undefined
       ? classValue
       : decorateValue(b, classDecorators, classValue, { kind: "class", name: className });
   initializeBinding?.(answer);
   const initializer = own.callable.initializers?.static ?? initializerClosure(cx, { node, placement: "static" });
-  if (initializer !== undefined) runInitializer(b, initializer, classValue, record);
+  if (initializer !== undefined) runInitializer(b, initializer, answer, record);
   return answer;
 }
+
+/** What the elements of one evaluation of a class are made from; `keys` is where their decorators and keys evaluate. */
+interface ElementEvaluation {
+  readonly cx: ClassValueHost;
+  readonly keys: ClassValueHost;
+  readonly homes: { readonly constructor?: IrValueId; readonly prototype?: IrValueId };
+  readonly record: IrValueId | undefined;
+}
+
+/**
+ * ClassElementEvaluation: the element's decorators, its key and its function object. The answer calls the decorators
+ * and defines a method or accessor, or keeps what a field's decorators answer; none for an element with neither.
+ */
+function evaluateElement(evaluation: ElementEvaluation, member: ts.ClassElement): (() => void) | undefined {
+  const { cx, keys, homes, record } = evaluation;
+  const b = cx.builder;
+  const decorators = evaluateDecorators(keys, member);
+  const fieldKey = record !== undefined && evaluatedFieldKey(member);
+  if (fieldKey)
+    setRecordSlot(
+      b,
+      record,
+      fieldKeySlot(member.parent as ts.ClassLikeDeclaration, member),
+      emitPropertyKey(keys, fieldKey),
+    );
+  if (decorators.length > 0 && ts.isPropertyDeclaration(member) && !isErasedField(member))
+    return () => decorateField(b, decorators, member, fieldName(b, member, record!), record!);
+  if (!isClassElement(member)) return undefined;
+  const functionObject = (functionName?: IrValueId) => {
+    const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
+    return emitSourceCallableObject(cx, element.callable, functionName, element.captures);
+  };
+  const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
+  const decorated = (value: IrValueId, name: IrValueId) =>
+    decorateValue(b, decorators, value, { kind: DECORATED_KIND[field], name, element: member });
+  if (record !== undefined && isPrivateMethod(member)) {
+    const callable = functionObject();
+    return () => setRecordSlot(b, record, privateMethodSlot(member), decorated(callable, text(b, member.name.text)));
+  }
+  const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
+  const key = elementKey(keys, member);
+  const callable = functionObject(key.functionName);
+  return () => defineElement(b, home, key.value, { field, value: decorated(callable, key.value), enumerable: false });
+}
+
+const DECORATED_KIND = { get: "getter", set: "setter", value: "method" } as const;
 
 /** (#9161) The name a field's decorators get: its key, or a private name's text. */
 function fieldName(b: IrFunctionBuilder, field: ts.PropertyDeclaration, record: IrValueId): IrValueId {
@@ -353,10 +375,7 @@ function elementKey(
 /** The property key of a name that evaluates nothing ({@link evaluatedKey}): its text. */
 export const literalNameKey = (b: IrFunctionBuilder, name: ts.PropertyName) => text(b, propertyKeyFunctionName(name)!);
 
-const nameText = (b: IrFunctionBuilder, value: string) =>
-  b.emitBox(b.emitStringConst(value), irDynamic(JS_TAG_IDS.String));
-
-const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(nameText(b, value));
+const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(boxedString(b, value));
 
 /** A class element's property descriptor: its one function or value, and whether it is enumerable. */
 interface ElementDescriptor {
@@ -385,13 +404,7 @@ export function defineElement(
   homeKind: ElementHome = "ordinary",
 ): void {
   const attributes = emitRecord(b);
-  const flag = (name: string, value: boolean) =>
-    setRecordSlot(
-      b,
-      attributes,
-      name,
-      b.emitBox(b.emitConst({ kind: "bool", value }, BOOLEAN), irDynamic(JS_TAG_IDS.Boolean)),
-    );
+  const flag = (name: string, value: boolean) => setRecordSlot(b, attributes, name, boxedBoolean(b, value));
   setRecordSlot(b, attributes, field, value);
   flag("enumerable", enumerable);
   flag("configurable", true);

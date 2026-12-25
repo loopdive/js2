@@ -14,8 +14,8 @@ import {
   classDefinitionParts,
   classHeritage,
   evaluatedKey,
+  hasDecorators,
   isClassDefinition,
-  isDecorated,
   isErasedField,
   isTopLevelClass,
 } from "../../shared/class-syntax.js";
@@ -60,8 +60,8 @@ export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclar
 /**
  * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
  * only once the class exists) except (#8159) one in a computed key, (#8167) the heritage or (#9161) a decorator, which
- * the definition itself evaluates. Outside the body (a top-level declaration's binding), a read does when it is in a later statement of
- * the script and not inside a function declaration, which hoisting may call earlier.
+ * the definition itself evaluates. Outside the body (a top-level declaration's binding), a read does when it is in a
+ * later statement of the script and not inside a function declaration, which hoisting may call earlier.
  */
 export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
   if (ts.findAncestor(read, (ancestor) => ancestor === definition))
@@ -102,18 +102,17 @@ export function exportsClass(checker: ts.TypeChecker, node: ts.ClassLikeDeclarat
 }
 
 /**
- * Whether ClassDefinitionEvaluation runs a heritage's, a decorator's or a key's expression. The inventory gives static elements their
- * module initializer itself.
+ * Whether ClassDefinitionEvaluation runs a heritage's, a decorator's or a key's expression. The inventory gives static
+ * elements their module initializer itself.
  */
 const evaluatesExpressions = (node: ts.ClassDeclaration): boolean =>
   classHeritage(node) !== undefined ||
-  isDecorated(node) ||
+  hasDecorators(node) ||
   node.members.some(
     (member) =>
-      isDecorated(member) ||
-      (member.name &&
-        evaluatedKey(member.name) !== undefined &&
-        !(ts.isPropertyDeclaration(member) && isErasedField(member))),
+      member.name &&
+      evaluatedKey(member.name) !== undefined &&
+      !(ts.isPropertyDeclaration(member) && isErasedField(member)),
   );
 
 /**

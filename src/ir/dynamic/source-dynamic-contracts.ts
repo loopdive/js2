@@ -1226,6 +1226,20 @@ function destructuredValue(value: ts.Expression): boolean {
 }
 
 /**
+ * (#9161) `fn` is an unannotated decorator, or a function one answers: it is called on carriers and answers one, though
+ * the checker gives both the contract of the decorated element.
+ */
+function isDecoratorCode(fn: ts.Node): boolean {
+  if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || syntacticAnnotation(fn)) return false;
+  let value: ts.Expression = fn;
+  while (passedOn(value)) value = value.parent as ts.Expression;
+  const { parent } = value;
+  if (ts.isArrowFunction(parent)) return isDecoratorCode(parent);
+  if (ts.isReturnStatement(parent)) return isDecoratorCode(ts.findAncestor(parent, ts.isFunctionLike)!);
+  return ts.isDecorator(parent);
+}
+
+/**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
  * assignment into a binding that may hold it, an argument for a parameter whose contract is dynamic (the checker
  * types an unannotated parameter from its default), or such a parameter's default. A syntactically annotated binding, parameter or result never holds the
@@ -1350,7 +1364,7 @@ function legalizeSourceDynamicValues(
       owners.aborted(node) ||
       (ts.isFunctionDeclaration(node) && isFunctionLocalDeclaration(node) && !lowered.has(node));
     // (#8537) The method that a callback in place answers takes a number, or converts the value to its truth.
-    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn);
+    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn) || isDecoratorCode(fn);
     refuseImplicitDynamicFlows(checker, policy, roots, provenance, runsNever, globals, converts, landsReturn);
   }
   legalizeDynamicAllocations(legalized, allocations);
