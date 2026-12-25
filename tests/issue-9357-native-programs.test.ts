@@ -1,4 +1,5 @@
 // #9357: control flow, memories, exceptions, system calls and errors of native programs.
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -307,6 +308,33 @@ describe("#9357: native programs", { timeout: 120_000 }, () => {
       expect(existsSync(join(folder, "program"))).toBe(false);
     } finally {
       process.env.PATH = path;
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  it("say that the processor lacks an instruction, and which name clang does not know", async () => {
+    const reads = `(module
+      (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+      (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "_start")
+        (i32.store (i32.const 0) (i32.const 8)) (i32.store (i32.const 4) (i32.const 1))
+        (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))
+        (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 12)))))`;
+    const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
+    const file = join(folder, "program");
+    const binary = await assemble(reads);
+    try {
+      expect(() => buildExecutable(binary, file, { cpu: "abacus" })).toThrow("abacus");
+      buildExecutable(binary, file);
+      // No processor lacks an instruction for certain, so the signal comes from outside.
+      const running = spawn(file);
+      running.stdout.once("data", () => running.kill("SIGILL"));
+      let errors = "";
+      running.stderr.on("data", (text) => (errors += text));
+      const status = await new Promise((resolve) => running.on("close", resolve));
+      expect({ status, errors }).toEqual({ status: 134, errors: expect.stringContaining("--native-cpu") });
+    } finally {
       rmSync(folder, { recursive: true });
     }
   });

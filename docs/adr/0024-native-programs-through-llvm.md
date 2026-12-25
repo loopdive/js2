@@ -37,6 +37,9 @@ time within 5 %: clang makes LLVM of C, so the choice between them is about mean
 ## Consequences
 
 - Building needs clang 15 or newer; gcc cannot read LLVM's text. Running needs nothing.
+- A program is for the processor it is built on unless `--native-cpu` names another. The 14 programs do not gain from that,
+  loops over typed arrays do: with #9379, 1.5 instead of 4.6 ms for `f[i] = f[i] * 0.99 + 1` with AVX-512. Sums of
+  floating-point numbers stay scalar, because JavaScript fixes their order, and a product and a sum are never fused.
 - LLVM's text can change between releases. Every instruction is compared with V8 bit for bit in
   `tests/issue-9357-native-instructions.test.ts`, which shows a release that reads it differently.
 - An access outside a memory faults on pages that nobody may touch, so no address is tested. That takes 8 GiB of address

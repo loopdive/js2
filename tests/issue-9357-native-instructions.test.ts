@@ -202,14 +202,18 @@ function program(cases: readonly Case[]): { text: string; labels: string[] } {
   return { text, labels };
 }
 
+const OLD_PROCESSOR = process.arch === "x64" ? "x86-64-v2" : "generic";
+
 describe("#9357: native instructions", { timeout: 120_000 }, () => {
   it.each([
-    ["numbers", NUMBERS],
-    ["vectors", VECTOR_CASES],
-  ])("%s", async (_, cases) => {
+    ["numbers", NUMBERS, "native"],
+    ["vectors", VECTOR_CASES, "native"],
+    ["numbers on an old processor", NUMBERS, OLD_PROCESSOR],
+    ["vectors on an old processor", VECTOR_CASES, OLD_PROCESSOR],
+  ])("%s", async (_, cases, cpu) => {
     const { text, labels } = program(cases);
     const binary = await assemble(text);
-    const native = nativeProgram(binary);
+    const native = nativeProgram(binary, { cpu });
     const { stdout, stderr } = native.run();
     native.remove();
     expect(stderr).toBe("");

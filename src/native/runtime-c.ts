@@ -96,6 +96,10 @@ static void on_fault(int number, siginfo_t *info, void *context) {
   signal(number, SIG_DFL);
   raise(number);
 }
+static void on_missing_instruction(int number) {
+  (void)number;
+  trap("this processor lacks an instruction the program was built with; build it with --native-cpu for this one");
+}
 COLD void catch_faults(void) {
   stack_t stack = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack};
   sigaltstack(&stack, 0);
@@ -105,6 +109,7 @@ COLD void catch_faults(void) {
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigaction(SIGSEGV, &action, 0);
   sigaction(SIGBUS, &action, 0);
+  signal(SIGILL, on_missing_instruction);
   /* Who writes to a closed pipe gets an error number, as in every host of WASI. */
   signal(SIGPIPE, SIG_IGN);
 }
@@ -116,8 +121,8 @@ static __attribute__((noinline)) void js2_prepare(int count, char **list) {
   stack_top = (u8 *)__builtin_frame_address(0) + PAGE;
   argument_count = count;
   arguments = list;
-  for (u32 i = 0; i < js2_memory_count; i++) memory_reserve(js2_memories[i]);
   catch_faults();
+  for (u32 i = 0; i < js2_memory_count; i++) memory_reserve(js2_memories[i]);
   js2_initialize();
 }
 `;

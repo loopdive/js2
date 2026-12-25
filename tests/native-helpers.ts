@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import wabtFactory from "wabt";
-import { buildExecutable } from "../src/native/build-executable.js";
+import { buildExecutable, type NativeOptions } from "../src/native/build-executable.js";
 
 const FEATURES = { simd: true, exceptions: true, multi_memory: true, tail_call: true, sat_float_to_int: true };
 
@@ -28,10 +28,10 @@ export interface NativeProgram {
   run(args?: readonly string[], input?: string): Finished;
   remove(): void;
 }
-export function nativeProgram(binary: Uint8Array): NativeProgram {
+export function nativeProgram(binary: Uint8Array, options?: NativeOptions): NativeProgram {
   const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
   const file = join(folder, "program");
-  buildExecutable(binary, file);
+  buildExecutable(binary, file, options);
   return {
     run: (args = [], input = "") => {
       const { stdout, stderr, status } = spawnSync(file, args, { input });

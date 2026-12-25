@@ -272,7 +272,11 @@ nothing: arguments, environment, standard input, files and timers work as in a W
 ([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
 directories.
 
-- Linux and macOS. It is tested on Linux x86-64; there it needs a processor from about 2009 on.
+- Linux and macOS. It is tested on Linux x86-64.
+- The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
+  uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
+  `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
+  stops with an error that says so.
 - Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
   bundler.
 - An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that

@@ -14,9 +14,10 @@ import { WASI_RUNTIME_C } from "./wasi-c.js";
 const OLDEST_CLANG = 15;
 const NAMES = ["clang", "cc", ...Array.from({ length: 10 }, (_, i) => `clang-${OLDEST_CLANG + 9 - i}`)];
 
-const FLAGS = ["-O3", "-w"];
-/** Rounding, counting bits and shuffling bytes as instructions, on every x86-64 processor since about 2009. */
-const X64_FLAGS = ["-march=x86-64-v2"];
+/** A processor with one instruction for a product and a sum would round once where JavaScript rounds twice. */
+const FLAGS = ["-O3", "-w", "-ffp-contract=off"];
+/** Names the processor whose instructions a program may use. */
+const PROCESSOR_FLAG = process.arch === "x64" ? "-march" : "-mcpu";
 
 /** Leaves the names of functions out; Apple's linker has no such option. */
 const STRIP = process.platform === "darwin" ? [] : ["-s"];
@@ -25,11 +26,17 @@ export class NativeBuildError extends Error {
   override readonly name = "NativeBuildError";
 }
 
+export interface NativeOptions {
+  /** clang's name of the processor. Without it the program is made for the one it is built on. */
+  readonly cpu?: string;
+  readonly compiler?: string;
+}
+
 /** Writes the WASI command `binary`, which keeps its objects in linear memory, as a program for this machine. */
 export function buildExecutable(
   binary: Uint8Array,
   output: string,
-  wanted = process.env.CC?.trim(),
+  { cpu = "native", compiler: wanted = process.env.CC?.trim() }: NativeOptions = {},
 ): { compiler: string } {
   if (process.platform === "win32")
     throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
@@ -47,7 +54,7 @@ export function buildExecutable(
     const runtime = join(folder, "runtime.c");
     writeFileSync(program, text);
     writeFileSync(runtime, [RUNTIME_C, WASI_RUNTIME_C, MAIN_C].join("\n"));
-    const flags = process.arch === "x64" ? [...FLAGS, ...X64_FLAGS] : FLAGS;
+    const flags = [...FLAGS, `${PROCESSOR_FLAG}=${cpu}`];
     const [command, ...own] = compiler.split(/\s+/);
     const run = spawnSync(command!, [...own, ...flags, program, runtime, "-o", unfinished, "-lm", ...STRIP], {
       encoding: "utf8",
