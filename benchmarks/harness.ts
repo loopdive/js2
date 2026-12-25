@@ -140,8 +140,8 @@ export interface BenchmarkDef {
   opsPerCall?: number;
   /**
    * Benchmark-specific lower bound on the cost of one operation, in
-   * nanoseconds, when more is known than the universal ~1 ns physical floor
-   * (#3898).
+   * nanoseconds, when more is known than the general ~1 ns floor (#3898). It
+   * replaces that floor, so it can also be lower (#9171).
    *
    * The universal floor alone would not have caught this bug: the hoisted
    * `string/indexOf` baseline reported 1.56 ns/op, which clears 1 ns. But an

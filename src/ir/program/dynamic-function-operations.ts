@@ -155,7 +155,23 @@ function construction(
   nonConstructor: Arm,
   prototypeMethod?: string,
 ): Arm {
-  const direct: Invoke = (fn, object, answer) => [
+  return constructChain(
+    b,
+    instr,
+    callee,
+    ordinaryConstruct(b, instr, callee, callWith(args, prototypeMethod)),
+    () => boundConstruct(b, instr, args, callee, nonConstructor),
+    nonConstructor,
+  );
+}
+
+/** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
+export type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[];
+
+/** An {@link Invoke} with `args`, through the program's dispatcher. */
+export const callWith =
+  (args: readonly IrValueId[], prototypeMethod?: string): Invoke =>
+  (fn, object, answer) => [
     {
       kind: "call",
       target: irClosureMethodReference(args.length),
@@ -165,18 +181,12 @@ function construction(
       resultType: CARRIER,
     },
   ];
-  return constructChain(
-    b,
-    instr,
-    callee,
-    ordinaryConstruct(b, instr, callee, direct),
-    () => boundConstruct(b, instr, args, callee, nonConstructor),
-    nonConstructor,
-  );
-}
 
-/** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
-type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[];
+/** An {@link Invoke} with the arguments in `vector`. */
+export const callWithVector =
+  (vector: IrValueId): Invoke =>
+  (fn, object, answer) =>
+    callWithList(fn, object)(vector)(answer);
 
 const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
@@ -248,12 +258,23 @@ export function ordinaryConstruct(
   readPrototype: (result: IrValueId) => IrInstr[] = (result) => getPrototype(b, newTarget, result),
 ): Arm {
   return (r) => {
-    const [prototype, object, answer] = [b.fresh(), b.fresh(), b.fresh()];
+    const object = b.fresh();
+    return [
+      ...ordinaryCreate(b, instr, readPrototype)(object),
+      ...constructOn(b, instr, callee, object, invoke, newTarget)(r),
+    ];
+  };
+}
+
+/** A new object whose [[Prototype]] is the value `readPrototype` answers, or the realm's default for a primitive. */
+export const ordinaryCreate =
+  (b: Builders, instr: IrInstr, readPrototype: (result: IrValueId) => IrInstr[]): Arm =>
+  (object) => {
+    const prototype = b.fresh();
     const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
       isOrdinaryObject(kind)
         ? [realmCall("js.object.create-with-prototype", [prototype], s)]
         : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
-    const isObject = b.holds(instr, answer, b.objects);
     return [
       ...readPrototype(prototype),
       // A primitive prototype always allocates with the realm default. Split
@@ -268,6 +289,22 @@ export function ordinaryConstruct(
         CARRIER,
         b.admitted,
       ),
+    ];
+  };
+
+/** The rest of {@link ordinaryConstruct}: `callee` runs on the new `object`, which an object result replaces. */
+export function constructOn(
+  b: Builders,
+  instr: IrInstr,
+  callee: IrValueId,
+  object: IrValueId,
+  invoke: Invoke,
+  newTarget: IrValueId,
+): Arm {
+  return (r) => {
+    const answer = b.fresh();
+    const isObject = b.holds(instr, answer, b.objects);
+    return [
       ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee, newTarget], null)] : []),
       ...invoke(callee, object, answer),
       ...isObject.instrs,
@@ -395,14 +432,7 @@ export function constructList(
     const fn = walk?.target ?? target;
     const nt = walk?.args?.newTarget ?? newTarget;
     const args = walk?.args?.list ?? list;
-    const construct = ordinaryConstruct(
-      b,
-      instr,
-      fn,
-      (callee, object, answer) => callWithList(callee, object)(args)(answer),
-      nt,
-      readPrototype?.(nt),
-    );
+    const construct = ordinaryConstruct(b, instr, fn, callWithVector(args), nt, readPrototype?.(nt));
     const invoke = whereSourceClosure(b, fn, construct, builtin(fn, args, nt));
     const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];

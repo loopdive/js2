@@ -15,6 +15,8 @@ const MAX_COPIES = 8;
 
 export const resolve = (site: Site | null | undefined): NeutralInstr | undefined => site?.[0][site[1]];
 
+export type LocalOrigins = ReturnType<typeof localOrigins>;
+
 /** Visits each instruction of `fn` once, then answers what its locals hold. */
 export function localOrigins(
   fn: WasmFunction<NeutralInstr>,
@@ -28,16 +30,20 @@ export function localOrigins(
   });
   /** Where the only assignment of the local `op` reads gets its value: `null` for several, `undefined` for none. */
   const definition = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
-  /** The instruction that computes the value which `ops[at]` leaves, behind copies from local to local. */
-  const origin = (ops: NeutralInstr[], at: number | undefined): NeutralInstr | undefined => {
+  /**
+   * Where the value which `ops[at]` leaves is computed, behind copies from local to local; a read of a parameter stands
+   * for its value.
+   */
+  const originSite = (ops: NeutralInstr[], at: number | undefined): Site | undefined => {
     let site: Site | null | undefined = at === undefined ? undefined : [ops, at];
     for (let copies = 0; site && copies < MAX_COPIES; copies++) {
       const op = resolve(site);
       if (op?.op === "local.tee") site = [site[0], site[1] - 1];
-      else if (op?.op === "local.get") site = definition(op);
-      else return op;
+      else if (op?.op === "local.get" && definition(op) !== undefined) site = definition(op);
+      else return site;
     }
     return undefined;
   };
-  return { definition, origin };
+  const origin = (ops: NeutralInstr[], at: number | undefined) => resolve(originSite(ops, at));
+  return { definition, origin, originSite };
 }
