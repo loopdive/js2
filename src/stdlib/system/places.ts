@@ -10,6 +10,13 @@ function __js2b_fd_prestat_dir_name(descriptor: number, _path: number, _length: 
   return descriptor;
 }
 
+/** What `path_open` does with a file that is there, or not. */
+export const [CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE] = [1, 2, 4, 8];
+/** Its flag for writing at the end. */
+export const APPEND = 1;
+/** The rights to read, to write, and to seek, tell and ask for the size. */
+export const [MAY_READ, MAY_WRITE, MAY_ASK] = [2, 64, 4 + 32 + 0x200000];
+
 /** Where a file is: below a directory that the host granted, by the text at `at` in the shared memory. */
 export interface Place {
   readonly directory: number;
@@ -63,8 +70,14 @@ export function locate(path: string, syscall: string, at = BYTES): Place {
   if (best === undefined || path === "") return check(ERROR.noEntry, syscall, path) as never;
   // A path that ends with a slash names a directory only.
   const end = path.endsWith("/") ? "/" : "";
-  const bytes = encode((parts.slice(best.parts.length).join("/") || ".") + end);
-  if (at + bytes.length > BYTES + BYTES_SIZE) throw new RangeError(`the path is too long: ${path.slice(0, 40)}...`);
+  const below = (parts.slice(best.parts.length).join("/") || ".") + end;
+  return { directory: best.descriptor, at, length: storePath(below, syscall, at) };
+}
+
+/** Puts `path` as it is into the shared memory, and says how many bytes it has. */
+export function storePath(path: string, syscall: string, at: number): number {
+  const bytes = encode(path);
+  if (at + bytes.length > BYTES + BYTES_SIZE) check(ERROR.nameTooLong, syscall, path);
   storeBytes(at, bytes, 0, bytes.length);
-  return { directory: best.descriptor, at, length: bytes.length };
+  return bytes.length;
 }

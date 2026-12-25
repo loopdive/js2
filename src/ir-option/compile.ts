@@ -10,7 +10,7 @@ import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
-import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
+import { isWasiCommand, rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import {
   compileMulti,
   requiredPreparedUnsupportedCode,
@@ -116,8 +116,6 @@ function sourceErrors(
   );
   return [...checkerErrors(ast, judged, system), ...early];
 }
-
-const isWasiCommand = (options: CompileOptions): boolean => resolveCompileTargetProfile(options).environment === "wasi";
 
 /** A WASI host shares numbers only with a command, as the direct path's commands do. */
 const hasBridge = (options: CompileOptions): boolean => options.hostBridge !== "off" && !isWasiCommand(options);

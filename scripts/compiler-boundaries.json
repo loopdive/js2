@@ -7347,6 +7347,14 @@
       "nextBoundary": "Node's modules as program text (#9227); a source join like compiler/realm-library-supply.ts."
     },
     {
+      "path": "src/node-library/wasi-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9511",
+      "nextBoundary": "The parts of js2 below Node's library for a WASI command (#9511); moves with shipped-library.ts."
+    },
+    {
       "path": "src/node-library/shipped-library.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

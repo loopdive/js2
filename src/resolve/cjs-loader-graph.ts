@@ -61,6 +61,8 @@ class CjsLoaderGraph {
     private readonly resolver: ModuleResolver,
     /** The entry of a program whose exports are its own, also if it is CommonJS. */
     private readonly exportingEntry: string | undefined,
+    /** Whether the program has a system, and with it Node's `fs`. */
+    private readonly hasSystem: boolean,
   ) {}
 
   readonly canonicalize = (filePath: string): string => this.resolver.canonicalize(filePath);
@@ -153,7 +155,7 @@ class CjsLoaderGraph {
       const target = this.resolver.resolveRequire(specifier, filePath);
       if (target !== null && this.load(target)) targets.set(specifier, target);
       // `joinNodeModules` gives the import its module.
-      else if (shippedModule(specifier) !== undefined) linked.add(specifier);
+      else if (shippedModule(specifier, this.hasSystem) !== undefined) linked.add(specifier);
     }
     const leading = leadingCode(source, (specifier) => targets.has(specifier) || linked.has(specifier));
     file.isTimeless = leading.isWholeFile;
@@ -233,9 +235,10 @@ export function resolveCjsLoaderGraph(
   rootDir: string,
   resolver: ModuleResolver,
   exportsEntry = false,
+  hasSystem = false,
 ): KeyedProjectGraph {
   const entry = resolver.canonicalize(entryFile);
-  const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined);
+  const modules = new CjsLoaderGraph(resolver, exportsEntry ? entry : undefined, hasSystem);
   const entryModule = modules.build(entry);
   const graph = keyedProjectGraph(modules.files, rootDir, modules);
   if (entryModule !== undefined) graph.fileKeys.set(entry, graph.fileKeys.get(entryModule)!);

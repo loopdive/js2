@@ -128,7 +128,7 @@ The IR path, the default, has these members itself. A program that takes more of
 
 ### Node's own `fs`
 
-`import { readdirSync } from "node:fs"` compiles Node's original source, with WASI below it: files,
+Only with `--target wasi`. `import { readdirSync } from "node:fs"` compiles Node's original source, with WASI below it: files,
 directories, links, streams, callbacks and promises. The program is larger and takes longer to compile than
 one with the members above alone. The host has to grant the directories. Missing are what WASI lacks: `watch`, and the
 owner and mode of a file.

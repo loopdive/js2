@@ -3,6 +3,7 @@
 // Node's file system calls (`src/node_file.cc`) on the files that a program without a system has (`fs/files.js`), or on
 // those of its WASI host (`wasi/bindings/fs/files.js`).
 const files = requireBuiltin.library.internalBinding("fs/files");
+const nodes = requireBuiltin.library.internalBinding("fs/nodes");
 const { FSReqCallback, kUsePromises, systemError, answer, encoded, listDirectory } =
   requireBuiltin.library.internalBinding("fs/answers");
 const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE } =
@@ -10,7 +11,7 @@ const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, COPYFILE_EXCL, COPYFILE_FICLONE_FOR
 const binding = module.exports;
 const STATS_FIELDS = 18;
 const STATFS_FIELDS = 8;
-const { BLOCK_SIZE } = files;
+const { BLOCK_SIZE } = nodes;
 
 Object.assign(binding, { FSReqCallback, kUsePromises });
 // Most programs watch no file.
@@ -26,7 +27,7 @@ function define(pathCount, operations, syscalls = {}) {
 }
 
 function refuseDirectory(node) {
-  if (files.typeOf(node) === files.directoryTypes.S_IFDIR) throw new files.Refusal("EISDIR");
+  if (nodes.isDirectory(node)) nodes.refuse("EISDIR");
   return node;
 }
 
@@ -90,7 +91,7 @@ define(
     openFileHandle: (path, flags, mode) => new binding.FileHandle(files.open(path, flags, mode)),
     statfs(path, isBigint) {
       files.stat(path);
-      if (files.systemType === undefined) throw new files.Refusal("ENOSYS");
+      if (files.systemType === undefined) nodes.refuse("ENOSYS");
       const fields = [files.systemType, BLOCK_SIZE, 0, 0, 0, 0, 0, BLOCK_SIZE];
       return isBigint ? BigInt64Array.from(fields, BigInt) : Float64Array.from(fields);
     },
@@ -106,7 +107,7 @@ define(
     symlink: files.symlink,
     copyFile(path, dest, mode) {
       const { mode: permissions } = refuseDirectory(files.stat(path));
-      if (mode & COPYFILE_FICLONE_FORCE) throw new files.Refusal("ENOTSUP");
+      if (mode & COPYFILE_FICLONE_FORCE) nodes.refuse("ENOTSUP");
       const isNew = mode & COPYFILE_EXCL ? O_EXCL : 0;
       withDescriptor(files.open(path, O_RDONLY), (source) =>
         withDescriptor(files.open(dest, O_WRONLY | O_CREAT | isNew, permissions), (copy) => copyBytes(source, copy)),
@@ -116,19 +117,18 @@ define(
   { copyFile: "copyfile" },
 );
 
-const LARGEST_MODE = 7;
 /** Node's C++ refuses such an argument at once, also where the outcome comes later. */
-for (const [name, index] of [
-  ["access", 1],
-  ["copyFile", 2],
-]) {
+function limit(name, index, argument, largest, usual) {
   const operation = binding[name];
   binding[name] = (...args) => {
-    args[index] ??= 0;
-    requireBuiltin("internal/validators").validateInteger(args[index], "mode", 0, LARGEST_MODE);
+    if (usual !== undefined) args[index] ??= usual;
+    requireBuiltin("internal/validators").validateInteger(args[index], argument, 0, largest);
     return operation(...args);
   };
 }
+const LARGEST_MODE = 7;
+limit("access", 1, "mode", LARGEST_MODE, 0);
+limit("copyFile", 2, "mode", LARGEST_MODE, 0);
 
 binding.mkdtemp = (prefix, encoding, ...args) =>
   answer(args, "mkdtemp", [`${prefix}XXXXXX`], () => {
@@ -150,7 +150,7 @@ function isThere(path) {
 binding.existsSync = isThere;
 binding.internalModuleStat = (path) => {
   if (!isThere(path)) return systemError("ENOENT", "stat").errno;
-  return files.typeOf(files.stat(path)) === files.directoryTypes.S_IFDIR ? 1 : 0;
+  return nodes.isDirectory(files.stat(path)) ? 1 : 0;
 };
 binding.rmSync = (path) => answer([], "rm", [path], () => unlessMissing(() => files.remove(path)));
 
@@ -209,6 +209,9 @@ define(0, descriptorOperations, {
   writeBuffers: "write",
   writeString: "write",
 });
+
+const LARGEST_DESCRIPTOR = 2 ** 31 - 1;
+limit("close", 0, "fd", LARGEST_DESCRIPTOR);
 
 /** Runs `work` on the file that `file` names or, as a descriptor, is. */
 function withOpen(file, flags, mode, work) {

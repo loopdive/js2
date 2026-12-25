@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) The synchronous functions of `node:fs` over a WASI host, which opens files below the directories it granted. */
 import { BYTES, BYTES_SIZE, ERROR, WORDS, __js2b_load, check, loadWord, refusal } from "./memory.js";
-import { locate } from "./places.js";
+import { APPEND, CREATE, EXCLUSIVE, MAY_ASK, MAY_READ, MAY_WRITE, TRUNCATE, locate } from "./places.js";
 import { readBytes, writeBytes } from "./streams.js";
 import { type Buffer, type Encoding, decode, encode, joined } from "./text-coding.js";
 
@@ -37,12 +37,6 @@ type Options = Encoding | { readonly encoding?: Encoding; readonly flag?: string
 const FOLLOW = 1;
 /** The kind of a file. */
 const DIRECTORY = 3;
-const CREATE = 1;
-const EXCLUSIVE = 4;
-const TRUNCATE = 8;
-const APPEND = 1;
-/** The rights to read, to write, and to seek, tell and ask for the size. */
-const [MAY_READ, MAY_WRITE, MAY_ASK] = [2, 64, 4 + 32 + 0x200000];
 
 const FLAGS: Record<string, readonly [create: number, rights: number, flags: number]> = {
   r: [0, MAY_READ, 0],

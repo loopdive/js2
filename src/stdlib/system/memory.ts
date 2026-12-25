@@ -43,7 +43,7 @@ export const storeBytes = (address: number, bytes: ArrayLike<number>, from: numb
   for (let index = 0; index < length; index++) __js2b_store(address + index, +bytes[from + index]!);
 };
 
-export const ERROR = { again: 6, isDirectory: 31, noEntry: 44 };
+export const ERROR = { again: 6, isDirectory: 31, nameTooLong: 37, noEntry: 44, notGranted: 76 };
 
 /** The errors of WASI that a program meets, by number: node's code and text. */
 const ERRORS: Record<number, readonly [code: string, text: string]> = {
@@ -61,7 +61,9 @@ const ERRORS: Record<number, readonly [code: string, text: string]> = {
   33: ["EMFILE", "too many open files"],
   34: ["EMLINK", "too many links"],
   37: ["ENAMETOOLONG", "name too long"],
+  41: ["ENFILE", "file table overflow"],
   44: ["ENOENT", "no such file or directory"],
+  48: ["ENOMEM", "not enough memory"],
   51: ["ENOSPC", "no space left on device"],
   52: ["ENOSYS", "function not implemented"],
   54: ["ENOTDIR", "not a directory"],
@@ -70,8 +72,9 @@ const ERRORS: Record<number, readonly [code: string, text: string]> = {
   63: ["EPERM", "operation not permitted"],
   64: ["EPIPE", "broken pipe"],
   69: ["EROFS", "read-only file system"],
+  70: ["ESPIPE", "invalid seek"],
   75: ["EXDEV", "cross-device link not permitted"],
-  // The host did not grant the program this.
+  // `ERROR.notGranted`: the host did not grant the program this.
   76: ["EPERM", "operation not permitted"],
 };
 

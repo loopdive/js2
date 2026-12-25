@@ -77,7 +77,7 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 }
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers. */
-function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeImport[] {
+function nodeImports(name: string, { files, resolutions }: ProgramFiles, isCommand: boolean): NodeImport[] {
   const answered = (specifier: string): boolean =>
     resolutions
       ? specifier in (resolutions[name] ?? {})
@@ -88,7 +88,7 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeIm
     if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
-    const id = shippedModule(specifier.text);
+    const id = shippedModule(specifier.text, isCommand);
     if (id === undefined) return [];
     uses ??= moduleUsesOf(name, files[name]!);
     const members = uses.get(specifier.text)!;
@@ -152,8 +152,9 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   const uses: ModuleUses = new Map();
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
+  const isCommand = options?.provided !== undefined;
   const imports = Object.keys(program.files).flatMap((file) =>
-    nodeImports(file, program).map((taking) => ({ file, ...taking })),
+    nodeImports(file, program, isCommand).map((taking) => ({ file, ...taking })),
   );
   for (const { file, specifier, id, members, names, whole, typeOnly } of notProvided(imports, options?.provided)) {
     if (!typeOnly) addUse(uses, id, members);
@@ -172,7 +173,7 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
     const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-    const library = libraryText(options?.provided ? WASI_LIBRARY : SHIPPED_LIBRARY, uses, (name) => words.has(name));
+    const library = libraryText(isCommand ? WASI_LIBRARY : SHIPPED_LIBRARY, uses, (name) => words.has(name));
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`;
   }
   return { files, resolutions };

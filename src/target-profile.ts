@@ -247,9 +247,13 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   });
 }
 
+/** Whether the options ask for a program that a WASI host starts. */
+export const isWasiCommand = (options: TargetProfileInput | undefined): boolean =>
+  resolveCompileTargetProfile(options).environment === "wasi";
+
 /** (#2796) Whether the module body runs from an export. A WASI host starts a Prepared program through one (#8920). */
 export const defersTopLevelInit = (options: TargetProfileInput & { readonly deferTopLevelInit?: boolean }): boolean =>
-  options.deferTopLevelInit === true || resolveCompileTargetProfile(options).environment === "wasi";
+  options.deferTopLevelInit === true || isWasiCommand(options);
 
 /**
  * (#6979) The last js2wasm release whose compiler accepted a host-semantic

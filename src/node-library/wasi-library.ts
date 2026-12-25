@@ -22,7 +22,8 @@ calls: {
 ${CALLS.join("")}},
 load: (address) => ${VALUE_BRIDGE_PREFIX}load(address),
 WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes, storeNumber, storeBytes,
-check, locate, partsOf, readBytes, writeBytes, decode, encode,
+ERROR, check, locate, storePath, readBytes, writeBytes, decode,
+CREATE, DIRECTORY_ONLY, EXCLUSIVE, TRUNCATE, APPEND, MAY_READ, MAY_WRITE, MAY_ASK,
 };
 `;
 

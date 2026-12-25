@@ -25,10 +25,13 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "util/types",
 ]);
 
-/** The module that `specifier` names, or undefined when the compiler has none of Node's for it. */
-export function shippedModule(specifier: string): string | undefined {
+/** Those that only a program with a system can import: in any other, what it writes would be gone with the program. */
+const SYSTEM_MODULES: ReadonlySet<string> = new Set(["fs", "fs/promises"]);
+
+/** The module that `specifier` names, or undefined when the compiler has none of Node's for such a program. */
+export function shippedModule(specifier: string, hasSystem: boolean): string | undefined {
   const id = specifier.replace(/^node:/, "");
-  return SHIPPED_MODULES.has(id) ? id : undefined;
+  return SHIPPED_MODULES.has(id) && (hasSystem || !SYSTEM_MODULES.has(id)) ? id : undefined;
 }
 
 /** Names in the graph that no file system path has. */

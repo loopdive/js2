@@ -48,19 +48,20 @@ describe("#9511 what a program holds of Node's library", () => {
       [...library.runtime(name)!.matchAll(/\bfiles\.(\w+)\b(?!`)/g)].map(([, operation]) => operation!),
     );
     expect(asked).toContain("readlink");
-    const files = library.runtime("bindings/fs/files")!;
-    expect([...new Set(asked)].filter((name) => !new RegExp(`^  ${name}\\b`, "m").test(files))).toEqual([]);
+    const files = ["files", "descriptors"].map((name) => library.runtime(`bindings/fs/${name}`) ?? "").join("");
+    expect([...new Set(asked)].filter((name) => !new RegExp(`^ {2,4}${name}\\b`, "m").test(files))).toEqual([]);
   });
 });
 
-const PROGRAM = `import * as fs from "node:fs";
+const PROGRAM = `import { Buffer } from "node:buffer";
+import * as fs from "node:fs";
 const show = (what) => {
   try { console.log(JSON.stringify(what())); }
   catch (e) { console.log(e.name, e.code, e.message, e.syscall, e.path, e.dest); }
 };
 show(() => fs.mkdirSync("a"));
 show(() => fs.mkdirSync("a"));
-show(() => fs.mkdirSync("a/b/c", { recursive: true }) !== undefined);
+show(() => fs.mkdirSync("a/b/c", { recursive: true }));
 show(() => fs.writeFileSync("a/x.txt", "hällo"));
 show(() => fs.appendFileSync("a/x.txt", "!!"));
 show(() => fs.readFileSync("a/x.txt", "utf8"));
@@ -119,6 +120,29 @@ show(() => {
   for (let i = 0; i < 300; i++) fs.writeFileSync(\`many/a-rather-long-name-of-a-file-\${i}\`, "");
   return fs.readdirSync("many").length;
 });
+// A directory behind a link, and what is no name.
+show(() => { fs.mkdirSync("d/e", { recursive: true }); fs.symlinkSync("d/e", "ln"); fs.writeFileSync("d/x", "in d"); });
+show(() => fs.readFileSync("ln/../x", "utf8"));
+show(() => fs.readFileSync("missing/../d/x", "utf8"));
+show(() => fs.readFileSync("d/x/../x", "utf8"));
+show(() => fs.realpathSync.native("ln/").endsWith("/d/e"));
+show(() => fs.rmdirSync("d/e/."));
+show(() => fs.lstatSync("ln/.").isSymbolicLink());
+show(() => fs.mkdirSync("n1/n2/n3", { recursive: true }));
+// More than the memory for the host holds.
+try { fs.symlinkSync("t".repeat(70000), "b"); } catch (e) { console.log(e.code); }
+show(() => {
+  const f = fs.openSync("d/x", "r");
+  const directory = fs.openSync("d", "r");
+  fs.fsyncSync(f);
+  fs.fsyncSync(directory);
+  fs.closeSync(directory);
+  try { fs.writeSync(f, "x"); } catch (e) { console.log(e.message); }
+  try { fs.ftruncateSync(f, 1); } catch (e) { console.log(e.message); }
+  fs.closeSync(f);
+});
+show(() => { const f = fs.openSync("w", "w"); try { return fs.readSync(f, Buffer.alloc(1)); } finally { fs.closeSync(f); } });
+show(() => fs.closeSync(null));
 fs.readFile("a/y.txt", "utf8", (error, text) => {
   console.log(error, text);
   fs.readFile("a/none", (error) => console.log(error.message));

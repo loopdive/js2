@@ -117,6 +117,7 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
         members: [
           "createReadStream",
           "createWriteStream",
+          "readLines",
           "FileReadStream",
           "FileWriteStream",
           "ReadStream",
