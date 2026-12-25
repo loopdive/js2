@@ -32,7 +32,8 @@ export const RESULTS: readonly (readonly [Known, Record<string, string>])[] = [
       "BigInt.prototype": "toLocaleString toString",
       "Boolean.prototype": "toString",
       "Symbol.prototype": "toString",
-      "Date.prototype": "toDateString toISOString toLocaleDateString toLocaleString toString toUTCString",
+      "Date.prototype":
+        "toDateString toISOString toLocaleDateString toLocaleString toLocaleTimeString toString toTimeString toUTCString",
       "String.prototype":
         "charAt concat normalize padEnd padStart repeat slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toString toUpperCase toWellFormed trim trimEnd trimStart valueOf",
       String: "fromCharCode fromCodePoint",

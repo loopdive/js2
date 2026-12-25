@@ -9,9 +9,9 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
-import { stringTypedOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { stringLane } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 
@@ -86,20 +86,7 @@ out += (it[Symbol.iterator]() === it) + ("next" in it) + ("zz" in it);`,
     SLOW,
   );
 
-  it(
-    "a for-of over a value the checker does not type as a string stays the named abort",
-    async () => {
-      await abortsAtRunTime(
-        `function f(v) { var r = ""; for (var c of v) r += c; return r; }
-f("ab");`,
-        runnerOptions(),
-        "for-of over a string",
-      );
-    },
-    SLOW,
-  );
-
-  it("holds String iterators only where the checker types an iterated value as a string", () => {
+  it("holds String iterators for an iterated value the checker types as a string", () => {
     const holds = (source: string) => {
       const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
       return programObjects(
@@ -112,12 +99,11 @@ f("ab");`,
         undefined,
         undefined,
         undefined,
-        { stringTyped: stringTypedOf(ast.checker) },
+        stringLane(ast.checker),
       ).realmFamilies.has("stringIterator");
     };
     const arrays = "var a = [1, 2]; var t = 0; for (var x of a) t += x; var [p] = a;";
     expect(holds(`${arrays} var l = String(t) + "s";`)).toBe(false);
-    expect(holds(`${arrays} function f(v) { for (var c of v) t++; }`)).toBe(false);
     expect(holds(`var n = 0; for (var c of "ab") n++;`)).toBe(true);
     expect(holds(`var s = "ab"; var [p] = s;`)).toBe(true);
     expect(holds(`var b = Array.from(new String("ab"));`)).toBe(true);

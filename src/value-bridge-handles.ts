@@ -9,7 +9,12 @@
  * Two sources join the program: a JavaScript module with the table and the helpers, and a typed entry, since only an
  * export that declares its numbers is callable from JavaScript.
  */
-import { PLAIN_NUMBERS_PREFIX, RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "./shared/contracts/value-bridge-abi.js";
+import {
+  PLAIN_NUMBERS_PREFIX,
+  RUN_REALM_JOBS,
+  TEXT_CALLS,
+  VALUE_BRIDGE_PREFIX as B,
+} from "./shared/contracts/value-bridge-abi.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
@@ -41,6 +46,34 @@ function ${B}keep(value) {
   return ${B}values.length - 1;
 }
 `;
+
+/** (#9300) Carries a string in or out as three code units per call (`TEXT_PACK`), and the rest one by one. */
+function packedTextHelpers(helper: HelperWriter): string {
+  const { create, put, unitAt } = TEXT_CALLS;
+  return [
+    `let ${B}text = "";\n`,
+    // Never run (`bridge-calls.ts`), but what they return is the type of the calls.
+    `function ${create}(n) { return ""; }\nfunction ${put}(t, i, c) {}\nfunction ${unitAt}(t, i) { return 0; }\n`,
+    helper("text_start", { n: "number" }, "void", `${B}text = ${create}(+n);`),
+    helper("text_put", { i: "number", c: "number" }, "void", `${put}(${B}text, +i, +c);`),
+    helper(
+      "text_put_pack",
+      { i: "number", p: "number" },
+      "void",
+      `const t = ${B}text; ${put}(t, +i, +p); ${put}(t, +i + 1, p / 65536); ${put}(t, +i + 2, p / 4294967296);`,
+    ),
+    helper("text_end", {}, "any", `return ${B}text;`),
+    helper("text_open", { v: "any" }, "number", `${B}text = String(v); return ${B}text.length;`),
+    helper("text_unit", { i: "number" }, "number", `return ${unitAt}(${B}text, +i);`),
+    helper(
+      "text_pack",
+      { i: "number" },
+      "number",
+      `const t = ${B}text; ` +
+        `return ${unitAt}(t, +i) + ${unitAt}(t, +i + 1) * 65536 + ${unitAt}(t, +i + 2) * 4294967296;`,
+    ),
+  ].join("");
+}
 
 /**
  * The IR path sets up the built-ins and the function values of a module where its statements run, and calls a value only
@@ -126,7 +159,7 @@ function addValueFunctions(
   sources.add(TABLE);
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
-  sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper }));
+  sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text: packedTextHelpers }));
   helper("run_jobs", {}, "void", `${RUN_REALM_JOBS}();`);
   // The IR path tells typed arrays apart, so the caller need not know the declared type.
   const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);

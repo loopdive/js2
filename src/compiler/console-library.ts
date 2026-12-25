@@ -21,7 +21,7 @@ import {
 } from "../stdlib/generated/console-library.js";
 import { ts } from "../ts-api.js";
 import { mayPrintObjects } from "./console-uses.js";
-import type { RealmLibrarySupply } from "./realm-library-supply.js";
+import type { SourceSupply } from "./realm-library-supply.js";
 
 /** A node that spells one of `names` in code or in a text, which may be code of its own. */
 const spells =
@@ -54,14 +54,14 @@ function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => b
 }
 
 /** The library for an analysed program that was compiled to `sites`; undefined where that prints all it can print. */
-export const consoleLibrary = (sites: readonly AbortSiteRow[], ast: MultiTypedAST): RealmLibrarySupply | undefined =>
+export const consoleLibrary = (sites: readonly AbortSiteRow[], ast: MultiTypedAST): SourceSupply | undefined =>
   sites.some(({ detail }) => detail.startsWith(CONSOLE_ABORT_PREFIX)) ? consoleLibraryByTypes(ast) : undefined;
 
 /** The same before the program is compiled: Node's library makes that too long to do it a second time. */
-export const consoleLibraryAhead = (ast: MultiTypedAST): RealmLibrarySupply | undefined =>
+export const consoleLibraryAhead = (ast: MultiTypedAST): SourceSupply | undefined =>
   ast.sourceFiles.some(({ fileName }) => isNodeLibraryFile(fileName)) ? consoleLibraryByTypes(ast) : undefined;
 
-function consoleLibraryByTypes({ sourceFiles, checker }: MultiTypedAST): RealmLibrarySupply | undefined {
+function consoleLibraryByTypes({ sourceFiles, checker }: MultiTypedAST): SourceSupply | undefined {
   const sources = ownSources(sourceFiles).filter(({ fileName }) => !isNodeLibraryFile(fileName));
   if (!mayPrintObjects(sources, checker)) return undefined;
   const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);

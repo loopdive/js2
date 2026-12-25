@@ -205,13 +205,12 @@ What it does not do yet:
   throws an `Error` when it is reached, which `catch` sees: `Not supported by
   js2: RegExp literal has no provider (main.ts:3:10)`. Some operations, such as
   `JSON.stringify` of a `Date`, throw without a warning because it depends on the
-  value. A few gaps in the built-in functions still stop the program. The column
-  can be off in a line with `export default` or a `--define`d name.
+  value. A few gaps in the built-in functions still stop the program.
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
-  `.cts` files. `--target linear` has no input or output.
+- It lacks `--target wasi`, `--wit`, `--link`, `--utf8-storage` and `.cts`
+  files. `--target linear` has no input or output.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.

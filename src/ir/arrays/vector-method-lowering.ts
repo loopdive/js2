@@ -100,8 +100,9 @@ const lowerPop: Lowering = (call) => {
   const length = b.emitVecLenI32(vector);
   return elementUnless(b.emitUnary("i32.eqz", length, I32), call, () => {
     const last = b.emitBinary("i32.sub", length, i32(b, 1), I32);
+    const element = b.emitVecGet(vector, last, F64, IN_BOUNDS);
     b.emitVecSetLength(vector, last);
-    return b.emitVecGet(vector, last, F64, IN_BOUNDS);
+    return element;
   });
 };
 

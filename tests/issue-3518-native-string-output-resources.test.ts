@@ -208,6 +208,7 @@ function issuedModule(emptyIdentity: boolean, utf8Storage: boolean) {
     strDataTypeIdx: l.nativeStrDataTypeIdx,
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
+    hashedStrTypeIdx: l.hashedStrTypeIdx,
   };
   const { requirements } = requirementFixture(undefined, emptyIdentity);
   const plan = planNativeStringOutputResources(requirements, keys);

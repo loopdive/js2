@@ -10,6 +10,7 @@ import {
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_CONVERTING_STATICS, DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -39,7 +40,7 @@ import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-method
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import {
   ANNEX_B_STRING_FUNCTION_NAMES,
-  HELD_STRING_FUNCTION_NAMES,
+  NUMBER_STRING_FUNCTION_NAMES,
   URI_FUNCTION_NAMES,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
@@ -416,8 +417,6 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 ] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
-/** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
-const DATE_PARSE_METHOD = "parse";
 const html = (tag: string, attribute?: string) => ({ tag, attribute });
 /**
  * (#3069, #8588) §B.2.2.2–§B.2.2.14: the Annex B String.prototype HTML methods, each CreateHTML of its tag and, for a
@@ -541,7 +540,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Error: [ERROR_IS_ERROR],
-  Date: [DATE_UTC_METHOD],
+  Date: DATE_CONVERTING_STATICS,
   "Date.prototype": DATE_METHODS,
   BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -815,8 +814,8 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
-// (#8213) These rows supply the function values. A call through an alias of an "unavailable" one aborts.
-// Each is held alone, so a program that reads none of them carries none.
+// (#8213) These rows supply the function values. (#8928) A call through a value runs those that are "native"; `eval`
+// retains the named unavailable algorithm. Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
   callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"], [], false, "native"),
@@ -922,7 +921,7 @@ const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
 /**
  * (#7350 B3b-0) Each wrapper family's statics (§22.1.2, §21.1.2; Boolean has none) and prototype methods (§22.1.3,
  * §21.1.3, §20.3.3; String's Annex B.2.2 methods in `legacy`). `Number.parseFloat` / `parseInt` are the global
- * functions (§21.1.2.12-13), rows once those are.
+ * functions (§21.1.2.12-13), whose rows they name (`wrapperRows`).
  */
 const WRAPPER_MEMBERS: Readonly<
   Record<
@@ -1184,7 +1183,12 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     1,
     name,
     WRAPPER_REQUIRES[name],
-    [...modelled, ...methodProperties(name, statics), reference("prototype", prototype, false, false)],
+    [
+      ...modelled,
+      ...methodProperties(name, statics),
+      ...(name === "Number" ? NUMBER_STRING_FUNCTION_NAMES.map((key) => reference(key, intrinsicId(key))) : []),
+      reference("prototype", prototype, false, false),
+    ],
     true,
     "native",
   );
@@ -1193,7 +1197,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "name",
     ...modelled.map((property) => property.key.value),
     ...(name === "String" ? NATIVE_STRING_STATICS : []),
-    ...(name === "Number" ? NUMBER_PREDICATES : []),
+    ...(name === "Number" ? [...NUMBER_PREDICATES, ...NUMBER_STRING_FUNCTION_NAMES] : []),
     "prototype",
   ];
   return [
@@ -1363,7 +1367,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...familyConstructor("Date", 7, ["TimeClip"], statics),
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD, DATE_PARSE_METHOD],
+      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, ...DATE_CONVERTING_STATICS],
     },
     {
       ...prototype,
@@ -2175,7 +2179,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   // (#8572, #8612) The global object's functions; past the second Object selector, whose place is fixed.
-  ...HELD_STRING_FUNCTION_NAMES.map(intrinsicId),
+  ...URI_FUNCTION_NAMES.map(intrinsicId),
+  ...ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.

@@ -23,9 +23,6 @@ export function buildNumberFormatGetBody(types: NumberFormatStringTypes): Native
 export function buildNumberFormatSetBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
   return { locals: [], body: [L(0), L(1), TRUNC, L(2), TRUNC, { op: "sequence.set", type: types.dataTypeIdx }] };
 }
-export function buildNumberFormatTrapBody(): NativeNumberFormatBody {
-  return { locals: [], body: [{ op: "unreachable" }] };
-}
 export function buildNumberFormatFinBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
   const strTypeIdx = types.nativeStringTypeIdx;
   const strDataTypeIdx = types.dataTypeIdx;

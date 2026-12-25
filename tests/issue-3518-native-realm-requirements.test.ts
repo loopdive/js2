@@ -253,6 +253,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.values%",
       "%Array.prototype.with%",
       "%Date%",
+      "%Date.parse%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
       "%Date.prototype.valueOf%",
@@ -275,9 +276,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toDateString%",
       "%Date.prototype.toISOString%",
       // (#8297) ToDateString's method, which ToPrimitive of a Date calls
       "%Date.prototype.toString%",
+      "%Date.prototype.toTimeString%",
+      "%Date.prototype.toUTCString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",

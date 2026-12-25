@@ -4,7 +4,7 @@
 import { expect, it } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { stringTypedOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { stringLane } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 
@@ -46,7 +46,7 @@ it("a pattern on a value that is not typed as a string holds no RegExp", () => {
       isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
       foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
     };
-    const lane = { stringTyped: stringTypedOf(checker) };
+    const lane = stringLane(checker);
     return programObjects(sourceFiles, false, globals, undefined, undefined, undefined, lane).realmFamilies.has(
       "regexp",
     );

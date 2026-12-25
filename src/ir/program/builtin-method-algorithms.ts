@@ -8,9 +8,10 @@
  */
 import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { NUMERIC_MATH_METHODS, mathParameters, type NumericMathMethod } from "../../shared/contracts/math-methods.js";
-import type {
-  HeldStringFunctionName,
-  NumberStringFunctionName,
+import {
+  isNumberStringFunctionName,
+  type NumberStringFunctionName,
+  type RealmStringFunctionName,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
@@ -30,7 +31,8 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
-import { F64, numberConst } from "./dynamic-value-types.js";
+import { int32 } from "./dynamic-number-steps.js";
+import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -171,31 +173,35 @@ export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: Builtin
 
 /** (#8572) A call of the global function `name` through its value: ToString of the first argument, then its contract. */
 export const heldStringFunction =
-  (name: HeldStringFunctionName) =>
+  (name: RealmStringFunctionName) =>
   (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
     const string = b.fresh();
-    return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
+    const text = argumentString(b, instr, args[0], string);
+    const answer = isNumberStringFunctionName(name)
+      ? parsedNumber(b, instr, name, string, args[1], result)
+      : [realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
+    return [...text, ...answer];
   };
 
-/** (#9206) A call of `parseInt` or `parseFloat` through its value (§19.2.5, §19.2.4): ToString, then ToInt32 of the radix. */
-export const heldNumberParser =
-  (name: NumberStringFunctionName) =>
-  (b: ObjectStaticBuilders, { instr, args: [text, radix] }: BuiltinCall, result: IrValueId): IrInstr[] => {
-    const [string, parsed] = [b.fresh(), b.fresh()];
-    const operands = [string];
-    const body = argumentString(b, instr, text, string);
-    if (name === "parseInt") {
-      const [number, zero, int32] = [b.fresh(), b.fresh(), b.fresh()];
-      body.push(...argumentNumber(b, instr, radix, number), numberConst(0, zero));
-      body.push({ kind: "binary", op: "js.bitor", lhs: number, rhs: zero, result: int32, resultType: F64 });
-      operands.push(int32);
-    }
-    return [
-      ...body,
-      realmCall(REALM_STRING_FUNCTIONS[name], operands, parsed),
-      b.intrinsic(instr, "js.number.box", [parsed], result),
-    ];
-  };
+/** (#8928) `parseFloat` or `parseInt` of `string`, boxed; `parseInt` takes ToInt32 of `radix`, 0 without one. */
+function parsedNumber(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: NumberStringFunctionName,
+  string: IrValueId,
+  radix: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  const number = b.fresh();
+  const boxed = b.intrinsic(instr, "js.number.box", [number], result);
+  if (name === "parseFloat") return [realmCall(REALM_STRING_FUNCTIONS[name], [string], number), boxed];
+  const [radixNumber, radixInt] = [b.fresh(), b.fresh()];
+  const toRadix =
+    radix === undefined
+      ? [numberConst(0, radixInt)]
+      : [...b.toNumber(instr, radix, radixNumber), ...int32(b, radixNumber, radixInt)];
+  return [...toRadix, realmCall(REALM_STRING_FUNCTIONS[name], [string, radixInt], number), boxed];
+}
 
 /** An arm that answers `undefined`. */
 export const undefinedAnswer =
