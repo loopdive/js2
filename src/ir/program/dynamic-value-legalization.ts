@@ -744,9 +744,13 @@ export function legalizeDynamicValues(
         );
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
-        // (G1) a built-in's run-time abort.
+        // (G1) a built-in's run-time abort. (#9577) Only where it runs: `typeof x === "number" ? x : x.cents()`.
         if (dispatched && !program.objects.functions)
-          return gap(`${instr.target.name} in a program that creates no function value`);
+          return builders.abort(
+            instr,
+            `${instr.target.name} in a program that creates no function value`,
+            instr.result!,
+          );
         // (#8720) A spread's list asks the realm's caller for each element. An abort, for a gap in a class member refuses
         // the program.
         if (instr.target.name === IR_CLOSURE_ARGUMENT_LIST && !program.sharedBuiltinCaller)

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
+import { hasDecorators } from "../shared/class-syntax.js";
 import { irSupportFuncRef } from "../ir/callable-bindings.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { findConstructorImplementation } from "./ast-modifiers.js";
@@ -30,10 +31,6 @@ function executableClassMember(member: ts.ClassElement): member is ExecutableCla
       ts.isSetAccessorDeclaration(member)) &&
     member.body !== undefined
   );
-}
-
-function hasDecorators(node: ts.Node): boolean {
-  return ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0;
 }
 
 function hasResidualClassBodySyntax(declaration: ts.ClassDeclaration): boolean {

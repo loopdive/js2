@@ -273,13 +273,15 @@ function provenanceWith(
     if (ts.isCallExpression(node)) return callsDispatcher(node);
     return isMember(node) && walk(node.expression, "in-function");
   };
-  // Of the calls `resultCarries` does not answer: any method call but an annotated receiver's, which a built-in method
-  // answers through the dispatcher whatever the checker types it (`s.substring(…)` on an inferred string,
-  // `Object.keys(o)`), (#8532) one with a spread argument, and (#8856) any other call.
+  // Of the calls `resultCarries` does not answer: a call of a built-in method, which the dispatcher answers whatever
+  // the checker types it (`Object.keys(o)`, `s.indexOf(…)` on a string, annotated or not), so any method call but one
+  // on an annotated receiver that is no string, (#8532) one with a spread argument, and (#8856) any other call.
   const callsDispatcher = (call: ts.CallExpression): boolean => {
     if (hasSpreadArgument(call)) return true;
     const callee = skipOuterExpressions(call.expression);
-    return !isMember(callee) || !isAnnotatedBinding(skipOuterExpressions(callee.expression));
+    if (!isMember(callee)) return true;
+    const receiver = skipOuterExpressions(callee.expression);
+    return isString(receiver) || !isAnnotatedBinding(receiver);
   };
   const isAnnotatedBinding = (receiver: ts.Expression): boolean => {
     if (!ts.isIdentifier(receiver) || pristine(receiver)) return false;
@@ -307,8 +309,9 @@ function provenanceWith(
     const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
     return result?.kind !== "val" || result.val.kind !== "f64";
   });
-  const isTypedString = (receiver: ts.Expression): boolean =>
-    (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
+  const isString = (expression: ts.Expression): boolean =>
+    (checker.getTypeAtLocation(expression).flags & ts.TypeFlags.StringLike) !== 0;
+  const isTypedString = (receiver: ts.Expression): boolean => isString(receiver) && !walk(receiver, "may-carry");
   // (#8378) Whether an operand may be a BigInt: the dynamic value may, whatever number the checker infers (`a * b` of
   // untyped operands is one to it), unless a library declares it a number or (#9179) the program shows that it is none.
   const keepsMethods = holdsBigInts && !sourceFiles.some(mayReplaceMethod);

@@ -174,3 +174,8 @@ export function findConstructorImplementation(
     (member): member is ts.ConstructorDeclaration => isClassConstructor(member) && member.body !== undefined,
   );
 }
+
+/** Whether a class, a member or a parameter carries a decorator. */
+export function hasDecorators(node: ts.Node): boolean {
+  return ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0;
+}

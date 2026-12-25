@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
-import { isStaticElement } from "../../shared/class-syntax.js";
+import { hasDecorators, isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues } from "../objects/key-values.js";
 import type { IrClassMethodDescriptor } from "../nodes.js";
 import type { IrStructuralSelectorAccessorAbiEvidence } from "../selection-options.js";
-
-function hasDecorators(node: ts.Node): boolean {
-  return ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0;
-}
 
 function boundedPreparedAccessorBody(body: ts.Block): boolean {
   let bounded = true;

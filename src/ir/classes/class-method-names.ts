@@ -2,13 +2,10 @@
 
 import { ts } from "../../ts-api.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
+import { hasDecorators } from "../../shared/class-syntax.js";
 
 const ASCII_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const RESERVED_CLASS_METHOD_KEYS = new Set(["constructor", "new", "init"]);
-
-function hasDecorators(node: ts.Node): boolean {
-  return ts.canHaveDecorators(node) && (ts.getDecorators(node)?.length ?? 0) > 0;
-}
 
 function hasModifiers(node: ts.Node): boolean {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.length ?? 0) > 0;
