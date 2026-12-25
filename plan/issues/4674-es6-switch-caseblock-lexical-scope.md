@@ -1,10 +1,11 @@
 ---
 id: 4674
 title: "ES2015 standalone switch CaseBlock lexical scope and closure lifetime"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 assignee: codex/es6-switch-wave3b
 priority: high
 horizon: s
@@ -146,3 +147,7 @@ intentional additions to the existing god-files and are not baseline edits.
 
 `switch (1) { case 0: let x = 5; break; case 1: r = x; }` throws a ReferenceError in node, because `x` has no value yet. The
 ordinary and the legacy path read 0, and Prepared refuses the program.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4884 (`67991aafc1`, 2026-08-25); 13 of the 14 test262 files it names pass in the standalone baseline of 2026-12-25. The rest is tracked in #4444.

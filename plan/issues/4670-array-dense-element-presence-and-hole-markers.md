@@ -1,10 +1,11 @@
 ---
 id: 4670
 title: "ES5 standalone: element PRESENCE, not value — __hasOwnProperty has no dense-element arm, #4638's absent-concat marker survives `===` but not a boxing boundary, and the grow-gap marker breaks under a different receiver spelling"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-24
-updated: 2026-08-24
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -94,3 +95,7 @@ a separate slice; recorded here so it is not rediscovered as a pin problem.
 - Zero-regression argument via `wasm_sha` byte identity where the diff is gated, per the
   brief; the base arm executed only for modules whose bytes differ.
 - Anything declined is declined with a measurement and a named contradiction, not a guess.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4670.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

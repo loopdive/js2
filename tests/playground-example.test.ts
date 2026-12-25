@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { instantiateStandalone } from "../website/playground/standalone-embedder.js";
+
+// The playground names no compiler path, so these tests take the default of a user.
+beforeAll(() => void vi.stubEnv("JS2WASM_DEFAULT_PATH", undefined));
 
 // Follow the raw import used by the editor so this test cannot silently keep
 // exercising an old example after the playground's default changes.
@@ -21,7 +24,7 @@ function price(year: number, month: number, day: number): number {
 
 describe.each(["standalone", "linear"] as const)("playground default example on %s", (target) => {
   it("compiles, renders the calendar, and runs its date-selection and navigation callbacks", async () => {
-    const result = await compile(source, { ir: true, target, deferTopLevelInit: true });
+    const result = await compile(source, { target, deferTopLevelInit: true });
     expect(result.success, result.errors.map(({ message }) => message).join("\n")).toBe(true);
 
     const { window } = new JSDOM("<body><p>stale</p></body>");

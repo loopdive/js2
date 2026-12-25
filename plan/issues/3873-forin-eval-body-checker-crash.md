@@ -1,7 +1,9 @@
 ---
 id: 3873
 title: "for-in inside eval() crashes the checker — \"Internal error compiling statement: Cannot read properties of undefined (reading 'flags')\""
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-31
 priority: low
 horizon: s
@@ -68,3 +70,7 @@ actually flip these 4.
   pass rather than moving from `compile_error` to `fail`.
 - No `for-in` receiver silently degrades to "no loop" — an unresolvable receiver
   type must still enumerate.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3873.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

@@ -2,9 +2,10 @@
 id: 3876
 slug: prototype-alias-destroys-reflection-identity
 title: "Aliasing a built-in prototype through a local binding destroys its reflection identity"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -247,3 +248,7 @@ wrong about the axis: it is receiver expression shape, not route.
   for Array/RegExp/String/Object prototypes vs host 40/15/52/12. Broken for
   `Array.prototype` too, so there is **no** working reference for that route.
   Separate issue, harder.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3876.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

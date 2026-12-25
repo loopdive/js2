@@ -1,10 +1,11 @@
 ---
 id: 6870
 title: "boolean[] passed to an `Array<unknown> | string` parameter reads elements as numbers 0/1 — jest diff-sequences 'length 1/2'"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-06
-updated: 2026-10-06
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -55,3 +56,7 @@ issue's fix; listed for the cluster record.
    `Array<unknown>` must stay visible.
 3. Regression test: `first([false])` returns `false` (typeof boolean), with the
    `Array<unknown>`-only parameter as control; re-measure jest diff-sequences.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6870.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

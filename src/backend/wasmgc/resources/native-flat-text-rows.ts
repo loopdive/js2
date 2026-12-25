@@ -11,6 +11,8 @@ import {
   buildParseIntDefinition,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
+import { buildStringNormalizedBelowDefinition } from "../../../runtime/wasmgc/values/string-normalized-below-body.js";
+import type { StringScanBindings, StringScanDefinition } from "../../../runtime/wasmgc/values/string-scan.js";
 import {
   buildUriDecodeDefinition,
   buildUriEncodeDefinition,
@@ -23,6 +25,7 @@ import { decimalScale } from "./native-decimal-binary64.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 
+const I32 = { kind: "i32" } as const;
 const EXTERNREF = { kind: "externref" } as const;
 const F64 = { kind: "f64" } as const;
 
@@ -53,12 +56,19 @@ const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Nat
   },
 });
 
+/** A row that rewrites the primitive string it is given code unit by code unit (`string-scan.ts`). */
+const rewriteRow = (build: (bindings: StringScanBindings) => StringScanDefinition): NativeSourceObjectRow => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: (dependencies, tx) => build(flatStringBindings(dependencies, tx)),
+});
+
 export const FLAT_TEXT_ROWS: Readonly<
   Record<
     | "js.object.parse-int"
     | "js.object.parse-float"
     | "js.object.escape"
     | "js.object.unescape"
+    | "js.object.string-normalized-below"
     | "js.object.encode-uri"
     | "js.object.encode-uri-component"
     | "js.object.decode-uri"
@@ -81,13 +91,12 @@ export const FLAT_TEXT_ROWS: Readonly<
       }),
   },
   // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
-  "js.object.escape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildEscapeDefinition(flatStringBindings(dependencies, tx)),
-  },
-  "js.object.unescape": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
+  "js.object.escape": rewriteRow(buildEscapeDefinition),
+  "js.object.unescape": rewriteRow(buildUnescapeDefinition),
+  // (#8903) Whether every code unit of a string keeps its place in a normalization form.
+  "js.object.string-normalized-below": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) => buildStringNormalizedBelowDefinition(flatStringBindings(dependencies, tx)),
   },
   "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
   "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),

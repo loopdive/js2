@@ -1,10 +1,11 @@
 ---
 id: 4492
 title: "ES5 standalone: builtin-prototype methods on exotic/boxed/dynamic receivers (~103 tests across Array/String/Function.prototype)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-15
-updated: 2026-08-24
+updated: 2026-12-25
 assignee: claude/es6-standalone-session
 priority: high
 horizon: m
@@ -1119,3 +1120,7 @@ Adjacent defects found while probing, NOT fixed and NOT claimed as roots of any 
   native. #4480's record attributes the `isPrototypeOf` read point to the #2660
   escape gate rather than to the chain walk; this lane did not re-derive that and
   does not claim it.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6ad3d17c66` (2026-08-24); 28 of the 28 test262 files it names pass in the standalone baseline of 2026-12-25.
