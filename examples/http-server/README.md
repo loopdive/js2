@@ -33,17 +33,20 @@ $ curl -N http://127.0.0.1:8080/events
 
 `npx tsx examples/http-server/bench.mts` starts both, compares their answers and
 measures them. On 2026-12-25, on a cloud
-machine with 4 cores, compiler `1508386e`:
+machine with 4 cores, main `20aa2758eb` with #9478:
 
 | | First answer | Per request | Memory | Module (gzip) |
 | --- | --- | --- | --- | --- |
-| Node 24.24.0 | 26 ms | 0.06 ms | 69 MB | – |
-| compiled | 665 ms | 0.96 ms | 447 MB | 30.5 MB (4.5 MB) |
-| compiled, with `wasm-opt -O2` | 631 ms | 0.86 ms | 442 MB | 23.9 MB (3.8 MB) |
+| Node 24.24.0 | 29 ms | 0.06 ms | 69 MB | – |
+| compiled | 290 ms | 1.0 ms | 310 MB | 21.2 MB (3.5 MB) |
 
-So the compiled server works, but takes about 15 times as long as Node for a
-request and 24 times for the first answer. It is a proof that Node's own code
-runs, not a faster server. `wasm-opt` takes another 6 minutes:
+So the compiled server works, but takes about 17 times as long as Node for a
+request and 10 times for the first answer. It is a proof that Node's own code
+runs, not a faster server. Most of a request goes to looking up properties and
+functions that V8 remembers between requests (#9478).
+
+`wasm-opt` made an earlier module (30.5 MB) 20 % smaller and a request 10 % faster, and
+takes another 6 minutes:
 
 ```bash
 node node_modules/binaryen/bin/wasm-opt --all-features --disable-custom-descriptors \

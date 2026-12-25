@@ -60,14 +60,23 @@ the symbols that built-in objects leave out.
 
 ## Result
 
-Best of five runs in turns, 2026-12-25:
+2026-12-25, both columns from main 20aa2758eb, without and with this change:
 
 | | Before | After |
 | --- | --- | --- |
-| One request, ms | 0.747 | 0.617 |
-| of it: reading the answer, ms | 0.106 | 0.062 |
+| Warm: one request in the process, ms, best of five in turns | 0.764 | 0.628 |
+| of it: reading the answer, ms | 0.108 | 0.062 |
+| Warm: one request over the network, ms, median, two runs | 1.17, 1.14 | 1.02, 1.01 |
+| Cold: first answer, ms, two runs | 713, 705 | 294, 278 |
+| Memory, MB | 450 | 310 |
+| Module, MB | 29.7 | 21.2 |
 | An object with four symbols as keys, WasmGC, µs | 1.11 | 0.31 |
 | The same, linear memory, µs | 1.07 | 0.56 |
+
+The cold gain, the memory and the size have one cause: the compiler runs the
+server's top-level code itself where that takes at most 400 million steps
+(#9059). It took 433 million and now takes 372 million. The server stays below the
+limit by 7 %, so a change that makes its start costlier can lose this again.
 
 An independent review compared more than 100 programs and 2,000,000 calls of the
 buffer binding with the state before and with Node, and found no difference. Two
@@ -77,6 +86,8 @@ read behind a prototype chain of 30 objects takes as long as before; and
 16 ns each.
 
 ## Left open
+
+- What the start of the server does with 372 million steps.
 
 The rest of the request is spread thin: about 30 % is the program's own code, 25 %
 looks up properties and 10 % are calls of functions known only at run time.
