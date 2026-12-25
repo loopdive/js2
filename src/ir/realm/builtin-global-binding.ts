@@ -442,6 +442,10 @@ export function mayWriteGlobalKey(
   return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
 
+/** Whether a declaration or a write by name may replace the global `name` in the program. */
+export const rebindsGlobal = (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], name: string): boolean =>
+  builtinGlobalFacts(checker, ownSources(sourceFiles)).rebinds(name);
+
 /**
  * (#8754) The catalog id of the built-in `expr` reads off the global object by a literal key (`globalThis.Map`), where
  * no script binds the name in the global scope and no code may write the key; `isGlobalObject` answers for the object of the access.
