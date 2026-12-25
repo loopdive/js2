@@ -9,6 +9,7 @@
  *        build the project first with `npm run build`)
  */
 
+import "../scripts/lib/direct-path.mjs";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 

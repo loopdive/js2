@@ -29,6 +29,7 @@
 // Invoke:  pnpm run dogfood:react-upstream-suite
 //          node tests/dogfood/react-upstream-suite.mjs --json
 
+import "../../scripts/lib/direct-path.mjs";
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";

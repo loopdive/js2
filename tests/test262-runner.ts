@@ -8,19 +8,20 @@
  *   3. Assemble the literal upstream harness and untouched test body
  *   4. Compile with allowJs, instantiate, and run top-level initialization
  */
+import "../scripts/lib/direct-path.mjs";
 import { readFileSync } from "fs";
 import { join, relative } from "path";
 import { createHash } from "crypto";
 import { createContext, runInContext } from "node:vm";
 import { compile, compileMulti } from "../src/index.js";
-import { findCategoryTestFiles, TEST_CATEGORIES } from "./test262-categories.js";
+import { ALL_TEST_CATEGORIES, findCategoryTestFiles, TEST_CATEGORIES } from "./test262-categories.js";
 // (#5248) The compile-once `Temporal` provider (#4628). Source ACQUISITION is
 // not imported here — `tests/dogfood/setup-temporal-polyfill.mjs` owns the
 // pinned-tarball contract and is loaded lazily, only when a Temporal row runs.
 import { buildTemporalProvider, compileWithTemporalGlobal, type TemporalProvider } from "../src/temporal-provider.js";
 import { buildImports, markCoherentBuiltinRealm } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
-import { proposalReason } from "../scripts/lib/test262-proposals.mjs";
+import { folderScope, proposalReason } from "../scripts/lib/test262-scopes.mjs";
 import { negativeCompileErrorMatches } from "../scripts/negative-verdict.mjs";
 import { runtimeNegativeThrowAccepted } from "../scripts/test262-runtime-verdict.mjs";
 // (#3613) ONE renderer for a thrown Wasm payload, shared with the CI worker.
@@ -247,7 +248,7 @@ export interface Test262Meta {
   esid?: string;
 }
 
-export type Test262Scope = "standard" | "annex_b" | "proposal";
+export type Test262Scope = "standard" | "annex_b" | "proposal" | "staging" | "intl";
 
 export interface Test262ScopeInfo {
   scope: Test262Scope;
@@ -296,9 +297,8 @@ export function classifyTestScope(
   const relPath = getTest262RelativePath(filePath, canonicalRelPath) ?? "";
   const strict = classifyStrictMode(meta, relPath);
 
-  if (relPath.startsWith("test/staging/") || relPath.startsWith("staging/")) {
-    return { scope: "proposal", official: false, reason: "test262 staging proposal", strict };
-  }
+  const folder = folderScope(relPath);
+  if (folder) return { scope: folder.scope, official: false, reason: folder.reason, strict };
 
   if (relPath.startsWith("test/annexB/") || relPath.startsWith("annexB/")) {
     return { scope: "annex_b", official: true, reason: "Annex B", strict };
@@ -414,7 +414,8 @@ export function shouldSkip(
   // TEST262_INCLUDE_PROPOSALS=1 they show as ~31 false `compile_error: no test
   // export` entries. Skip the whole subtree unconditionally so the conformance
   // report stays clean regardless of the proposals flag.
-  if (filePath) {
+  // The IR path runs them (#9306): it measures all of test262.
+  if (filePath && process.env.TEST262_COMPILER_PATH !== "ir") {
     const relPath = getTest262RelativePath(filePath, canonicalRelPath) ?? "";
     if (relPath.includes("language/import/import-defer/")) {
       return {
@@ -424,34 +425,13 @@ export function shouldSkip(
     }
   }
 
-  // #1696: the 18-test `eval-script-code-host-resolves-module-code` family.
-  //
-  // Re-measured 2026-08-23 with the skip disabled — the ORIGINAL rationale is
-  // stale (they are no longer compile errors: the TypeScript var/function
-  // redeclaration rejection is gone and all 18 compile), but the family still
-  // cannot pass and skipping it still pays for itself:
-  //   - 16/18 fail in ~1.7s with `Cannot find module
-  //     '<repo>/src/runtime/module-code_FIXTURE.js'` — `__dynamic_import`
-  //     resolves the fixture relative to the runtime module, not to the test
-  //     file, so the fixture can never be found.
-  //   - 2/18 (nested-async-gen-{await,return-await}) escape as an UNHANDLED
-  //     rejection that kills the host process outright. In CI that costs a
-  //     CompilerPool worker; in-process it aborts the run.
-  // No pass is lost by skipping. Remove once fixture-relative resolution lands.
-  if (filePath && /eval-script-code-host-resolves-module-code/.test(filePath)) {
-    return {
-      skip: true,
-      reason: "dynamic-import fixture path unresolvable from runtime module (#1696)",
-    };
-  }
-
   // #1073: annexB/language/eval-code blanket skip removed. The __extern_eval
   // handler now prepends JS-side harness shims (assert_sameValue, assert_throws,
   // etc.) so Gap 1 (harness visibility, ~107 tests) is resolved. Gap 2 (export
   // syntax in eval strings, ~48 tests) and Gap 3 (indirect eval wiring, ~24
   // tests) will fail naturally — they were false positives before #1006.
 
-  if (scope.scope === "proposal" && process.env.TEST262_INCLUDE_PROPOSALS !== "1") {
+  if (!scope.official && process.env.TEST262_INCLUDE_PROPOSALS !== "1") {
     return {
       skip: true,
       reason: `Proposal excluded from default scope${scope.reason ? `: ${scope.reason}` : ""}`,
@@ -3588,7 +3568,8 @@ export function discoverTest262TestFiles(
   }
 
   const discovered: Test262DiscoveredFile[] = [];
-  for (const category of TEST_CATEGORIES) {
+  const categories = process.env.TEST262_COMPILER_PATH === "ir" ? ALL_TEST_CATEGORIES : TEST_CATEGORIES;
+  for (const category of categories) {
     for (const filePath of findTestFiles(category, test262Root)) {
       // Preserve the legacy category-walk identity byte-for-byte; only exact
       // manifests impose canonical POSIX `test/...` identities.

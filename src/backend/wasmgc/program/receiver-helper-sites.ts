@@ -63,11 +63,12 @@ export function inspectReceiverSites(
   fn: WasmFunction<NeutralInstr>,
   visit: (ops: NeutralInstr[], i: number, op: NeutralInstr) => void,
 ): void {
-  const seen = new WeakSet<NeutralInstr[]>();
+  const seen = new Set<NeutralInstr[]>();
   function scan(ops: NeutralInstr[]): void {
     if (seen.has(ops)) return;
     seen.add(ops);
-    for (const [i, op] of ops.entries()) {
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i]!;
       visit(ops, i, op);
       walkChildren(op, scan);
     }
@@ -153,13 +154,17 @@ function collectProbes(
   return probes;
 }
 
-// A unique syntactic write need not dominate a use. It only predicts a key worth guarding.
+/**
+ * The global that every write of a local loads. The writes need not dominate a use, and a parameter has the caller's
+ * value before them, so for a parameter this only predicts what is worth guarding.
+ */
 export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   const locals = new Map<number, number | undefined>();
   inspectReceiverSites(fn, (ops, i, op) => {
     if (op.op !== "local.set" && op.op !== "local.tee") return;
     const value = ops[i - 1];
-    locals.set(op.index, !locals.has(op.index) && value?.op === "global.get" ? value.index : undefined);
+    const global = value?.op === "global.get" ? value.index : undefined;
+    locals.set(op.index, !locals.has(op.index) || locals.get(op.index) === global ? global : undefined);
   });
   return locals;
 }

@@ -3,6 +3,7 @@
 // #8857 — the constructors of sloppy code allocate compact records, and a named site remembers the shape it read last.
 // Every row reads one site before and after the change that must not be missed, and is checked against node.
 import { describe, expect, it } from "vitest";
+import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
@@ -248,6 +249,22 @@ describe("#8857 named sites of sloppy compact records", () => {
     async (_, source) => {
       const program = CLASSES + source;
       await agreesWithNode(program, true, runnerOptions(), freshRealmOut);
+    },
+    SLOW,
+  );
+
+  it(
+    "(#9022) the program answers the same without its site caches",
+    async () => {
+      const program = CLASSES + ROWS[1]![1];
+      // The first check is the literal fields of a constructor.
+      const options = { ...runnerOptions(), forcedMisses: { every: 1, first: 1 } };
+      const siteCaches = async (compiled: Test262CompileOptions) =>
+        (await compileAfterRpc(program, { ...compiled, emitWat: true })).wat!.match(/\(global \$\S*propertySite\S*/g) ??
+        [];
+      expect(await siteCaches(runnerOptions())).not.toEqual([]);
+      expect(await siteCaches(options)).toEqual([]);
+      await agreesWithNode(program, true, options, freshRealmOut);
     },
     SLOW,
   );

@@ -5,9 +5,9 @@
 // optional test262.fyi code, so both verdict lanes can use one graph oracle.
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.ts";
+import { moduleBesideScript, typedModuleName, typedModuleSource } from "../src/shared/contracts/typed-module.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST262_ROOT = join(ROOT, "test262");
@@ -156,6 +156,9 @@ export function staticFixtureSpecifiers(source) {
   return [...new Set(specifiers)];
 }
 
+/** An `import(` up to its specifier, (#9323) in any phase. */
+const IMPORT_CALL = String.raw`\bimport(?:\s*\.\s*(?:defer|source))?\s*\(\s*`;
+
 /**
  * Return literal dynamic-import fixture specifiers. They are recorded
  * separately, since treating them as eager static edges would silently change
@@ -163,7 +166,7 @@ export function staticFixtureSpecifiers(source) {
  */
 export function dynamicFixtureSpecifiers(source) {
   const masked = maskCommentsAndTemplates(source);
-  const dynamicImport = /\bimport\s*\(\s*(['"])([^'"]*_FIXTURE\.js)\1(?:\s*,[^)]*)?\)/gms;
+  const dynamicImport = new RegExp(`${IMPORT_CALL}(['"])([^'"]*_FIXTURE\\.js)\\1(?:\\s*,[^)]*)?\\)`, "gms");
   return [...new Set([...masked.matchAll(dynamicImport)].map((match) => match[2]))];
 }
 
@@ -184,12 +187,20 @@ export function typedFixtureRequests(source) {
   return requests;
 }
 
-/** (#8894) The fixtures a computed specifier (`import(a || b)`) may name: each one the source spells. */
-export function computedFixtureSpecifiers(source) {
+/**
+ * (#8894) The fixtures a computed specifier (`import(a || b)`) may name: each one the source spells, and (#9203) those
+ * of `siblings()`, the names in its directory, whose end it spells (`import(start + "_FIXTURE.js")`).
+ */
+export function computedFixtureSpecifiers(source, siblings = () => []) {
   const masked = maskCommentsAndTemplates(source);
-  if (!/\bimport\s*\(\s*[^'"\s]/.test(masked)) return [];
-  return [...new Set([...masked.matchAll(/(['"])(\.\.?\/[^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]))];
+  if (!new RegExp(`${IMPORT_CALL}[^'"\\s]`).test(masked)) return [];
+  const spelled = [...masked.matchAll(/(['"])([^'"]*_FIXTURE\.js)\1/g)].map((match) => match[2]);
+  const [whole, ends] = [spelled.filter(isRelative), spelled.filter((text) => !isRelative(text))];
+  const completed = ends.length === 0 ? [] : siblings().filter((name) => ends.some((end) => name.endsWith(end)));
+  return [...new Set([...whole, ...completed.map((name) => `./${name}`)])];
 }
+
+const isRelative = (specifier) => specifier.startsWith("./") || specifier.startsWith("../");
 
 /** Return relative static module specifiers (imports and export-from edges). */
 export function staticRelativeModuleSpecifiers(source) {
@@ -247,8 +258,17 @@ export function hasPinnedNamespaceSelfModuleImport(entryFile, entrySource, { tes
   return hasSelfModuleImport(testPath, entrySource, { test262Root });
 }
 
+/** (#9203) Whether a Script `import()`s its own file, which is then a module beside it. */
+function importsItselfAsModule(entryPath, source) {
+  if (/^flags:.*\bmodule\b/m.test(source)) return false;
+  const masked = maskCommentsAndTemplates(source);
+  return [...masked.matchAll(/\bimport\s*\(\s*(['"])([^'"]*)\1/g)].some(
+    (match) => isRelative(match[2]) && posix.join(posix.dirname(entryPath), match[2]) === entryPath,
+  );
+}
+
 function resolveFixture(testRoot, importerPath, specifier, { required = true, type } = {}) {
-  if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+  if (!isRelative(specifier)) {
     throw new Error(`fixture specifier must be relative in ${importerPath}: ${specifier}`);
   }
   const absolute = resolve(testRoot, dirname(importerPath), specifier);
@@ -295,7 +315,8 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
     if (exists && type === undefined) visit(fixturePath, text, files);
   };
   const visit = (importerPath, source, files) => {
-    for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source)])
+    const siblings = () => fs.readdirSync(join(testRoot, dirname(importerPath)));
+    for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source, siblings)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, { required: false }));
     for (const specifier of staticFixtureSpecifiers(source))
       read(resolveFixture(testRoot, importerPath, specifier, { required: files === fixtureFiles }), files);
@@ -307,6 +328,8 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
   };
 
   visit(normalizedEntry, entrySource, fixtureFiles);
+  if (importsItselfAsModule(normalizedEntry, entrySource))
+    dynamicFixtureFiles[`./${moduleBesideScript(normalizedEntry)}`] = entrySource;
   // The list grows while it is walked.
   for (const fixture of dynamicFixtures) read(fixture, dynamicFixtureFiles);
   return {

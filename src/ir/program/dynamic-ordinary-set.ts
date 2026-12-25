@@ -9,6 +9,7 @@ import { dataPropertyAttributes } from "./dynamic-define-property.js";
 import { descriptorField, descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
+import { convertingSet } from "./dynamic-index-operations.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { sharedObjectOperation, type ObjectOperands } from "./dynamic-object-operations.js";
 import { callbackCall, dataObject, realmCall } from "./dynamic-realm-calls.js";
@@ -152,7 +153,6 @@ export const ordinarySet =
   (result) => {
     const [object, key, value, receiver] = operands;
     const same = b.fresh();
-    const { typedArrayWrite } = b.memberAccess;
     const onItself: Arm = (r) => [realmCall("js.object.set", operands, r)];
     const onOther = setOnOther(b, instr, operands);
     // (#8902) §10.4.5.5: a TypedArray takes the write of an invalid index as done, whatever the Receiver.
@@ -163,12 +163,13 @@ export const ordinarySet =
         b.branch(valid, onOther, answers(true), r, BOOLEAN),
       ];
     };
+    const property = { key, known: undefined };
     return [
       b.intrinsic(instr, "js.value.strict_eq", [object, receiver], same),
       b.branch(
         same,
-        typedArrayWrite ? (r) => typedArrayWrite(instr, object, { key }, value, onItself, r) : onItself,
-        whereTypedArrayElement(b, object, { key, known: undefined }, () => ofElement, onOther, BOOLEAN),
+        convertingSet(b.memberAccess, instr, object, property, value, onItself),
+        whereTypedArrayElement(b, object, property, () => ofElement, onOther, BOOLEAN),
         result,
         BOOLEAN,
       ),
