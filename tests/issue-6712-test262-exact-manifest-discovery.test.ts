@@ -381,7 +381,7 @@ describe("#6712 exact manifest helper", () => {
       const importDefer = byPath.get("test/language/import/import-defer/deferred.js")!;
 
       expect(runner.classifyTestScope("", {}, staging.filePath, staging.relPath)).toMatchObject({
-        scope: "proposal",
+        scope: "staging",
         official: false,
       });
       expect(runner.classifyTestScope("", {}, annexB.filePath, annexB.relPath)).toMatchObject({

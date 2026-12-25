@@ -1,39 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// AST → IR lowering.
-//
-// Phase 1 numeric/bool subset. The selector in `select.ts` restricts us to
-// functions whose params are number/boolean, whose return type is
-// number/boolean, and whose body is a "tail":
-//   - zero or more `(let|const) <id> = <expr>;` declarations, followed by
-//   - either `return <expr>;` OR `if (<expr>) <tail> else <tail>`,
-//   - where each if-arm is itself a valid tail (terminates via return).
-//
-// `<expr>` may be:
-//   - NumericLiteral / TrueKeyword / FalseKeyword
-//   - Identifier referring to a parameter or a previously-declared local
-//   - BinaryExpression with an arithmetic / comparison / logical operator
-//   - PrefixUnaryExpression with `-`, `+`, `!`
-//   - ConditionalExpression (`a ? b : c`)
-//   - CallExpression to a locally-declared function (Phase 2)
-//   - ParenthesizedExpression (unwrap)
-//
-// Everything else throws — the selector must keep those functions on the
-// legacy path.
-//
-// Control flow is represented as basic blocks with `br_if` terminators. The
-// entry block holds the pre-branch `let`/`const` decls; each if-arm is its
-// own block (fork scope so declarations don't leak). Arms always terminate
-// with `return` — Phase 1 doesn't model join blocks yet.
-//
-// Phase 2 extensions:
-//   - Explicit TS `: number` / `: boolean` annotations are optional. When
-//     absent, the caller passes `paramTypeOverrides` / `returnTypeOverride`
-//     from the propagated TypeMap. This is what lets a recursive `fib`
-//     whose `n` is untyped in source compile as `(f64) -> f64`.
-//   - CallExpression to a local function lowers to `IrInstrCall`. The
-//     call's return type comes from `callReturnTypes` (same TypeMap),
-//     with arg types validated against the propagated callee param types.
+// AST → IR lowering: turns one admitted function, method, closure or module body into an IR function. Statements,
+// expressions, patterns, calls and class bodies are lowered here; topics that stand alone live in the folders beside
+// this file (`lowering/`, `dynamic/`, `strings/`, ...). A shape without a lowering refuses with an `IrUnsupportedError`
+// rather than approximate.
 
 import {
   emitBindingReferenceError,
@@ -182,7 +152,7 @@ import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { readsForHeadTdz, refuseForHeadWrite, forHeadShadowNames } from "./bindings/for-head-lexical.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
-import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../checker/oracle.js";
 import { IR_DYN_ADD_FN } from "../shared/contracts/dynamic-operator-helpers.js";
 import {
   IR_DYN_CALL_BOX_FN,
@@ -236,7 +206,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  isDiscardedValue,
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
@@ -246,6 +215,24 @@ import {
 import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { loweringTrace } from "./lowering/lowering-trace.js";
+import {
+  entersSourceSite,
+  type FrontendSourceMapState,
+  type FrontendSourceScope,
+  type IrFunctionSourceMapContext,
+  nestedSourceScope,
+  recordSourceMapDerived,
+  scaffoldBinding,
+  selectFrontendControlScopes,
+  sourceMapLoweringUnsupported,
+  sourceMapResult,
+  terminateImplicitSourceReturn,
+  withGeneratedBindingOperation,
+  withGeneratedSourceSite,
+  withMutationSourceSite,
+  withNodeSourceSite,
+} from "./lowering/source-sites.js";
+export type { IrFunctionSourceMapContext, IrSourceMapNodeProjection } from "./lowering/source-sites.js";
 import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js";
 import { emitOrdinaryLiteral } from "./objects/literal-descriptors.js";
 import {
@@ -276,22 +263,14 @@ import {
   denseArrayReductionPlan,
   isNestedBitwiseResult,
 } from "./arrays/dense-array-plans.js";
-import type { IrSiteId } from "./core/nodes.js";
-import type { IrSourceId } from "../shared/contracts/ir-identity.js";
-import type {
-  IrSourceMapOrigin,
-  IrSourceMapSpan,
-  IrSourceMapSource,
-  IrSourceMapPoint,
-  IrSourceMapDerivedSource,
-} from "../shared/contracts/ir-unit-inventory.js";
+import type { IrSourceMapDerivedSource } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
-import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
+import { lowerBridgeCall } from "./realm/bridge-calls.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
@@ -307,7 +286,13 @@ import {
   writeCell,
 } from "./functions/entry-lexical-cells.js";
 import { blockScopeStatements } from "../shared/annexb-block-functions.js";
-import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
+import {
+  bindIteration,
+  lowerSharedHeadLoop,
+  writtenByIteration,
+  type IterationBindings,
+  type LoopFrame,
+} from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -451,14 +436,13 @@ import {
   collectStringLiteralLens,
   consoleSurfaceCapability,
   domSurfaceCapability,
-  hostExternCapability,
   prefixOpCapability,
   stringElementReadLowerable,
   stringMemberReadLowerable,
 } from "./capability.js";
 import { lowerNativeBufferOperation } from "./arrays/native-buffer-lowering.js"; // (#7274)
 import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host/host-free-runtime.js";
-import type { IrLowerResolver, IrVecLowering } from "./lower.js";
+import type { IrVecLowering } from "./lower.js";
 import {
   allocateLiftedFunctionArtifact,
   recordLiftedUnitProvenance,
@@ -638,7 +622,6 @@ import {
   type IrLabelId,
   type IrObjectShape,
   type IrType,
-  type IrUnop,
   type IrSlotDef,
   type IrValueId,
 } from "./nodes.js";
@@ -774,294 +757,6 @@ function unsupportedVoidCallExpression(detail: string): never {
 function voidCallValue(detail: string, cx: LowerCtx): IrValueId {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) unsupportedVoidCallExpression(detail);
   return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-}
-
-export type IrSourceMapNodeProjection =
-  | {
-      readonly kind: "source";
-      readonly site: Extract<IrSiteId, { readonly origin: Extract<IrSourceMapOrigin, { readonly kind: "source" }> }>;
-    }
-  | {
-      readonly kind: "generated-text";
-      readonly sourceId: IrSourceId;
-      readonly analyzed: IrSourceMapSpan;
-      readonly stageIndex: number;
-      readonly editIndex: number;
-    }
-  | { readonly kind: "unmapped"; readonly sourceId: IrSourceId; readonly unitId?: IrUnitId; readonly detail: string };
-
-/** Requested frontend references; none of these callbacks enters prepared wire data. */
-export interface IrFunctionSourceMapContext {
-  readonly source: IrSourceMapSource;
-  readonly donorUnitId: IrUnitId;
-  readonly project: (node: ts.Node) => IrSourceMapNodeProjection;
-}
-
-interface FrontendSourceMapState {
-  readonly active: WeakMap<IrFunctionBuilder, ts.Node>;
-  readonly causes: WeakMap<IrFunctionBuilder, IrSourceMapPoint>;
-  readonly generated: Set<string>;
-  readonly synthetic: WeakMap<
-    ts.Node,
-    { readonly cause: ts.Node; readonly role: "binding-scaffold" | "implicit-return" }
-  >;
-  readonly derived: IrSourceMapDerivedSource[];
-}
-
-interface FrontendSourceScope {
-  readonly builder: IrFunctionBuilder;
-  readonly sourceMap?: IrFunctionSourceMapContext;
-  readonly sourceMapState?: FrontendSourceMapState;
-  readonly sourceMapBuilderUnitId?: IrUnitId;
-  readonly sourceMapFunctionNode?: ts.Node;
-}
-
-function sourceMapLoweringUnsupported(detail: string): never {
-  throw new IrUnsupportedError("body-shape-rejected", "build", `ir/from-ast: source map ${detail}`);
-}
-
-function frontendSourceProjection(scope: FrontendSourceScope, node: ts.Node): IrSourceMapNodeProjection {
-  const context = scope.sourceMap!;
-  const synthetic = scope.sourceMapState!.synthetic.get(node);
-  if (synthetic) return frontendSourceProjection(scope, synthetic.cause);
-  // Original links cannot turn a foreign clone into an authenticated snapshot member.
-  const projection = context.project(node);
-  const seen = new Set<ts.Node>();
-  let actual = node;
-  while (Object.hasOwn(actual, "original")) {
-    if (seen.has(actual)) return sourceMapLoweringUnsupported("cyclic original-node relation");
-    seen.add(actual);
-    const descriptor = Object.getOwnPropertyDescriptor(actual, "original");
-    if (!descriptor || !("value" in descriptor)) return sourceMapLoweringUnsupported("invalid original-node relation");
-    if (descriptor.value === undefined) break;
-    const original: ts.Node = descriptor.value;
-    if (original.kind !== actual.kind || original.pos !== actual.pos || original.end !== actual.end)
-      return sourceMapLoweringUnsupported("unmapped transformed-node relation");
-    context.project(original);
-    actual = original;
-  }
-  if (projection.kind === "unmapped")
-    return sourceMapLoweringUnsupported(`${projection.sourceId}: ${projection.detail}`);
-  const sourceId = projection.kind === "source" ? projection.site.origin.point.sourceId : projection.sourceId;
-  if (sourceId !== context.source.sourceId) return sourceMapLoweringUnsupported("cross-source context");
-  return projection;
-}
-
-function withGeneratedSourcePoint<T>(
-  scope: FrontendSourceScope,
-  role: "binding-scaffold" | "implicit-return" | "control-scaffold",
-  cause: IrSourceMapPoint | undefined,
-  run: () => T,
-): T {
-  const previous = scope.sourceMapState!.causes.get(scope.builder);
-  if (cause) scope.sourceMapState!.causes.set(scope.builder, cause);
-  else scope.sourceMapState!.causes.delete(scope.builder);
-  try {
-    return scope.builder.withSourceSite(
-      {
-        origin: {
-          kind: "generated",
-          phase: "frontend",
-          role,
-          ownerUnitId: scope.sourceMapBuilderUnitId!,
-          ...(cause ? { cause } : {}),
-        },
-      },
-      run,
-    );
-  } finally {
-    if (previous) scope.sourceMapState!.causes.set(scope.builder, previous);
-    else scope.sourceMapState!.causes.delete(scope.builder);
-  }
-}
-
-function withGeneratedSourceSite<T>(
-  scope: FrontendSourceScope,
-  role: "binding-scaffold" | "implicit-return" | "control-scaffold",
-  cause: ts.Node | undefined,
-  run: () => T,
-): T {
-  const projection = cause ? frontendSourceProjection(scope, cause) : undefined;
-  return withGeneratedSourcePoint(
-    scope,
-    role,
-    projection?.kind === "source" ? projection.site.origin.point : undefined,
-    run,
-  );
-}
-
-/** What binds the parameter or closure `cause`: the compiler's own instructions, at the place of `cause`. */
-function scaffoldBinding(scope: FrontendSourceScope | undefined, cause: ts.Node, emit: () => void): void {
-  if (scope) withGeneratedSourceSite(scope, "binding-scaffold", cause, emit);
-  else emit();
-}
-
-/** Basic CFG routing is compiler-created; source condition/value instructions keep their own scopes. */
-function selectFrontendControlScopes(scope: FrontendSourceScope): void {
-  const terminate = scope.builder.terminate.bind(scope.builder);
-  scope.builder.terminate = (terminator) => {
-    if (terminator.kind === "br" || terminator.kind === "br_if")
-      return withGeneratedSourcePoint(scope, "control-scaffold", scope.sourceMapState!.causes.get(scope.builder), () =>
-        terminate(terminator),
-      );
-    return terminate(terminator);
-  };
-}
-
-/** Only actual assignment/update syntax owns these user operations, never a fabricated parent span. */
-function sourceMapMutationNode(node: ts.Expression): ts.Node {
-  const parent = node.parent;
-  if (
-    parent &&
-    ts.isBinaryExpression(parent) &&
-    parent.left === node &&
-    parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-    parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-  )
-    return parent;
-  if (
-    parent &&
-    (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-    parent.operand === node &&
-    (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)
-  )
-    return parent;
-  return node;
-}
-
-function withMutationSourceSite<T>(scope: FrontendSourceScope, node: ts.Expression, run: () => T): T {
-  const operation = sourceMapMutationNode(node);
-  if (operation === node) return sourceMapLoweringUnsupported("mutation lacks its actual assignment/update syntax");
-  return withNodeSourceSite(scope, operation, run, node);
-}
-
-function withGeneratedBindingOperation<T>(scope: FrontendSourceScope, key: string, run: () => T): T {
-  const state = scope.sourceMapState!;
-  state.generated.add(key);
-  try {
-    return withGeneratedSourcePoint(scope, "binding-scaffold", state.causes.get(scope.builder), run);
-  } finally {
-    state.generated.delete(key);
-  }
-}
-
-function withClosureCreationSite<T>(scope: FrontendSourceScope, declaration: ts.Node, run: () => T): T {
-  let valueNode = declaration;
-  let parent = valueNode.parent;
-  const wrappers = new Set<ts.Node>();
-  while (
-    parent &&
-    (ts.isParenthesizedExpression(parent) ||
-      ts.isAsExpression(parent) ||
-      ts.isTypeAssertionExpression(parent) ||
-      ts.isNonNullExpression(parent)) &&
-    parent.expression === valueNode
-  ) {
-    if (wrappers.has(parent)) return sourceMapLoweringUnsupported("cyclic closure evaluation wrappers");
-    wrappers.add(parent);
-    valueNode = parent;
-    parent = valueNode.parent;
-  }
-  const invoke = (): T => {
-    const previous = scope.sourceMapState!.active.get(scope.builder);
-    scope.sourceMapState!.active.set(scope.builder, declaration);
-    try {
-      return run();
-    } finally {
-      if (previous) scope.sourceMapState!.active.set(scope.builder, previous);
-      else scope.sourceMapState!.active.delete(scope.builder);
-    }
-  };
-  if (ts.isFunctionDeclaration(declaration)) {
-    if (!parent || !ts.isBlock(parent))
-      return sourceMapLoweringUnsupported("nested function lacks an actual lexical block cause");
-    const cause = frontendSourceProjection(scope, parent);
-    if (cause.kind !== "source" || cause.site.origin.point.donorUnitId !== scope.sourceMap!.donorUnitId)
-      return sourceMapLoweringUnsupported("nested function binding has a foreign lexical cause");
-    return withGeneratedSourceSite(scope, "binding-scaffold", parent, invoke);
-  }
-  const evaluation =
-    parent &&
-    ((ts.isVariableDeclaration(parent) && parent.initializer === valueNode) ||
-      (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === valueNode)) ||
-      (ts.isPropertyAssignment(parent) && parent.initializer === valueNode) ||
-      (ts.isReturnStatement(parent) && parent.expression === valueNode) ||
-      (ts.isBinaryExpression(parent) &&
-        parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        parent.right === valueNode) ||
-      (ts.isArrayLiteralExpression(parent) && parent.elements.some((element) => element === valueNode)) ||
-      (ts.isConditionalExpression(parent) && (parent.whenTrue === valueNode || parent.whenFalse === valueNode)) ||
-      (ts.isObjectLiteralExpression(parent) && parent.properties.some((property) => property === valueNode)) ||
-      (ts.isParameter(parent) && parent.initializer === valueNode))
-      ? parent
-      : undefined;
-  if (!evaluation) return sourceMapLoweringUnsupported("closure has no admitted enclosing evaluation category");
-  const projection = frontendSourceProjection(scope, evaluation);
-  if (projection.kind !== "source" || projection.site.origin.point.donorUnitId !== scope.sourceMap!.donorUnitId)
-    return sourceMapLoweringUnsupported("closure creation has a foreign evaluation donor");
-  return withNodeSourceSite(scope, evaluation, invoke);
-}
-
-/** Lowers `stmt` with it as the position of what it emits; false when it is that already, and the caller lowers it. */
-function entersSourceSite<S extends ts.Statement | ts.Expression>(
-  cx: LowerCtx,
-  stmt: S,
-  lower: (stmt: S, cx: LowerCtx) => void,
-): boolean {
-  if (loweringTrace.misses(stmt)) loweringTrace.within(stmt, () => lower(stmt, cx));
-  else if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt)
-    withNodeSourceSite(cx, stmt, () => lower(stmt, cx));
-  else return false;
-  return true;
-}
-
-function withNodeSourceSite<T>(scope: FrontendSourceScope, node: ts.Node, run: () => T, activeNode = node): T {
-  if (
-    ts.isFunctionDeclaration(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node)
-  ) {
-    const declaration = frontendSourceProjection(scope, node);
-    if (declaration.kind === "source" && declaration.site.origin.point.donorUnitId !== scope.sourceMap!.donorUnitId)
-      return withClosureCreationSite(scope, node, run);
-  }
-  const synthetic = scope.sourceMapState!.synthetic.get(node);
-  const previous = scope.sourceMapState!.active.get(scope.builder);
-  const previousCause = scope.sourceMapState!.causes.get(scope.builder);
-  scope.sourceMapState!.active.set(scope.builder, activeNode);
-  try {
-    if (synthetic) return withGeneratedSourceSite(scope, synthetic.role, synthetic.cause, run);
-    const projection = frontendSourceProjection(scope, node);
-    if (projection.kind === "source") {
-      scope.sourceMapState!.causes.set(scope.builder, projection.site.origin.point);
-      return scope.builder.withSourceSite(projection.site, run);
-    }
-    if (projection.kind !== "generated-text") return sourceMapLoweringUnsupported("unmapped source node");
-    const stage = scope.sourceMap!.source.projection.stages[projection.stageIndex];
-    const edit = stage?.edits[projection.editIndex];
-    if (!edit || edit.kind !== "generated-insertion" || edit.input.start !== edit.input.end || !edit.inserted)
-      return sourceMapLoweringUnsupported("unjoined generated insertion");
-    scope.sourceMapState!.causes.delete(scope.builder);
-    return scope.builder.withSourceSite(
-      {
-        origin: {
-          kind: "generated",
-          phase: "frontend",
-          role: "insertion",
-          ownerUnitId: scope.sourceMapBuilderUnitId!,
-        },
-      },
-      run,
-    );
-  } finally {
-    if (previousCause) scope.sourceMapState!.causes.set(scope.builder, previousCause);
-    else scope.sourceMapState!.causes.delete(scope.builder);
-    if (previous) scope.sourceMapState!.active.set(scope.builder, previous);
-    else scope.sourceMapState!.active.delete(scope.builder);
-  }
 }
 
 export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPlans, IrGeneratorLoweringOptions {
@@ -1273,51 +968,6 @@ export interface LoweredFunctionResult {
   readonly countedStringAppendPlans?: readonly IrCountedStringAppendLoweringPlan[];
 }
 
-function nestedSourceScope(
-  cx: LowerCtx,
-  builder: IrFunctionBuilder,
-  unitId: IrUnitId,
-  declaration: ts.Node,
-): FrontendSourceScope | undefined {
-  if (!cx.sourceMap) return undefined;
-  const projection = frontendSourceProjection(cx, declaration);
-  if (projection.kind !== "source") return sourceMapLoweringUnsupported("nested declaration has no source donor");
-  return {
-    builder,
-    sourceMap: { ...cx.sourceMap, donorUnitId: projection.site.origin.point.donorUnitId },
-    sourceMapState: cx.sourceMapState,
-    sourceMapBuilderUnitId: unitId,
-    sourceMapFunctionNode: declaration,
-  };
-}
-
-function recordSourceMapDerived(cx: LowerCtx, identity: IrFunctionIdentity, declaration: ts.Node): void {
-  if (!cx.sourceMap) return;
-  const projection = frontendSourceProjection(cx, declaration);
-  if (projection.kind !== "source") {
-    sourceMapLoweringUnsupported("derived declaration has no source donor");
-    return;
-  }
-  const donorUnitId = projection.site.origin.point.donorUnitId;
-  if (donorUnitId === identity.unitId) return;
-  const provenance = cx.liftedUnitProvenance.find((row) => row.id === identity.unitId);
-  if (!provenance) {
-    sourceMapLoweringUnsupported("unjoined derived source identity");
-    return;
-  }
-  const prior = cx.sourceMapState!.derived.find((row) => row.unitId === identity.unitId);
-  if (prior && prior.donorUnitId !== donorUnitId) {
-    sourceMapLoweringUnsupported("conflicting derived source donor");
-    return;
-  }
-  if (!prior) cx.sourceMapState!.derived.push(Object.freeze({ unitId: identity.unitId, donorUnitId }));
-}
-
-function sourceMapResult(scope: FrontendSourceScope) {
-  return scope.sourceMapState?.derived.length
-    ? { sourceMapDerivedSources: Object.freeze([...scope.sourceMapState.derived]) }
-    : undefined;
-}
 function lowerMutableParameterStorage(
   param: { name: string; type: IrType; value: IrValueId; bodyVar?: ts.Block },
   options: Pick<AstToIrOptions, "logicalVectorTypes" | "resolver">,
@@ -1401,19 +1051,8 @@ function lowerEntryParameterBindings(
       cx.scope.set(name.text, { kind: "local", value, type });
       storeMutable({ parameter, name: name.text, type, value });
     };
-    if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, emit);
-    else emit();
+    scaffoldBinding(sourceScope, parameter, emit);
   }
-}
-
-function terminateImplicitSourceReturn(scope: FrontendSourceScope, values: readonly IrValueId[]): void {
-  if (!scope.sourceMap) {
-    scope.builder.terminate({ kind: "return", values });
-    return;
-  }
-  withGeneratedSourceSite(scope, "implicit-return", scope.sourceMapFunctionNode, () =>
-    scope.builder.terminate({ kind: "return", values }),
-  );
 }
 
 function lowerConstructorBody(
@@ -3738,7 +3377,6 @@ function dynamicPatternHost<Leaf>(
 }
 
 /**
-/**
  * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
  * heritage in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure is a function value's,
  * without a function object of its own (its trampoline's is the member's).
@@ -3841,13 +3479,14 @@ function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
 /** Resolves where a leaf's value goes and answers the store. The dynamic walk reads the value in between (§14.3.3). */
 type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 
-/** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
+/** A leaf binds as its declaration binds a name; a `var` one bound at its function's entry assigns that binding. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
+    if (hoisting.matchingVarBinding(leaf, cx.scope))
+      return assignmentTargetReference(leaf.name, cx)(boxDynamicStoreOperand(value, leaf.name, cx));
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
-    if (cx.scope.has(leaf.name.text)) {
+    if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
-    }
     bindLocalName(leaf, leaf.name.text, value, isConst, cx);
   };
 }
@@ -3874,12 +3513,13 @@ function moduleLeafBinder(cx: LowerCtx): LeafBinder {
   };
 }
 
-/** A leaf's value as the dynamic carrier: already one, or its literal source's box. */
+/** A leaf's value as the dynamic carrier: already one, or the box of its literal source or of an array's length. */
 function leafAsDynamic(leaf: BindingLeaf, value: IrValueId, cx: LowerCtx): IrValueId | null {
   const type = cx.builder.typeOf(value);
   if (type.kind === "dynamic") return value;
   const source = literalLeafSource(leaf);
-  return source === undefined || typeof source === "string" ? null : boxConcreteToDynamic(value, type, source, cx);
+  if (source === "length") return cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.NumberF64));
+  return source === undefined || source === "undefined" ? null : boxConcreteToDynamic(value, type, source, cx);
 }
 
 /**
@@ -4811,7 +4451,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     !cx.objectEnvironment
   ) {
-    const value = lowerPreparedTemplate(expr, functionObjectLoweringHost(cx));
+    const value = lowerPreparedTemplate(expr, cx.resolver?.templateHome?.(expr), functionObjectLoweringHost(cx));
     if (value !== undefined) return value;
   }
   if (ts.isTemplateExpression(expr)) {
@@ -7173,7 +6813,8 @@ function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): I
 }
 
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
-  if (statementPosition && lowerRunRealmJobs(expr, cx)) return null;
+  const bridged = lowerBridgeCall(expr, cx, lowerExpr);
+  if (bridged !== undefined) return bridged;
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
@@ -10580,7 +10221,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
   const keyType = head.kind === "stored" && headIsDynamicCarrier ? irDynamic() : externref;
-  lowerCountedLoop(stmt, cx, {
+  lowerLoopFrame(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
       if (loopSlot)
@@ -11274,16 +10915,11 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     withNodeSourceSite(cx, stmt, () => lowerForStatement(stmt, cx, bodyOverride));
     return;
   }
-  if (disposal.opensResources(stmt, cx)) {
-    disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
-    return;
-  }
+  if (disposal.opensResources(stmt, cx))
+    return void disposal.disposing(stmt, cx, (inner) => lowerForStatement(stmt, inner, bodyOverride));
   if (!bodyOverride && lowerPreparedCountedStringAppend(stmt, cx)) return;
   const copies = lowerCheckedCounterLoop(stmt, cx, lowerExpr, (loop, c) => lowerForStatement(loop, c, bodyOverride));
-  if (copies) {
-    joinScopeStringEncodingFacts(cx.scope, copies);
-    return;
-  }
+  if (copies) return void joinScopeStringEncodingFacts(cx.scope, copies);
   // #2952 slice 3 — adopt a labeled statement's pre-allocated id when set
   // (consumed here; cleared so init/body contexts don't leak it inward).
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
@@ -11295,6 +10931,14 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
   const innerCx = hideShadowed<LowerCtx>(stmt, { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined });
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
+  const sharedHeadHost = {
+    frame: (loop: LoopFrame<LowerCtx>) => lowerLoopFrame(stmt, { ...innerCx, pendingLoopLabel: loopLabel }, loop),
+    update: lowerForUpdateExpr,
+    condition: lowerForCondition,
+    body: lowerStmt,
+  };
+  if (lowerSharedHeadLoop(stmt, innerCx, sharedHeadHost))
+    return void joinScopeStringEncodingFacts(cx.scope, [innerCx.scope]);
 
   const loopCx: LowerCtx = { ...innerCx, scope: conservativeLoopStringEncodingScope(stmt, innerCx) };
 
@@ -11346,11 +10990,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
       );
       return;
     }
-    const raw = lowerExpr(cond, loopCx, irVal({ kind: "i32" }));
-    // #2136 — coerce a numeric-truthiness `for` cond (e.g. `for (...; k; ...)`
-    // with f64 `k`) to an i32 bool via ToBoolean inside the cond buffer,
-    // instead of bailing to legacy (#1980). Mirrors the while-loop arm.
-    condResult = coerceLoopCondToBool(raw, cond, loopCx, "for");
+    condResult = lowerForCondition(cond, loopCx);
   });
   if (condResult === null || condResult === undefined) {
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
@@ -11443,6 +11083,10 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   joinScopeStringEncodingFacts(cx.scope, [loopCx.scope]);
 }
 
+/** #2136 — a `for` condition's ToBoolean, emitted where the condition runs, as the while-loop arm does. */
+const lowerForCondition = (condition: ts.Expression, cx: LowerCtx): IrValueId =>
+  coerceLoopCondToBool(lowerExpr(condition, cx, irVal({ kind: "i32" })), condition, cx, "for");
+
 /** Slice 12 (#1280): the update clause of a `for` loop, whose value is dropped: a mutation as a statement. */
 function lowerForUpdateExpr(expr: ts.Expression, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
@@ -11530,8 +11174,8 @@ function lowerForOfIterFromExternrefValue(
  */
 function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrValueId): void {
   const head = forOfHeadStore(stmt, cx);
-  const loop = (element: () => IrValueId, frame: Pick<CountedLoop, "cond" | "update">) =>
-    lowerCountedLoop(stmt, cx, {
+  const loop = (element: () => IrValueId, frame: Pick<LoopFrame<LowerCtx>, "cond" | "update">) =>
+    lowerLoopFrame(stmt, cx, {
       ...frame,
       step: (bodyCx) => {
         const value = element();
@@ -11622,17 +11266,8 @@ function forHeadDeclarationStore(
   };
 }
 
-/**
- * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is lowered first, outside the frame;
- * `step` binds the head in the body scope and lowers the body; `update` advances.
- */
-interface CountedLoop {
-  readonly cond: () => IrValueId;
-  readonly step: (bodyCx: LowerCtx) => void;
-  readonly update?: () => void;
-}
-
-function lowerCountedLoop(stmt: ts.ForInStatement | ts.ForOfStatement, cx: LowerCtx, loop: CountedLoop): void {
+/** (#7377, #7839) The loop that the dynamic for-in and for-of and (#9101) a `for` with a shared head run in. */
+function lowerLoopFrame(stmt: ts.IterationStatement, cx: LowerCtx, loop: LoopFrame<LowerCtx>): void {
   let condValue!: IrValueId;
   const cond = cx.builder.collectBodyInstrs(() => {
     condValue = loop.cond();
@@ -12483,12 +12118,8 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   const host = functionObjectLoweringHost(cx);
   const caseTests = switchTests(stmt, host);
   const value = lowerExpr(stmt.expression, cx, caseTests.hint);
-  const switchCx = enterBlock(stmt.caseBlock, {
-    ...cx,
-    scope: new Map(cx.scope),
-    breakTargetLabel: breakLabel,
-    pendingLoopLabel: undefined,
-  });
+  const block = { scope: new Map(cx.scope), breakTargetLabel: breakLabel, pendingLoopLabel: undefined };
+  const switchCx = enterBlock(stmt.caseBlock, { ...cx, ...block });
   const caseBlock = functionObjectLoweringHost(switchCx);
   const { disc: discRaw, byIndex } = switchDiscriminant(stmt, caseTests, value, host, caseBlock);
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);

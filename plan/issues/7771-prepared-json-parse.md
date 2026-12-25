@@ -1,7 +1,9 @@
 ---
 id: 7771
 title: "Run JSON.parse on Prepared Standalone realm values"
-status: in-review
+status: done
+completed: 2026-12-07
+pr: 7951
 sprint: Backlog
 created: 2026-12-03
 updated: 2026-12-04

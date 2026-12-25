@@ -11,11 +11,7 @@ import { ts } from "../../ts-api.js";
 import { someYieldedValue, yieldsEitherOperand } from "../analysis/carrier-expression.js";
 import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import {
-  compoundStepOperator,
-  isBitwiseOperator,
-  numberCompoundBinaryOperator,
-} from "../analysis/operand-admissibility.js";
+import { appliedOperator, compoundStepOperator, isBitwiseOperator } from "../analysis/operand-admissibility.js";
 import { reachingWrites } from "../analysis/reaching-writes.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
@@ -158,7 +154,7 @@ function numberOperation(node: ts.Expression): NumberOperation | undefined {
   if (isUpdate(node)) return { operator: compoundStepOperator(node.operator), left: node.operand, right: ONE };
   if (!ts.isBinaryExpression(node)) return undefined;
   const { left, operatorToken, right } = node;
-  return { operator: numberCompoundBinaryOperator(operatorToken.kind) ?? operatorToken.kind, left, right };
+  return { operator: appliedOperator(operatorToken.kind), left, right };
 }
 
 const isNegation = (node: ts.Expression): node is ts.PrefixUnaryExpression =>

@@ -499,6 +499,7 @@ for (const relativePath of [
   "ir/linear/test262-standalone-editions.json",
   "ir/linear/test262-category-editions.json",
   "ir/linear/test262-file-editions.json",
+  "ir/linear/feature-examples-standalone.json",
   "ir/linear/test262-standalone-categories.json",
   "ir/linear/runs/standalone-index.json",
   "ir/linear/runs/standalone-editions-index.json",

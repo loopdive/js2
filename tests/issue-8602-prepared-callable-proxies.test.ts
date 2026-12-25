@@ -133,13 +133,13 @@ note("generator", function () { return g.bind(null, 3)().next().value; });
 function* g(a) { yield a; }
 `));
 
-  it("ends at a named abort where the target's [[Prototype]] is no function", () =>
-    abortsAtRunTime(
-      `var h = { getPrototypeOf: function () { return null; } };
-Function.prototype.bind.call(new Proxy(function () {}, h), null);`,
-      { ...runnerOptions(), deferTopLevelInit: true },
-      "bind of a function whose [[Prototype]] is not Function.prototype",
-    ));
+  it("binds a function whose [[Prototype]] a trap answers as null or an object", () =>
+    agrees(`
+var answer = null, bound, h = { getPrototypeOf: function () { return answer; } };
+function bind() { return Function.prototype.bind.call(new Proxy(function () {}, h), null); }
+note("null", function () { return Object.getPrototypeOf(bind()); });
+note("object", function () { answer = { inherited: 1 }; bound = bind(); return (Object.getPrototypeOf(bound) === answer) + "" + bound.inherited; });
+`));
 
   it("is the right side of `instanceof`, whose `prototype` is read through its traps", () =>
     agrees(`

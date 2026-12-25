@@ -34,6 +34,7 @@ import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { importPhase } from "../../shared/import-calls.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
@@ -257,9 +258,10 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const readsNamespace = (node: ts.Expression, module: ts.SourceFile): void => {
     readsHome(node, module);
     const names = moduleExports.exportedNames(module);
-    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first.
-    if (names.length > 1 && names.some((name) => /^\d+$/.test(name)))
-      refuse(input, node, `${node.getText()} is the namespace of a module that exports an index`);
+    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first, by number.
+    const ordinary = Object.keys(Object.fromEntries(names.map((name) => [name, 0])));
+    if (names.some((name, index) => name !== ordinary[index]))
+      refuse(input, node, `${node.getText()} is the namespace of a module that exports an index after another name`);
     for (const name of names) {
       const exported = moduleExports.resolve(module, name);
       if (!isResolvedBinding(exported)) refuse(input, node, `export ${name} resolves to no binding (${exported})`);
@@ -310,11 +312,10 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportMeta(node)) refuseImportMeta(input, node);
-    else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "")
-      refuse(input, node, "`new import.meta…`: TypeScript reads no callee there; write `new (import.meta.X)()`");
     else if (isImportCall(node))
       imports.sitesOf
         .get(node.getSourceFile())
+        ?.get(importPhase(node))
         ?.targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)])
         .forEach((module) => readsNamespace(node, module));
     else if (ts.isPropertyAccessExpression(node)) {

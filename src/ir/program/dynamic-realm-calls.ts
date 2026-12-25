@@ -228,6 +228,17 @@ export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrVal
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
+/** Element `index` of the record `record`, an argument vector of the realm's own, becomes `value`. */
+export function setElement(
+  b: { readonly fresh: () => IrValueId },
+  record: IrValueId,
+  index: number,
+  value: IrValueId,
+): IrInstr[] {
+  const position = b.fresh();
+  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
+}
+
 /**
  * Call(`callee`, `thisArg`, list) into `result`, where list is `head`'s elements from `from` followed by `tail`'s
  * (null: none).
