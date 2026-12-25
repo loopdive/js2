@@ -189,6 +189,7 @@
         "src/ir/analysis/index-conversions.ts",
         "src/ir/analysis/wide-values.ts",
         "src/ir/analysis/zero-signs.ts",
+        "src/ir/analysis/number-places.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
@@ -23645,6 +23646,11 @@
     },
     {
       "path": "src/ir/analysis/zero-signs.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/number-places.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

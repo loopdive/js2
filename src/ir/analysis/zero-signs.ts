@@ -7,9 +7,7 @@
  * apart, such as a division by the number or a function outside the program, and goes back from each to where its number
  * comes from: an operand, a variable, a global, a number buffer, an argument or a result.
  */
-import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
-import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { calledIntrinsic, forEachBodyInstruction, suspendsFunction } from "../core/node-questions.js";
 import {
   collectTerminatorUses,
@@ -20,15 +18,25 @@ import {
   type IrUnop,
   type IrValueId,
 } from "../core/nodes.js";
+import { stateUpdates, terminatorUses } from "./async-plan-graph.js";
 import { signedRemainderOf } from "./integer-divisions.js";
-import { ofCallee } from "./known-callers.js";
+import {
+  parameterPlace,
+  placeReadBy,
+  placesReturnedTo,
+  placesWrittenBy,
+  type KnownFunctions,
+  type PlaceKey,
+  type PlaceWrite,
+} from "./number-places.js";
 
-type KnownFunctions = ReadonlyMap<IrUnitId, unknown>;
+/** The operands whose zeros an instruction tells apart itself, and those whose zeros it hands on to its result. */
+interface ZeroUses {
+  readonly tells: readonly IrValueId[];
+  readonly passes: readonly IrValueId[];
+}
 
-/** A place that hands a number to other instructions, of the same function or of any. */
-type PlaceKey = string;
-
-const NOTHING: readonly IrValueId[] = [];
+const NONE: readonly IrValueId[] = [];
 
 /** Their result is a zero of the same or of the other sign where the operand is a zero, as `-x` is. */
 const PASSING_UNARY: ReadonlySet<IrUnop> = new Set(["f64.neg", "f64.sqrt", "f64.floor", "f64.ceil", "f64.trunc"]);
@@ -48,17 +56,15 @@ class FunctionZeros {
     private readonly known: KnownFunctions,
     private readonly tellPlace: (place: PlaceKey) => void,
   ) {
-    const { unitId } = fn;
+    const { unitId, params } = fn;
     this.parameters = new Map(
-      known.has(unitId) ? fn.params.map(({ value }, i) => [value, parameterKey(unitId, i)]) : [],
+      known.has(unitId) ? params.map(({ value }, i) => [value, parameterPlace(unitId, i)]) : [],
     );
     forEachBodyInstruction(fn, (instr) => {
       if (instr.result !== null) this.defs.set(instr.result, instr);
-      for (const [place, value] of this.writesOf(instr)) this.write(place, value);
+      this.writesOf(instr).forEach(this.addWrite);
     });
-    if (known.has(unitId))
-      for (const { terminator } of fn.blocks)
-        if (terminator.kind === "return") for (const value of terminator.values) this.write(resultKey(unitId), value);
+    placesReturnedTo(fn, known).forEach(this.addWrite);
   }
 
   get places(): Iterable<PlaceKey> {
@@ -72,14 +78,18 @@ class FunctionZeros {
   tellUses(): void {
     const { fn, known } = this;
     const suspends = suspendsFunction(fn);
-    forEachBodyInstruction(fn, (instr) => this.tell(suspends ? directUses(instr) : this.toldBy(instr)));
+    forEachBodyInstruction(fn, (instr) => this.tell(suspends ? directUses(instr) : this.usesOf(instr).tells));
     for (const block of fn.blocks)
       if (block.terminator.kind !== "return" || !known.has(fn.unitId)) this.tell(collectTerminatorUses(block));
+    for (const state of fn.asyncPlan?.states ?? []) {
+      this.tell(stateUpdates(state).map(({ value }) => value));
+      this.tell(terminatorUses(state.terminator));
+    }
   }
 
   /** Someone who reads `place` tells its zeros apart. */
   tellWrites(place: PlaceKey): void {
-    this.tell(this.writes.get(place) ?? NOTHING);
+    this.tell(this.writes.get(place) ?? NONE);
   }
 
   private tell(values: readonly IrValueId[]): void {
@@ -90,111 +100,65 @@ class FunctionZeros {
       const def = this.defs.get(value);
       const place = def ? this.readBy(def) : this.parameters.get(value);
       if (place !== undefined) this.tellPlace(place);
-      if (def) waiting.push(...this.sourcesOf(def));
+      if (def) waiting.push(...this.usesOf(def).passes);
     }
   }
 
-  private write(place: PlaceKey, value: IrValueId): void {
+  private readonly addWrite = ([place, value]: PlaceWrite): void => {
     const values = this.writes.get(place);
     if (values) values.push(value);
     else this.writes.set(place, [value]);
+  };
+
+  /** A slot is a place that only this function knows. */
+  private writesOf(instr: IrInstr): readonly PlaceWrite[] {
+    if (instr.kind === "slot.write") return [[this.slotPlace(instr.slotIndex), instr.value]];
+    return placesWrittenBy(instr, this.fn.unitId, this.known);
   }
 
-  /** The operands that `instr` puts where others read them. */
-  private writesOf(instr: IrInstr): readonly (readonly [PlaceKey, IrValueId])[] {
-    switch (instr.kind) {
-      case "slot.write":
-        return [[this.slotKey(instr.slotIndex), instr.value]];
-      case "global.set":
-        return instr.target.binding.kind === "source" ? [[irGlobalBindingKey(instr.target.binding), instr.value]] : [];
-      case "buffer.set":
-        return [[bufferKey(instr.buffer.id), instr.newValue]];
-      case "early.return":
-        return instr.value !== null && this.known.has(this.fn.unitId) ? [[resultKey(this.fn.unitId), instr.value]] : [];
-      case "call": {
-        const { binding } = instr.target;
-        if (binding.kind !== "unit" || !ofCallee(this.known, instr)) return [];
-        return instr.args.map((arg, index) => [parameterKey(binding.unitId, index), arg]);
-      }
-      default:
-        return [];
-    }
-  }
-
-  /** Where `instr` reads its number. */
   private readBy(instr: IrInstr): PlaceKey | undefined {
-    switch (instr.kind) {
-      case "slot.read":
-        return this.slotKey(instr.slotIndex);
-      case "global.get":
-        return instr.target.binding.kind === "source" ? irGlobalBindingKey(instr.target.binding) : undefined;
-      case "buffer.get":
-        return bufferKey(instr.buffer.id);
-      case "call":
-        return ofCallee(this.known, instr) && instr.target.binding.kind === "unit"
-          ? resultKey(instr.target.binding.unitId)
-          : undefined;
-      default:
-        return undefined;
-    }
+    return instr.kind === "slot.read" ? this.slotPlace(instr.slotIndex) : placeReadBy(instr, this.known);
   }
 
-  /** The operands of `instr` whose zeros it tells apart, whatever its user does. */
-  private toldBy(instr: IrInstr): readonly IrValueId[] {
+  private usesOf(instr: IrInstr): ZeroUses {
     switch (instr.kind) {
       case "unary":
-        return instr.op === "i64.reinterpret_f64" ? [instr.rand] : NOTHING;
-      case "binary": {
-        const isSign = instr.op === "f64.copysign" && !signedRemainderOf(instr, this.defs);
-        return instr.op === "f64.div" || isSign ? [instr.rhs] : NOTHING;
-      }
-      case "if":
-      case "select":
-        return NOTHING;
-      case "intrinsic":
-        return PASSING_INTRINSICS.has(instr.id) ? NOTHING : instr.args;
-      default: {
-        const handsOn = REMAINDERS.has(calledIntrinsic(instr)) || this.writesOf(instr).length > 0;
-        return handsOn ? NOTHING : directUses(instr);
-      }
-    }
-  }
-
-  /** The operands whose zeros a user of `instr` tells apart if it does so with those of its result. */
-  private sourcesOf(instr: IrInstr): readonly IrValueId[] {
-    switch (instr.kind) {
-      case "unary":
-        return PASSING_UNARY.has(instr.op) ? [instr.rand] : NOTHING;
+        if (instr.op === "i64.reinterpret_f64") return { tells: [instr.rand], passes: NONE };
+        return { tells: NONE, passes: PASSING_UNARY.has(instr.op) ? [instr.rand] : NONE };
       case "binary":
-        return this.sourcesOfBinary(instr);
+        return this.usesOfBinary(instr);
       case "if":
-        return [instr.thenValue, instr.elseValue];
+        return { tells: NONE, passes: [instr.thenValue, instr.elseValue] };
       case "select":
-        return [instr.whenTrue, instr.whenFalse];
+        return { tells: NONE, passes: [instr.whenTrue, instr.whenFalse] };
       case "intrinsic":
-        return PASSING_INTRINSICS.has(instr.id) ? instr.args : NOTHING;
+        if (PASSING_INTRINSICS.has(instr.id)) return { tells: NONE, passes: instr.args };
+        break;
       case "call":
-        return REMAINDERS.has(calledIntrinsic(instr)) ? [instr.args[0]!] : NOTHING;
-      default:
-        return NOTHING;
+        if (REMAINDERS.has(calledIntrinsic(instr))) return { tells: NONE, passes: [instr.args[0]!] };
+        break;
     }
+    // Who reads the place tells or does not.
+    return { tells: this.writesOf(instr).length > 0 ? NONE : directUses(instr), passes: NONE };
   }
 
-  private sourcesOfBinary({ op, lhs, rhs }: IrInstrBinary): readonly IrValueId[] {
+  private usesOfBinary(instr: IrInstrBinary): ZeroUses {
+    const { op, lhs, rhs } = instr;
     switch (op) {
       case "f64.mul":
-        return [lhs, rhs];
+        return { tells: NONE, passes: [lhs, rhs] };
       case "f64.div":
-        return [lhs];
+        return { tells: [rhs], passes: [lhs] };
       case "f64.copysign":
-        return [rhs];
+        // A remainder is 0 where its dividend is.
+        return signedRemainderOf(instr, this.defs) ? { tells: NONE, passes: [rhs] } : { tells: [rhs], passes: NONE };
       // A sum is `-0` only if both of its numbers are, and `x - y` is if `x` is `-0` and `y` is `0`.
       case "f64.add":
-        return this.isNeverNegativeZero(lhs) || this.isNeverNegativeZero(rhs) ? NOTHING : [lhs, rhs];
+        return { tells: NONE, passes: [lhs, rhs].some(this.isNeverNegativeZero, this) ? NONE : [lhs, rhs] };
       case "f64.sub":
-        return this.isNeverNegativeZero(lhs) ? NOTHING : [lhs, rhs];
+        return { tells: NONE, passes: this.isNeverNegativeZero(lhs) ? NONE : [lhs, rhs] };
       default:
-        return NOTHING;
+        return { tells: NONE, passes: NONE };
     }
   }
 
@@ -206,14 +170,10 @@ class FunctionZeros {
     return def?.kind === "unary" && def.op.startsWith("f64.convert_");
   }
 
-  private slotKey(index: number): PlaceKey {
+  private slotPlace(index: number): PlaceKey {
     return `slot|${this.fn.unitId}|${index}`;
   }
 }
-
-const parameterKey = (unitId: IrUnitId, index: number): PlaceKey => `parameter|${unitId}|${index}`;
-const resultKey = (unitId: IrUnitId): PlaceKey => `result|${unitId}`;
-const bufferKey = (id: unknown): PlaceKey => `buffer|${String(id)}`;
 
 export class ProgramZeros {
   private readonly told = new Set<PlaceKey>();

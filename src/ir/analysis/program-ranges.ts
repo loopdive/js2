@@ -8,14 +8,12 @@
  * fixpoint of `IntegerRanges` goes on through the whole program. A function runs again when a place it reads has grown.
  */
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { irGlobalBindingKey } from "../core/global-binding-keys.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import {
   type IrFunction,
   type IrInstr,
   type IrInstrBufferGet,
   type IrInstrBufferSet,
-  type IrInstrCall,
   type IrInstrGlobalGet,
   type IrInstrGlobalSet,
   type IrType,
@@ -24,7 +22,17 @@ import {
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
 import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./integer-range.js";
-import { functionsWithKnownCallers, ofCallee } from "./known-callers.js";
+import { functionsWithKnownCallers } from "./known-callers.js";
+import {
+  parameterPlace,
+  placeReadBy,
+  placesReturnedTo,
+  placesWrittenBy,
+  resultPlace,
+  type KnownFunctions,
+  type PlaceKey,
+  type PlaceWrite,
+} from "./number-places.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
@@ -43,12 +51,6 @@ interface Place {
   readonly readers: Set<IntegerRanges>;
 }
 
-/** The places of a function whose callers are all known, for each f64 that it gets or returns. */
-interface CallPlaces {
-  readonly parameters: readonly (Place | undefined)[];
-  readonly result: Place | undefined;
-}
-
 /** The integers of an f64 that a function gets or returns, if it is always one. */
 interface CallRanges {
   readonly parameters: readonly (IntegerRange | undefined)[];
@@ -59,23 +61,20 @@ interface CallRanges {
 const MAX_HANDOVERS = 6;
 
 export class ProgramRanges {
-  private readonly storage = new Map<string, Place>();
-  private readonly calls: ReadonlyMap<IrUnitId, CallPlaces>;
+  private readonly known: KnownFunctions;
+  /** A parameter or a result has one if it is an f64. */
+  private readonly places = new Map<PlaceKey, Place>();
   private readonly zeros: ProgramZeros;
   private readonly functions = new Map<IrFunction, IntegerRanges>();
   private readonly written = new Map<IntegerRanges, Set<Place>>();
 
   constructor(functions: readonly IrFunction[]) {
-    this.calls = new Map(
-      [...functionsWithKnownCallers(functions)].map(([unitId, { params, resultTypes }]) => [
-        unitId,
-        {
-          parameters: params.map(({ type }) => numberPlace([type])),
-          result: numberPlace(resultTypes),
-        },
-      ]),
-    );
-    this.zeros = new ProgramZeros(functions, this.calls);
+    this.known = functionsWithKnownCallers(functions);
+    for (const { unitId, params, resultTypes } of this.known.values()) {
+      for (const [index, { type }] of params.entries()) this.addNumber(parameterPlace(unitId, index), [type]);
+      this.addNumber(resultPlace(unitId), resultTypes);
+    }
+    this.zeros = new ProgramZeros(functions, this.known);
     for (const fn of functions) this.addFunction(fn);
     const waiting = new Set(this.functions.values());
     for (const ranges of waiting) {
@@ -100,9 +99,14 @@ export class ProgramRanges {
 
   /** The integers that a function gets and returns, if all its callers are known. */
   callRangesOf(unitId: IrUnitId): CallRanges | undefined {
-    const places = this.calls.get(unitId);
-    const rangeOf = (place: Place | undefined): IntegerRange | undefined => withoutNaN(place?.join.found);
-    return places && { parameters: places.parameters.map(rangeOf), result: rangeOf(places.result) };
+    const fn = this.known.get(unitId);
+    const rangeOf = (place: PlaceKey): IntegerRange | undefined => withoutNaN(this.places.get(place)?.join.found);
+    return (
+      fn && {
+        parameters: fn.params.map((_, index) => rangeOf(parameterPlace(unitId, index))),
+        result: rangeOf(resultPlace(unitId)),
+      }
+    );
   }
 
   /** The ranges of a function of the program that has been narrowed: an argument or a result that is a word is an i32. */
@@ -121,73 +125,66 @@ export class ProgramRanges {
   }
 
   private placesOf(fn: IrFunction): ProgramPlaces {
-    const own = this.calls.get(fn.unitId);
-    const heldBy = (place: Place | undefined): Found | undefined => (place ? place.join.found : null);
+    const heldBy = (key: PlaceKey | undefined): Found | undefined => {
+      const place = key === undefined ? undefined : this.places.get(key);
+      return place ? place.join.found : null;
+    };
     return {
-      stored: (read) => heldBy(this.storageOf(read)),
-      parameter: (index) => heldBy(own?.parameters[index]),
-      result: (call) => heldBy(ofCallee(this.calls, call)?.result),
+      stored: (read) => heldBy(placeReadBy(read, this.known)),
+      parameter: (index) => heldBy(parameterPlace(fn.unitId, index)),
+      result: (call) => heldBy(placeReadBy(call, this.known)),
       areZerosAlike: this.zeros.of(fn),
     };
   }
 
   private addFunction(fn: IrFunction): void {
-    const own = this.calls.get(fn.unitId);
+    const { known, places } = this;
     const ranges = new IntegerRanges(fn, this.placesOf(fn));
     const written = new Set<Place>();
-    const write = (place: Place | undefined, value: IrValueId): void => {
+    const write = ([key, value]: PlaceWrite): void => {
+      const place = places.get(key);
       if (!place) return;
       const values = place.writes.get(ranges);
       if (values) values.push(value);
       else place.writes.set(ranges, [value]);
       written.add(place);
     };
-    const visit = (instr: IrInstr): void => {
-      if (instr.kind === "global.get" || instr.kind === "buffer.get") {
-        this.storageOf(instr)?.readers.add(ranges);
-      } else if (instr.kind === "global.set") {
-        write(this.storageOf(instr), instr.value);
-      } else if (instr.kind === "buffer.set") {
-        write(this.storageOf(instr), instr.newValue);
-      } else if (instr.kind === "call") {
-        const callee = ofCallee(this.calls, instr);
-        callee?.result?.readers.add(ranges);
-        for (const [index, arg] of instr.args.entries()) write(callee?.parameters[index], arg);
-      } else if (instr.kind === "early.return" && instr.value !== null) {
-        write(own?.result, instr.value);
-      }
-    };
-    forEachBodyInstruction(fn, visit);
-    for (const { terminator } of fn.blocks)
-      if (terminator.kind === "return") for (const value of terminator.values) write(own?.result, value);
-    for (const place of own?.parameters ?? []) place?.readers.add(ranges);
+    forEachBodyInstruction(fn, (instr) => {
+      const read = placeReadBy(instr, known);
+      const writes = placesWrittenBy(instr, fn.unitId, known);
+      if (isStorageAccess(instr)) this.addStorage(read ?? writes[0]?.[0], instr);
+      if (read !== undefined) places.get(read)?.readers.add(ranges);
+      writes.forEach(write);
+    });
+    placesReturnedTo(fn, known).forEach(write);
+    for (const index of fn.params.keys()) places.get(parameterPlace(fn.unitId, index))?.readers.add(ranges);
     this.functions.set(fn, ranges);
     this.written.set(ranges, written);
   }
 
-  private storageOf(access: StorageAccess): Place | undefined {
+  private addNumber(key: PlaceKey, types: readonly IrType[]): void {
+    if (types.length === 1 && asVal(types[0]!)?.kind === "f64") this.places.set(key, newPlace());
+  }
+
+  /** A global or a buffer, which holds something before the first write. */
+  private addStorage(key: PlaceKey | undefined, access: StorageAccess): void {
+    if (key === undefined || this.places.has(key)) return;
     const buffer = "buffer" in access ? access.buffer : undefined;
-    if ("target" in access && access.target.binding.kind !== "source") return undefined;
-    const key = "target" in access ? irGlobalBindingKey(access.target.binding) : `buffer|${access.buffer.id}`;
-    let place = this.storage.get(key);
-    if (!place) {
-      const initial = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
-      place = newPlace(initial, buffer);
-      this.storage.set(key, place);
-    }
-    return place;
+    this.places.set(
+      key,
+      newPlace(buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO, buffer),
+    );
   }
 }
+
+const STORAGE_ACCESSES: ReadonlySet<string> = new Set(["global.get", "global.set", "buffer.get", "buffer.set"]);
+const isStorageAccess = (instr: IrInstr): instr is StorageAccess => STORAGE_ACCESSES.has(instr.kind);
 
 function newPlace(initial?: Found, buffer?: IrNumberBuffer): Place {
   const join = new RangeJoin();
   join.update(initial, true);
   return { join, initial, buffer, writes: new Map(), readers: new Set() };
 }
-
-/** A parameter or a result, unless it is something else than one f64. */
-const numberPlace = (types: readonly IrType[]): Place | undefined =>
-  types.length === 1 && asVal(types[0]!)?.kind === "f64" ? newPlace() : undefined;
 
 /** What the function of `ranges` writes to a place. */
 function writtenBy(ranges: IntegerRanges, { writes, buffer }: Place): Found | undefined {

@@ -52,7 +52,8 @@ Nothing else changes: the passes that make i32 and i64 of a value follow from it
 **Correctness criteria:** where a program can tell, it gets `-0` as in the JS engine; both backends; random programs that look at zeros in some
 places and not in others.
 
-**Quality criteria:** one new module with one concern, no new flag on a range, no second list of what an operator does with its operands
+**Quality criteria:** one module for the analysis; `number-places.ts` alone knows which instructions write and read globals, buffers,
+parameters and results, for the ranges and for this analysis; no new flag on a range, no second list of what an operator does with its operands
 beside the one of this analysis.
 
 ## Result

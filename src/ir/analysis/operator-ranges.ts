@@ -57,7 +57,7 @@ export function quotientRange(
 function remainderRange(left: IntegerRange, right: IntegerRange): Range {
   if (right.min <= 0) return undefined;
   const last = right.max - 1;
-  return { min: Math.max(Math.min(left.min, 0), -last), max: Math.min(Math.max(left.max, 0), last) };
+  return rangeBetween(Math.max(Math.min(left.min, 0), -last), Math.min(Math.max(left.max, 0), last));
 }
 
 /** The result of a step or a sum in f64 or i32: an i32 one past int32 wraps, and has no range here. */
@@ -74,9 +74,10 @@ const ARITHMETIC: ReadonlyMap<IrBinop, (left: IntegerRange, right: IntegerRange)
   ["i64.rem_s", remainderRange],
 ]);
 
+const canBeZero = ({ min, max }: NumberRange): boolean => min <= 0 && max >= 0;
+
 /** Zero times a negative number is `-0`. A sum or a difference of integers never is. */
 function canBeNegativeZero(left: NumberRange, right: NumberRange): boolean {
-  const canBeZero = ({ min, max }: NumberRange): boolean => min <= 0 && max >= 0;
   return (canBeZero(left) && right.min < 0) || (canBeZero(right) && left.min < 0);
 }
 
@@ -225,10 +226,9 @@ export function unaryRange(
     case "f64.ceil":
     case "f64.trunc":
       return number;
-    case "f64.neg": {
-      const canBeZero = operand && operand.min <= 0 && operand.max >= 0;
-      return operand && (areZerosAlike || !canBeZero) ? rangeBetween(-operand.max, -operand.min) : undefined;
-    }
+    case "f64.neg":
+      if (!number || (!areZerosAlike && canBeZero(number))) return undefined;
+      return keepingNaN([number], ({ min, max }) => rangeBetween(-max, -min));
     case "f64.abs": {
       if (!operand || operand.min >= 0) return operand;
       const { min, max } = operand;
