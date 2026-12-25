@@ -46,7 +46,7 @@ This is the split that ThinLTO makes.
 
 | Part | Role in a linker |
 | --- | --- |
-| text of a function (`relocatable-function.ts`) | section content |
+| bytes of a function (`relocatable-function.ts`, `flat-data.ts`) | section content |
 | numbers for unit, binding and class identities and allocation sites | relocations |
 | `FunctionSymbols` | symbol table |
 | hash of stage, choices and text | content address, so equal functions are one object |

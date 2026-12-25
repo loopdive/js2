@@ -160,7 +160,8 @@ function sealedResolver(
     sealedSites,
     sealedBodiesOf,
     closureCodeStrictness,
-    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || changesType(local),
+    localNeedsDynamicCarrier: (local) =>
+      localNeedsDynamicCarrier?.(local) === true || (ts.isVariableDeclaration(local) && changesType(local)),
   };
 }
 

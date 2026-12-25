@@ -111,15 +111,6 @@ function refuseAwaitingScript(input: RefusalContext): void {
   if (awaiting) refuse(input, awaiting, "a Script awaits");
 }
 
-/** Refuse a module that awaits beside a deferred import (#9336), whose evaluation cannot wait for one. */
-function refuseAwaitBesideDefer(input: RefusalContext): void {
-  if (!input.imports.asyncGraph || !input.imports.evaluator) return;
-  const awaiting = [...input.moduleInitStatements]
-    .filter(([source]) => source !== input.input.entrySource)
-    .flatMap(([, statements]) => statements.filter(suspendsAtAwait));
-  refuse(input, awaiting[0]!, "a module awaits in a program that defers one");
-}
-
 /** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
 function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration, exported: ts.ExportAssignment) {
   const source = exported.getSourceFile();
@@ -171,7 +162,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
   refuseAwaitingScript(input);
-  refuseAwaitBesideDefer(input);
   const { moduleExports, globalByDeclaration, directCalls, imports } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {

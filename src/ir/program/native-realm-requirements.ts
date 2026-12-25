@@ -93,6 +93,7 @@ import {
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_FUNCTION_IDS,
+  GLOBAL_NUMBER_PREDICATES,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
@@ -897,6 +898,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.take-jobs",
       "js.object.agent-waiters",
       "js.object.rejection-watcher",
+      "js.object.async-context",
     ]),
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
@@ -921,10 +923,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8586) The element functions, which only a keyed combinator names.
   { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
-  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, each alone; their contracts throw
-  // nothing.
+  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, (#9162) isNaN and isFinite, each
+  // alone; their contracts throw nothing.
   {
-    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES].map(intrinsicId),
+    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES, ...GLOBAL_NUMBER_PREDICATES].map(
+      intrinsicId,
+    ),
     contracts: new Set(),
     base: [],
   },
