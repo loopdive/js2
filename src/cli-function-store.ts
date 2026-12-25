@@ -3,7 +3,7 @@
 // (#9188) The function store of the command line: a directory with one file per function and stage.
 
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FunctionStore } from "./ir/function-objects/function-stage.js";
@@ -17,9 +17,10 @@ function fingerprintOf(commandLine: string): string {
   const isWhole = !existsSync(join(beside, `index${extname(commandLine)}`));
   const files = isWhole
     ? [commandLine]
-    : readdirSync(beside, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && extname(entry.name) === extname(commandLine))
-        .map((entry) => join(entry.parentPath, entry.name))
+    : readdirSync(beside, { recursive: true, encoding: "utf8" })
+        .filter((name) => extname(name) === extname(commandLine))
+        .map((name) => join(beside, name))
+        .filter((file) => statSync(file, { throwIfNoEntry: false })?.isFile())
         .sort();
   const hash = createHash("sha256");
   for (const file of files) hash.update(readFileSync(file)).update("\0");

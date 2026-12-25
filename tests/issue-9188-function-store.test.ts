@@ -105,11 +105,11 @@ describe("#9188 a program built from stored functions", () => {
     expect(await build(program("ir-a:cccc"))).toStrictEqual(plain);
   });
 
-  it("makes a function again whose answer is damaged", async () => {
+  it.each([false, true])("makes a function again whose answer is damaged (self-check: %s)", async (checked) => {
     const program = "export function run(a) { return a + 1; }";
     const { store, texts } = memoryStore();
     useFunctionStore(store);
-    setPreparedValidation(false);
+    setPreparedValidation(checked);
     const plain = await build(program);
     const kept = new Map(texts);
     for (const question of texts.keys()) texts.set(question, "");
