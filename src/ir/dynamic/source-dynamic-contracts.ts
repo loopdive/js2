@@ -323,6 +323,19 @@ function sourceBooleanResult(
     : undefined;
 }
 
+/** What a resolver answers of function literals and their calls. */
+const closureContracts = (
+  policy: LanePolicy,
+  costs: { readonly closuresBindReceivers: boolean; readonly closuresReadArgumentsEntry: boolean },
+): Pick<
+  ProgramDynamicContracts["resolver"],
+  "closuresBindReceivers" | "closuresReadArgumentsEntry" | "dynamicClosureSignature"
+> => ({
+  closuresBindReceivers: () => costs.closuresBindReceivers,
+  closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
+  dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
+});
+
 /** Whether `expression` has the all-dynamic signature ({@link sourceDynamicClosureSignature}), which it may refuse. */
 function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclaration): boolean {
   const objectMember = isObjectLiteralMethod(expression) || ts.isAccessor(expression);
@@ -791,8 +804,11 @@ export function programDynamicContracts(
   const onlyEntryAnd = (sources: ReadonlySet<ts.SourceFile>): boolean =>
     !literalCode.isolatedEvalOwners?.size && beside.every((source) => source === entry || sources.has(source));
   const scriptReceiverWrites = isScript && !globalEvalSources.size && onlyEntryAnd(literalFunctions);
+  // (#9033) A module declares no property of the global object, so the modules of a program can share one plan.
+  const startsModules = ownStartup.length > 1 && ownStartup.every((source) => sourceGoal(source) !== "script");
   const ownsGlobalObject =
-    nativeDynamicLane(policy) && ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites);
+    nativeDynamicLane(policy) &&
+    (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
@@ -803,7 +819,7 @@ export function programDynamicContracts(
   const propertyVars = ownsGlobalObject
     ? scriptVarProperties({
         checker,
-        script: entry!,
+        startup: ownStartup,
         sources: own,
         isScriptThis: (node) => topLevelThis(node) === "script",
         globals,
@@ -948,13 +964,11 @@ export function programDynamicContracts(
             literalCallees,
             literalCode.lexicalBlockEvalSources,
           ),
-          dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
+          ...closureContracts(policy, costs),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&
             staticFunctionValue(checker, policy, partOf(startupSources, declaration), declaration),
-          closuresBindReceivers: () => costs.closuresBindReceivers,
-          closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           createsFunctionValues: () => objects.functions,

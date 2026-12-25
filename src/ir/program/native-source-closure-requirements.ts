@@ -4,7 +4,7 @@ import { closureInvocationKind } from "../core/closure-invocation-callables.js";
 import type { IrClosureSignature, IrFunction, IrType } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { isVectorCallableElement } from "../runtime/vector-callables.js";
-import { preparedIrTypeKey } from "./abi-signatures.js";
+import { preparedIrTypeKey, signatureKey } from "./abi-signatures.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
@@ -53,9 +53,6 @@ function invalid(detail: string): never {
 }
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) invalid(detail);
-}
-function signatureKey(signature: IrClosureSignature): string {
-  return preparedIrTypeKey({ kind: "closure", signature });
 }
 
 function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureRequirements, "demands"> {

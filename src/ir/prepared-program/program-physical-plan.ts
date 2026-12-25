@@ -24,6 +24,7 @@ import {
 } from "../../backend/wasmgc/program/native-invocation-abi.js";
 import { nativeStringOutputAbiBindings } from "../../backend/wasmgc/program/native-string-output-abi.js";
 import {
+  declarationForRole,
   nativeIntrinsicAbiBindings,
   nativeNumberBinding,
 } from "../../backend/wasmgc/program/native-primitive-boundary-abi.js";
@@ -41,7 +42,7 @@ import type { IrTypeRef } from "../core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
-import { abiEntryIndex } from "../program/abi-entry-index.js";
+import { abiEntryIndex } from "../../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../program/data.js";
 import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
@@ -385,11 +386,8 @@ function nativeReferenceKey(ref: NativeStringValueAbiBinding["reference"]): stri
   return ref.kind === "global" ? irGlobalBindingKey(ref.binding) : irTypeBindingKey(ref.binding);
 }
 
-function declarationForRole(resources: NativeResourceRecipe, role: readonly string[]): NativeStringValueDeclaration {
-  const rows = resources.declarations.filter((row) => preparedIrDataMismatch(row.role, role) === undefined);
-  if (rows.length !== 1) nativeInvalid(`missing/duplicate declaration role ${JSON.stringify(role)}`);
-  return rows[0]!;
-}
+const functionKeys = (bindings: readonly NativeStringValueAbiBinding[]): ReadonlySet<string> =>
+  new Set(bindings.flatMap(({ reference }) => (reference.kind === "func" ? [nativeReferenceKey(reference)] : [])));
 
 /** The binding a native setup declaration derives under the runtime ABI anchor (no canonical callable binds it). */
 export function internalNativeBinding(
@@ -569,15 +567,15 @@ function nativeStringSetup(
   const bindings: NativeStringValueAbiBinding[] = [];
   let formatterScratch: Extract<IrType, { kind: "support-ref" }> | undefined;
   const owners = new Map<string, IrBindingId>(),
-    keys = new Map<IrBindingId, string>(),
+    first = new Map<IrBindingId, NativeStringValueAbiBinding>(),
     added = new Map<string, Set<string>>();
   const add = (binding: NativeStringValueAbiBinding) => {
     const owner = owners.get(binding.resourceKey),
-      key = keys.get(binding.entry.id);
+      key = first.get(binding.entry.id)?.resourceKey;
     if ((owner && owner !== binding.entry.id) || (key && key !== binding.resourceKey))
       nativeInvalid("two independent required roots cannot own one token, or one root two tokens");
     owners.set(binding.resourceKey, binding.entry.id);
-    keys.set(binding.entry.id, binding.resourceKey);
+    if (!first.has(binding.entry.id)) first.set(binding.entry.id, binding);
     const references = added.get(binding.resourceKey) ?? new Set();
     const reference = nativeReferenceKey(binding.reference);
     if (!references.has(reference)) bindings.push(binding);
@@ -667,8 +665,7 @@ function nativeStringSetup(
   // Validate new IDs/orders and alias contracts using the same ABI rules as emission.
   const joined = new ProgramAbiMap(program.inventory, program.derivedUnits);
   for (const row of program.abi.entries) joined.plan(row.plan);
-  for (const [id] of keys)
-    if (!context.entries.has(id)) joined.plan(bindings.find((row) => row.entry.id === id)!.entry);
+  for (const [id, { entry }] of first) if (!context.entries.has(id)) joined.plan(entry);
   joined.sealPlan();
   return { resources: input.plan, bindings, ...(formatterScratch ? { formatterScratch } : {}) };
 }
@@ -1145,20 +1142,16 @@ function missingIntrinsicMaterialization(
   provider: NonNullable<IrInstrIntrinsic["provider"]>,
   reserved: ReadonlySet<string>,
   projection: PreparedIrProgramRuntimeProjection,
-  nativeStrings: PhysicalNativeStringSetup | undefined,
+  nativeFunctions: ReadonlySet<string> | undefined,
 ): boolean {
   return (
     !(
       provider.kind === "callable" &&
       reserved.has(irCallableBindingKey(provider.target.binding)) &&
-      nativeStrings &&
+      nativeFunctions &&
       (instruction.id === "js.number.unbox" ||
         (instruction.id === "js.number.box" && projection.prepared.manifest.policy.numberBoundary.box === "native") ||
-        nativeStrings.bindings.some(
-          (row) =>
-            row.reference.kind === "func" &&
-            irCallableBindingKey(row.reference.binding) === irCallableBindingKey(provider.target.binding),
-        ))
+        nativeFunctions.has(irCallableBindingKey(provider.target.binding)))
     ) &&
     provider.kind !== "backend-op" &&
     provider.kind !== "backend-sequence" &&
@@ -1356,6 +1349,7 @@ export function planPhysicalSetup(
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
   // 3. Bodies may only reference what the plan reserves; exception use is a reserved resource too.
+  const nativeFunctions = nativeStrings && functionKeys(nativeStrings.bindings);
   const leafKeys = new Set(f64Leaves.map((leaf) => leaf.entry.structuralReferenceKey));
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
@@ -1363,7 +1357,7 @@ export function planPhysicalSetup(
     ...vectors.helpers.map((helper) => helper.referenceKey),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
     ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
-    ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
+    ...functionKeys(nativeBindings),
   ]);
   const reservedGlobals = new Set<string>([
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
@@ -1395,7 +1389,7 @@ export function planPhysicalSetup(
         // Provider attachment (`attachProvidersToBuffer`) throws on an intrinsic without one before the program freezes.
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
-        if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
+        if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeFunctions)) {
           gaps.add(
             `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
             diagnosticUnit,

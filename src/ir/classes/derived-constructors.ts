@@ -3,8 +3,8 @@
  * (#8167) A derived class's [[Construct]] on the Prepared path (§10.2.2 with [[ConstructorKind]] derived): its
  * function object's trampoline (`function-declaration-values.ts`) holds the class's heritage, read once at its
  * definition (`class-values.ts`), as its first capture; the second is (#8356) the class's record, where it has one. The
- * constructor's [[Prototype]] is linked to the heritage too (`__ir_class_heritage`), and the realm makes no source
- * closure's [[Prototype]] writable, so the capture is GetSuperConstructor's answer (§13.3.7.2).
+ * constructor's [[Prototype]] is linked to the heritage too (`__ir_class_heritage`), and a change of a class's
+ * [[Prototype]] is an abort (`dynamic-set-prototype.ts`), so the capture is GetSuperConstructor's answer (§13.3.7.2).
  *
  * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it and new.target to the parent's

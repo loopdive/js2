@@ -117,6 +117,7 @@ import {
   readEvalGlobalVar,
   setEvalGlobalVar,
 } from "./eval/literal-dynamic-code-lowering.js";
+import { lowerCertifiedGlobalEval, lowerRunTimeTextEval } from "./eval/eval-call-lowering.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
@@ -292,6 +293,7 @@ import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
 import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
+import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
@@ -343,7 +345,7 @@ import {
   memberReference,
   type DynamicMember,
 } from "./dynamic/dynamic-member-keys.js";
-import { foldedTypeofConditionArm, globalTypeofTag } from "./bindings/global-typeof.js";
+import { foldedTypeofConditionArm, globalTypeofTag, staticTypeOfFor } from "./bindings/global-typeof.js";
 import {
   analyseClosureCaptures,
   bindSharedLocal,
@@ -1919,7 +1921,7 @@ function terminateTailFallOut(cx: LowerCtx): void {
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (statements[0] && endsRefused(statements[0].parent, cx)) return;
-  // (#7354 L0b) An EmptyStatement completes empty (§14.4); on the Prepared lane it neither lowers nor is the tail.
+  // (#7354 L0b) A statement that runs nothing neither lowers nor is the tail on the Prepared lane.
   // (L0c) A function body binds its hoisted names and declarations before its statements run (§10.2.11).
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const body = statements[0]?.parent;
@@ -1928,7 +1930,7 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
       ? hoistFunctionBody(body as ts.Block, cx)
       : new Set<ts.Statement>();
   lowerStatementSequence(
-    lane ? statements.filter((statement) => !ts.isEmptyStatement(statement) && !hoisted.has(statement)) : statements,
+    lane ? statements.filter((statement) => !isInertStatement(statement) && !hoisted.has(statement)) : statements,
     cx,
   );
 }
@@ -5565,17 +5567,6 @@ function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
   return emitUndefinedStringOr(cx.builder, inner, () => cx.builder.emitStringConst(tag));
 }
 
-/** The `typeof` tag every value of an IR type has, or `null` when it varies (unions, boxed, references). */
-function staticTypeOfFor(t: IrType): string | null {
-  if (t.kind === "string") return "string";
-  if (t.kind === "vec") return "object";
-  if (t.kind === "val") {
-    if (t.val.kind === "f64" || t.val.kind === "f32" || t.val.kind === "i64") return "number";
-    if (t.val.kind === "i32") return "boolean"; // i32 represents bool in slice 1
-  }
-  return null;
-}
-
 /**
  * Optional-chaining gate (#1281). Returns true when the lowered IrType
  * could carry a null reference at runtime — i.e. cases where the IR's
@@ -7266,48 +7257,22 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (expr.questionDotToken)
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const globalEval = exactGlobalEvalStatement(expr);
-  if (globalEval && cx.resolver?.globalEvalTarget) {
-    const target = cx.resolver.globalEvalTarget(expr);
-    if (
-      !statementPosition ||
-      cx.resolver.isAmbientBinding?.(globalEval.evalIdentifier) !== true ||
-      cx.scope.has("eval") ||
-      !target
-    ) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: certified global eval lost an owning predicate (${cx.funcName})`,
-      );
-    }
-    const source = lowerExpr(globalEval.source, cx, { kind: "string" });
-    if (cx.builder.typeOf(source).kind !== "string") {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: certified global eval source is not a string (${cx.funcName})`,
-      );
-    }
-    const result = cx.builder.emitCall(
-      target,
-      [cx.builder.emitCoerceToExternref(source)],
-      irVal({ kind: "externref" }),
+  if (globalEval && cx.resolver?.globalEvalTarget)
+    return lowerCertifiedGlobalEval(expr, globalEval, statementPosition, cx, (source) =>
+      lowerExpr(source, cx, { kind: "string" }),
     );
-    if (result === null) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: global eval provider returned void (${cx.funcName})`,
-      );
-    }
-    // Statement-position lowering records this as a zero-use side-effecting
-    // call; the backend emits the mandated Wasm `drop` for its externref result.
-    return result;
-  }
   const importModule = cx.resolver?.importCall?.(expr);
   if (importModule) return lowerImportCall(expr, importModule, cx, lowerDynamicStoreOperand);
   const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
+  const runTimeEval =
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    lowerRunTimeTextEval(
+      expr,
+      () => functionObjectLoweringHost(cx),
+      (text) => lowerDynamicStoreOperand(text, cx),
+    );
+  if (runTimeEval) return runTimeEval;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
   const preparedPromiseAll = tryLowerPreparedAsyncPromiseAll({
@@ -12116,7 +12081,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): boolean {
 
 function lowerBodyStatement(stmt: ts.Statement, cx: LowerCtx): void {
   if (entersSourceSite(cx, stmt, lowerBodyStatement)) return;
-  if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
+  if (isInertStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
