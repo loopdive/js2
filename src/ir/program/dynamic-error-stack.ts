@@ -10,44 +10,16 @@ import { ERROR_ID, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { branded, receiverKinds, type Algorithm } from "./dynamic-builtin-methods.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { createDataProperty, prototypeIgnoringSetter } from "./prototype-ignoring-setter.js";
-import { dataObject, getNamed, namedKey, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { carried } from "./dynamic-value-types.js";
-import { argumentString } from "./string-operands.js";
-
-/**
- * Error.prototype.toString's answer for `object` (§20.5.3.4). The realm's joins strings alone, so it takes them from a
- * record of ToString of `name` and `message`.
- */
-function headerLine(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
-  const parts = (["name", "message"] as const).map((key) => {
-    const [value, text] = [b.fresh(), b.fresh()];
-    const { instrs, get } = getNamed(b, object, key, value);
-    const present =
-      (held: IrValueId): Arm =>
-      (r) =>
-        argumentString(b, instr, held, r);
-    const read = unlessUndefined(b, instr, value, { absent: (r) => [carried(value, r)], present }, text, CARRIER);
-    return { property: [key, text] as const, instrs: [...instrs, get, ...read] };
-  });
-  const record = b.fresh();
-  return [
-    ...parts.flatMap(({ instrs }) => instrs),
-    ...dataObject(
-      b,
-      parts.map(({ property }) => property),
-      record,
-      "js.object.create-null",
-    ),
-    realmCall("js.object.error-to-string", [record], result),
-  ];
-}
+import { errorText } from "./error-text.js";
 
 /** `undefined` for an object without an [[ErrorData]], a proxy of an error among them. */
 export const errorStackGetter: Algorithm = (b, { instr, receiver, detached }, result) => {
   const none: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-  const text: Arm = (r) => headerLine(b, instr, receiver, r);
+  const text: Arm = (r) => errorText(b, instr, receiver, r);
   return b.answeringProxies.kindChain(
     instr,
     receiver,
@@ -75,7 +47,7 @@ export const captureStackTrace: Algorithm = (b, { instr, args }, result) => {
     const text = b.fresh();
     const { key, instrs } = namedKey(b, ERROR_STACK);
     return [
-      ...headerLine(b, instr, target!, text),
+      ...errorText(b, instr, target!, text),
       ...instrs,
       ...createDataProperty(b, instr, target!, key, text, false),
       b.intrinsic(instr, "js.value.undefined", [], r),

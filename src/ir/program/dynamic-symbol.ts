@@ -14,8 +14,9 @@ import {
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { receiverKinds } from "./dynamic-builtin-methods.js";
 import {
   callbackCall,
   realmCall,
@@ -408,6 +409,10 @@ export function symbolMethodAnswer(
   ];
 }
 
+/** (#8994) §20.4.3.5 Symbol.prototype[@@toPrimitive]: thisSymbolValue, whatever the hint. */
+export const symbolToPrimitive: Algorithm = (b, { instr, receiver, detached }, result) =>
+  thisFamilyValue(b, instr, "symbol", "[@@toPrimitive]", receiver, receiverKinds(b, receiver, detached), result);
+
 /**
  * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or
  * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable;
@@ -438,6 +443,15 @@ export const readSpecies =
       ),
     ];
   };
+
+/** {@link readSpecies} of a caller that constructs a species that is a proxy by its [[Construct]]. */
+export const readProxySpecies = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  ctor: IrValueId,
+  absent: Arm,
+  present: (species: IrValueId) => Arm,
+): Arm => readSpecies({ ...b, splitKinds: b.answeringProxies.splitKinds }, instr, ctor, absent, present);
 
 /** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
 export function exoticToPrimitive(
