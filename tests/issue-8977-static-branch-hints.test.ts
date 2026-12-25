@@ -58,6 +58,21 @@ describe("#8977, #9402, #9460 static branch hints", () => {
       [loop([get, when([...call, literal(7), { op: "return" }]), jump(0)])],
       0,
     ],
+    [
+      "the arm with the call returns and the other goes round",
+      [loop([get, when([...call, literal(7), { op: "return" }], [goOn])])],
+      0,
+    ],
+    [
+      "the arm with the call jumps out of the function",
+      [loop([get, when([...call, literal(7), jump(2)]), jump(0)])],
+      0,
+    ],
+    [
+      "the arm with the call goes round a loop inside",
+      [loop([...work, loop([...work, get, when([...call, goOn]), ...work])])],
+      0,
+    ],
   ] satisfies [string, Instr[], number][])("guesses the other arm when %s", (_, body, direction) => {
     expect(directions(body)).toEqual([[1, direction]]);
   });
@@ -70,12 +85,26 @@ describe("#8977, #9402, #9460 static branch hints", () => {
     ["an arm jumps to the end of the loop", [loop([block([get, when([...call, jump(1)]), jump(1)])])]],
     ["a br_if jumps out", [block([loop([get, { op: "br_if", depth: 1 }, jump(0)])])]],
     ["a br_if jumps to the end of the loop", [loop([block([get, { op: "br_if", depth: 0 }, jump(1)])])]],
+    [
+      "an arm jumps to the end of the loop out of two blocks",
+      [loop([block([block([get, when([...call, jump(1)]), jump(2)])])])],
+    ],
+    [
+      "an arm goes round in both of its own arms",
+      [loop([get, when([...call, get, when([...work, jump(2)], [jump(2)]), ...trap])])],
+    ],
+    ["an arm goes round where it does not trap", [loop([get, when([...call, block([...work, jump(2)]), ...trap])])]],
+    ["an arm goes round out of a then arm", [loop([get, when([get, when([...call, jump(2)])], call)])]],
+    [
+      "an arm goes on to a jump out",
+      [block([loop([block([get, { op: "br_if", depth: 0 }, ...work, jump(1)]), jump(1)])])],
+    ],
+    ["a br_if goes round in front of a jump out", [block([loop([...work, get, { op: "br_if", depth: 0 }, jump(1)])])]],
     ["a br_if goes round", [loop([...work, get, { op: "br_if", depth: 0 }])]],
   ] satisfies [string, Instr[]][])("makes no guess whether a loop goes on where %s", (_, body) => {
     expect(directions(body)).toEqual([]);
   });
 
-  const limit: Instr = { op: "global.get", index: 0 };
   const word: Instr[] = [get, { op: "i64.extend_i32_u" }, { op: "i64.const", value: 3n }];
   it.each([
     ["a value is of a kind", [get, literal(3), { op: "i32.eq" }], 1],
@@ -90,12 +119,6 @@ describe("#8977, #9402, #9460 static branch hints", () => {
     ["two facts are true", [get, get, { op: "i32.and" }], 1],
     ["a value is of a kind, and keeps the answer", [get, literal(3), { op: "i32.eq" }, keep], 1],
     ["an object is loaded and kept", [get, { op: "i32.load", align: 2, offset: 0 }, keep], 1],
-    ["an index is less than the length", [get, get, { op: "i32.lt_u" }], 1],
-    ["a length is greater than the index", [get, get, { op: "i32.gt_u" }], 1],
-    ["an index is at least the length", [get, get, { op: "i32.ge_u" }], 0],
-    ["a length is at most the index", [get, get, { op: "i32.le_u" }], 0],
-    ["a limit is less than the address", [limit, get, { op: "i32.lt_u" }], 0],
-    ["an address is greater than the limit", [get, limit, { op: "i32.gt_u" }], 0],
   ] satisfies [string, Instr[], number][])("knows the usual answer of the test whether %s", (_, test, direction) => {
     expect(directions([...test, when(work, work)])).toEqual([[1, direction]]);
     // It outranks a call in one arm, not a trap or the end of a loop.
@@ -132,6 +155,11 @@ describe("#8977, #9402, #9460 static branch hints", () => {
     const left = block([get, { op: "br_if", depth: 0 }, ...call]);
     expect(directions([left])).toEqual([[1, 0]]);
     expect(directions([loop([left, jump(0)])])).toEqual([[1, 0]]);
+  });
+
+  it("sees that an arm goes round where it does not trap", () => {
+    for (const inner of [when(trap, [jump(2)]), when([jump(2)], trap)])
+      expect(directions([loop([get, when([...call, get, inner, ...trap])])])).toHaveLength(1);
   });
 
   it("does not take an arm for the body of a loop that goes on behind it", () => {

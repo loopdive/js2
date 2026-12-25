@@ -2,6 +2,15 @@
 import type { Direction } from "./branch-hints.js";
 import { OP } from "./opcodes.js";
 import { closesBlock, opensBlock } from "../wasm/code-immediates.js";
+import { type DecodedBody, LoopExits, type OpenBlock } from "./loop-exits.js";
+
+/** How some code ends. */
+interface Exit {
+  /** Whether it abandons the function. */
+  readonly abandons: boolean;
+  /** How many blocks around its own it leaves. Code that runs to its end leaves none, and goes on behind its block. */
+  readonly jump: number;
+}
 
 /** One arm of an `if`, or the instructions of any other block. */
 interface Arm {
@@ -10,21 +19,11 @@ interface Arm {
   size: number;
   /** Its last instruction so far. An empty arm has none. */
   last?: number;
-  /** Whether that instruction abandons the function. */
-  abandons: boolean;
-  /** How many blocks around it that instruction leaves, if it is a `br`. */
-  jump?: number;
+  /** How that instruction ends it. */
+  exit: Exit;
 }
 
-interface DecodedBody {
-  readonly opcodes: readonly number[];
-  readonly depths: ReadonlyMap<number, number>;
-}
-
-interface Frame {
-  readonly opener?: number;
-  /** The place of its `end`. */
-  readonly end?: number;
+interface Frame extends OpenBlock {
   /** For an `if`: its position in the result, and what the test in front of it usually answers. */
   readonly branch?: { readonly site: number; readonly answer: Direction };
   /** The finished then arm of an `if` that has an else. */
@@ -32,7 +31,9 @@ interface Frame {
   arm: Arm;
 }
 
-const emptyArm = (): Arm => ({ calls: false, size: 0, abandons: false });
+const RUNS_THROUGH: Exit = { abandons: false, jump: 0 };
+const ABANDONS: Exit = { abandons: true, jump: 0 };
+const emptyArm = (): Arm => ({ calls: false, size: 0, exit: RUNS_THROUGH });
 const isCall = (op: number) => op >= OP.call && op <= OP.return_call_ref;
 const THROW_REF = 0x0a;
 const ABANDONING: ReadonlySet<number> = new Set([OP.unreachable, OP.throw, OP.rethrow, THROW_REF]);
@@ -52,15 +53,14 @@ const AGAINST_CONSTANT: ReadonlyMap<number, 0 | 1> = new Map([
   [OP.i64_eq, 0],
   [OP.i64_lt_u, 1],
 ]);
-/** Nothing is missing, of two facts both are true, and an index is less than the length. */
+/**
+ * Nothing is missing, and of two facts both are true. The comparison of two values is not here: `index < length` usually
+ * holds, `limit < address` does not.
+ */
 const OTHERWISE: ReadonlyMap<number, 0 | 1> = new Map([
   [OP.i32_eqz, 0],
   [OP.i64_eqz, 0],
   [OP.i32_and, 1],
-  [OP.i32_lt_u, 1],
-  [OP.i32_gt_u, 1],
-  [OP.i32_le_u, 0],
-  [OP.i32_ge_u, 0],
 ]);
 
 /**
@@ -78,9 +78,6 @@ function usualAnswer(opcodes: readonly number[], end: number): Direction {
   if (kept && test === OP.i32_load) return 1;
   const operand = opcodes[last - 1];
   const withConstant = operand === OP.i32_const || operand === OP.i64_const;
-  // What a global holds is no length but the limit of a memory area, and an address seldom passes it.
-  const isLess = test === OP.i32_lt_u || test === OP.i32_gt_u;
-  if (isLess && !withConstant && opcodes.slice(last - 2, last).includes(OP.global_get)) return 0;
   return (withConstant ? AGAINST_CONSTANT : OTHERWISE).get(test) ?? null;
 }
 
@@ -94,56 +91,29 @@ function usualAnswer(opcodes: readonly number[], end: number): Direction {
  * 3. The test answers what it usually does.
  * 4. An arm that holds the only call is rare.
  */
-function likelyArm(answer: Direction, then: Arm, otherwise: Arm, leavesLoop: (arm: Arm) => boolean): Direction {
-  if (then.abandons !== otherwise.abandons) return then.abandons ? 0 : 1;
-  if (leavesLoop(then) !== leavesLoop(otherwise)) return null;
+function likelyArm(answer: Direction, then: Arm, otherwise: Arm, leavesLoop: (exit: Exit) => boolean): Direction {
+  if (then.exit.abandons !== otherwise.exit.abandons) return then.exit.abandons ? 0 : 1;
+  if (leavesLoop(then.exit) !== leavesLoop(otherwise.exit)) return null;
   const likely = answer ?? (then.calls === otherwise.calls ? null : then.calls ? 0 : 1);
   const rare = likely === 1 ? otherwise : then;
   return rare.size > LARGEST_RARE_ARM ? null : likely;
 }
 
-/** The place of the `end` of each block, by the place where it opens. */
-function blockEnds(opcodes: readonly number[]): ReadonlyMap<number, number> {
-  const ends = new Map<number, number>();
-  const open: number[] = [];
-  for (const [i, op] of opcodes.entries()) {
-    if (opensBlock(op)) open.push(i);
-    else if (closesBlock(op) && open.length) ends.set(open.pop()!, i);
-  }
-  return ends;
-}
-
-/** Whether nothing but `end`s stands between the place `at`, directly in the last of `frames`, and the end of a loop. */
-function endsLoop(frames: readonly Frame[], at: number): boolean {
-  for (let i = frames.length - 1; i > 0 && frames[i]!.end === at; i--, at++)
-    if (frames[i]!.opener === OP.loop) return true;
-  return false;
-}
-
-/** Whether a jump out of `depth` blocks leads to the code behind a loop that it is in. */
-function jumpLeavesLoop(frames: readonly Frame[], depth: number): boolean {
-  const target = frames.length - 1 - depth;
-  // The outermost block is the function.
-  if (target <= 0) return false;
-  if (frames.slice(target + 1).some(({ opener }) => opener === OP.loop)) return true;
-  const { opener, end } = frames[target]!;
-  return opener !== OP.loop && end !== undefined && endsLoop(frames.slice(0, target), end + 1);
-}
-
 /**
- * One direction per `if` and `br_if` of a decoded function, read off its instructions alone; `depths` has the depth of
- * each `br` and `br_if` by its place among them. A wrong guess costs time, never correctness.
+ * One direction per `if` and `br_if` of a decoded function, read off its instructions alone. A wrong guess costs time,
+ * never correctness.
  *
  * `br_if; drop` is a jump that takes a value along: it leaves a block early with the result of its quick test, and that
  * is the usual case. One that leaves a loop, or goes round it from its end, gets no guess. Any other one leaves the code
  * that usually runs, and is rare.
  */
-export function staticBranchDirections({ opcodes, depths }: DecodedBody): Direction[] {
+export function staticBranchDirections(body: DecodedBody): Direction[] {
+  const { opcodes, depths } = body;
   const directions: Direction[] = [];
   const frames: Frame[] = [{ arm: emptyArm() }];
-  const ends = blockEnds(opcodes);
-  /** Whether the block that ended last abandons the function. */
-  let abandoned = false;
+  const exits = new LoopExits(body);
+  /** How the block ends that ended last. An `if` ends as the arm that does not abandon the function. */
+  let ended = RUNS_THROUGH;
   for (const [i, op] of opcodes.entries()) {
     const frame = frames.at(-1)!;
     const { arm } = frame;
@@ -153,37 +123,35 @@ export function staticBranchDirections({ opcodes, depths }: DecodedBody): Direct
     } else if (closesBlock(op)) {
       const { branch, then } = frame;
       const [first, second] = then ? [then, arm] : [arm, emptyArm()];
-      if (branch) {
-        const leavesLoop = ({ last, jump = 0 }: Arm): boolean => last !== OP.return && jumpLeavesLoop(frames, jump);
-        directions[branch.site] = likelyArm(branch.answer, first, second, leavesLoop);
-      }
+      if (branch)
+        directions[branch.site] = likelyArm(branch.answer, first, second, ({ jump }) => exits.byJump(frames, jump));
       frames.pop();
       const outer = frames.at(-1);
       if (!outer) break;
-      abandoned = first.abandons && (!branch || second.abandons);
+      ended = !branch || second.exit.abandons ? first.exit : second.exit;
       outer.arm.calls ||= first.calls || second.calls;
       outer.arm.size += first.size + second.size;
       outer.arm.last = op;
-      outer.arm.abandons = false;
-      outer.arm.jump = undefined;
     } else {
       // Behind the end of a block that never goes on, wasm-opt writes `unreachable` for the type checker alone.
-      arm.abandons = op === OP.unreachable && arm.last === OP.end ? abandoned : ABANDONING.has(op);
+      if (op === OP.unreachable && arm.last === OP.end) arm.exit = { ...ended, jump: Math.max(ended.jump - 1, 0) };
+      else if (op === OP.br) arm.exit = { abandons: false, jump: depths.get(i)! };
+      else if (op === OP.return) arm.exit = { abandons: false, jump: frames.length - 1 };
+      else arm.exit = ABANDONING.has(op) ? ABANDONS : RUNS_THROUGH;
       arm.calls ||= isCall(op);
       arm.size++;
       arm.last = op;
-      arm.jump = op === OP.br ? depths.get(i) : undefined;
       if (op === OP.if) {
         frames.push({
           opener: op,
-          end: ends.get(i),
+          end: exits.ends.get(i),
           branch: { site: directions.length, answer: usualAnswer(opcodes, i) },
           arm: emptyArm(),
         });
         directions.push(null);
-      } else if (opensBlock(op)) frames.push({ opener: op, end: ends.get(i), arm: emptyArm() });
+      } else if (opensBlock(op)) frames.push({ opener: op, end: exits.ends.get(i), arm: emptyArm() });
       else if (op === OP.br_if) {
-        const isExit = jumpLeavesLoop(frames, depths.get(i)!) !== endsLoop(frames, i + 1);
+        const isExit = exits.byJump(frames, depths.get(i)!) !== exits.from(frames, i + 1);
         directions.push(isExit ? null : opcodes[i + 1] === OP.drop ? 1 : 0);
       }
     }

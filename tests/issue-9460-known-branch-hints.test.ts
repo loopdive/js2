@@ -2,10 +2,10 @@
 /** (#9460) What the compiler knows of a branch (`rare`) is in the module it writes, and stays there in an optimized one. */
 import { describe, expect, it } from "vitest";
 import { emitBinary, emitBinaryWithSourceMap, emitRelocatableBinary } from "../src/emit/binary.js";
-import { readBranchHints } from "../src/emit/branch-hint-section.js";
+import { BRANCH_HINT_SECTION, readBranchHints } from "../src/emit/branch-hint-section.js";
 import { applyStaticBranchHints } from "../src/emit/branch-hints.js";
 import type { Instr } from "../src/ir/types.js";
-import { optimizeBinaryAsync } from "../src/optimize.js";
+import { type OptimizeOptions, optimizeBinaryAsync } from "../src/optimize.js";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import type { RareArm } from "../src/wasm/model/instructions.js";
 import { branchModule, call, get, hintsOf, loop, when, work } from "./helpers/branch-hint-modules.js";
@@ -23,7 +23,9 @@ describe("#9460 the hints of the compiler", () => {
   });
 
   it("counts imported functions", () => {
-    expect(hintsOf(emitBinary(branchModule([get, known("then")], true)))).toEqual([[1, 0]]);
+    const binary = emitBinary(branchModule([get, known("then")], true));
+    expect(hintsOf(binary)).toEqual([[1, 0]]);
+    expect(hintsOf(applyStaticBranchHints(binary).binary)).toEqual([[1, 0]]);
   });
 
   it("tells of code that stands in two places", () => {
@@ -36,6 +38,8 @@ describe("#9460 the hints of the compiler", () => {
     const module = branchModule([get, known("else")]);
     expect(emitBinaryWithSourceMap(module).binary).toEqual(emitBinary(module));
     expect(hintsOf(emitRelocatableBinary(module).binary)).toEqual([]);
+    const start = { types: 0, functions: 1, tags: 0, globals: 0, declaredFuncRefs: 0 };
+    expect(Buffer.from(emitBinary(module, start)).includes(BRANCH_HINT_SECTION)).toBe(false);
   });
 
   it("outranks every guess, and leaves the other branches to the guesses", () => {
@@ -53,14 +57,17 @@ describe("#9460 through the optimizer and from a program", () => {
   const store: Instr[] = [get, get, { op: "i32.store", align: 2, offset: 0 }];
   const large = Array.from({ length: 20 }, () => [...store, ...call]).flat();
 
+  // The optimizer removes the call of an empty function, and turns the test around because its arm is empty then.
   it.each([
-    ["keeps what is known of a branch", known("else", call, large), 1],
-    ["finds nothing to say without it", when(call, large), 0],
-  ])("%s", async (_, branch, count) => {
+    ["keeps what is known of a branch", known("else", call, large), {}, [0]],
+    ["keeps the opposite", known("then", call, large), {}, [1]],
+    ["finds nothing to say without it", when(call, large), {}, []],
+    ["says nothing in a compact program", known("else", call, large), { prefer: "compact" }, []],
+  ] satisfies [string, Instr, OptimizeOptions, number[]][])("%s", async (_, branch, options, expected) => {
     const input = emitBinary(branchModule([get, branch]));
-    const { binary, optimized } = await optimizeBinaryAsync(input, { level: 4, staticBranchHints: true });
+    const { binary, optimized } = await optimizeBinaryAsync(input, { level: 4, staticBranchHints: true, ...options });
     expect(optimized).toBe(true);
-    expect(hintsOf(binary).flatMap(([, ...directions]) => directions)).toHaveLength(count);
+    expect(hintsOf(binary).flatMap(([, ...directions]) => directions)).toEqual(expected);
   });
 
   it("knows on linear memory that the element of an array is there", async () => {

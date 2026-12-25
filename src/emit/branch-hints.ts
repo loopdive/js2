@@ -336,7 +336,7 @@ export function applyStaticBranchHints(binary: Uint8Array) {
   return writeBranchHints(plain, decodeCode(plain, true), directionsFor, imported);
 }
 
-/** The module without the hints of an earlier optimizer run, for a trained profile that replaces them. */
+/** The module without its hints, which are those of the compiler and of an earlier optimizer run. */
 export function withoutBranchHints(binary: Uint8Array) {
   const parts = sections(binary.subarray(8));
   const kept = parts.filter(({ id, payload }) => id !== 0 || customName(payload) !== BRANCH_HINT_SECTION);

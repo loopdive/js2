@@ -263,7 +263,7 @@ export interface OptimizeResult {
   sourceMap?: string;
   /** Warning message if optimization was skipped or an unsupported pass was omitted. */
   warning?: string;
-  /** Number of branch hints added after the last validated optimizer round. */
+  /** Number of branch hints in {@link binary}, when a profile or {@link OptimizeOptions.staticBranchHints} added some. */
   branchHints?: number;
   /** true when `wasm-opt` was killed at {@link OptimizeOptions.timeoutMs} (#6742). */
   timedOut?: boolean;
@@ -390,19 +390,17 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
 
 async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
   const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
-  const withoutProfile = () =>
-    options.staticBranchHints && buildLimits(options.prefer).hintsBranches ? withStaticBranchHints(result) : result;
-  if (profile === undefined && contexts === undefined) return withoutProfile();
+  if (profile === undefined && contexts === undefined) return withUntrainedHints(result, options);
 
   // A profile that fits nowhere is no reason to ship less than without one.
   const warn = async (message: string): Promise<OptimizeResult> => ({
-    ...(await withoutProfile()),
+    ...(await withUntrainedHints(result, options)),
     warning: result.warning ? result.warning + "\n" + message : message,
   });
   if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
   try {
     const hints = await import("./emit/branch-hints.js");
-    // Binaryen carries the static hints of an earlier run along.
+    // The profile replaces the hints of the compiler and of an earlier run. Binaryen carries them along.
     const plain = hints.withoutBranchHints(result.binary);
     const hinted =
       contexts !== undefined
@@ -418,11 +416,13 @@ async function withBranchHints(result: OptimizeResult, options: OptimizeOptions)
   }
 }
 
-/** Nobody asked for these hints: a module that the decoder does not know ships without them and without a warning. */
-async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeResult> {
-  if (!result.optimized) return result;
+/** Nobody asked for these hints: a module that the decoder does not know ships as it is and without a warning. */
+async function withUntrainedHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  const { hintsBranches } = buildLimits(options.prefer);
+  if (!result.optimized || (hintsBranches && !options.staticBranchHints)) return result;
   try {
-    const { applyStaticBranchHints } = await import("./emit/branch-hints.js");
+    const { applyStaticBranchHints, withoutBranchHints } = await import("./emit/branch-hints.js");
+    if (!hintsBranches) return withOtherHints(result, withoutBranchHints(result.binary));
     const hinted = applyStaticBranchHints(result.binary);
     return hinted.hints ? withHints(result, hinted) : result;
   } catch {
@@ -430,14 +430,14 @@ async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeRe
   }
 }
 
-/** The hints are a section in front of the code. */
 const withHints = (
   result: OptimizeResult,
   { binary, hints }: { binary: Uint8Array; hints: number },
-): OptimizeResult => ({
-  ...withMovedCode(result, binary, binary.length - result.binary.length),
-  branchHints: hints,
-});
+): OptimizeResult => ({ ...withOtherHints(result, binary), branchHints: hints });
+
+/** `result` with a `binary` that differs in its hints alone. They are a section in front of the code. */
+const withOtherHints = (result: OptimizeResult, binary: Uint8Array): OptimizeResult =>
+  withMovedCode(result, binary, binary.length - result.binary.length);
 
 /** `result` with a `binary` whose code begins `moved` bytes later, as do its places in the source map. */
 function withMovedCode({ sourceMap, ...result }: OptimizeResult, binary: Uint8Array, moved: number): OptimizeResult {
