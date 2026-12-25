@@ -18,8 +18,8 @@ related: [8920, 9157, 9257]
 ## Problem
 
 A WASI command on the IR path (#9157) prints and waits, but it cannot read its input, its arguments or a file, nor choose
-its exit status: `process` and `node:fs` are missing (2026-12-25, head of PR 9162). `compile()` sends such a program to the
-direct path.
+its exit status: `process` and `node:fs` are missing (2026-12-25, head of PR 9162). `compile()` refuses such a
+program.
 
 ## Implementation Plan
 

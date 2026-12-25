@@ -3,6 +3,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { ts } from "../ts-api.js";
 import { isAmbient, type JavaScriptProgram } from "./javascript-program.js";
+import type { ProgramNeed } from "./program-needs.js";
 import { PROCESS, SYSTEM_MODULES, type SystemModule, systemFile, systemTexts } from "./system-library.js";
 
 export interface SystemUse {
@@ -13,7 +14,7 @@ export interface SystemUse {
   /** The modules that each file imports, by the names it gives them. */
   readonly imports: ReadonlyMap<string, ReadonlyMap<string, SystemModule>>;
   /** What the program names of them that a command does not have. */
-  readonly missing: readonly string[];
+  readonly missing: readonly ProgramNeed[];
 }
 
 function systemModule(specifier: string): SystemModule | undefined {
@@ -41,7 +42,7 @@ class UseFinder {
   readonly used: Record<SystemModule, Set<string>> = { process: new Set(), fs: new Set() };
   readonly readers = new Set<string>();
   readonly imports = new Map<string, Map<string, SystemModule>>();
-  readonly missing = new Set<string>();
+  readonly missing: ProgramNeed[] = [];
   /** The names of a whole module in the file, by symbol. */
   private readonly wholes = new Map<ts.Symbol, SystemModule>();
 
@@ -69,7 +70,7 @@ class UseFinder {
     for (const { isTypeOnly, propertyName, name } of bindings.elements) {
       const imported = (propertyName ?? name).text;
       if (imported === "default") this.wholes.set(this.checker.getSymbolAtLocation(name)!, module);
-      else if (!isTypeOnly) this.member(module, imported);
+      else if (!isTypeOnly) this.member(module, imported, name);
     }
   }
 
@@ -82,12 +83,12 @@ class UseFinder {
     const module = (symbol && this.wholes.get(symbol)) ?? (isGlobalProcess(node, symbol) ? "process" : undefined);
     if (module === undefined) return;
     if (!symbol || !this.wholes.has(symbol)) this.readers.add(fileName);
-    for (const name of membersRead(node) ?? SYSTEM_MODULES[module]) this.member(module, name);
+    for (const name of membersRead(node) ?? SYSTEM_MODULES[module]) this.member(module, name, node);
   }
 
-  private member(module: SystemModule, name: string): void {
+  private member(module: SystemModule, name: string, at: ts.Node): void {
     if ((SYSTEM_MODULES[module] as readonly string[]).includes(name)) this.used[module].add(name);
-    else this.missing.add(module === "process" ? `'process.${name}'` : `'${name}' of 'node:${module}'`);
+    else this.missing.push({ what: module === "process" ? `'process.${name}'` : `'${name}' of 'node:${module}'`, at });
   }
 }
 
@@ -106,12 +107,15 @@ const isGlobalProcess = (node: ts.Identifier, symbol: ts.Symbol | undefined): bo
 const MISSING_TYPES: readonly number[] = [2304, 2307, 2503, 2580, 2591];
 /** "Module has no exported member": the checker's declaration of `node:fs` knows an import by its new name alone. */
 const MISSING_MEMBER: readonly number[] = [2305, 2614, 2724];
+/** "Property does not exist on type": the checker's own declarations of `process` know few of its members. */
+const MISSING_PROPERTY: readonly number[] = [2339, 2551];
 
 /** Whether `diagnostic` misses the types of what the library has. What it lacks itself is in {@link SystemUse.missing}. */
 export function missesSystem({ code, file, messageText, start = 0, length = 0 }: ts.Diagnostic): boolean {
   if (!file) return false;
-  if (MISSING_MEMBER.includes(code))
-    return /"node:(?:fs|process)"/.test(ts.flattenDiagnosticMessageText(messageText, ""));
+  const message = ts.flattenDiagnosticMessageText(messageText, "");
+  if (MISSING_MEMBER.includes(code)) return /"node:(?:fs|process)"/.test(message);
+  if (MISSING_PROPERTY.includes(code)) return /\bNodeJS_/.test(message);
   const name = file.text.slice(start, start + length).replace(/["']/g, "");
   return MISSING_TYPES.includes(code) && (name === "NodeJS" || systemModule(name) !== undefined);
 }
@@ -121,7 +125,7 @@ export function systemUse({ sourceFiles, checker }: MultiTypedAST): SystemUse | 
   const finder = new UseFinder(checker);
   for (const source of sourceFiles) if (!source.isDeclarationFile) finder.file(source);
   return finder.readers.size > 0 || finder.imports.size > 0
-    ? { ...finder, used: finder.used, missing: [...finder.missing] }
+    ? { ...finder, used: finder.used, missing: finder.missing }
     : undefined;
 }
 

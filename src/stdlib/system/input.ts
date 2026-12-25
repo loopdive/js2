@@ -69,6 +69,14 @@ export class Input {
     this.flows = false;
     return this;
   }
+  /** Reads no more: a program that waits for nothing else ends. */
+  destroy(): this {
+    this.flows = false;
+    this.held = [];
+    this.readableEnded = true;
+    this.emit("close");
+    return this;
+  }
   isPaused(): boolean {
     return !this.flows;
   }
@@ -123,9 +131,10 @@ export class Input {
   /** Hands over what is there. In between the timers and promises of the program have their turn. */
   private turn(): void {
     this.isRunning = false;
+    if (this.readableEnded) return;
     if (this.flows && this.held.length > 0) this.emit("data", this.read()!);
     else if (this.isAtEnd) {
-      if (this.held.length > 0 || this.readableEnded) return;
+      if (this.held.length > 0) return;
       this.readableEnded = true;
       this.emit("end");
       this.emit("close");

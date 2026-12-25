@@ -132,18 +132,23 @@ true false
   });
 });
 
+async function lacks(source: string, target?: "wasi"): Promise<string[]> {
+  const { errors } = await compile(source, { target });
+  return errors.map(({ message }) => /^The IR path does not support (.*?) yet\./.exec(message)?.[1] ?? message);
+}
+
 describe("#9287 what a command does not have", () => {
   it.each([
     ["a member of process", "process.kill(1);", "'process.kill'"],
     ["a function of node:fs", `import { statSync } from "node:fs"; statSync("x");`, "'statSync' of 'node:fs'"],
     ["another module", `import { join } from "node:path"; join("a");`, `the module "node:path"`],
-  ])("sends the program to the direct path: %s", async (_name, source, lack) => {
-    expect((await compile(source, { target: "wasi" })).irPathLacks).toEqual([lack]);
+  ])("refuses the program and names it: %s", async (_name, source, lack) => {
+    expect(await lacks(source, "wasi")).toEqual([lack]);
   });
 
   it("is nothing of what it uses here", async () => {
     const source = `import { existsSync } from "node:fs"; process.exitCode = existsSync("x") ? 1 : 0;`;
-    expect((await compile(source, { target: "wasi" })).irPathLacks).toBeUndefined();
-    expect((await compile(source)).irPathLacks).toEqual([`the module "node:fs"`, "'process'"]);
+    expect(await lacks(source, "wasi")).toEqual([]);
+    expect(await lacks(source)).toEqual([`the module "node:fs"`, "'process'"]);
   });
 });

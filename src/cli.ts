@@ -82,10 +82,12 @@ Options:
                     aggregate/global escapes fall back, with explicit
                     __arena_reset/__arena_used exports retained). Linear target
                     only.
-  --ir, --no-ir     Insist on the IR path (#8980) or on the older direct path.
-                    Default (#9177): the IR path, or the direct path where the
-                    request needs what the IR path lacks (--target linear, --link,
-                    --wit, --utf8-storage, the web page, Node's modules).
+  --no-ir           Use the legacy compiler. The default is the IR path (#9177),
+                    which stops with an error at what it does not support yet
+                    (--link, --wit, --utf8-storage, the web page, Node's
+                    modules).
+  --ir              Compile a program on the IR path without what it does not
+                    support: that code throws when it is reached (#8980).
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -512,10 +514,6 @@ const printDiagnostic = (e: (typeof result.errors)[number]): void => {
   const where = e.file ?? absInput;
   console.error(`${where}:${e.line}:${e.column} - ${severity}: ${e.message}`);
 };
-
-if (result.irPathLacks && !quiet) {
-  console.error(`note: compiled on the direct path; the IR path lacks ${result.irPathLacks.join(", ")}.`);
-}
 
 if (!result.success) {
   for (const e of result.errors) printDiagnostic(e);

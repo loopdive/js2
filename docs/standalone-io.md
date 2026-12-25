@@ -121,7 +121,7 @@ its name.
 - Errors have Node's `code` and message, such as `ENOENT: no such file or directory, open 'x'`.
 - `readSync` and `writeSync` go on from where the file is: they take no `position`.
 - `process.stdin` has `on`, `once`, `off` and their long names, `read`, `pause`, `resume`,
-  `isPaused`, `setEncoding`, `fd`, `readableEnded` and `for await`; the events are `data`, `readable`,
+  `isPaused`, `destroy`, `setEncoding`, `fd`, `readableEnded` and `for await`; the events are `data`, `readable`,
   `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.
 - A `process.nextTick` callback runs among the promise jobs, in the order they were made.
 - `stdout.write` and `stderr.write` are done when they return.

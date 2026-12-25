@@ -7,7 +7,7 @@
  */
 import { readEnv } from "../env.js";
 
-/** Whether a request may be served on the IR path; whether that has all it asks for shows there. */
-export function mayUseIrPath(options: { readonly ir?: boolean } | undefined): boolean {
+/** Whether the IR path serves a request. */
+export function usesIrPath(options: { readonly ir?: boolean } | undefined): boolean {
   return options?.ir ?? readEnv("JS2WASM_DEFAULT_PATH") !== "direct";
 }

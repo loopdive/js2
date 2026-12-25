@@ -20853,7 +20853,7 @@
       "nextBoundary": "Moves with the package entry it chooses for; it reads the environment only."
     },
     {
-      "path": "src/ir-option/host-needs.ts",
+      "path": "src/ir-option/program-needs.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

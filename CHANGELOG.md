@@ -5,19 +5,20 @@
 ### Changed: the new compiler core is the default
 
 - **`compile()` and the command line use the IR path**, the compiler core that 0.72.0
-  offered as `ir: true`. It passes 46,300 of 48,735 test262 files in our full list, the
-  direct path 42,796. `ir: false` or `--no-ir` keeps the direct path of 0.72.0.
-- **What the IR path lacks stays on the direct path by itself**: `--target linear`,
-  source maps, WIT, `--link`, `--utf8-storage`, and programs that use the web
-  page, Node's modules or functions of the host. The command line prints a note, and
-  `result.irPathLacks` gives the reasons. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has
-  the list.
-- **What gets worse.** About 1,300 test262 files pass only on the direct path (estimated
-  from a sample of 600):
-  - about 740 run a text through `eval` or `new Function`, which throws on the IR
+  offered as `ir: true`. It passes 46,429 of 48,735 test262 files in our full list, the
+  legacy compiler 42,796.
+- **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
+  you ask for it.
+- **What the IR path does not support yet is an error** that names it, its place in the
+  source and `--no-ir`: source maps, WIT, `--link`, `--utf8-storage`, and programs that use
+  the web page, Node's modules other than `node:fs` under WASI, functions of the host or a
+  generator function at the top of a module. A build that uses one of these needs
+  `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
+- **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
+  - about 670 run a text through `eval` or `new Function`, which throws on the IR
     path, also for a literal text;
-  - about 300 use a second realm, an environment of its own inside the test;
-  - about 260 are single cases, among them module features, iterator helpers and dates.
+  - about 100 use a second realm, an environment of its own inside the test;
+  - about 460 are single cases, among them module features, iterator helpers and dates.
   - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
     as long to compile.
   - Typed number code is slower: a loop over a `Float64Array` took 18 times as long in our
