@@ -1,7 +1,9 @@
 ---
 id: 8991
 title: "A module that holds only function declarations cannot use built-ins or its functions as values on the IR path"
-status: ready
+status: wont-fix
+completed: 2026-12-24
+duplicate_of: 8855
 created: 2026-12-24
 updated: 2026-12-24
 priority: high
@@ -18,6 +20,8 @@ related: [8937, 8992]
 ---
 
 # #8991 — a module of only function declarations cannot use built-ins or its functions as values
+
+**Duplicate.** The same problem as #8855, which PR 8836 fixes. The cases below stay as test input for that fix.
 
 ## Problem
 
