@@ -12,6 +12,7 @@ import { ts } from "../../ts-api.js";
 import { convertedFunctionCall } from "./converted-function-call.js";
 import { type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
+import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript } from "./further-script.js";
 import { guessedTexts } from "./guessed-texts.js";
@@ -26,7 +27,7 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): readonly TextEdit[] {
   const edits: TextEdit[] = [];
   // The names the rewrite makes are no names of the program.
-  if (!/eval|Function/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
+  if (!/eval|Function|\.constructor\b/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
   const rewrite = newRewrite(facts);
   const visit = (node: ts.Node): void => {
@@ -36,6 +37,8 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   };
   const writtenCall = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
     if (call.arguments?.some(suspendsCaller)) return undefined;
+    const made = facts.isOnlyScript ? functionConstructorCall(call, rewrite) : undefined;
+    if (made !== undefined) return made;
     if (ts.isNewExpression(call)) return madeFunction(call);
     if (facts.isOnlyScript && facts.runsScript(call)) return furtherScript(call, rewrite);
     const isHeld = mayCallHeldEval(call, holders);

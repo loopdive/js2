@@ -17,10 +17,19 @@ const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
  * the text whatever runs. Then the other call has no right scope, and the program aborts, as at every string that
  * reaches the realm's `eval` as a value.
  */
-export function guardedEvalCall(call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string {
-  const args = call.arguments.map((argument) => argument.getText()).join(", ");
-  const other = declaresInCaller ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
-  return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
+export const guardedEvalCall = (call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string =>
+  guardedCall(call, BUILT_IN, inlined, declaresInCaller ? `${BUILT_IN}("")` : undefined);
+
+/** `inlined` where the callee is the realm's function that the name `builtIn` holds, and `other`, or the call itself, where not. */
+export function guardedCall(
+  call: ts.CallExpression | ts.NewExpression,
+  builtIn: string,
+  inlined: string,
+  other?: string,
+): string {
+  const args = (call.arguments ?? []).map((argument) => argument.getText()).join(", ");
+  const ownCall = `${ts.isNewExpression(call) ? "new " : ""}${CALLEE}(${args})`;
+  return `((${CALLEE}) => ${CALLEE} === ${builtIn} ? ${inlined} : ${other ?? ownCall})(${call.expression.getText()})`;
 }
 
 /** Whether the written `code` compares a callee with the realm's `eval`. */

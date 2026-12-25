@@ -2462,6 +2462,14 @@
       "nextBoundary": "Move the run of a text in place of its call to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/function-constructor-calls.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9230",
+      "nextBoundary": "Move the calls of function constructors held as values to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/function-text-scope.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

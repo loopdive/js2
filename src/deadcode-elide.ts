@@ -359,6 +359,8 @@ export interface LiteralDynamicTexts {
   readonly eval: (argument: ts.Expression) => string | undefined;
   /** (#8141) The texts a `Function` site's arguments parse as. */
   readonly function: (site: ts.CallExpression | ts.NewExpression) => readonly string[] | undefined;
+  /** (#9230) The texts that a call of another callee runs where that holds a function constructor. */
+  readonly heldConstructor?: (site: ts.CallExpression | ts.NewExpression) => readonly string[];
 }
 
 const stringLiteralTexts: LiteralDynamicTexts = {
@@ -582,6 +584,9 @@ export function elideDeadTopLevelBindings(
           if (texts === undefined) unknownDynamicCodePositions.push(node.getStart(sf));
           else for (const text of texts) recordLiteralDynamicSource(text, node.getStart(sf));
         }
+      } else {
+        for (const text of literalTexts.heldConstructor?.(node) ?? [])
+          recordLiteralDynamicSource(text, node.getStart(sf));
       }
     }
     if (ts.isIdentifier(node)) {

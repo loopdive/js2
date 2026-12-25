@@ -16,9 +16,14 @@ import type { EvalTextSite } from "./literal-eval-site.js";
 
 /** The call; undefined where the script's own `Function` hides the built-in from its start. */
 export function sloppyFunctionCall(script: ts.SourceFile, rewrite: EvalRewrite, body: string): string | undefined {
-  const isHidden = scriptGlobalDeclarations(script).names.includes("Function") || bindsLexically(script, "Function");
-  return isHidden ? undefined : callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(body)})`);
+  return hidesGlobal(script, "Function")
+    ? undefined
+    : callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(body)})`);
 }
+
+/** Whether a declaration of `script` stands for the built-in global `name` from the script's start. */
+export const hidesGlobal = (script: ts.SourceFile, name: string): boolean =>
+  scriptGlobalDeclarations(script).names.includes(name) || bindsLexically(script, name);
 
 /**
  * `this.arguments = v` for each `arguments = v` of the text that means the global. Undefined where it uses that global

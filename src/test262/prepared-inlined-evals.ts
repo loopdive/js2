@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { sourceFailsCompileGates } from "../compiler.js";
+import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { isStoredInto } from "../shared/binding-writes.js";
@@ -47,10 +48,17 @@ function declaresHarnessObject(file: ts.SourceFile): boolean {
 }
 
 /** What an analysis says that the rewrite of its evals needs. */
-const factsOf = ({ checker, sourceFiles }: MultiTypedAST): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
+const factsOf = (
+  { checker, sourceFiles }: MultiTypedAST,
+  options: Test262CompileOptions,
+): Omit<InlineEvalFacts, "mayReplaceEval"> => ({
   isBuiltin: pristineBuiltinGlobal(checker, sourceFiles),
   observesGlobalObject: holdsGlobalObject(sourceFiles, sourceFiles.flatMap(literalFunctionTexts)),
   isOnlyScript: ownSources(sourceFiles).length === 1 && !sourceFiles.some(isModuleSourceFile),
+  isValidScript: (text) => {
+    const source = ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    return !sourceEarlyErrors(source, options).some(({ severity }) => severity !== "warning");
+  },
   runsScript,
 });
 
@@ -121,7 +129,7 @@ export function withInlinedEvals(
 ): Graph {
   const passing = (graph: Graph | undefined): Graph | undefined =>
     graph?.ast.sourceFiles.some((source) => sourceFailsCompileGates(source, graph.ast, options)) ? undefined : graph;
-  const facts = factsOf(ast);
+  const facts = factsOf(ast, options);
   const asBefore: Graph = { files, ast, writtenOver: new Map() };
   const plain = passing(written(asBefore, { ...facts, mayReplaceEval: false }, analyze));
   if (!plain) return asBefore;

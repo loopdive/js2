@@ -13,6 +13,8 @@ export interface InlineEvalFacts {
   readonly mayReplaceEval: boolean;
   /** No other script or module of the program runs before the file. */
   readonly isOnlyScript: boolean;
+  /** No early error is known of a Script with the text. */
+  readonly isValidScript: (text: string) => boolean;
   /** The call has the host run its first argument as a further Script of the realm. */
   readonly runsScript: (call: ts.CallExpression) => boolean;
 }
@@ -43,4 +45,12 @@ export function callMadeAtScriptStart({ atScript }: EvalRewrite, made: string): 
   const name = `${WRITTEN_NAME_PREFIX}text_${atScript.length}`;
   atScript.push(`const ${name} = ${made}; `);
   return `${name}()`;
+}
+
+/** The name of what `value` answers at the script's start, before the program's code; `key` is one per value. */
+export function heldAtScriptStart({ atScript }: EvalRewrite, key: string, value: string): string {
+  const name = `${WRITTEN_NAME_PREFIX}${key}`;
+  const declaration = `const ${name} = ${value}; `;
+  if (!atScript.includes(declaration)) atScript.push(declaration);
+  return name;
 }
