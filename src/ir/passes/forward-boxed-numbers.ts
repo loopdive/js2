@@ -2,17 +2,10 @@
 
 import { verifyIrIntrinsicSignature } from "../analysis/intrinsics.js";
 import { irValueTypes } from "../analysis/value-types.js";
-import {
-  forEachInstrDeep,
-  irVal,
-  mapArray,
-  mapNestedBuffers,
-  type IrFunction,
-  type IrInstr,
-  type IrType,
-  type IrValueId,
-} from "../nodes.js";
+import { irVal, mapArray, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../nodes.js";
+import { forEachBodyInstruction } from "../core/node-questions.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { isPlainCarrier } from "./project-conversion.js";
 
 const F64 = irVal({ kind: "f64" });
 
@@ -21,9 +14,6 @@ interface Boxed {
   readonly value: IrValueId;
   readonly kind: "number" | "boolean" | "string";
 }
-
-const isPlainCarrier = (type: IrType | null): boolean =>
-  type?.kind === "val" && type.val.kind === "externref" && !type.typeRef;
 
 /**
  * The native number carrier stores either an exact signed i31 or the original
@@ -70,7 +60,7 @@ export function forwardBoxedNumbers(fn: IrFunction): IrFunction {
     if (!boxed || (boxed.kind === "string") !== (instr.id === "js.value.as_string")) return;
     (boxed.kind === "boolean" ? converted : rename).set(instr.result, boxed.value);
   };
-  for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
+  forEachBodyInstruction(fn, visit);
   if (!rename.size && !converted.size) return fn;
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     mapArray(buffer, (instr) => {
