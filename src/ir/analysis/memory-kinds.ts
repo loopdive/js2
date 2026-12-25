@@ -17,6 +17,8 @@ export type IrMemoryKind =
   | "vector length"
   | "vector elements"
   | `buffer ${string}`
+  /** What a program addresses itself. */
+  | "addressed"
   /** What the runtime's objects hold: properties, prototype, internal slots (`runtime-operations.ts`). */
   | "object state";
 

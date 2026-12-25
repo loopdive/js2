@@ -203,6 +203,19 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
     case "buffer.set":
       fx.writes = memoryOf(bufferMemory(instr.buffer));
       break;
+    case "memory.load":
+      fx.reads = memoryOf("addressed");
+      break;
+    case "memory.store":
+      fx.writes = memoryOf("addressed");
+      break;
+    case "memory.bulk":
+      fx.writes = memoryOf("addressed");
+      if (instr.operation === "copy") fx.reads = fx.writes;
+      break;
+    case "memory.grow":
+      fx.reads = fx.writes = memoryOf("addressed");
+      break;
     // #6921 — loose `==` with an Object operand runs ToPrimitive (§7.2.14
     // steps 10-11): call-like. Strict `===` (§7.2.15) never enters user code,
     // so `loose: false` stays pure (#2949 S5.2).

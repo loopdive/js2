@@ -2219,6 +2219,10 @@
   ],
   "nonModules": [
     {
+      "path": "src/frontend/c/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/frontend/python/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2516,6 +2520,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Python source to typed IR (#9491) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
+    },
+    {
+      "path": "src/frontend/c",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "C source to typed IR (#9535) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
@@ -3758,6 +3770,14 @@
       "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
     },
     {
+      "path": "src/cli-performance-report.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9476",
+      "nextBoundary": "The performance report on the command line (#9476): moves with src/cli.ts, its only caller."
+    },
+    {
       "path": "src/cli.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -4852,6 +4872,14 @@
       "destination": "ir-runtime",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate the complete type closure of IR-only async preparation from mixed identity, runtime-policy and compatibility contracts before placement in ir-runtime."
+    },
+    {
+      "path": "src/ir/async/suspending-helper-groups.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9474",
+      "nextBoundary": "Which instructions of a suspending body share a derived helper: pure IR; moves with async-linear-prepare.ts."
     },
     {
       "path": "src/ir/async/suspending-state-graph.ts",
@@ -8613,6 +8641,11 @@
       "layer": "standalone-platform"
     },
     {
+      "path": "src/runtime/platform/wasi/addressed-command.ts",
+      "state": "clean",
+      "layer": "standalone-platform"
+    },
+    {
       "path": "src/runtime/platform/wasi/host-area.ts",
       "state": "clean",
       "layer": "standalone-platform"
@@ -9549,6 +9582,14 @@
       "nextBoundary": "Moves above the compiler layer: it compiles through the strict Prepared entry and runs the module."
     },
     {
+      "path": "src/run/warm-compiler.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9437",
+      "nextBoundary": "Moves with src/run/run-program.ts, whose builds it hands to a process in the background."
+    },
+    {
       "path": "src/run/program-files.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9680,6 +9721,14 @@
       "destination": "backend-wasmgc",
       "owner": "8948",
       "nextBoundary": "Collection and reservation of the struct types of sealed classes (#8948); moves with program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
+      "path": "src/frontend/program-input.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The program input of every source that is not TypeScript (#9535); it follows src/ir/abi-bindings.ts."
     },
     {
       "path": "src/ir/passes/rewriting.ts",

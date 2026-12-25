@@ -1,0 +1,116 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9535) C programs on the shared IR. The expected texts are clang's: `clang -fwrapv -ffp-contract=off <name>.c -lm`
+ * in `tests/fixtures/c/`.
+ */
+import { spawnSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WASI } from "node:wasi";
+import { afterAll, describe, expect, it } from "vitest";
+import { compileC } from "../src/compiler/c-program.js";
+import { MACHINE_BINARY } from "../src/ir/core/machine-operators.js";
+import { foldMachineBinary } from "../src/ir/passes/fold-machine-operators.js";
+import { buildExecutable } from "../src/native/build-executable.js";
+
+const directory = mkdtempSync(join(tmpdir(), "c-frontend-"));
+afterAll(() => rmSync(directory, { recursive: true }));
+
+const read = (name: string): string => readFileSync(new URL(`fixtures/c/${name}`, import.meta.url), "utf8");
+const compile = (text: string): Uint8Array => compileC({ name: "main.c", text });
+
+async function run(binary: Uint8Array): Promise<{ status: number; output: string }> {
+  const path = join(directory, "output.txt");
+  const [stdout, stderr] = [openSync(path, "w"), openSync(join(directory, "errors.txt"), "w")];
+  try {
+    const wasi = new WASI({ version: "preview1", args: ["main"], preopens: { ".": directory }, stdout, stderr });
+    const imports = { wasi_snapshot_preview1: wasi.wasiImport };
+    const { instance } = await WebAssembly.instantiate(binary as BufferSource, imports);
+    const status = wasi.start(instance) as unknown as number;
+    return { status, output: readFileSync(path, "utf8") };
+  } finally {
+    closeSync(stdout);
+    closeSync(stderr);
+  }
+}
+const outputOf = async (text: string): Promise<string> => (await run(compile(text))).output;
+
+const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0 };
+const hasClang = spawnSync("clang", ["--version"]).status === 0;
+
+describe.each(Object.entries(PROGRAMS))("#9535 %s.c", (name, status) => {
+  it("prints what clang's program prints", async () => {
+    expect(await run(compile(read(`${name}.c`)))).toEqual({ status, output: read(`${name}.txt`) });
+  });
+
+  it.skipIf(!hasClang)("does so as a native program", () => {
+    const program = join(directory, name);
+    buildExecutable(compile(read(`${name}.c`)), program);
+    const result = spawnSync(program, { cwd: directory, encoding: "utf8" });
+    expect({ status: result.status, output: result.stdout }).toEqual({ status, output: read(`${name}.txt`) });
+  });
+});
+
+describe("#9535 the C frontend", () => {
+  it.each([
+    ["int main() { goto end; end: return 0; }", /main\.c:1:14: .*goto/],
+    ["int main() {\n  return missing;\n}", /main\.c:2:10: .*missing/],
+    ["int f(int x) { return x; }\nint main() { int (*g)(int) = f; return g(1); }", /main\.c:2:/],
+    ["struct s { int a : 3; };\nint main() { return 0; }", /main\.c:1:/],
+    ['#include "missing.h"\nint main() { return 0; }', /main\.c:1:.*missing\.h/],
+  ])("refuses what it cannot translate, with the place: %s", (source, message) => {
+    expect(() => compile(source)).toThrow(message);
+  });
+
+  it("does not run a division early that the program does not reach", async () => {
+    const source = `#include <stdio.h>
+      static int f(int n, int d) { int s = 0; for (int i = 0; i < n; i++) if (d) s += 7 / d; return s; }
+      int main(int count, char **list) { printf("%d %d", f(3, count - 1), f(3, count)); return 0; }`;
+    expect(await outputOf(source)).toBe("0 21");
+  });
+});
+
+/** Each operator on constants, which the compiler folds, and on variables, which the machine calculates. */
+describe("#9535 operators of numbers with a width", () => {
+  const TYPES = { int: "%d", unsigned: "%u", "long long": "%lld", "unsigned long long": "%llu", float: "%.9g" };
+  const VALUES = ["0", "1", "-1", "7", "100", "2147483647", "4294967295", "-9223372036854775807ll"];
+  const COMMON = ["+", "-", "*", "<", "<=", ">", ">=", "==", "!="];
+
+  it.each(Object.entries(TYPES))("folds %s as the machine calculates", async (type, form) => {
+    const isFloat = type === "float";
+    const operators = isFloat ? [...COMMON, "/"] : [...COMMON, "/", "%", "&", "|", "^", "<<", ">>"];
+    const shown = (operator: string) => (/[<>=]=?$|!=/.test(operator) && !/<<|>>/.test(operator) ? "%d" : form);
+    const line = (operator: string, a: string, b: string) => `printf("${shown(operator)} ", ${a} ${operator} ${b});`;
+    const constants: string[] = [];
+    const variables: string[] = [];
+    VALUES.forEach((left, i) =>
+      VALUES.forEach((right, j) => {
+        for (const operator of operators) {
+          if (/^[/%]$/.test(operator) && /^(0|-1)$/.test(right)) continue;
+          // It is -1 as an int, and the quotient of that and the smallest int is too large.
+          if (/^[/%]$/.test(operator) && type === "int" && right === "4294967295") continue;
+          if (/<<|>>/.test(operator) && !/^[017]$/.test(right)) continue;
+          constants.push(line(operator, `(${type})${left}`, `(${type})${right}`));
+          variables.push(line(operator, `v[${i}]`, `v[${j}]`));
+        }
+      }),
+    );
+    const program = (body: string[]) =>
+      `#include <stdio.h>\n${type} v[] = {${VALUES}};\nint main() { ${body.join("\n")} return 0; }`;
+    const calculated = await outputOf(program(variables));
+    expect(calculated.split(" ").length).toBeGreaterThan(500);
+    expect(await outputOf(program(constants))).toBe(calculated);
+  });
+
+  it("folds no division that traps", () => {
+    const zero = { i32: { kind: "i32", value: 0 }, i64: { kind: "i64", value: 0n } } as const;
+    for (const [op, { operands, ...rest }] of Object.entries(MACHINE_BINARY))
+      if ("mayTrap" in rest)
+        expect(
+          foldMachineBinary(op as keyof typeof MACHINE_BINARY, zero[operands as "i32"], zero[operands as "i32"]),
+        ).toBeNull();
+    const smallest = { kind: "i64", value: -(2n ** 63n) } as const;
+    expect(foldMachineBinary("i64.div_s", smallest, { kind: "i64", value: -1n })).toBeNull();
+  });
+});
