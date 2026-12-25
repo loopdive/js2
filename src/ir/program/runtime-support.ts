@@ -10,6 +10,8 @@ import { preparedIrDataMismatch } from "./data.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { functionContents } from "../analysis/function-contents.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import {
@@ -281,41 +283,40 @@ export function irNumberFormatDemandOwners(
   functions: readonly IrFunction[],
   inventory: IrUnitInventory,
 ): readonly IrUnitId[] {
-  const owners: IrUnitId[] = [];
+  if (preparedValidationEnabled()) assertExecutableBodies(functions);
+  const entryOf = numberFormatEntries(inventory);
+  const owners = functions.filter((fn) => {
+    const uses = functionContents(fn).callables.filter(({ ref }) => entryOf(ref));
+    if (uses.some(({ instr }) => instr.kind !== "call"))
+      invalidSupport("formatter support requires a direct canonical call");
+    return uses.length > 0;
+  });
+  return Object.freeze(owners.map((fn) => fn.unitId));
+}
+
+/** No hole and no cycle in any body, and no owner twice. */
+function assertExecutableBodies(functions: readonly IrFunction[]): void {
   const seen = new Set<IrUnitId>();
   const active = new Set<readonly IrInstr[]>();
-  const entryOf = numberFormatEntries(inventory);
   const dense = <T>(items: readonly T[], label: string, visit: (item: T) => void): void => {
     if (!Array.isArray(items)) invalidSupport(`missing ${label}`);
     for (let index = 0; index < items.length; index++) {
-      if (!Object.hasOwn(items, index) || items[index] === undefined) invalidSupport(`sparse ${label}`);
+      if (!Object.hasOwn(items, index) || !items[index]) invalidSupport(`sparse ${label}`);
       visit(items[index]!);
     }
   };
+  const visit = (buffer: readonly IrInstr[]): void => {
+    if (active.has(buffer)) invalidSupport("cyclic executable buffer");
+    active.add(buffer);
+    dense(buffer, "executable instructions", (instr) => forEachNestedBuffer(instr, visit));
+    active.delete(buffer);
+  };
   dense(functions, "primary functions", (fn) => {
-    if (!fn || !fn.unitId || seen.has(fn.unitId)) invalidSupport("missing or duplicate primary owner");
+    if (!fn.unitId || seen.has(fn.unitId)) invalidSupport("missing or duplicate primary owner");
     seen.add(fn.unitId);
-    let demanded = false;
-    const visit = (buffer: readonly IrInstr[]): void => {
-      if (active.has(buffer)) invalidSupport("cyclic executable buffer");
-      active.add(buffer);
-      dense(buffer, "executable instructions", (instr) => {
-        if (!instr) invalidSupport("missing executable instruction");
-        const ref = instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
-        if (ref && entryOf(ref)) {
-          if (instr.kind !== "call") invalidSupport("formatter support requires a direct canonical call");
-          demanded = true;
-        }
-        // Never stop after the first hit: malformed later buffers still fail.
-        forEachNestedBuffer(instr, visit);
-      });
-      active.delete(buffer);
-    };
     dense(fn.blocks, "primary blocks", (block) => visit(block.instrs));
     if (fn.asyncPlan) dense(fn.asyncPlan.states, "semantic async states", (state) => visit(state.body));
-    if (demanded) owners.push(fn.unitId);
   });
-  return Object.freeze(owners);
 }
 
 /**

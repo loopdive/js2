@@ -162,6 +162,7 @@
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/function-contents.ts",
         "src/ir/analysis/number-homes.ts",
         "src/ir/analysis/tested-numbers.ts",
         "src/ir/analysis/slot-ssa.ts",
@@ -23710,6 +23711,11 @@
     },
     {
       "path": "src/ir/analysis/value-types.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/function-contents.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

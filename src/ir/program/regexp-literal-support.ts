@@ -2,7 +2,8 @@
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import { calledIntrinsic, forEachBodyInstruction } from "../core/node-questions.js";
+import { functionContents } from "../analysis/function-contents.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
@@ -17,15 +18,9 @@ function constructorSelectors(functions: readonly IrFunction[], table: CompiledR
     fail("invalid table population");
   const selectors: number[] = [];
   for (const fn of functions) {
-    const calls: Extract<IrInstr, { kind: "call" }>[] = [];
-    forEachBodyInstruction(fn, (instruction) => {
-      if (
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "intrinsic" &&
-        instruction.target.binding.symbol === "js.object.create-regexp"
-      )
-        calls.push(instruction);
-    });
+    const calls = functionContents(fn)
+      .ofKind("call")
+      .filter((call) => calledIntrinsic(call) === "js.object.create-regexp");
     if (!calls.length) continue;
     const definitions = new Map<IrValueId, IrInstr>();
     forEachBodyInstruction(fn, (instruction) => {

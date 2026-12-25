@@ -12,6 +12,7 @@ import { irCallableBindingKey, irIntrinsicFuncRef, irRuntimeFuncRef } from "../c
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrCall, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
+import { functionContents } from "../analysis/function-contents.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
@@ -223,44 +224,43 @@ export function nativeAsyncCallMismatch(
   return undefined;
 }
 
-export function collectNativeAsyncCallableDemands(
+/** The uses in each function of the callables that `contractOf` knows. A use that breaks its contract is an error. */
+export function collectCallableDemands(
   functions: readonly IrFunction[],
+  family: string,
+  contractOf: (ref: IrFuncRef, owner: IrUnitId) => IrRuntimeCallableDeclaration | undefined,
+  errorOf: (owner: IrUnitId, detail: string) => Error,
 ): readonly IrNativeAsyncCallableDemand[] {
   const owners = new Set<IrUnitId>();
   return Object.freeze(
     functions.map((fn) => {
-      if (owners.has(fn.unitId))
-        throw new IrNativeAsyncCallableError(fn.unitId, "duplicate native callable demand owner");
+      if (owners.has(fn.unitId)) throw errorOf(fn.unitId, `duplicate ${family} callable demand owner`);
       owners.add(fn.unitId);
       const uses: IrNativeAsyncCallableDemand["uses"][number][] = [];
       // Untouched legacy bodies do not acquire a new SSA validation path merely by being scanned.
       let types: ReadonlyMap<IrValueId, IrType> | undefined;
-      for (const { region, body } of buffers(fn)) {
-        let ordinal = 0;
-        for (const root of body)
-          forEachInstrDeep(root, (instr) => {
-            const position = ordinal++;
-            const ref =
-              instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
-            const contract = ref && irNativeAsyncCallableDeclaration(ref);
-            if (!contract) return;
-            if (instr.kind !== "call")
-              throw new IrNativeAsyncCallableError(fn.unitId, "native builtin is not a lifted closure body");
-            const mismatch = nativeAsyncCallMismatch(instr, contract, (types ??= nativeAsyncCallableValueTypes(fn)));
-            if (mismatch)
-              throw new IrNativeAsyncCallableError(fn.unitId, `${irCallableBindingKey(ref!.binding)}: ${mismatch}`);
-            uses.push(
-              Object.freeze({
-                region,
-                ordinal: position,
-                bindingKey: irCallableBindingKey(ref!.binding),
-                feature: contract.feature,
-              }),
-            );
-          });
+      for (const { instr, ref, region, ordinal } of functionContents(fn).callables) {
+        const contract = contractOf(ref, fn.unitId);
+        if (!contract) continue;
+        if (instr.kind !== "call") throw errorOf(fn.unitId, `${family} builtin is not a lifted closure body`);
+        const bindingKey = irCallableBindingKey(ref.binding);
+        const mismatch = nativeAsyncCallMismatch(instr, contract, (types ??= nativeAsyncCallableValueTypes(fn)));
+        if (mismatch) throw errorOf(fn.unitId, `${bindingKey}: ${mismatch}`);
+        uses.push(Object.freeze({ region, ordinal, bindingKey, feature: contract.feature }));
       }
       return Object.freeze({ unitId: fn.unitId, uses: Object.freeze(uses) });
     }),
+  );
+}
+
+export function collectNativeAsyncCallableDemands(
+  functions: readonly IrFunction[],
+): readonly IrNativeAsyncCallableDemand[] {
+  return collectCallableDemands(
+    functions,
+    "native",
+    irNativeAsyncCallableDeclaration,
+    (owner, detail) => new IrNativeAsyncCallableError(owner, detail),
   );
 }
 
