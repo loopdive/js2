@@ -11,6 +11,8 @@ export const isAccess = (node: ts.Node): node is Access =>
 
 export interface Places {
   readonly accesses: readonly Access[];
+  /** (#9495) The parts of the object patterns that declare names. */
+  readonly parts: readonly ts.BindingElement[];
   readonly constructions: readonly ts.NewExpression[];
   readonly literals: readonly ts.ObjectLiteralExpression[];
   readonly calls: readonly ts.CallExpression[];
@@ -22,6 +24,7 @@ export interface Places {
 
 export function placesIn(code: ts.Node): Places {
   const accesses: Access[] = [];
+  const parts: ts.BindingElement[] = [];
   const constructions: ts.NewExpression[] = [];
   const literals: ts.ObjectLiteralExpression[] = [];
   const calls: ts.CallExpression[] = [];
@@ -29,6 +32,7 @@ export function placesIn(code: ts.Node): Places {
   const newTargets = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
     if (isAccess(node)) accesses.push(node);
+    else if (api.isObjectBindingPattern(node)) parts.push(...node.elements);
     else if (api.isNewExpression(node)) constructions.push(node);
     else if (api.isObjectLiteralExpression(node)) literals.push(node);
     else if (api.isCallExpression(node)) calls.push(node);
@@ -39,5 +43,5 @@ export function placesIn(code: ts.Node): Places {
     api.forEachChild(node, visit);
   };
   visit(code);
-  return { accesses, constructions, literals, calls, addends, newTargets };
+  return { accesses, parts, constructions, literals, calls, addends, newTargets };
 }

@@ -11,6 +11,7 @@ import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
+import { partKey, takenApart } from "./pattern-parts.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
@@ -146,14 +147,10 @@ class Uses {
   }
 
   #pattern(node: ts.BindingPattern): void {
-    const { parent } = node;
-    if (api.isParameter(parent)) {
-      const { contexts, functions } = this.known.flow;
-      const index = parent.parent.parameters.indexOf(parent);
-      contexts.each(parent.parent, () => this.#add(functions.activation(parent.parent).parameters[index]!));
-      this.#addAt(parent.initializer);
-    } else if (api.isVariableDeclaration(parent) && parent.initializer) this.#addAt(parent.initializer);
-    else this.areAll = true;
+    const value = takenApart(node, this.known);
+    if (!value) this.areAll = true;
+    else if (!api.isObjectBindingPattern(node) || node.elements.some((part) => partKey(part) === undefined))
+      this.#add(value);
   }
 
   #call(node: ts.CallExpression | ts.NewExpression): void {

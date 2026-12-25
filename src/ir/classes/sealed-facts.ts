@@ -8,13 +8,14 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
+import { isNullish, type Known, objectsOf, only, ownObjects } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type ArrayMethod, type ElementKind, provenArrays } from "../analysis/object-flow/proven-arrays.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
+import { partKey, takenApart } from "./pattern-parts.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { hasPlainBody, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { codeOf } from "./sealed-classes.js";
@@ -22,7 +23,7 @@ import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-con
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 
-/** A member access that instances of sealed constructors reach. */
+/** A member access that instances of sealed constructors reach, or a part of a pattern, which is one too. */
 export interface SealedAccess {
   readonly key: string;
   /** Every sealed constructor whose instances reach the access. At least one. */
@@ -142,9 +143,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
 
-  const accessAt = (node: Access): SealedAccess | undefined => {
-    const { types, open } = known.expression(node.expression);
-    const key = spelledKey(node);
+  const accessOf = ({ types, open }: Known, key: string | undefined): SealedAccess | undefined => {
     const instances = [...types].filter(
       (type) => typeof type !== "string" && constructors.of(type) !== undefined,
     ) as AbstractObject[];
@@ -156,6 +155,11 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       hasOtherReceivers: open !== undefined || [...types].filter((type) => !isNullish(type)).length > instances.length,
       mayBeNullish: open !== undefined || [...types].some(isNullish),
     };
+  };
+  const accessAt = (node: Access) => accessOf(known.expression(node.expression), spelledKey(node));
+  const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
+    const whole = takenApart(node.parent, known);
+    return whole && accessOf(whole, partKey(node));
   };
   const arrayAt = (node: ts.Expression): SealedArray | undefined => {
     const value = known.expression(node);
@@ -203,7 +207,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
 
   const viewIn = (
     context: Context | undefined,
-    { accesses, constructions, literals, calls, addends }: Places,
+    { accesses, parts, constructions, literals, calls, addends }: Places,
   ): SealedView => {
     const here =
       <K, V>(get: (of: K) => V) =>
@@ -211,7 +215,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
         contexts.within(context, () => get(of));
     const typeOf = here(layouts.typeOf);
     return {
-      accesses: found(accesses, here(accessAt)),
+      accesses: new Map<ts.Node, SealedAccess>([...found(accesses, here(accessAt)), ...found(parts, here(partAt))]),
       constructions: found(constructions, here(constructionAt)),
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
