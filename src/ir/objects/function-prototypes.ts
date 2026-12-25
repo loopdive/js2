@@ -3,16 +3,29 @@
  * (#9007) Whether a program may make an object whose prototype is a function: it needs the proxy carrier, which links one
  * (`prototype-chain-links.ts`). The creation of one that this misses aborts by name.
  */
-import { assignedValue, isAssignmentOperator, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  assignedValue,
+  isAssignmentOperator,
+  isStoreOnlyTarget,
+  isStoreTarget,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { literalFieldName } from "./literal-field-name.js";
 
-/** The static that `node` names as a member: `create` of `Object.create`, or of `var { create: c } = Object`. */
+/**
+ * The static that `node` names as a member: `create` of `Object.create`, or of a pattern that takes it from `Object`, a
+ * declaration's (`var { create: c } = Object`) or an assignment's (`({ create: ns.create } = Object)`).
+ */
 function memberName(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return literalFieldName(node);
-  if (!ts.isBindingElement(node) || !ts.isObjectBindingPattern(node.parent)) return undefined;
-  const key = node.propertyName ?? node.name;
-  return ts.isIdentifier(key) || ts.isStringLiteral(key) ? key.text : undefined;
+  const key =
+    ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)
+      ? (node.propertyName ?? node.name)
+      : (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && isStoreTarget(node.parent)
+        ? node.name
+        : undefined;
+  return key && (ts.isIdentifier(key) || ts.isStringLiteral(key)) ? key.text : undefined;
 }
 
 /** The value of `F.prototype = value`, the prototype of what `new F` makes. */
@@ -54,7 +67,10 @@ export function functionPrototypeSurvey() {
       if (isFunction && node.name && ts.isIdentifier(node.name)) functionNames.add(node.name.text);
       const member = memberName(node);
       readsPrototypes ||= member === "getPrototypeOf";
-      createIsValue ||= member === "create" && !(ts.isCallExpression(node.parent) && node.parent.expression === node);
+      createIsValue ||=
+        member === "create" &&
+        !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
+        !(ts.isExpression(node) && isStoreOnlyTarget(node));
     },
     /** Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. */
     mayLinkFunction: (): boolean =>
