@@ -103,7 +103,8 @@ var out = String(sum([1, 2], 2)) + sum({ 0: 1 }, 1);`;
     const { success, wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
     expect(success).toBe(true);
     const calls = watCallTargets(wat!, watFunction(wat!, "sum"));
-    expect(calls.filter((name) => name.endsWith("js.object.get-index"))).toHaveLength(1);
-    expect(calls.filter((name) => name === "__member_get")).toHaveLength(1);
+    // (#9050) The loop has a second copy, in which `s` and `n` are numbers.
+    expect(calls.filter((name) => name.endsWith("js.object.get-index"))).toHaveLength(2);
+    expect(calls.filter((name) => name === "__member_get")).toHaveLength(2);
   });
 });
