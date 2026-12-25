@@ -28,11 +28,11 @@ import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { STRING_UNIT_ROWS } from "./native-string-unit-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
-  fillMathRandom,
-  MATH_RANDOM_ROWS,
-  reserveMathRandom,
-  type MathRandomReservations,
-} from "./native-math-random.js";
+  fillStatefulNumbers,
+  reserveStatefulNumbers,
+  STATEFUL_NUMBER_ROWS,
+  type StatefulNumberReservations,
+} from "./native-stateful-numbers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -744,7 +744,7 @@ const ROWS = {
   ...PAGE_ROWS,
   ...TEXT_COPY_ROWS,
   ...SYSTEM_ROWS,
-  ...MATH_RANDOM_ROWS,
+  ...STATEFUL_NUMBER_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
@@ -1218,8 +1218,8 @@ interface Owner {
   /** (#9239) The writer of plain data (`native-json-plain.ts`), when the program calls `js.object.json-plain-text`. */
   readonly jsonPlain?: ReturnType<typeof reserveJsonPlainWriter>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
-  /** (#8402) The Math.random generator and its state, when the program calls `js.object.math-random`. */
-  readonly random?: MathRandomReservations;
+  /** (#8402) The Math.random generator and (#9537) the clock, each when the program calls it. */
+  readonly statefulNumbers: StatefulNumberReservations;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -1291,8 +1291,8 @@ export function reserveNativeSourceObjectResources(
   if (jsonPlain) own.set("js.object.json-plain-text", [jsonPlain.functions.text]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
-  const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
-  if (random) own.set("js.object.math-random", [random.next]);
+  const statefulNumbers = reserveStatefulNumbers(tx, realmKey, features);
+  for (const { feature, next } of statefulNumbers) own.set(feature, [next]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
@@ -1302,7 +1302,7 @@ export function reserveNativeSourceObjectResources(
     json,
     jsonPlain,
     casing,
-    random,
+    statefulNumbers,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -1319,14 +1319,14 @@ const ownedHelpers = ({
   json,
   jsonPlain,
   casing,
-  random,
+  statefulNumbers,
   toPropertyDescriptor,
 }: Owner): readonly FunctionReservation[] => [
   ...helpers.values(),
   ...(json ? Object.values(json.f) : []),
   ...(jsonPlain ? Object.values(jsonPlain.functions) : []),
   ...(casing?.functions ?? []),
-  ...(random ? [random.next] : []),
+  ...statefulNumbers.map(({ next }) => next),
   ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
 ];
 /** Physical types allocated only by the requested JSON and String algorithms. */
@@ -1336,8 +1336,8 @@ export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: Na
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  const { casing, random } = requireOwner(tx, pack);
-  return [...(casing?.globals.map(({ token }) => token) ?? []), ...(random ? [random.state] : [])];
+  const { casing, statefulNumbers } = requireOwner(tx, pack);
+  return [...(casing?.globals.map(({ token }) => token) ?? []), ...statefulNumbers.map(({ state }) => state)];
 }
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
@@ -1374,7 +1374,7 @@ export function fillNativeSourceObjectResources(
     const key = literalKey(tx, owner.dependencies)(TO_JSON);
     fillJsonPlainWriter(tx, owner.jsonPlain, owner.dependencies, key, numberToString);
   }
-  if (owner.random) fillMathRandom(tx, owner.random);
+  fillStatefulNumbers(tx, owner.statefulNumbers);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
     const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
