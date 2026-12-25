@@ -77,18 +77,14 @@ describe.each(["standalone", "linear"] as const)("playground examples on %s", (t
     }
     for (const name of ["bench_dom", "bench_style"]) expect(exports[name], name).not.toThrow();
   });
-});
 
-it("async.ts resolves its promises", async () => {
-  // Linear memory has no async exports yet; the playground says so.
-  const source = read("js/async.ts");
-  expect((await compile(source, { ir: true, target: "linear" })).success).toBe(false);
-
-  const lines = await printed(await compile(source, { ir: true, target: "standalone" }));
-  expect(lines[0]).toBe("async/await demo");
-  expect(lines.some((line) => line.startsWith("sequential sum = 150"))).toBe(true);
-  expect(lines.some((line) => line.startsWith("parallel  sum = 150"))).toBe(true);
-  expect(lines.at(-1)).toBe("done");
+  it("async.ts resolves its promises", async () => {
+    const lines = await printed(await compile(read("js/async.ts"), options));
+    expect(lines[0]).toBe("async/await demo");
+    expect(lines.some((line) => line.startsWith("sequential sum = 150"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("parallel  sum = 150"))).toBe(true);
+    expect(lines.at(-1)).toBe("done");
+  });
 });
 
 it("shows what top-level code printed and threw", async () => {

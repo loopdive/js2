@@ -185,17 +185,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-array-buffer": declaration("js.object.create-array-buffer", [FLAGS], [EXTERNAL]),
   "js.object.create-data-view": declaration("js.object.create-data-view", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
-  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
-  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, BOOLEAN, I32], [FLAGS]),
+  "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, BOOLEAN, I32], []),
   // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
   "js.object.data-view-get-bigint": declaration(
     "js.object.data-view-get-bigint",
-    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL, FLAGS, BOOLEAN, I32],
     [EXTERNAL],
   ),
   "js.object.data-view-set-bigint": declaration(
     "js.object.data-view-set-bigint",
-    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [EXTERNAL, FLAGS, EXTERNAL, BOOLEAN, I32],
     [],
   ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.

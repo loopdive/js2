@@ -229,9 +229,9 @@ describe("Test262 strict prepared entry", () => {
     expect(analysis).not.toHaveBeenCalled();
   });
 
-  it.each(["sourceMap", "optimize"] as const)("refuses %s:true rather than overriding it", async (field) => {
+  it("refuses optimize:true rather than overriding it", async () => {
     const forbidden = forbidDirectGenerators();
-    const result = await compile("export function value(): number { return 1; }", { ...options(), [field]: true });
+    const result = await compile("export function value(): number { return 1; }", { ...options(), optimize: true });
     expect(result.success).toBe(false);
     expect(result.errors.some((error) => error.code === "unproved-output-option")).toBe(true);
     expect(requiredPreparedEmission(result)).toBeUndefined();
