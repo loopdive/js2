@@ -63,3 +63,5 @@ const server = http.createServer((request, response) => {
 });
 
 server.listen(Number(process.env.PORT) || 8080, () => console.log(`listening on port ${server.address().port}`));
+
+module.exports = server;
