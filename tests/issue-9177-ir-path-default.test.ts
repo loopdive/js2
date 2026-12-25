@@ -90,8 +90,8 @@ describe("#9177 the IR path is the default", () => {
     ["timers", "export function f(): void { setTimeout(() => {}, 1); }", "'setTimeout'"],
     [
       "a module of Node",
-      `import { join } from "node:path"; export const f = (): string => join("a", "b");`,
-      `the module "node:path"`,
+      `import { readFileSync } from "node:fs"; export const f = (): string => readFileSync("a", "utf8");`,
+      `the module "node:fs"`,
     ],
     [
       "a re-export",
@@ -107,11 +107,6 @@ describe("#9177 the IR path is the default", () => {
       "a use its `typeof` does not guard",
       "const has = typeof queueMicrotask; export function f(): string { queueMicrotask(() => {}); return has; }",
       "'queueMicrotask'",
-    ],
-    [
-      "a generator of a module",
-      "function* g() { yield 1; } export function f(): number { return g().next().value as number; }",
-      "the generator 'g' of a module",
     ],
     ["performance", "export function f(): number { return performance.now(); }", "'performance'"],
     [

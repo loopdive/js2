@@ -9,6 +9,7 @@ import { setPreparedValidation } from "../src/shared/contracts/prepared-validati
 import { SECTION } from "../src/emit/opcodes.js";
 import { readSections, readU32 } from "../src/emit/wasm-sections.js";
 import { compileRealmLibrary } from "../src/test262/compile-realm-library.js";
+import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { compileOnLibrary } from "./helpers/program-on-library.js";
 import { storedLibrary } from "./helpers/stored-library.js";
 
@@ -44,6 +45,7 @@ const LIBRARY = `
   Math.max = () => 5;
   Math.L = {
     call: (f, ...args) => f(...args),
+    construct: (C, ...args) => new C(...args),
     caught(f) { try { return f() } catch (e) { return "caught " + e.message } },
     Bad,
     error: new Bad("bad"),
@@ -169,6 +171,18 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     expect(await outcome(source, library)).toBe(expected);
   });
 
+  it("constructs in the library what only the program names", async () => {
+    const source = "if (Math.L.construct(Map, [[1, 2]]).get(1) !== 2 || Math.L.make(Date, 5).getTime() !== 5) throw 1;";
+    expect(await outcome(source, library)).toBe("passes");
+  });
+
+  it("calls in the library a built-in that only the program names", async () => {
+    const source = `if (Math.L.call(String.fromCharCode, 97) !== "a") throw 1;
+      const text = (value, name, digits) => value[name](digits);
+      if (Math.L.call(text, 1.25, "toFixed", 1) !== "1.3" || Math.L.call(text, 5, "toExponential", 0) !== "5e+0") throw 2;`;
+    expect(await outcome(source, library)).toBe("passes");
+  });
+
   it("leaves the start to the host where the program does", async () => {
     const { binary } = await compileOnLibrary(
       "if (L.seven !== 7) throw 1; throw 2;".replace("L.", "Math.L."),
@@ -179,6 +193,29 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     );
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {});
     expect(() => (exports.__module_init as () => void)()).toThrow(WebAssembly.Exception);
+  });
+
+  it("calls a global function directly in a program that writes computed keys, and stops where it is replaced", async () => {
+    const write = "function set(target, key, value) { target[key] = value }\n";
+    const reads = 'if (!isNaN(NaN) || isNaN(1) || typeof globalThis["is" + "NaN"] !== "function") throw 1;';
+    expect(await outcome(`${write} set({}, "x", 1); ${reads}`, library)).toBe("passes");
+    await expect(outcome(`${write} set(globalThis, "isNaN", 1); isNaN(1);`, library)).rejects.toThrow("unreachable");
+  });
+
+  it.each(["var isNaN = 5; isNaN;", "function parseInt() {} parseInt;"])(
+    "refuses a program that declares a global function: %s",
+    (source) => expect(moduleOf(source, library)).rejects.toThrow("a program on a library binds the realm's global"),
+  );
+
+  // An engine takes 50,000 locals in a function; unshared, each statement would add its own.
+  it("shares the locals of a program's function", async () => {
+    const localGroups = async (statements: number) => {
+      const body = "n += Math.L.call((a) => a + n, 1);".repeat(statements);
+      const module = await moduleOf(`var n = 0; (function () { ${body} })();`, library);
+      const own = [...emittedFunctionBodies(module)].slice([...emittedFunctionBodies(library.module)].length);
+      return Math.max(...own.map((code) => readU32(code, 0, "locals").value));
+    };
+    expect(await localGroups(20)).toBe(await localGroups(10));
   });
 
   it("refuses a prefix that is no library's, and to print the module", async () => {

@@ -12,7 +12,7 @@ import { runInNewContext } from "node:vm";
 
 import { ts } from "../../src/ts-api.ts";
 import type { LibraryFile } from "../node-lib/lib-source.mts";
-import { LIBRARY_PARAMETERS } from "../node-lib/program.mts";
+import { LIBRARY_PARAMETERS } from "../../src/node-library/library-text.ts";
 
 const EXIT_LISTENER = "process exit listeners do not run (common.mustCall and the leaked-globals check use one)";
 const EXIT_STATUS = "the exit status the program sets is not observable";
