@@ -21,6 +21,7 @@ import {
   type NativePublicBuiltinFunctionRequest,
 } from "./native-builtin-function-requests.js";
 import {
+  nativeClosureBindings,
   nativeClosureReservationInventory,
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
@@ -239,9 +240,10 @@ function dependencies(
     d.requests.requests,
     "public requests are not the shared closure suffix",
   );
+  const bindings = nativeClosureBindings(d.closures);
   for (const row of d.requests.intrinsics) {
-    const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)?.binding;
-    const signature = d.closures.signatures.find((entry) => entry.id === row.signatureId)?.binding;
+    const metadata = bindings.metadata.get(row.metadataId);
+    const signature = bindings.signatures.get(row.signatureId);
     if (
       !metadata ||
       !signature ||
@@ -313,9 +315,10 @@ export function reserveNativeObjectRealmDeclarations(
   });
   const root = { kind: "ref" as const, typeIdx: d.closures.root.typeIndex },
     argv = { kind: "ref" as const, typeIdx: request.arguments.carrier.typeIndex };
+  const bindings = nativeClosureBindings(d.closures).metadata;
   const entries = Object.freeze(
     d.requests.intrinsics.map((row) => {
-      const metadata = d.closures.metadata.find((entry) => entry.id === row.metadataId)!.binding;
+      const metadata = bindings.get(row.metadataId)!;
       const prefix = key + ":" + row.intrinsic.id;
       const type = tx.reserveType(
         prefix + ":type",

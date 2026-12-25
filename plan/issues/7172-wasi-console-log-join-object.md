@@ -1,10 +1,11 @@
 ---
 id: 7172
 title: "console.log prints [object] (ordinary pipeline) or stops (Prepared path) instead of the object"
-status: in-progress
+status: done
 sprint: current
 created: 2026-10-26
 updated: 2026-12-24
+completed: 2026-12-24
 priority: high
 horizon: s
 feasibility: medium
@@ -72,8 +73,7 @@ priority is now high. `process.stdout.write(String(x) + "\n")` works.
 Measured on main `be2e654e7`, standalone: `console.log` of an array, object or
 function stops at the run-time abort `console output of an object`; so does a
 `util.format` string (`"%d items"`). The ordinary pipeline prints `[object]`.
-This part fixes the Prepared path. The ordinary pipeline is unchanged: it is
-frozen, and whether it still gets this fix is a separate decision.
+This part fixes the Prepared path. The ordinary pipeline follows below.
 
 ### Implementation Plan
 
@@ -120,3 +120,46 @@ concern, no backend arm.
   defines `print`, so tests compile as before. A user's program with an untyped
   `function log(x) { console.log(x) }` still pays; following the arguments of
   its calls (`log("a")`) would spare most of them. Open.
+
+## Ordinary pipeline (2026-12-24)
+
+Project-lead decision of 2026-12-24: fix the ordinary pipeline too, as the npm
+package uses it, although it is otherwise frozen.
+
+### Implementation Plan
+
+- The console library of the Prepared path is the only text of node's
+  inspection. The modules that need more reflection than the ordinary pipeline
+  has (built-ins, class names, functions, kinds of objects, `%s`) get a second,
+  small version in `src/stdlib/console/ordinary/`. Reason, measured on standalone:
+  `Object.getPrototypeOf` of an `any` value adds 640 kB, reading a built-in
+  prototype as a value 600 kB; `instanceof` and `Object.prototype.toString` cost
+  next to nothing.
+- `src/compiler/console-prelude.ts` puts it in front of a program as a source prelude, as
+  `Intl.ListFormat` does, and wraps the arguments of each console call. Only a
+  program that may print an object by its types gets it (`console-uses.ts`), after
+  its first analysis. If the program does not compile with the library, it
+  compiles without it.
+- The insertion of preludes, written twice before, moves to `src/source-prelude.ts`,
+  and their order for one file to `src/compiler/source-preludes.ts`.
+- Index reads of a tuple through `any` (`Object.entries(o)[0][1]`) answered
+  `undefined`: `__extern_get` and `__extern_has` get an arm for them.
+- WASI: a value whose type only the run knows prints its string.
+
+Acceptance: node's output for the test's programs on standalone and WASI; a
+program that prints primitive types only has no library.
+
+### Result
+
+- `tests/issue-7172-ordinary-console-objects.test.ts`, on standalone and WASI.
+- Cost: `console.log({ a: 1 })` grows from 92 kB to 428 kB (332 kB with `-O3`, 94 kB
+  gzipped) and compiles in 5 s instead of 1 s.
+- Not covered: classes print as functions and functions without their own
+  properties; typed arrays print as arrays, an `ArrayBuffer` without its bytes; the
+  class name of an error subclass that sets no `name` is `Error`; no symbol keys;
+  `new Object(5n)` throws; `const { log } = console` and a program that replaces or
+  shadows `console` or a built-in the library uses keep the old output.
+- Found on the way and not fixed: in WASI modules a date of unknown type has no
+  methods (`(x: any) => x.toISOString()`), `JSON.stringify([new Date(0)])` is
+  `[null]`, a callback with a rest parameter passed to `forEach` traps, `value
+  instanceof Uint8Array` is false for a value of unknown type.
