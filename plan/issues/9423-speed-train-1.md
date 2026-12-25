@@ -60,3 +60,5 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
 - **Built-ins 1 (#9419)** with eval 1: `globalPropertyStorage` replaces `updatedScriptProperty`, which did the same.
   `ordinaryCreate` keeps the one test for an ordinary prototype (#9328), and its other arm links a proxy as #9419 does. The held
   globals count a member of a script's `this` (#9422) and a member that `globalThis` itself is asked for (#9345).
+  Both together also store a global function's bare name (`parseInt = 12`), which #9419 alone refuses: its refusal row is now
+  two rows that agree with Node.
