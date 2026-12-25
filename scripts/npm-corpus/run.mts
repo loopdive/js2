@@ -60,7 +60,7 @@ function runCall(tools: Toolchain, compiled: Compiled, index: number): { text: s
 async function measure(tools: Toolchain, name: string): Promise<Row> {
   const { calls, path } = writeProgram(name);
   const expected = expectedTexts(path, calls);
-  const input = compileInput(path);
+  const input = await compileInput(path);
   const started = performance.now();
   const compiled = await tools.entry.compileMulti(input.files, input.entry, {
     ...PREPARED_JS_OPTIONS,

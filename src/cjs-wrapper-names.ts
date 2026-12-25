@@ -54,6 +54,8 @@ export interface WrapperNames {
   readonly replaced: ReadonlySet<string>;
   /** The wrapper's names the file declares, `var`s included. */
   readonly declared: ReadonlySet<string>;
+  /** The file reads the global `process`. */
+  readonly readsProcess: boolean;
   /** `require.main`, which is undefined in a program whose entry is an ES module. */
   readonly mainReads: readonly ts.Expression[];
 }
@@ -90,6 +92,7 @@ class WrapperNamesReader implements WrapperNames {
   readonly replaced = new Set<string>();
   readonly declared = new Set<string>();
   readonly mainReads: ts.Expression[] = [];
+  readsProcess = false;
   passesRequire = false;
   keepsRequire = false;
   readsModuleRequire = false;
@@ -133,6 +136,7 @@ class WrapperNamesReader implements WrapperNames {
   }
 
   private readName(name: ts.Identifier): void {
+    if (name.text === "process") this.readsProcess ||= !isNonReferenceName(name) && !resolvesToSourceBinding(name);
     if (this.functions.has(name.text)) return;
     const { text } = name;
     const member = memberName(name.parent);

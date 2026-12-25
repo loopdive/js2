@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { typedEntryProgram } from "../../src/benchmarks/prepared-compile.ts";
 import { ModuleResolver } from "../../src/index.ts";
+import { withNodeModules } from "../../src/node-library/shipped-modules.ts";
 import { resolveCjsLoaderGraph } from "../../src/resolve/cjs-loader-graph.ts";
 import { PACKAGES } from "./packages.mjs";
 
@@ -66,7 +67,7 @@ process.stdout.write(JSON.stringify(Array.from({ length: ${calls.length} }, (_, 
 }
 
 /** The module graph of the program, behind a typed entry that exports `prepare` and `at`. */
-export function compileInput(path: string) {
+export async function compileInput(path: string) {
   const resolver = new ModuleResolver(INSTALL, { allowJs: true, target: "standalone" });
   const entry = resolver.canonicalize(path);
   const { files, fileKeys, projectResolutions } = resolveCjsLoaderGraph(entry, dirname(entry), resolver);
@@ -75,5 +76,7 @@ export function compileInput(path: string) {
   const key = fileKeys.get(entry)!;
   const exports = ["prepare", "at"].map((name) => ({ name, arity: 1 }));
   const typed = typedEntryProgram(files[key]!, exports, key);
-  return { files: { ...files, ...typed.files }, entry: typed.entry, projectResolutions };
+  const program = { files: { ...files, ...typed.files }, resolutions: projectResolutions };
+  const { files: joined, resolutions } = await withNodeModules(program);
+  return { files: joined, entry: typed.entry, projectResolutions: resolutions };
 }

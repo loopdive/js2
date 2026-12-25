@@ -12,7 +12,7 @@ import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
-import { mayImportNodeModule } from "../node-library/shipped-modules.js";
+import { withNodeModules } from "../node-library/shipped-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
@@ -138,13 +138,6 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
       statement.name?.text === name &&
       statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword),
   );
-}
-
-/** `program` with the Node modules it imports. Their texts load only for a program that may import one. */
-async function withNodeModules(program: IrPathProgram): Promise<IrPathProgram> {
-  if (!mayImportNodeModule(program.files)) return program;
-  const { joinNodeModules } = await import("../node-library/module-files.js");
-  return { ...program, ...joinNodeModules(program) };
 }
 
 interface DefinedProgram {

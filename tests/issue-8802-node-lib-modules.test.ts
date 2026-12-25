@@ -16,7 +16,7 @@ import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, END, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { checkMembers } from "../scripts/node-lib/program.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { libraryFiles, libraryText, missingParts } from "../src/node-library/library-text.js";
+import { libraryFiles, libraryText, missingParts, wholeModules } from "../src/node-library/library-text.js";
 import { primordialsText } from "../src/node-library/primordials.js";
 import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
 
@@ -60,7 +60,7 @@ const library = (files: Record<string, string>): NodeLibrary =>
 /** What `require(id)` of a library of `files` answers, and what it asked for in vain. */
 function load(files: Record<string, string>, id: string) {
   const gaps: string[] = [];
-  const text = libraryText(library(files), [id]);
+  const text = libraryText(library(files), wholeModules([id]));
   const require = (vm.runInThisContext(`(${text})`) as (gaps: string[], cwd: string) => (id: string) => any)(
     gaps,
     "/w",
@@ -178,7 +178,9 @@ describe("#8802 generated primordials", () => {
   it("names what nothing defines, and the program is then not built", () => {
     expect(define(["StringPrototypeNope"]).unknown).toEqual(["StringPrototypeNope"]);
     const lib = library({ a: "const { StringPrototypeNope } = primordials; StringPrototypeNope();" });
-    expect(() => libraryText(lib, ["a"])).toThrow("no definition for the primordials StringPrototypeNope");
+    expect(() => libraryText(lib, wholeModules(["a"]))).toThrow(
+      "no definition for the primordials StringPrototypeNope",
+    );
   });
 });
 

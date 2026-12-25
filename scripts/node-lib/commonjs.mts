@@ -8,7 +8,15 @@ import { dirname } from "node:path";
 
 import type { LibraryFile } from "../../src/node-library/library-file.ts";
 import type { NodeLibrary } from "./lib-source.mts";
-import { libraryFiles, libraryText, own, table, wrap, type Mentions } from "../../src/node-library/library-text.ts";
+import {
+  libraryFiles,
+  libraryText,
+  own,
+  table,
+  wholeModules,
+  wrap,
+  type Mentions,
+} from "../../src/node-library/library-text.ts";
 import { globalsOf, type NodeGlobal } from "./globals.mts";
 import { checkMembers } from "./program.mts";
 
@@ -63,7 +71,7 @@ function runnerText(library: NodeLibrary, builtins: readonly string[], mentions:
   const [requireBuiltin, parts] =
     builtins.length > 0
       ? [
-          `(${libraryText(library, builtins, mentions, ["entry"])})(gaps, ${JSON.stringify(cwd)})`,
+          `(${libraryText(library, wholeModules(builtins), mentions, ["entry"])})(gaps, ${JSON.stringify(cwd)})`,
           table([
             ["createEntry", own(library, "entry")],
             ["defineGlobals", own(library, "globals")],

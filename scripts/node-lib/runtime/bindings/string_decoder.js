@@ -26,7 +26,7 @@ const SLICES = {
 
 /** The binding `buffer` decodes; it is there when a decoder is, whose state is a `Buffer`. */
 const textOf = (encoding, bytes) =>
-  requireBuiltin("internal/bootstrap/realm").internalBinding("buffer")[SLICES[encoding]](bytes, 0, bytes.length);
+  requireBuiltin.library.internalBinding("buffer")[SLICES[encoding]](bytes, 0, bytes.length);
 const isContinuation = (byte) => (byte & 0xc0) === 0x80;
 
 /** How many bytes the character has that `lead` starts; 0 where it starts none of several bytes. */

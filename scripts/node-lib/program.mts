@@ -7,6 +7,7 @@ import {
   bindingSource,
   libraryFiles,
   libraryText,
+  wholeModules,
   missingParts,
   BINDING_PARAMETERS,
 } from "../../src/node-library/library-text.ts";
@@ -78,7 +79,7 @@ export function checkMembers(library: LibraryFiles, files: readonly LibraryFile[
 /** The members of the module `id` that can be read, from loading it here; undefined where it does not load. */
 export function moduleMembers(library: LibraryFiles, id: string): string[] | undefined {
   try {
-    const program = runInNewContext(`(${libraryText(library, [id])})`, { ...OWN_FUNCTIONS });
+    const program = runInNewContext(`(${libraryText(library, wholeModules([id]), () => true)})`, { ...OWN_FUNCTIONS });
     const module = (program as (gaps: string[], cwd: string) => (id: string) => object)([], "/")(id);
     return Object.keys(module).filter((name) => {
       try {

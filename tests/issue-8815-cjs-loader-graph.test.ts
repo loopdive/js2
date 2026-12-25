@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
 import { cjsExportNames } from "../src/cjs-export-names.ts";
 import { ModuleResolver } from "../src/index.ts";
+import { withNodeModules } from "../src/node-library/shipped-modules.ts";
 import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
 import type { KeyedProjectGraph } from "../src/resolve.ts";
 import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
@@ -327,6 +328,26 @@ module.exports = function (what) {
     expect(Object.keys(graph.files)).not.toContain("./node_modules/ext/index.js");
     const missing = ["node:fs", "ext"].map((id) => `Cannot find module '${id}'`);
     expect(await runCompiled(graph, key)).toBe([...missing, "function"].join());
+  });
+
+  it("gives a CommonJS file util by require and process as a global (#9439)", async () => {
+    const root = writeTree({
+      ...main(`import facts from "dep";`, `facts()`),
+      "node_modules/dep/index.js": `const util = require("util");
+const own = (function (process) { return process; })("own");
+const windows = typeof process === "object" && process.platform === "win32";
+function A() {}
+function B() {}
+util.inherits(B, A);
+module.exports = () => [new B() instanceof A, windows, process.version.split(".")[0], own].join();`,
+    });
+    const { graph, key } = graphOf(root, "main.mjs");
+    const { files, resolutions } = await withNodeModules({ ...graph, resolutions: graph.projectResolutions });
+    // The compiler finds the library by its name, Node by an edge.
+    const library = "<node-library>.js";
+    const toLibrary = Object.keys(files).map((name) => [name, { ...resolutions![name], [library]: library }]);
+    const projectResolutions = Object.fromEntries(toLibrary);
+    expect(runGraphInNode({ ...graph, files, projectResolutions }, key)).toBe("true,false,v24,own");
   });
 
   it.each([

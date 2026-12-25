@@ -5,6 +5,7 @@
  */
 
 import { ts } from "../ts-api.js";
+import { PROCESS } from "./outline.js";
 
 /** Stands for the unknown module of `require(name)`. */
 export const COMPUTED_SPECIFIER = "(computed specifier)";
@@ -126,6 +127,9 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
   };
 }
 
+/** The modules of `lib/` that `runtime/loader.js` answers itself: Node's loader and js2's `process`. */
+const HELD_BY_LOADER: ReadonlySet<string> = new Set(["internal/bootstrap/realm", PROCESS]);
+
 /** By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. */
 const NOT_BESIDE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/process/task_queues", ["timers"]],
@@ -183,7 +187,7 @@ export abstract class LibraryFiles {
   ): { readonly files: LibraryFile[]; readonly missing: string[] } {
     const entered = new Map<string, LibraryFile | undefined>();
     const enter = (id: string): void => {
-      if (entered.has(id)) return;
+      if (HELD_BY_LOADER.has(id) || entered.has(id)) return;
       const file = this.file(id, nodesOwn.has(id));
       entered.set(id, file);
       for (const { name, lazy } of file?.requires ?? []) if (!lazy) enter(name);

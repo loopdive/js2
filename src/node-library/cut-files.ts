@@ -10,12 +10,28 @@
  */
 import { ts } from "../ts-api.js";
 import { type LibraryFile, libraryFacts } from "./library-file.js";
-import { type FileOutline, outlineOf, type Unit } from "./outline.js";
+import { ANY_BINDING, type FileOutline, type ModuleUses, outlineOf, PROCESS, type Unit, type Uses } from "./outline.js";
 
 /** A text that is js2's own: kept whole, and asks for modules of `lib/` as `requireBuiltin('x')`. */
 export interface OwnText {
   readonly name: string;
   readonly text: string;
+}
+
+/** js2's own part of a program: what every one has, and the bindings that come with who asks for them. */
+export interface OwnPart {
+  readonly texts: readonly OwnText[];
+  /** The `process` of `lib/`: what a member asks for comes with the member. */
+  readonly process: string;
+  readonly bindingNames: readonly string[];
+  /** The text of a binding, or undefined when js2 has none. */
+  binding(name: string): string | undefined;
+}
+
+export interface CutLibrary {
+  readonly files: LibraryFile[];
+  /** The bindings that these files and js2's own part ask for. */
+  readonly bindings: readonly OwnText[];
 }
 
 class Cutter {
@@ -25,9 +41,15 @@ class Cutter {
   /** What the kept text writes in capitals. */
   private readonly words = new Set<string>();
   private readonly queue: (() => void)[] = [];
+  /** By name: what is kept of js2's bindings. */
+  readonly bindings = new Map<string, OwnText>();
 
-  constructor(files: readonly LibraryFile[]) {
+  constructor(
+    files: readonly LibraryFile[],
+    private readonly part: OwnPart,
+  ) {
     for (const { id, text } of files) this.outlines.set(id, outlineOf(id, text));
+    this.outlines.set(PROCESS, outlineOf(PROCESS, part.process, "requireBuiltin"));
   }
 
   private take(id: string, unit: Unit): void {
@@ -39,10 +61,23 @@ class Cutter {
   }
 
   private reach(id: string, unit: Unit): void {
-    const { uses } = unit;
-    for (const word of uses.words) this.say(word);
-    for (const name of uses.names) this.need(id, name);
-    for (const [module, members] of uses.modules) this.want(module, members);
+    for (const name of unit.uses.names) this.need(id, name);
+    this.use(unit.uses);
+  }
+
+  /** What `uses` asks of others than its own file. */
+  private use({ words, modules, bindings }: Uses): void {
+    for (const word of words) this.say(word);
+    for (const [module, members] of modules) this.want(module, members);
+    for (const name of bindings.has(ANY_BINDING) ? this.part.bindingNames : bindings) this.ask(name);
+  }
+
+  private ask(name: string): void {
+    const text = this.bindings.has(name) ? undefined : this.part.binding(name);
+    if (text === undefined) return;
+    this.bindings.set(name, { name, text });
+    // `util` is the name of a module too.
+    this.own({ name: `bindings/${name}`, text });
   }
 
   /** An error's text is there when its code is written anywhere: `new ERR_X()`, `codes: { ERR_X }`, `E`'s own callers. */
@@ -77,10 +112,7 @@ class Cutter {
   /** js2's own text, whose uses all count. */
   own({ name, text }: OwnText): void {
     const { effects, units } = outlineOf(name, text, "requireBuiltin");
-    for (const { uses } of new Set([...effects, ...units])) {
-      for (const word of uses.words) this.say(word);
-      for (const [module, members] of uses.modules) this.want(module, members);
-    }
+    for (const { uses } of new Set([...effects, ...units])) this.use(uses);
   }
 
   run(): void {
@@ -104,15 +136,11 @@ class Cutter {
   }
 }
 
-/** `files` without what the modules `roots`, whose every export is public, and `own` do not reach. */
-export function cutFiles(
-  files: readonly LibraryFile[],
-  roots: readonly string[],
-  own: readonly OwnText[],
-): LibraryFile[] {
-  const cutter = new Cutter(files);
-  for (const id of roots) cutter.want(id, "all");
-  for (const text of own) cutter.own(text);
+/** `files` without what a program that takes `roots` of them, and js2's own part, do not reach. */
+export function cutFiles(files: readonly LibraryFile[], roots: ModuleUses, own: OwnPart): CutLibrary {
+  const cutter = new Cutter(files, own);
+  for (const [id, members] of roots) cutter.want(id, members);
+  for (const text of own.texts) cutter.own(text);
   cutter.run();
-  return files.flatMap((file) => cutter.result(file) ?? []);
+  return { files: files.flatMap((file) => cutter.result(file) ?? []), bindings: [...cutter.bindings.values()] };
 }

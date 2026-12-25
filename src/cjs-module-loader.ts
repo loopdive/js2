@@ -17,6 +17,9 @@ import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { ts } from "./ts-api.js";
 
+/** What every module that `require` reaches exports: a function that answers its `module.exports`. */
+export const LOADER_EXPORT = "__cjs_load";
+
 interface TextEdit {
   readonly start: number;
   readonly end: number;
@@ -139,9 +142,11 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJs
     ),
   ];
   const imports = [...loaders].map(
-    ([specifier, loader]) => `import { __cjs_load as ${loader} } from ${JSON.stringify(specifier)};\n`,
+    ([specifier, loader]) => `import { ${LOADER_EXPORT} as ${loader} } from ${JSON.stringify(specifier)};\n`,
   );
   const requireText = requireFunction(names, loaders, aborts);
+  // No target has the global: it is the default export of Node's module, as there (`node-library/shipped-modules.ts`).
+  if (names.readsProcess) imports.push(`import process from "node:process";\n`);
   return {
     prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
     // A `#!` line is a comment only at the start of a file.
