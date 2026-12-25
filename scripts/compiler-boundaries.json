@@ -2435,6 +2435,14 @@
       "nextBoundary": "The arity plan of a direct call whose argument count differs from its callee's formals (#7106 S1i, #7354 L0b); the TypeScript half moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/lowering/source-sites.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Source positions of the AST lowering, split out of src/ir/from-ast.ts (#9286); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/control-flow/switch-dispatch.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
