@@ -54,4 +54,8 @@ Also wrong since #9265: a Module parsed by a bare language version lost its expo
 
 Three rows of older tests pinned a refusal or an abort of what now runs; they compare with Node.
 
+A script's `var toString` is a property of the global object's own again: the shared test for names the realm may hold also
+covers what the object only inherits, which such a `var` shadows. The merge queue found it
+(`built-ins/String/S15.5.1.1_A1_T9.js`); the row is in `tests/issue-9090-inherited-global-conversions.test.ts`.
+
 Tests: `tests/issue-9422-eval-train.test.ts`.
