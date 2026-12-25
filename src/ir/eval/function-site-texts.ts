@@ -9,6 +9,7 @@ import {
   hasScriptOnlyEarlyError,
   htmlCommentsAsLineComments,
   parseEvalSource,
+  sloppyScriptCertainlyParses,
   sloppyScriptCertainlyThrows,
   sloppyScriptHasStaticSyntaxError,
 } from "../../frontend/eval/script.js";
@@ -88,9 +89,24 @@ export function functionLeavingItsScope(texts: readonly string[]): ts.FunctionDe
   return leavesOwnScope(declaration, storesNone) ? declaration : undefined;
 }
 
+/** The declaration of the function that `texts` certainly make. */
+export function parsedFunction(texts: readonly string[]): ts.FunctionDeclaration | undefined {
+  const pieces = functionPieces(texts);
+  if (!pieces) return undefined;
+  const text = functionSourceText("anonymous", pieces.parameters, pieces.body);
+  const { sourceFile } = parseEvalSource(text, false, false);
+  return sloppyScriptCertainlyParses(sourceFile) && spansOneFunction(sourceFile, "anonymous", pieces.parameters)
+    ? literalFunctionDeclaration(sourceFile)
+    : undefined;
+}
+
 /** The text, free of static errors, holds the declaration of the function `name` with `parameters` alone. */
 function holdsFunctionText(sourceFile: ts.SourceFile, name: string, parameters: string): boolean {
-  if (sloppyScriptHasStaticSyntaxError(sourceFile)) return false;
+  return !sloppyScriptHasStaticSyntaxError(sourceFile) && spansOneFunction(sourceFile, name, parameters);
+}
+
+/** Of a text whose parse has no error. */
+function spansOneFunction(sourceFile: ts.SourceFile, name: string, parameters: string): boolean {
   // A parse without errors of a text that starts `function <name>(` holds that declaration first; only one with
   // more statements than it, which the span check refuses, may hold it without a body.
   const { body } = literalFunctionDeclaration(sourceFile);
@@ -167,6 +183,18 @@ function validFunctionText(
 export function rejectsLiteralFunctionText(site: FunctionSite, allowStringBindings = false): boolean {
   const pieces = literalFunctionPieces(site, allowStringBindings);
   return pieces !== undefined && rejectsFunctionPieces(pieces);
+}
+
+/** The same of a site whose arguments are `texts`. */
+export function rejectsFunctionTexts(texts: readonly string[]): boolean {
+  const pieces = functionPieces(texts);
+  return pieces !== undefined && rejectsFunctionPieces(pieces);
+}
+
+/** Whether a `Function` site with the constant arguments `texts` is one the program can hold. */
+export function hasFunctionText(texts: readonly string[]): boolean {
+  const pieces = functionPieces(texts);
+  return pieces !== undefined && validFunctionText(pieces, "anonymous", storesNone) !== undefined;
 }
 
 function rejectsFunctionPieces({ parameters, body }: LiteralFunctionPieces): boolean {

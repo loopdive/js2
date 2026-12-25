@@ -77,7 +77,7 @@ if (make("typeof K") !== "function" || make("K") !== K) throw 1;`;
   it("aborts on a text that no call shows", async () => {
     await abortsAtRunTime(
       `function make(b) { return Function("return " + b)(); }
-make("1"); var hidden = ["2"]; make(hidden[0]);`,
+make("1"); var hidden = ["2"]; make(hidden.pop());`,
       runnerOptions(),
     );
   }, 180000);

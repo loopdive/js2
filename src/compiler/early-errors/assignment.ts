@@ -129,15 +129,15 @@ export function validateObjectAssignmentPattern(
 
 /**
  * Validate a single assignment target in a destructuring position.
- * Flags: comma expressions, getter/setter as targets, invalid simple targets.
+ * Flags: binary expressions, getter/setter as targets, invalid simple targets.
  */
 export function validateAssignmentTarget(ctx: EarlyErrorContext, expr: ts.Expression, strict: boolean): void {
   // Unwrap parentheses
   let target: ts.Node = expr;
   while (ts.isParenthesizedExpression(target)) target = (target as ts.ParenthesizedExpression).expression;
 
-  // Comma expression is never a valid assignment target
-  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+  // No operator but `=`, which gives a default, makes a target in any dialect.
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind !== ts.SyntaxKind.EqualsToken) {
     ctx.addError(expr, "Invalid destructuring assignment target");
     return;
   }
@@ -179,8 +179,8 @@ export function validateAssignmentTarget(ctx: EarlyErrorContext, expr: ts.Expres
   // have to model TS-only wrappers (`as`, `satisfies`, type assertions) that
   // erase at emit, and getting that wrong rejects valid product code. A
   // MetaProperty needs no such judgement: there is no dialect in which it is
-  // assignable. The general element-validation gap (`[this] = []`,
-  // `[a + b] = []` are still accepted) is recorded in #6491 as not fixed.
+  // assignable. The general element-validation gap (`[this] = []` is still
+  // accepted) is recorded in #6491 as not fixed.
   if (ts.isMetaProperty(target)) {
     const meta = target.keywordToken === ts.SyntaxKind.ImportKeyword ? "import.meta" : "new.target";
     ctx.addError(expr, `Invalid destructuring assignment target '${meta}'`);

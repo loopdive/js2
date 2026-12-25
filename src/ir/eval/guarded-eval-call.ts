@@ -10,7 +10,11 @@ import type { TextEdit } from "../../shared/written-over-source.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
+const SYNTAX_ERROR = `${WRITTEN_NAME_PREFIX}SyntaxError`;
 const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
+
+/** A string that reaches the realm's `eval` as a value has no source there. */
+export const ABORT = `${BUILT_IN}("")`;
 
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
@@ -19,15 +23,19 @@ const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
  */
 export function guardedEvalCall(call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string {
   const args = call.arguments.map((argument) => argument.getText()).join(", ");
-  const other = declaresInCaller ? `${BUILT_IN}("")` : `${CALLEE}(${args})`;
+  const other = declaresInCaller ? ABORT : `${CALLEE}(${args})`;
   return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
 }
 
-/** Whether the written `code` compares a callee with the realm's `eval`. */
-export const asksForBuiltInEval = (code: string): boolean => code.includes(BUILT_IN);
+/** What runs in place of a text that `eval` or `Function` rejects (§19.2.1.1 step 11, §20.2.1.1.1), whatever it is. */
+export const THROWN_SYNTAX_ERROR = `(() => { throw new ${SYNTAX_ERROR}("Invalid text of dynamic code"); })()`;
 
-/** What gives the first script to run the realm's `eval`. */
-export const BUILT_IN_EVAL_CAPTURE = `const ${BUILT_IN} = eval; `;
+/** What gives the first script to run the realm's own functions that the `written` code names. */
+export const builtInCaptures = (written: readonly string[]): string =>
+  Object.entries({ [BUILT_IN]: "eval", [SYNTAX_ERROR]: "SyntaxError" })
+    .filter(([name]) => written.some((code) => code.includes(name)))
+    .map(([name, builtIn]) => `const ${name} = ${builtIn}; `)
+    .join("");
 
 /** `text`, a call expression, in place of `call`. */
 export function callReplacement(call: ts.CallExpression | ts.NewExpression, text: string): TextEdit {

@@ -3,6 +3,7 @@
  * The static half of a literal eval: parsing its Script and the SyntaxErrors PerformEval raises before running it.
  * Pure syntax over a foreign SourceFile; the legacy fold, the runtime-eval provider and the IR read it.
  */
+import { detectEarlyErrors } from "../../compiler/early-errors/index.js";
 import { ts } from "../typescript.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
@@ -146,36 +147,21 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
   return (sourceFile as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
 }
 
-/**
- * (#8134) The TypeScript parse diagnostics that are a SyntaxError of the JavaScript text whatever else it holds, by
- * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
- * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
- * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1161, a
- * regular expression literal without its closing slash on the line; (#9075) 1134, Variable declaration expected, no
- * binding starts at the token; 1359, a reserved word where a name stands; 18029, a private name that a `var` declares;
- * 1121, an octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127, 1003 and 1005 count by the
- * characters they stand at (`isSyntaxError`).
- */
-const SLOPPY_SYNTAX_ERROR_CODES = [1109, 1138, 1161, 1134, 1359, 18029];
-const SYNTAX_ERROR_CODES = {
-  sloppy: new Set(SLOPPY_SYNTAX_ERROR_CODES),
-  strict: new Set([...SLOPPY_SYNTAX_ERROR_CODES, 1121]),
-};
-
-const INVALID_CHARACTER = 1127;
-const IDENTIFIER_EXPECTED = 1003;
-const TOKEN_EXPECTED = 1005;
+/** The literals only sloppy code has: `010`, `"\010"`, `"\8"` and `08`. */
+const OCTAL_CODES: ReadonlySet<number> = new Set([1121, 1487, 1488, 1489]);
 
 /**
- * (#9075) Another token expected, and the text goes on with a name, a semicolon or a slash. A word that is an operator
- * or a keyword in some places, and a text with one of the forms TypeScript reads otherwise (a `for` head's pattern, a
- * `<`, a word that starts a declaration in TypeScript alone), prove nothing.
+ * (#8134, #9378) The parse errors that TypeScript reports in valid JavaScript too, by its tables and by the literals and
+ * forms only a sloppy or later JavaScript has. Any other one is a SyntaxError of the text: test262 holds every form of
+ * the language, and TypeScript reports no other code in one of its valid Scripts (`parsesAsScript` says which texts it
+ * reads as another program).
  */
-const goesOnWithoutToken = (text: string, start: number): boolean =>
-  /^(?:[;/]|(?!(?:in|of|as|satisfies|instanceof)\b)[A-Za-z_$])/.test(text.slice(start)) &&
-  !/<|\b(?:for|let|yield|async|using|static|accessor|get|set|type|interface|namespace|module|declare|abstract|enum)\b/.test(
-    text,
-  );
+const CODES_OF_VALID_TEXTS: ReadonlySet<number> = new Set([
+  ...OCTAL_CODES,
+  1127, // an invalid character, which a later Unicode version has as a letter
+  1260, // a keyword with an escape, where sloppy code reads a name
+  18030, // a private name after `?.`
+]);
 
 /**
  * (#8611) A character no token holds outside literals and comments: by the engine's own tables no identifier part, white
@@ -184,16 +170,9 @@ const goesOnWithoutToken = (text: string, start: number): boolean =>
  */
 const TOKENLESS_CHARACTER = /^[^\p{ASCII}\p{ID_Continue}\p{White_Space}\p{Cn}\p{Join_Control}\uFEFF]/u;
 
-/** Whether `diagnostic` is a SyntaxError of the JavaScript text for a caller of that strictness. */
-function isSyntaxError(sourceFile: ts.SourceFile, diagnostic: ts.Diagnostic, strict: boolean): boolean {
-  const { code, start = 0 } = diagnostic;
-  const { text } = sourceFile;
-  if (code === INVALID_CHARACTER) return TOKENLESS_CHARACTER.test(text.slice(start));
-  // No name starts with a digit.
-  if (code === IDENTIFIER_EXPECTED) return /^\d/.test(text.slice(start));
-  if (code === TOKEN_EXPECTED) return goesOnWithoutToken(text, start);
-  return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(code);
-}
+/** Whether `diagnostic` is a SyntaxError of the JavaScript text. */
+const isSyntaxError = ({ text }: ts.SourceFile, { code, start = 0 }: ts.Diagnostic): boolean =>
+  code === 1127 ? TOKENLESS_CHARACTER.test(text.slice(start)) : !CODES_OF_VALID_TEXTS.has(code);
 
 /**
  * (#8134) Whether PerformEval certainly throws a SyntaxError for the text: a proof, where `foldedEvalStaticSyntaxError`
@@ -226,21 +205,61 @@ export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean 
 function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean {
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
-  if (diagnostics.length > 0)
-    return diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict));
-  return staticEarlyError(sourceFile, goal) !== undefined;
+  const beyondOctals = diagnostics.filter(({ code }) => !OCTAL_CODES.has(code));
+  if (beyondOctals.length > 0) return beyondOctals.every((diagnostic) => isSyntaxError(sourceFile, diagnostic));
+  // A legacy octal literal in strict code (§12.9.3.1); the rules find one in a strict function of a sloppy text.
+  if (diagnostics.length > 0 && goal.strict) return true;
+  return staticEarlyError(sourceFile, goal) !== undefined || breaksScriptRules(sourceFile);
 }
 
+/** (#9378) What the caller of an eval may allow in its text, and what only some hosts have. */
+const DEPENDS_ON_CALLER = /\bsuper\b|\bnew\s*\.|#|\bimport\s*\./;
+
+/** (#9378) An early error of the text as a sloppy Script. */
+const breaksScriptRules = (sourceFile: ts.SourceFile): boolean =>
+  !DEPENDS_ON_CALLER.test(sourceFile.text) &&
+  detectEarlyErrors(sourceFile, { scriptGoal: true, scriptTopLevel: true }).some(
+    ({ severity }) => severity !== "warning",
+  );
+
+/** (#9378) The text of a sloppy global Script certainly has no SyntaxError: not the negation, some texts prove neither. */
+export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean =>
+  parsesAsScript(sourceFile) &&
+  !DEPENDS_ON_CALLER.test(sourceFile.text) &&
+  parseDiagnostics(sourceFile).every(({ code }) => OCTAL_CODES.has(code)) &&
+  !hasScriptOnlyEarlyError(sourceFile) &&
+  staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) === undefined &&
+  !breaksScriptRules(sourceFile);
+
 /**
- * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text naming
- * `await` (TypeScript parses a top-level `await` as an AwaitExpression, where a Script reads an identifier), one where
- * `async` may be the left operand of `<` (#8611: TypeScript reads `async<a, b>(/x/)` as a generic arrow function), and an
- * identifier that is escaped or not plain ASCII (TypeScript's identifier tables and its rules for escaped keywords are
- * not the engine's).
+ * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text with an
+ * `await` outside every async function (TypeScript parses a top-level one as an AwaitExpression, where a Script reads
+ * an identifier), one where `async` may be the left operand of `<` (#8611: TypeScript reads `async<a, b>(/x/)` as a
+ * generic arrow function), an HTML-like comment, a loop head that starts with
+ * the name `let` or with a pattern that uses `in`, and an identifier that is escaped or not plain ASCII (TypeScript's
+ * identifier tables and its rules for escaped keywords are not the engine's).
  */
 function parsesAsScript(sourceFile: ts.SourceFile): boolean {
-  return !/\bawait\b|\basync\s*[</]/.test(sourceFile.text) && !hasEscapedOrNonAsciiIdentifier(sourceFile);
+  const { text } = sourceFile;
+  return (
+    !/\basync\s*(?:[</]|of\b)/.test(text) &&
+    !/\bfor\s*\(\s*let\s*(?:[;=]|in\b)/.test(text) &&
+    !(/\bfor\s*(?:await\s*)?\(\s*(?:(?:var|let|const)\s*)?[[{]/.test(text) && /\bin\b/.test(text)) &&
+    !hasHtmlLikeComment(text) &&
+    !(/\bawait\b/.test(text) && hasOuterAwait(sourceFile)) &&
+    !hasEscapedOrNonAsciiIdentifier(sourceFile)
+  );
 }
+
+/** Whether `await` stands in code of `node` that is in no async function there. */
+const hasOuterAwait = (node: ts.Node): boolean =>
+  ts.isAwaitExpression(node) ||
+  (ts.isForOfStatement(node) && node.awaitModifier !== undefined) ||
+  (ts.isIdentifier(node) && node.text === "await") ||
+  (!isAsync(node) && ts.forEachChild(node, hasOuterAwait) === true);
+
+const isAsync = (node: ts.Node): boolean =>
+  ts.isFunctionLike(node) && (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
 
 function hasEscapedOrNonAsciiIdentifier(node: ts.Node): boolean {
   if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) && !/^#?[\w$]*$/.test(node.getText())) return true;

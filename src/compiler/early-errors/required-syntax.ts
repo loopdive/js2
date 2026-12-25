@@ -47,6 +47,24 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     }
   });
 
+  // (#9378) `var;` and `({ m() })`: the parser accepts both, and the checker, which a dynamic text never reaches, does not.
+  // The head of `for (let = 1;;)`, where sloppy code reads a name, has an empty list too.
+  on([ts.SyntaxKind.VariableStatement], (ctx, node) => {
+    if ((node as ts.VariableStatement).declarationList.declarations.length === 0)
+      ctx.addError(node, "A declaration needs a name");
+  });
+
+  on([ts.SyntaxKind.MethodDeclaration], (ctx, node) => {
+    if (ts.isObjectLiteralExpression(node.parent) && !(node as ts.MethodDeclaration).body)
+      ctx.addError(node, "A method of an object literal needs a body");
+  });
+
+  // (#9378) `({ async a: 0 })`: only a method has a modifier.
+  on([ts.SyntaxKind.PropertyAssignment, ts.SyntaxKind.ShorthandPropertyAssignment], (ctx, node) => {
+    if ((node as { modifiers?: ts.NodeArray<ts.Node> }).modifiers?.length)
+      ctx.addError(node, "A property of an object literal has no modifier");
+  });
+
   // (#9032) §12.10.1: a field needs its `;` where the next element is on its line. TypeScript's 1435 for it is tolerated.
   on([ts.SyntaxKind.ClassDeclaration, ts.SyntaxKind.ClassExpression], (ctx, node) => {
     const { members } = node as ts.ClassLikeDeclaration;
