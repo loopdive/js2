@@ -6,6 +6,7 @@
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { isPacked } from "../../../wasm/physical/numeric-signatures.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { ObjectTypes } from "./object-types.js";
 
@@ -21,7 +22,6 @@ export interface StateReader {
 }
 
 const I32: ValType = { kind: "i32" };
-export const isPacked = ({ kind }: ValType): boolean => kind === "i8" || kind === "i16";
 const globalReader = (index: number): string => `global ${index}`;
 const functionExport = (index: number): string => `function ${index}`;
 

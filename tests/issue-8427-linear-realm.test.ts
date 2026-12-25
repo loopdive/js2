@@ -189,6 +189,7 @@ describe("#8427 a reference declared without null", () => {
         const outer = tx.reserveType("outer", { kind: "struct", name: "Outer", fields: [held] }).typeIndex;
         const f = tx.reserveFunction("f", "f", { params: [], results: [I32] });
         tx.freezeReservations();
+        tx.defineExport("export:f", "f", f);
         tx.fillFunction(f, {
           locals: [{ name: "unset", type: { kind: "externref" } }],
           body: [{ op: "local.get", index: 0 }, { op: "record.new", type: outer }, { op: "object.is_null" }],

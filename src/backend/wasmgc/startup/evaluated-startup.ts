@@ -7,12 +7,13 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import type { GlobalDef } from "../../../wasm/model/module-records.js";
 import { withoutFinishedSetups } from "../../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { isPacked } from "../../../wasm/physical/numeric-signatures.js";
 import { rewriteBodies, roomIn, type StartModule, withStepLimit } from "../../../wasm/physical/started-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { ConstantObjects } from "./constant-objects.js";
 import { creationOrder } from "./creation-order.js";
 import { ObjectLoader } from "./object-loader.js";
-import { isPacked, stateReader, withStateReaders } from "./object-readers.js";
+import { stateReader, withStateReaders } from "./object-readers.js";
 import { objectTypes, type ObjectTypes } from "./object-types.js";
 import { readStartedHeap, type StartedHeap } from "./started-heap.js";
 

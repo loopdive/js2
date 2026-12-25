@@ -5,36 +5,28 @@
 
 import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
+import { BLOCK_HEADER, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
+import { blockBehind, HeapBlocks, objectIn } from "./heap-blocks.js";
 import { withRoom } from "./memory-image.js";
-import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
+import { align, type Layouts } from "./record-layout.js";
 import { holdsAddress } from "./value-code.js";
-
-/** Where a block holds a reference, and whether that is a whole `JSValue`. */
-interface Reference {
-  readonly offset: number;
-  readonly isValue: boolean;
-}
 
 export class LiveHeap {
   readonly #types: DeclaredTypes;
-  readonly #layouts: Layouts;
+  readonly #blocks: HeapBlocks;
   readonly #source: DataView;
   readonly #staticEnd: number;
   /** The new address of every copied object. */
   readonly #moved = new Map<number, number>();
-  readonly #typeOfNumber: ReadonlyMap<number, number>;
-  readonly #references = new Map<number, readonly Reference[]>();
   #copy: DataView<ArrayBuffer>;
   #end: number;
 
   constructor(types: DeclaredTypes, layouts: Layouts, memory: ArrayBuffer, staticEnd: number) {
     this.#types = types;
-    this.#layouts = layouts;
+    this.#blocks = new HeapBlocks(types, layouts);
     this.#source = new DataView(memory);
     this.#staticEnd = staticEnd;
-    this.#typeOfNumber = new Map(types.objects().map((type) => [types.range(type).first, type]));
     this.#copy = new DataView(memory.slice(0, staticEnd));
     this.#end = staticEnd;
   }
@@ -52,23 +44,12 @@ export class LiveHeap {
   image(room: number): Uint8Array | undefined {
     for (let at = FIRST_ADDRESS; at < this.#end; ) {
       if (this.#end - this.#staticEnd > room) return undefined;
-      const address = at + BLOCK_HEADER.size;
-      const type = this.#type(this.#copy, address);
-      const size = this.#size(this.#copy, address, type);
-      if (this.#types.definition(type).kind === "struct")
-        for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
-      else this.#elements(address, size, type);
-      at = align(address + size, 8);
+      const object = this.#blocks.object(this.#copy, objectIn(at));
+      for (const { type, at } of this.#blocks.slots(object, (type) => this.#types.isReference(type)))
+        this.#reference(at, object.type, this.#types.isValue(type));
+      at = blockBehind(object);
     }
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
-  }
-
-  #elements(address: number, size: number, type: number): void {
-    const { element } = this.#types.sequence(type);
-    if (!this.#types.isReference(element)) return;
-    const { elements, elementSize } = this.#layouts.sequence(type);
-    const isValue = this.#types.isValue(element);
-    for (let at = address + elements.offset; at < address + size; at += elementSize) this.#reference(at, type, isValue);
   }
 
   /** An object of `type` holds a reference at `at`. A cache begins without it. */
@@ -99,33 +80,12 @@ export class LiveHeap {
     const known = this.#moved.get(address);
     if (known !== undefined) return known;
     const start = address - BLOCK_HEADER.size;
-    const bytes = BLOCK_HEADER.size + this.#size(this.#source, address, this.#type(this.#source, address));
+    const bytes = this.#blocks.object(this.#source, address).end - start;
     const target = this.#end;
     this.#end = align(target + bytes, 8);
     this.#copy = withRoom(this.#copy, this.#end);
     new Uint8Array(this.#copy.buffer).set(new Uint8Array(this.#source.buffer, start, bytes), target);
     this.#moved.set(address, target + BLOCK_HEADER.size);
     return target + BLOCK_HEADER.size;
-  }
-
-  #type(memory: DataView, address: number): number {
-    const type = this.#typeOfNumber.get(memory.getInt32(address + HEADER_TYPE.offset, true));
-    if (type === undefined) throw new Error(`linear backend: no object at address ${address}`);
-    return type;
-  }
-  #size(memory: DataView, address: number, type: number): number {
-    if (this.#types.definition(type).kind === "struct") return this.#layouts.record(type).size;
-    const { elements, elementSize, length } = this.#layouts.sequence(type);
-    return elements.offset + (memory.getInt32(address + length.offset, true) & JS_STRING_LENGTH_MASK) * elementSize;
-  }
-  #fields(type: number): readonly Reference[] {
-    let references = this.#references.get(type);
-    if (!references) {
-      references = this.#layouts
-        .references(type)
-        .map(({ type: field, at }) => ({ offset: at.offset, isValue: this.#types.isValue(field) }));
-      this.#references.set(type, references);
-    }
-    return references;
   }
 }

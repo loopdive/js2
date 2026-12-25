@@ -36,6 +36,9 @@ const SCALARS: ReadonlySet<string> = new Set<Scalar>(["i32", "i64", "f32", "f64"
 /** Whether a value of `type` is a plain number, which cannot refer to an object. */
 export const isScalar = ({ kind }: ValType): boolean => SCALARS.has(kind);
 
+/** Whether a field or an element of `type` takes less room than the i32 it is read as. */
+export const isPacked = ({ kind }: ValType): boolean => kind === "i8" || kind === "i16";
+
 /** The signature of a scalar numeric instruction, or `undefined` for any other instruction. */
 export function numericSignature(op: string): NumericSignature | undefined {
   if (!known.has(op)) known.set(op, read(op));

@@ -18,8 +18,11 @@ import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
 import type { FieldOfLocal } from "./loop-fields.js";
 import type { MemoryRegions } from "./memory-regions.js";
-import type { Fact, Known, LocalFacts } from "./local-facts.js";
+import { type Known, NULL } from "./known.js";
+import type { Fact, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
+import type { Place, Places } from "./places.js";
+import type { PlaceFacts } from "./program-facts.js";
 import { type Layouts, load, store } from "./record-layout.js";
 import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
@@ -34,6 +37,9 @@ export interface ObjectModule {
   readonly scans: SequenceScans;
   readonly tests: TypeTests;
   readonly functions: FunctionTable;
+  readonly places: Places;
+  /** What is known of the places. */
+  readonly facts: PlaceFacts;
 }
 /** A function is called where calls are: in `function-lowering.ts`. */
 export type StoredObjectOperation = Exclude<ObjectOperation, { op: "function.call" | "function.tail_call" }>;
@@ -96,6 +102,15 @@ export class ObjectLowering {
     return operand;
   }
 
+  /** Take an operand that goes to `place`. */
+  popTo(place: Place, stack: OperandStack, type: ValType): void {
+    this.#module.facts.write(place, type, this.popAs(stack, type).known);
+  }
+  /** An operand comes from `place`. */
+  pushFrom(place: Place, stack: OperandStack, type: ValType): void {
+    stack.push(type, { known: this.#module.facts.read(place, type) });
+  }
+
   /** What the declared type of an operand and the facts about it say. */
   known({ type, known }: Operand): Known {
     const nonNull = known.nonNull || isNeverNull(type);
@@ -114,16 +129,18 @@ export class ObjectLowering {
   #isProven(operand: Operand, type: number): boolean {
     const known = this.known(operand).type;
     // Every object there is counts as these two.
-    if (known === type || type === ANY_OBJECT || type === COMPARABLE_OBJECT) return true;
+    if (known === NO_OBJECT || known === type || type === ANY_OBJECT || type === COMPARABLE_OBJECT) return true;
     return known !== undefined && known >= 0 && type >= 0 && this.#types.isSubtype(known, type);
   }
 
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
-    const { heap } = this.#module;
+    const { heap, places, facts } = this.#module;
     switch (instr.op) {
       case "record.new": {
         if (this.#types.role(instr.type) === "cache") throw new Error("linear backend: a cache made at run time");
-        for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
+        const { fields } = this.#types.record(instr.type);
+        for (let field = fields.length - 1; field >= 0; field--)
+          this.popTo(places.field(instr.type, field), stack, fields[field]!.type);
         const primitive = this.#types.primitive(instr.type);
         const code = primitive ? PRIMITIVES[primitive].box() : heap.record(instr.type);
         this.#produce(stack, code, reference(instr.type));
@@ -138,22 +155,25 @@ export class ObjectLowering {
           this.#popAddress(stack);
           stack.emit(kept === undefined ? load(this.#field(instr)) : [op("drop"), get(kept)]);
         }
-        stack.push(this.#types.record(instr.type).fields[instr.field]!.type);
+        const { type } = this.#types.record(instr.type).fields[instr.field]!;
+        this.pushFrom(places.field(instr.type, instr.field), stack, type);
         break;
       }
       case "record.set": {
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
-        this.popAs(stack, type);
+        this.popTo(places.field(instr.type, instr.field), stack, type);
         const { nonNull = false } = this.known(this.#unboxBelow(stack));
         stack.emit([...this.#beforeWrite(instr.type, type, nonNull), ...store(this.#field(instr))]);
         break;
       }
       case "sequence.new":
-        for (const type of [I32, this.#element(instr.type)]) this.popAs(stack, type);
+        this.popAs(stack, I32);
+        this.#popElement(instr.type, stack);
         this.#produce(stack, [call(heap.filled(instr.type))], reference(instr.type));
         break;
       case "sequence.new_default":
         this.popAs(stack, I32);
+        facts.write(places.element(instr.type), this.#element(instr.type), NULL);
         this.#produce(stack, [call(heap.sequence(instr.type))], reference(instr.type));
         break;
       case "sequence.new_fixed":
@@ -172,15 +192,20 @@ export class ObjectLowering {
         this.#produce(stack, load(this.#module.layouts.sequence(typeIdx).length), I32);
         break;
       }
-      case "sequence.copy":
+      case "sequence.copy": {
+        const element = this.#element(instr.from);
+        facts.write(places.element(instr.to), element, facts.read(places.element(instr.from), element));
         for (const type of [I32, I32]) this.popAs(stack, type);
         this.#unboxBelow(stack);
         this.popAs(stack, I32);
         this.#unboxBelow(stack);
         stack.emit([call(heap.copy(instr.to, instr.from))]);
         break;
+      }
       case "sequence.fill":
-        for (const type of [I32, this.#element(instr.type), I32]) this.popAs(stack, type);
+        this.popAs(stack, I32);
+        this.#popElement(instr.type, stack);
+        this.popAs(stack, I32);
         this.#unboxBelow(stack);
         stack.emit([call(heap.fill(instr.type))]);
         break;
@@ -241,7 +266,8 @@ export class ObjectLowering {
         this.#null({ kind: "funcref" }, stack);
         break;
       case "function.value": {
-        const { slot, type } = this.#module.functions.value(instr.function);
+        const { index, slot, type } = this.#module.functions.value(instr.function);
+        facts.reach(index);
         this.#produce(stack, [i32(slot)], reference(type));
         break;
       }
@@ -258,12 +284,15 @@ export class ObjectLowering {
     stack.push(to, { of, known });
   }
   #null(type: ValType, stack: OperandStack): void {
-    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0)], type);
+    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0)], type, { known: NULL });
   }
   /** The type an element of the sequence has outside of it. */
   #element(type: number): ValType {
     const { element } = this.#types.sequence(type);
     return element.kind === "i8" || element.kind === "i16" ? I32 : element;
+  }
+  #popElement(type: number, stack: OperandStack): void {
+    this.popTo(this.#module.places.element(type), stack, this.#element(type));
   }
   #field({ type, field }: { readonly type: number; readonly field: number }) {
     return this.#module.layouts.record(type).fields[field]!;
@@ -323,10 +352,10 @@ export class ObjectLowering {
     const whenFalse = this.#facts(operand, { nonNull: true });
     this.#produce(stack, this.#isNull(operand.type), I32, { outcome: { whenTrue: [], whenFalse } });
   }
-  /** `[reference of type `from`] -> [i32]`, false for null. */
-  #isOf(from: ValType, type: number): Instr[] {
+  /** `[reference of type `from`] -> [i32]`, false for null, which it is not if `nonNull`. */
+  #isOf(from: ValType, type: number, nonNull = false): Instr[] {
     if (this.#types.isValue(from)) return this.#module.tests.value(type, this.#locals.scratch("i64"));
-    return this.#module.tests.address(type, this.#locals.scratch("i32"));
+    return this.#module.tests.address(type, this.#locals.scratch("i32"), nonNull);
   }
   /** A test for a string looks at the tag, so its operand gets one. */
   #convertTested(operand: Operand, type: number): void {
@@ -341,7 +370,7 @@ export class ObjectLowering {
       return;
     }
     this.#convertTested(operand, type);
-    const test = proven ? [...this.#isNull(operand.type), op("i32.eqz")] : this.#isOf(operand.type, type);
+    const test = proven ? [...this.#isNull(operand.type), op("i32.eqz")] : this.#isOf(operand.type, type, nonNull);
     const whenTrue = this.#facts(operand, { nonNull: true, type: proven ? undefined : type });
     this.#produce(stack, test, I32, { outcome: { whenTrue, whenFalse: [] } });
   }
@@ -354,7 +383,7 @@ export class ObjectLowering {
     const from = operand.type;
     const target: ValType = { kind: nullable ? "ref_null" : "ref", typeIdx: type };
     const known: Known = { nonNull: before.nonNull || !nullable, type: proven ? before.type : type };
-    if (!proven) stack.emit(this.#checked(from, type, nullable && !before.nonNull));
+    if (!proven) stack.emit(this.#checked(from, type, nullable, before.nonNull));
     else if (!nullable) stack.emit(this.#trapOnNull(operand));
     this.#learn(operand, known);
     // The payload of the null `JSValue` is zero, the null address.
@@ -362,10 +391,10 @@ export class ObjectLowering {
     this.#produce(stack, unboxed ? unboxAddress() : [], target, { of: operand.of, known });
   }
   /** `[reference] -> [reference]`: traps unless it is of `type`, or null where that is allowed. */
-  #checked(from: ValType, type: number, orNull: boolean): Instr[] {
+  #checked(from: ValType, type: number, nullable: boolean, nonNull = false): Instr[] {
     const held = this.#locals.scratch(this.#kind(from), 1);
-    const isNullToo = orNull ? [get(held), ...this.#isNull(from), op("i32.or")] : [];
-    return [tee(held), ...this.#isOf(from, type), ...isNullToo, op("i32.eqz"), trapIf(), get(held)];
+    const isNullToo = nullable && !nonNull ? [get(held), ...this.#isNull(from), op("i32.or")] : [];
+    return [tee(held), ...this.#isOf(from, type, nonNull), ...isNullToo, op("i32.eqz"), trapIf(), get(held)];
   }
 
   /** Each element is stored as soon as it is computed, so the sequence is allocated behind the first of them. */
@@ -378,6 +407,7 @@ export class ObjectLowering {
     for (let index = length - 1; index >= 0; index--) {
       const operand = stack.pop();
       this.convert(operand, element);
+      this.#module.facts.write(this.#module.places.element(type), element, operand.known);
       const at = { ...elements, offset: elements.offset + index * elementSize };
       operand.behind.push(set(value), ...(index ? [] : allocate), get(sequence), get(value), ...store(at));
     }
@@ -406,12 +436,14 @@ export class ObjectLowering {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
     const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
-    this.#produce(stack, read, this.#element(type));
+    stack.emit(read);
+    this.pushFrom(this.#module.places.element(type), stack, this.#element(type));
   }
 
   #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
     const element = this.#element(type);
-    for (const operand of [element, I32]) this.popAs(stack, operand);
+    this.#popElement(type, stack);
+    this.popAs(stack, I32);
     this.#unboxBelow(stack);
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);

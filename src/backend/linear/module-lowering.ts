@@ -9,6 +9,7 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../wasm/model/mod
 import { constant } from "../../wasm/model/constants.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
+import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
 import { isScalar } from "../../wasm/physical/numeric-signatures.js";
@@ -18,8 +19,15 @@ import { AllocatingCode } from "./allocating-code.js";
 import { BumpAllocator } from "./bump-allocator.js";
 import { CallGraph } from "./call-graph.js";
 import { DeclaredTypes } from "./declared-types.js";
-import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
-import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
+import { beginningWith, type ProgramState, runStart, type StartedProgram } from "./evaluated-startup.js";
+import { tellFirstFacts } from "./first-facts.js";
+import {
+  type FunctionModule,
+  isObjectOperation,
+  type LoweredBody,
+  type LoweredGlobal,
+  lowerFunction,
+} from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import { HostRegions } from "./host-regions.js";
@@ -29,14 +37,17 @@ import { pagesOf } from "./memory-image.js";
 import { MemoryRegions } from "./memory-regions.js";
 import type { StartModule } from "../../wasm/physical/started-module.js";
 import type { ModuleSink } from "./module-sink.js";
+import { Places } from "./places.js";
+import { DECLARED_ONLY, type PlaceFacts, ProgramFacts } from "./program-facts.js";
 import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 import { WeakRecords } from "./weak-records.js";
 
-/** What the module begins with. */
-interface LinearStart {
+interface LinearOptions {
+  /** Whether to look at the whole program first, for the tests that no function needs (#9617). */
+  readonly analyzes?: boolean;
   /** Runs its top-level code now (#9024). */
   readonly start?: StartModule;
   /** See {@link StaticImage}. */
@@ -46,14 +57,17 @@ interface LinearStart {
 /** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  { start, reserved }: LinearStart = {},
+  { analyzes, start, reserved }: LinearOptions = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
   const lowering = new ModuleLowering(program, reserved);
-  const lowered = { ...program, ...lowering.lower() };
-  return start ? evaluateStartup(lowered, lowering, start) : lowered;
+  const module = (rest: M): WithBodies<M, Instr> => ({ ...rest, ...lowering.lower(rest) });
+  const started = start && runStart(module(program), lowering, start);
+  const rest = started ? { ...withoutFinishedSetups(program, started.globalValue), startFuncIdx: undefined } : program;
+  if (analyzes) lowering.analyze(rest, started?.state);
+  return started ? beginningWith(module(rest), started.state) : module(rest);
 }
 
 function usesObjects({ types, functions, globals }: PhysicalModuleStorage<NeutralInstr>): boolean {
@@ -81,10 +95,14 @@ function hasNumericInterface(program: PhysicalModuleStorage<NeutralInstr>): bool
   });
 }
 
+const NEVER_RUNS: LoweredBody = { locals: [], body: [{ op: "unreachable" }] };
+
 class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
+  readonly places: Places;
+  facts: PlaceFacts = DECLARED_ONLY;
   readonly functions: FunctionTable;
   readonly tests: TypeTests;
   readonly regions: MemoryRegions;
@@ -103,6 +121,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   readonly #host: HostRegions;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
+  readonly #exported: ReadonlySet<number>;
+  /** The bodies that rely on the analysis. */
+  #analyzed: ReadonlyMap<number, LoweredBody> | undefined;
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
@@ -110,7 +131,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#program = program;
     this.types = new DeclaredTypes(program.types, hasNumericInterface(program));
     this.layouts = new Layouts(this.types);
+    this.places = new Places(this.types);
     this.functions = new FunctionTable(program, this.types);
+    this.#exported = new Set(
+      program.exports.flatMap(({ desc }) => (desc.kind === "func" ? [physicalFunctionIndex(program, desc.index)] : [])),
+    );
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
@@ -132,33 +157,40 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.scans = new SequenceScans(this, this.layouts);
   }
 
-  lower(): Partial<PhysicalModuleStorage> {
-    const exported = new Set(
-      this.#program.exports.flatMap(({ desc }) =>
-        desc.kind === "func" ? [physicalFunctionIndex(this.#program, desc.index)] : [],
-      ),
-    );
-    const lowered = this.#program.functions.map((fn, index) => {
-      const signature = this.types.signature(fn.typeIdx);
-      const { locals, body } = lowerFunction(this, {
-        signature,
-        locals: fn.locals,
-        body: fn.body,
-        exported: exported.has(index),
-      });
-      return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
+  /** Learns what holds in all of `program`, whose memory and globals begin as in `state` if it has started. */
+  analyze(program: PhysicalModuleStorage<NeutralInstr>, state?: ProgramState): void {
+    const facts = new ProgramFacts(this.types);
+    this.facts = facts;
+    tellFirstFacts(facts, program, this, {
+      image: state?.image ?? this.#image.bytes,
+      start: this.#image.start,
+      global: (index) => state?.globals.get(index) ?? this.#globals[index]!.initial,
     });
-    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
+    this.#analyzed = facts.solve((index) => this.#body(program.functions[index]!, index));
+  }
+
+  /** `program` is the one that was analyzed last, if any was. */
+  lower(program: PhysicalModuleStorage<NeutralInstr>): Partial<PhysicalModuleStorage> {
+    const lowered = program.functions.map((fn, index) => {
+      const { locals, body } = this.#analyzed ? (this.#analyzed.get(index) ?? NEVER_RUNS) : this.#body(fn, index);
+      return { ...this.#function(fn.name, this.types.signature(fn.typeIdx), locals, body), exported: fn.exported };
+    });
+    const exports = program.exports.map((entry) => ({ ...entry, desc: this.#export(entry) }));
     return {
       ...this.#output,
       ...this.functions.resources(),
       functions: [...lowered, ...this.#added],
-      tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
+      tags: program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
       exports,
       memories: [{ min: pagesOf(this.#image.end) }],
       dataSegments: this.#image.segments(),
       funcOrdinalToPosition: [],
     };
+  }
+
+  #body({ typeIdx: type, locals, body }: WasmFunction<NeutralInstr>, index: number): LoweredBody {
+    const signature = this.types.signature(type);
+    return lowerFunction(this, { index, type, signature, locals, body, exported: this.#exported.has(index) });
   }
 
   /** The regions of the started program have ended: their globals are not among these and begin anew. */
@@ -176,7 +208,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
-  #exported({ name, desc }: WasmExport): WasmExport["desc"] {
+  #export({ name, desc }: WasmExport): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func" || !this.#allocator.used) return desc;
     return { ...desc, index: this.#host.entry(name, this.callee(desc.index)) };
@@ -225,7 +257,14 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       const known =
         !mutable && initial.sourceType.kind === "ref" ? { type: initial.sourceType.typeIdx, nonNull: true } : undefined;
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, mutable, known, read: mutable ? { op: "global.get", index } : value };
+      return {
+        type,
+        index,
+        mutable,
+        known,
+        initial: initial.value,
+        read: mutable ? { op: "global.get", index } : value,
+      };
     });
   }
 }

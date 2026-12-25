@@ -81,14 +81,16 @@ export function lowerPreparedProgram(
 ): LoweredPreparedProgram {
   const program = neutralProgram(mod);
   const command = environment === "wasi";
+  // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
+  const { optimizes } = buildLimits(options.prefer);
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
-    if (backend === "linear")
-      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start }));
+    if (backend === "linear") {
+      const reserved = command ? hostAreaEnd(neutral) : undefined;
+      return withTextMemory(lowerToLinearMemory(neutral, { analyzes: optimizes, start, reserved }));
+    }
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
-  // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
-  const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
     optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);

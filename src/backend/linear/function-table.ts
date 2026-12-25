@@ -10,6 +10,13 @@ import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32 } from "./emit.js";
 
+export interface FunctionValue {
+  readonly index: number;
+  readonly slot: number;
+  /** Its declared type. */
+  readonly type: number;
+}
+
 export class FunctionTable {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly #types: DeclaredTypes;
@@ -36,10 +43,18 @@ export class FunctionTable {
     return this.#types.range(this.#type(index)).first;
   }
 
-  /** The value of a function, and its declared type. */
-  value(handle: number): { readonly slot: number; readonly type: number } {
+  has(index: number): boolean {
+    return this.#slots.has(index);
+  }
+  /** The function in a slot. */
+  at(slot: number): FunctionValue {
+    const index = this.#functions[slot - 1]!;
+    return { index, slot, type: this.#type(index) };
+  }
+  /** The value of a function. */
+  value(handle: number): FunctionValue {
     const index = physicalFunctionIndex(this.#program, handle);
-    return { slot: this.#slots.get(index)!, type: this.#type(index) };
+    return this.at(this.#slots.get(index)!);
   }
   /** The slots of the functions that are of `type`. */
   slots(type: number): { readonly first: number; readonly count: number } {

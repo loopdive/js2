@@ -322,9 +322,17 @@ function lowered(program: (tx: PhysicalModuleReservations) => void) {
   return lowerToLinearMemory(neutralProgram(module));
 }
 
+/** `X` and `Y` hold null, a left or a right record. */
+const anything = (p: Program): NeutralInstr[] => [
+  INPUT,
+  when([INPUT, constant(1), { op: "i32.eq" }, when([...newLeft(p), set(X)], [...newRight(p), set(X)])]),
+  get(X),
+  set(Y),
+];
+
 /** The conditions `f` tests and the traps behind them, once lowered. */
 function emitted(body: (program: Program) => NeutralInstr[]): { readonly tests: number; readonly traps: number } {
-  const f = lowered(build(body)).functions.find(({ name }) => name === "f")!;
+  const f = lowered(build((p) => [...anything(p), ...body(p)])).functions.find(({ name }) => name === "f")!;
   const ops: string[] = [];
   walkInstructions(f.body, ({ op }) => ops.push(op));
   const count = (op: string): number => ops.filter((each) => each === op).length;

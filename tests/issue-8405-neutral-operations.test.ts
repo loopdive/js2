@@ -434,6 +434,7 @@ describe("#8405 the linear backend refuses", () => {
         body,
         catches: [{ kind: "catch", tagIdx: 0, depth: 0 }],
       };
+      tx.defineExport("export:caught", "caught", caught);
       tx.fillFunction(caught, { locals: [], body: [attempt, { op: "unreachable" }] });
     };
     expect(() => run("linear", build)).toThrow("a catch does not deliver what its label takes");

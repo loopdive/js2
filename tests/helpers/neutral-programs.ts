@@ -37,7 +37,7 @@ export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) 
   tx.seal();
   widenNonDefaultableTypes(module);
   const program = neutralProgram(module);
-  return backend === "linear" ? lowerToLinearMemory(program) : gcProgram(program);
+  return backend === "linear" ? lowerToLinearMemory(program, { analyzes: true }) : gcProgram(program);
 }
 /** The exports of the same module. */
 export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {

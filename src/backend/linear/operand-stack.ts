@@ -5,7 +5,8 @@
 // the place directly behind its producer open, and the consumer that finds out which type is needed fills it.
 
 import { atPosition, type Instr, type SourcePos, type ValType } from "../../wasm/model/instructions.js";
-import { type Known, NOTHING, type Outcome, type Read } from "./local-facts.js";
+import type { Known } from "./known.js";
+import { NOTHING, type Outcome, type Read } from "./local-facts.js";
 
 export interface Operand {
   type: ValType;

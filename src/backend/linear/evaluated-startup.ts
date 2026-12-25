@@ -10,7 +10,6 @@ import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { readsThrownValue } from "../../shared/contracts/thrown-value-abi.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
-import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
 import { nonZeroSegments, pagesOf } from "./memory-image.js";
@@ -28,26 +27,36 @@ export interface StartedProgram {
 
 const MAX_PAGES = 4096;
 
-/** `module` with its start already done, or `module` itself when it has none or it must stay at run time. */
-export function evaluateStartup<M extends PhysicalModuleStorage>(
-  module: M,
+/** The state of a program behind its top-level code. */
+export interface Started {
+  readonly state: ProgramState;
+  /** An i32 as a number. */
+  readonly globalValue: (index: number) => unknown;
+}
+
+/** Runs the start of `module`. Nothing when it has none or it must stay at run time. */
+export function runStart(
+  module: PhysicalModuleStorage,
   program: StartedProgram,
   start: StartModule,
-): M {
-  if (module.startFuncIdx === undefined) return module;
+): Started | undefined {
+  if (module.startFuncIdx === undefined) return undefined;
   const started = start(observable(module));
-  if (!started) return module;
+  if (!started) return undefined;
   const { exports, size } = started;
   const globalValue = (index: number) => (exports[globalExport(index)] as WebAssembly.Global | undefined)?.value;
   const state = program.state((exports[MEMORY] as WebAssembly.Memory).buffer, globalValue, roomIn(size));
-  if (!state) return module;
+  return state && { state, globalValue };
+}
+
+/** `module`, which has no start any more, with the memory and the globals of `state`. */
+export function beginningWith<M extends PhysicalModuleStorage>(module: M, { image, globals }: ProgramState): M {
   return withoutUnreachableCode({
-    ...withoutFinishedSetups(module, globalValue),
-    startFuncIdx: undefined,
-    memories: [{ min: pagesOf(state.image.length) }],
-    dataSegments: nonZeroSegments(state.image, FIRST_ADDRESS),
+    ...module,
+    memories: [{ min: pagesOf(image.length) }],
+    dataSegments: nonZeroSegments(image, FIRST_ADDRESS),
     globals: module.globals.map((global, index) => {
-      const value = state.globals.get(index);
+      const value = globals.get(index);
       return value === undefined ? global : { ...global, init: [constant({ type: global.type, value })] };
     }),
   });
