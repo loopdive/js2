@@ -15,6 +15,7 @@ import {
 } from "./argument-vector-bodies.js";
 import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { plainForInKeys } from "./plain-for-in-keys.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 import { abortUnmodelledRow } from "./builtin-function-property-bodies.js";
 import {
@@ -135,6 +136,9 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * (#8045) The global object, as the walked object itself, lists the keys the program declares, then walks the keys it
  * stores (a created or eval-instantiated property among them) ({@link globalLevel}). (#8150) A partially materialized
  * prototype, anywhere on the chain, hides the keys it does not store ({@link shapeLevel}).
+ *
+ * (#9332) An ordinary object that inherits nothing enumerable, the usual receiver, is answered first and without the
+ * walk ({@link plainForInKeys}).
  */
 export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefinition {
   const [result, seen, cursor, next, keys, index, key, word, probe, hidden, seenBefore, walksGlobal] = [
@@ -221,6 +225,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   const empty: NeutralInstr[] = [get(result), { op: "return" }];
+  const plain = plainForInKeys(d, d.globalObject ? 13 : 12);
   return {
     locals: [
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
@@ -230,8 +235,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
         name,
         type: { kind: "i32" } as const,
       })),
+      ...plain.locals,
     ],
     body: [
+      ...plain.body,
       { op: "call", funcIdx: d.initializer },
       { op: "call", funcIdx: d.newVector },
       set(result),
