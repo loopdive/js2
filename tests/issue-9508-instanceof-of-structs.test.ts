@@ -181,7 +181,7 @@ describe("#9508 instanceof with structs", { timeout: 120_000 }, () => {
       "classes",
       `class A { constructor(a) { this.a = a; } } class B extends A { constructor(a) { super(a); this.b = 1; } }
       function run() { for (var v of [new A(1), new B(2), pair, null]) { t(() => v instanceof A); t(() => v instanceof B); } }`,
-      { "v instanceof A": "A,maybe" },
+      { "v instanceof A": "A,B,fail", "v instanceof B": "B,fail" },
     ],
     [
       "Symbol.hasInstance of functions, classes and what is above them",

@@ -64,7 +64,7 @@ This gives for each site:
 | only these get there | none | `true` |
 | none | never pass | `false` |
 | some | never pass | the type test |
-| some | one may pass (`Object.create(F.prototype)`, `setPrototypeOf`, `__proto__`, a class that is no struct) | the type test, then the walk |
+| some | one may pass (`Object.create(F.prototype)`, `setPrototypeOf`, `__proto__`) | the type test, then the walk |
 | none | one may pass | the walk, as before |
 
 Both operands are evaluated in every case, the left one first, so effects and the errors of a `let` that is not there yet stay.
@@ -113,4 +113,3 @@ The loop holds one `ref.test` for each `instanceof` and no call.
 - An object with stores under keys that are not spelled counts as one that may inherit from the stored values. Such a store to `__proto__` ends the
   program today ("unsupported"), but this module does not rely on that. If Boyer's vectors of pairs reach its tests, they keep the walk for values that are no pair.
 - Primitives are not told apart before the walk where another value may pass.
-- Instances of a class that `extends` another are no structs (#9425), so they take the walk.
