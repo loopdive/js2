@@ -45,6 +45,9 @@ export interface NodeParts {
   readonly modules: readonly LibraryFile[];
 }
 
+/** What is in the file system of a program when it starts: by name, the bytes as the characters of a string. */
+export type GivenFiles = Readonly<Record<string, string>>;
+
 const filesTable = (graph: RequireGraph): string =>
   table([...graph].map(([file, resolved]) => [file, fileRecord(file, resolved)]));
 
@@ -88,8 +91,9 @@ const onEnd = (exitCode, ...errors) => {
   log(${JSON.stringify(END)} + JSON.stringify(reason));
 };
 let log;
-return (print, files, main, globals) => {
+return (print, files, main, globals, givenFiles) => {
   log = print;
+  if (parts !== undefined) requireBuiltin.library.givenFiles = givenFiles;
   runMain({ files, main, globals, requireBuiltin, parts, onEnd });
 };
 })()`;
@@ -100,8 +104,13 @@ return (print, files, main, globals) => {
  * another kind would bring the inspection of objects. The program itself prints, since js2 keeps no output of one that
  * leaves this to its library.
  */
-const programArguments = (graph: RequireGraph, main: string, globals: readonly NodeGlobal[]): string =>
-  `(line) => console.log(\`\${line}\`), ${filesTable(graph)}, ${JSON.stringify(main)}, ${originsOf(globals)}`;
+const programArguments = (
+  graph: RequireGraph,
+  main: string,
+  globals: readonly NodeGlobal[],
+  given: GivenFiles,
+): string =>
+  `(line) => console.log(\`\${line}\`), ${filesTable(graph)}, ${JSON.stringify(main)}, ${originsOf(globals)}, ${JSON.stringify(given)}`;
 
 /** What the files of `graph` take of `library`; throws where one of Node's files asks js2 for what it does not know. */
 export function nodePartsOf(library: NodeLibrary, graph: RequireGraph): NodeParts {
@@ -131,8 +140,9 @@ export function commonJsProgram(
   main: string,
   cwd: string,
   { globals, builtins, mentions } = nodePartsOf(library, graph),
+  given: GivenFiles = {},
 ): string {
-  return `${runnerText(library, builtins, mentions, cwd)}(${programArguments(graph, main, globals)});\n`;
+  return `${runnerText(library, builtins, mentions, cwd)}(${programArguments(graph, main, globals, given)});\n`;
 }
 
 /** The global that {@link nodeLibraryScript} leaves for one program, which takes it away: Node has no such name. */
@@ -143,9 +153,14 @@ export const nodeLibraryScript = (library: NodeLibrary, builtins: readonly strin
   `Object.defineProperty(globalThis, "${RUNNER}", { configurable: true, value: ${runnerText(library, builtins, () => true, cwd)} });\n`;
 
 /** The script that runs `main` of `graph` on a compiled {@link nodeLibraryScript}, which has the modules of `parts`. */
-export const programOnNodeLibrary = (graph: RequireGraph, main: string, { globals }: NodeParts): string =>
+export const programOnNodeLibrary = (
+  graph: RequireGraph,
+  main: string,
+  { globals }: NodeParts,
+  given: GivenFiles = {},
+): string =>
   `(() => {
 const run = globalThis.${RUNNER};
 delete globalThis.${RUNNER};
-run(${programArguments(graph, main, globals)});
+run(${programArguments(graph, main, globals, given)});
 })();\n`;

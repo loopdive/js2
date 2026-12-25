@@ -26,11 +26,17 @@ type KindFilter = (kind: CarrierKind) => boolean;
 /** Bounds for finite Number values or the UTF-16 length of a string. */
 type Bounds = { readonly min: number; readonly max: number };
 type Fact = { readonly kinds: Kinds; readonly bounds?: Bounds };
-type Flow = { readonly target: number; readonly accepts?: KindFilter };
+/** One edge out of a node, and the node's next one: most nodes have a single edge. */
+type Flow = { readonly target: number; readonly accepts?: KindFilter; readonly next?: Flow };
 type ValueTypes = ReturnType<typeof irValueTypes>;
 type Definitions = ReadonlyMap<IrValueId, IrInstr>;
 type Aliases = ReadonlyMap<IrValueId, IrValueId>;
 type Comparisons = ReturnType<typeof typeofComparisons>["comparisons"];
+
+/** The fact that a value holds `kind` and nothing else is known of it, one object per kind. */
+const onlyKind = Object.fromEntries(KIND_ORDER.map((kind) => [kind, { kinds: [kind] }])) as unknown as Readonly<
+  Record<CarrierKind, Fact>
+>;
 
 const unionKinds = (a: Kinds, b: Kinds): Kinds => KIND_ORDER.filter((kind) => a.includes(kind) || b.includes(kind));
 
@@ -48,15 +54,14 @@ function forEachBranch(
 function kindGraph(admitted: Kinds) {
   const known = new Map<number, Fact>();
   const joins = new Set<number>();
-  const outgoing = new Map<number, Flow[]>();
+  const outgoing = new Map<number, Flow>();
+  const unknown: Fact = { kinds: admitted };
   return {
     seed: (value: number, fact: Fact) => known.set(value, fact),
-    seedUnknown: (value: number) => known.set(value, { kinds: admitted }),
+    seedUnknown: (value: number) => known.set(value, unknown),
     join: (value: number) => joins.add(value),
     edge(source: number, target: number, accepts?: KindFilter) {
-      const uses = outgoing.get(source) ?? [];
-      uses.push({ target, accepts });
-      outgoing.set(source, uses);
+      outgoing.set(source, { target, accepts, next: outgoing.get(source) });
     },
     solve() {
       // Only joins and analyzed calls start at bottom. Unknown entry parameters,
@@ -65,8 +70,9 @@ function kindGraph(admitted: Kinds) {
       const pending = new Set([...outgoing.keys()].filter((value) => !joins.has(value) || known.has(value)));
       for (const value of pending) {
         pending.delete(value);
-        const source = known.get(value) ?? { kinds: admitted };
-        for (const { target, accepts } of outgoing.get(value) ?? []) {
+        const source = known.get(value) ?? unknown;
+        for (let flow = outgoing.get(value); flow; flow = flow.next) {
+          const { target, accepts } = flow;
           const incoming = accepts ? source.kinds.filter(accepts) : source.kinds;
           if (!incoming.length) continue;
           const previous = known.get(target);
@@ -91,7 +97,7 @@ function kindGraph(admitted: Kinds) {
             bounds?.max === previous.bounds?.max
           )
             continue;
-          known.set(target, { kinds, bounds });
+          known.set(target, kinds === source.kinds && bounds === source.bounds ? source : { kinds, bounds });
           if (outgoing.has(target)) pending.add(target);
         }
       }
@@ -232,7 +238,7 @@ function definedFact({ types, definitions, prepared }: FlowBody, i: IrInstr): Fa
           : i.kind === "dyn.undefined"
             ? "undefined"
             : undefined;
-  if (kind && kind !== "dynamic") return { kinds: [kind] };
+  if (kind && kind !== "dynamic") return onlyKind[kind];
 }
 
 /** Connects the results that forward another value: a choice, a conversion, a slot read or a direct call. */
@@ -638,21 +644,29 @@ function preparedValueFact(i: IrInstr, definitions: Definitions): Fact | undefin
     const length = i.value.length;
     return { kinds: ["string"], bounds: { min: length, max: length } };
   }
-  if (i.kind === "closure.new" && !i.hostOneShot && !i.domCallbackAuthority) return { kinds: ["function"] };
-  if (i.kind === "const" && i.value.kind === "null") return { kinds: ["null"] };
+  if (i.kind === "closure.new" && !i.hostOneShot && !i.domCallbackAuthority) return onlyKind.function;
+  if (i.kind === "const" && i.value.kind === "null") return onlyKind.null;
   if (i.kind !== "intrinsic" || i.provider) return;
-  if (i.id === "js.boolean.box") return { kinds: ["boolean"] };
-  if (i.id === "js.value.undefined") return { kinds: ["undefined"] };
+  if (i.id === "js.boolean.box") return onlyKind.boolean;
+  if (i.id === "js.value.undefined") return onlyKind.undefined;
   if (i.id === "js.number.box") {
     const value = definitions.get(i.args[0]!);
     const n = value?.kind === "const" && value.value.kind === "f64" ? value.value.value : undefined;
-    return { kinds: ["number"], bounds: n !== undefined && Number.isFinite(n) ? { min: n, max: n } : undefined };
+    return n !== undefined && Number.isFinite(n) ? { kinds: ["number"], bounds: { min: n, max: n } } : onlyKind.number;
   }
 }
 
+interface PreparedValues extends KnownKinds {
+  readonly fn: IrFunction;
+  readonly types: ValueTypes;
+  readonly path: ReturnType<typeof preparedPath>;
+}
+
 /** Solve kinds and bounds on the legalized Prepared IR. Only nominal unit references
- * authenticate call targets. Slot and value joins use the same fixed point. */
-export function analyzePreparedValues(functions: readonly IrFunction[]) {
+ * authenticate call targets. Slot and value joins use the same fixed point.
+ * `visit` gets the values of one function at a time: the types and definitions
+ * of all functions together outweigh the graph, so none outlives its use. */
+export function mapPreparedValues<T>(functions: readonly IrFunction[], visit: (values: PreparedValues) => T): T[] {
   const graph = kindGraph(KIND_ORDER);
   let next = 0;
   const bodies = functions.map((fn) => {
@@ -667,33 +681,26 @@ export function analyzePreparedValues(functions: readonly IrFunction[]) {
         ? offset + fn.valueCount
         : undefined;
     if (returned !== undefined) graph.join(returned);
-    return {
-      fn,
-      offset,
-      returned,
-      aliases: new Map<IrValueId, IrValueId>(),
-      types: irValueTypes(fn),
-      definitions: valueDefinitions(fn),
-    };
+    return { fn, offset, returned, aliases: new Map<IrValueId, IrValueId>() };
   });
   const targets = new Map<IrFunction["unitId"], (typeof bodies)[number] | undefined>();
-  const typesOf = new Map(bodies.map(({ fn, types }) => [fn, types]));
-  const returnedArguments = preparedReturnedArguments(functions, (fn) => typesOf.get(fn)!);
+  const returnedArguments = preparedReturnedArguments(functions);
   for (const body of bodies) targets.set(body.fn.unitId, targets.has(body.fn.unitId) ? undefined : body);
-  for (const { fn, offset, returned, aliases, types, definitions } of bodies) {
-    const result = (instr: Extract<IrInstr, { kind: "call" }>) => {
-      if (instr.target.binding.kind !== "unit") return;
-      const target = targets.get(instr.target.binding.unitId);
-      if (target?.returned === undefined || target.fn.params.length !== instr.args.length) return;
-      const position = returnedArguments.get(target.fn);
-      return { returned: target.returned, argument: position === undefined ? undefined : instr.args[position] };
-    };
-    const prepared = { directReturn: result, aliases, fresh: () => next++ };
-    addKindFlow(graph, { fn, types, definitions, offset, returned, prepared });
+  const directReturn: PreparedFlow["directReturn"] = (instr) => {
+    if (instr.target.binding.kind !== "unit") return;
+    const target = targets.get(instr.target.binding.unitId);
+    if (target?.returned === undefined || target.fn.params.length !== instr.args.length) return;
+    const position = returnedArguments.get(target.fn);
+    return { returned: target.returned, argument: position === undefined ? undefined : instr.args[position] };
+  };
+  for (const { fn, offset, returned, aliases } of bodies) {
+    const prepared = { directReturn, aliases, fresh: () => next++ };
+    addKindFlow(graph, { fn, types: irValueTypes(fn), definitions: valueDefinitions(fn), offset, returned, prepared });
   }
   const lookup = graph.solve();
-  return bodies.map(({ fn, offset, types, definitions, aliases }) => {
+  return bodies.map(({ fn, offset, aliases }) => {
     const facts = lookup(offset);
-    return { fn, types, ...facts, path: preparedPath(fn, facts, types, definitions, aliases) };
+    const types = irValueTypes(fn);
+    return visit({ fn, types, ...facts, path: preparedPath(fn, facts, types, valueDefinitions(fn), aliases) });
   });
 }

@@ -1,0 +1,61 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * js2's bindings for Node's modules in the Node that runs the tests: a program without Node's own files, whose event
+ * loop goes on only where a test says so (`settle`).
+ */
+import buffer from "node:buffer";
+import fs from "node:fs";
+
+import { NodeLibrary } from "../../scripts/node-lib/lib-source.mts";
+
+const texts = new NodeLibrary("/none");
+
+export class UVException extends Error {
+  constructor(readonly context: { errno: number; syscall: string; path?: string; dest?: string }) {
+    super(context.syscall);
+  }
+}
+
+export function nodeBindings() {
+  const completions: (() => void)[] = [];
+  const activeHandles = new Set<unknown>();
+  const loaded: Record<string, any> = {
+    constants: { fs: fs.constants },
+    timers: {
+      complete: (completion: () => void) => completions.push(completion),
+      getLibuvNow: () => Date.now(),
+      setHandleActive: (handle: unknown, isActive: boolean) =>
+        isActive ? activeHandles.add(handle) : activeHandles.delete(handle),
+    },
+  };
+  const modules: Record<string, unknown> = {
+    buffer,
+    "internal/errors": { UVException },
+    "internal/validators": { validateInteger() {} },
+  };
+  const absent = (object: Record<string, unknown>, names: string[]) => {
+    for (const name of names)
+      object[name] = () => {
+        throw new Error(`absent ${name}`);
+      };
+  };
+  const library = { fileMask: 0o22, process: { cwd: () => "/" }, internalBinding };
+  const requireBuiltin = Object.assign((id: string) => modules[id], { library });
+  function internalBinding(name: string): any {
+    if (name in loaded) return loaded[name];
+    const module = { exports: {} };
+    const source = texts.runtime(`bindings/${name}`)!;
+    new Function("module", "absent", "absentValues", "requireBuiltin", source)(
+      module,
+      absent,
+      () => {},
+      requireBuiltin,
+    );
+    return (loaded[name] = module.exports);
+  }
+  /** Runs what waits for its turn, and what comes of that. */
+  function settle(): void {
+    while (completions.length > 0) completions.shift()!();
+  }
+  return { internalBinding, settle, activeHandles, library };
+}

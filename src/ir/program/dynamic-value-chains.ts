@@ -8,7 +8,7 @@ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
 import { mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { analyzePreparedValues, preparedCarrier, preparedTagProbe, type KnownKinds } from "./prepared-value-flow.js";
+import { mapPreparedValues, preparedCarrier, preparedTagProbe, type KnownKinds } from "./prepared-value-flow.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
@@ -112,7 +112,7 @@ export function specializePreparedKindTests(
   functions: readonly IrFunction[],
   unboxBoolean: boolean,
 ): readonly IrFunction[] {
-  return analyzePreparedValues(functions).map(({ fn, types, path, boundsOf }) => {
+  return mapPreparedValues(functions, ({ fn, types, path, boundsOf }) => {
     let next = fn.valueCount;
     let changed = false;
     function rewrite(buffer: readonly IrInstr[], scope: ReturnType<typeof path>): IrInstr[] {

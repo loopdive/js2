@@ -67,7 +67,7 @@ function inSlots(fn: IrFunction, values: ReadonlySet<IrValueId>) {
     ops.flatMap((op): IrInstr[] => {
       const instr = mapNestedBuffers(op, rewrite);
       if (instr.kind !== "if" || !values.has(instr.result!)) return [instr];
-      const { cond, result, resultType, site } = instr;
+      const { cond, rare, result, resultType, site } = instr;
       const slotIndex = slots.length;
       slots.push({ index: slotIndex, name: `join${slotIndex}`, type: { kind: "externref" } });
       slotOf.set(result!, slotIndex);
@@ -78,7 +78,7 @@ function inSlots(fn: IrFunction, values: ReadonlySet<IrValueId>) {
       const then = arm(instr.then, instr.thenValue);
       const otherwise = arm(instr.else, instr.elseValue);
       return [
-        { kind: "if.stmt", cond, then, else: otherwise, result: null, resultType: null, site },
+        { kind: "if.stmt", cond, then, else: otherwise, ...(rare && { rare }), result: null, resultType: null, site },
         { kind: "slot.read", slotIndex, result, resultType, site },
       ];
     });

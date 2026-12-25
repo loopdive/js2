@@ -12,6 +12,7 @@ import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, irTypeEquals, type IrClassShape, type IrType } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { throwIfNullish } from "./present-values.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import type { SealedAccess } from "./sealed-facts.js";
 import { PROTOTYPE_SLOT, slotOf, type SealedShapes, type SlotStorage } from "./sealed-shapes.js";
@@ -21,7 +22,7 @@ import {
   instanceOf,
   intoContent,
   isInstance,
-  knownNullish,
+  isReference,
   provenInstance,
   unboxed,
   valueType,
@@ -96,8 +97,8 @@ export class SealedMember implements MemberSite {
   read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
     const { key, hasOtherReceivers } = this.access;
     const get = () => builder.emitDynMemberGet(receiver, namedKey(builder, key));
-    const present = this.withoutNullish(builder, receiver, get);
-    if (present) return present.read(builder, receiver);
+    if (this.seesNullish(builder, receiver))
+      return this.present().read(builder, throwIfNullish(builder, receiver, get));
     const slots = this.slots();
     const found = slots.length > 0 ? this.fields(builder, receiver, slots) : this.inherited(builder, receiver);
     const isComplete = found.length === this.count;
@@ -149,9 +150,8 @@ export class SealedMember implements MemberSite {
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
     const { key } = this.access;
     const set = () => builder.emitDynMemberSet(receiver, namedKey(builder, key), boxed(builder, value), sloppy);
-    const present = this.withoutNullish(builder, receiver, set);
-    if (present) {
-      present.write(builder, receiver, value, sloppy);
+    if (this.seesNullish(builder, receiver)) {
+      this.present().write(builder, throwIfNullish(builder, receiver, set), value, sloppy);
       return;
     }
     const slots = this.slots();
@@ -176,19 +176,14 @@ export class SealedMember implements MemberSite {
     from(0);
   }
 
-  /**
-   * The access of a receiver that is known as a reference and that a test here shows to be no null or undefined, for
-   * which `generic` throws. Undefined where the receiver has another form or is never null.
-   */
-  private withoutNullish(
-    builder: IrFunctionBuilder,
-    receiver: IrValueId,
-    generic: () => void,
-  ): SealedMember | undefined {
-    if (!this.access.mayBeNullish || this.access.hasOtherReceivers) return undefined;
-    const cond = knownNullish(builder, receiver);
-    if (cond === undefined) return undefined;
-    builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(generic), else: [] });
+  /** Whether the receiver can be null or undefined and is known as a reference, so that a test here shows it. */
+  private seesNullish(builder: IrFunctionBuilder, receiver: IrValueId): boolean {
+    const { mayBeNullish, hasOtherReceivers } = this.access;
+    return mayBeNullish && !hasOtherReceivers && isReference(builder, receiver);
+  }
+
+  /** The access of a receiver that is neither. */
+  private present(): SealedMember {
     return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes);
   }
 

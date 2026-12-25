@@ -6,11 +6,13 @@ import * as projection from "../src/ir/program/function-value-projection.js";
 import { ts } from "../src/ts-api.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 // Mixed reads, the wrapper and the grouped writes enable the compact record planner.
 const source = `
   "use strict";
+  ${ORDINARY_INSTANCES}
   var item;
   var Entry = function Entry(n) { this.label = "new"; this.amount = n; this.done = false; };
   function createEntry(n) { return new Entry(n); }
@@ -44,13 +46,15 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
   if (allocation?.op !== "record.new" || !allocation.sourceClosure) throw new Error("Missing closure origin");
   const other = ops.find((op) => op.op === "global.set" && op.index !== store.index)!;
   // Replay only the planner on copies of the registration, leaving the compiled module intact.
+  // A module without receiver layouts gives a record to any constructor, known or not (#8857). Only the others need the
+  // origin, so replay the planner for one of those.
   function replay(at: number, remove: number, ...replacement: NeutralInstr[]) {
     const body = ops.slice();
     body.splice(at, remove, ...replacement);
     const functions = mod.functions.map((fn) => (fn === init ? { ...fn, body } : fn));
     return sites.specializeRecordAllocations(
       { ...mod, functions },
-      slots,
+      { ...slots, recordsOnly: false },
       records,
       getter,
       fused,
@@ -95,8 +99,9 @@ it.each(["untagged", "method", "constructor"])(
       if (!plan) throw new Error("Missing compact record planning");
       expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
       const layouts = spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length);
-      // (#8585) `new` without a candidate is the shared function's, which constructs any callee: no site to specialize.
-      expect(layouts).toEqual(origin === "untagged" ? undefined : [3]);
+      // (#8585) `new` without a candidate is the shared function's, which constructs any callee. (#9025) Its calls name
+      // the constructor.
+      expect(layouts).toEqual([3]);
       if (origin !== "untagged") checkRegistration(plan);
     } finally {
       spy.mockRestore();

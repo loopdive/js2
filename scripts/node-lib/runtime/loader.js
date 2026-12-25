@@ -69,6 +69,7 @@ function loadBuiltin(library, id) {
 
 module.exports = function createLoader(library, builtinIds) {
   library.loadedBindings = { __proto__: null };
+  library.fileMask = 0o22;
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
   library.require = (id) => loadBuiltin(library, id);

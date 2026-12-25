@@ -1,10 +1,11 @@
 ---
 id: 2658
 title: "WASI Preview 3 (0.3) target — scope: adapter-interop tops out at P2, native-P3 is a component-model epic"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/sdev-p3-b0
 created: 2026-06-25
-updated: 2026-06-26
+updated: 2026-12-25
 priority: low
 feasibility: hard
 model: fable
@@ -371,3 +372,15 @@ run, so B2 (sync `run` producer) is unblocked by this finding; only the
 ## Residual (as of #2199, PO reconcile 2026-06-28)
 
 NOT done — scoping/epic. The referencing PR is the B0 spike (P3 async stream<u8> echo verified under wasmtime 44). Native WASI Preview 3 is a Component-Model epic (async func / stream<T> / future<T>), deferred; only a documentation+verification interop slice is shippable now. priority low, sprint Backlog. Stays in-progress.
+
+## Closed by #9442 (2026-12-25)
+
+A program compiled with `--target wasi` becomes a component of WASI 0.3 with `scripts/wasi-p3-component.mjs`. Two
+findings above did not hold:
+
+- **"No cheap path to 0.3".** Nobody ships an adapter from WASI 0.1 to 0.3, but the calls js2 makes are few, and 700
+  lines of WAT answer them. The compiler did not change.
+- **"Encoding skew" of `future<T>`.** `stream-echo.wat` was not a valid component: an instance import has to export the
+  types its functions name (`error-code`). The `wasm-tools` in jco 1.17.6 encodes futures as Wasmtime 46 and 52 read them.
+
+`examples/native-messaging/p3-b0-spike/` is gone with it; git has it (756cc85d98).

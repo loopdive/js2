@@ -28,6 +28,8 @@ import {
   IrGlobalRef,
   IrInstr,
   IrInstrGenYield,
+  IrInstrIf,
+  IrInstrIfStmt,
   IrLabelId,
   IrObjectShape,
   IrParam,
@@ -49,6 +51,7 @@ import { copyIrPreparationData, type AllocSiteRegistry } from "./alloc-registry.
 import { freezePreparedIrRuntimeValue } from "./program/data.js";
 import type { IrSourceMapOrigin } from "../shared/contracts/ir-unit-inventory.js";
 import type { Instr, ValType } from "./types.js";
+import type { RareArm } from "../wasm/model/instructions.js";
 import type { IrCountedStringAppendSiteId } from "./strings/counted-string-append-provenance.js";
 import { irBool } from "./numeric/boolean-brand.js";
 // #3954 phase 1 — the builder's payload-shape question ("does this partition
@@ -456,14 +459,9 @@ export class IrFunctionBuilder {
    * post-block `local.set` binds the if-instr's result to whichever
    * carrier ran.
    */
-  emitIfElse(args: {
-    cond: IrValueId;
-    then: readonly IrInstr[];
-    thenValue: IrValueId;
-    else: readonly IrInstr[];
-    elseValue: IrValueId;
-    resultType: IrType;
-  }): IrValueId {
+  emitIfElse(
+    args: Pick<IrInstrIf, "cond" | "then" | "thenValue" | "else" | "elseValue" | "rare"> & { resultType: IrType },
+  ): IrValueId {
     const [then, thenValue] = this.madeInArm(args.then, args.thenValue);
     const [orElse, elseValue] = this.madeInArm(args.else, args.elseValue);
     const result = this.freshValue(args.resultType);
@@ -474,6 +472,7 @@ export class IrFunctionBuilder {
       thenValue,
       else: orElse,
       elseValue,
+      ...(args.rare && { rare: args.rare }),
       result,
       resultType: args.resultType,
     });
@@ -485,7 +484,13 @@ export class IrFunctionBuilder {
    * emits its arm into that arm's own buffer (`then` first) and returns the
    * arm's value.
    */
-  emitIfElseValue(cond: IrValueId, then: () => IrValueId, orElse: () => IrValueId, resultType: IrType): IrValueId {
+  emitIfElseValue(
+    cond: IrValueId,
+    then: () => IrValueId,
+    orElse: () => IrValueId,
+    resultType: IrType,
+    rare?: RareArm,
+  ): IrValueId {
     let thenValue!: IrValueId;
     const thenBody = this.collectBodyInstrs(() => {
       thenValue = then();
@@ -494,7 +499,7 @@ export class IrFunctionBuilder {
     const elseBody = this.collectBodyInstrs(() => {
       elseValue = orElse();
     });
-    return this.emitIfElse({ cond, then: thenBody, thenValue, else: elseBody, elseValue, resultType });
+    return this.emitIfElse({ cond, then: thenBody, thenValue, else: elseBody, elseValue, resultType, rare });
   }
 
   // --- string ops (#1169a) ------------------------------------------------
@@ -2327,12 +2332,13 @@ export class IrFunctionBuilder {
    * nested buffer. Both arms are pre-collected via `collectBodyInstrs`;
    * `else` may be an empty array (plain if). Result is void.
    */
-  emitIfStmt(args: { cond: IrValueId; then: readonly IrInstr[]; else: readonly IrInstr[] }): void {
+  emitIfStmt(args: Pick<IrInstrIfStmt, "cond" | "then" | "else" | "rare">): void {
     this.pushInstr({
       kind: "if.stmt",
       cond: args.cond,
       then: args.then,
       else: args.else,
+      ...(args.rare && { rare: args.rare }),
       result: null,
       resultType: null,
     });

@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -498,6 +499,7 @@ export interface IrInstrIf extends IrInstrBase {
   readonly thenValue: IrValueId;
   readonly else: readonly IrInstr[];
   readonly elseValue: IrValueId;
+  readonly rare?: RareArm;
 }
 
 /**
@@ -1664,6 +1666,7 @@ export interface IrInstrIfStmt extends IrInstrBase {
   readonly cond: IrValueId;
   readonly then: readonly IrInstr[];
   readonly else: readonly IrInstr[];
+  readonly rare?: RareArm;
 }
 
 /**
