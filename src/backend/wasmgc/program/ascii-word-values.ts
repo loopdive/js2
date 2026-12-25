@@ -11,6 +11,7 @@ import {
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { NATIVE_STR_FIELD_LEN } from "../../../runtime/wasmgc/values/string-layouts.js";
+import { oneBlockDeeper } from "../../../wasm/model/branch-targets.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -158,15 +159,6 @@ function scannerOwnerPrefix(ops: NeutralInstr[], slots: NativeReceiverSlots) {
   return { end: 14, raw, receiver, objectCast };
 }
 
-/** Add one enclosing if without redirecting the native helper's prior miss
- * branches. Internal structured branches retain their old depths. */
-function rebase(buf: NeutralInstr[], nesting = 0): NeutralInstr[] {
-  return buf.map((op): NeutralInstr => {
-    if ((op.op === "br" || op.op === "br_if") && op.depth >= nesting) return { ...op, depth: op.depth + 1 };
-    return rewriteChildren(op, (body) => rebase(body, nesting + 1));
-  });
-}
-
 function leafValues(
   fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
@@ -253,7 +245,7 @@ function leafValues(
       {
         op: "if",
         blockType: empty,
-        then: rebase(old.then),
+        then: oneBlockDeeper(old.then),
         else: [
           // Both live reads are already checked at dispatch. This descriptor
           // remains the writable destination for the word leaf's position store.
@@ -289,7 +281,7 @@ function leafValues(
         op: "if",
         blockType: empty,
         then: [get(0), tee(remap(owner.raw.index)), owner.objectCast, set(remap(owner.receiver.index))],
-        else: rebase(next.slice(0, owner.end)),
+        else: oneBlockDeeper(next.slice(0, owner.end)),
       },
     );
   }

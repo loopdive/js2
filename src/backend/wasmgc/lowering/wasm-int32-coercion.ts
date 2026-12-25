@@ -14,8 +14,8 @@ export interface WasmInt32CoercionScratch {
  * Consume one f64 and leave the exact low-32-bit ECMAScript integer pattern.
  *
  * `ToInt32` and `ToUint32` differ only in how this i32 pattern is interpreted
- * afterwards. An int32 is the low word of the f64 that `INTEGER_BIAS` makes of it, and equal to the number where the
- * number is one: two additions' worth of time, where a truncation asks for its range as well (#9412).
+ * afterwards. The low word of `number + INTEGER_BIAS`, converted back, equals the number exactly where the number is an
+ * int32, and is then the answer: that needs no truncation, whose range an engine has to check (#9412).
  *
  * Any other number is truncated. Below 2**31 the truncated value fits an i32, which engines convert to
  * several times faster than to an i64, and below 2**63 an i64, whose low word is the

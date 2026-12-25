@@ -62,11 +62,13 @@ export function emitIfInstr<S>(instr: Extract<IrInstr, { kind: "if" }>, ctx: IrB
 }
 
 /** (#2952) An `if` without a result. An empty else arm encodes as a bare `if ... end`. */
-export const emitIfStatementInstr = <S>(
+export function emitIfStatementInstr<S>(
   instr: Extract<IrInstr, { kind: "if.stmt" }>,
   ctx: IrBodyLoweringContext<S>,
   out: S,
-): void => emitBranch(instr, { kind: "empty" }, ctx, out);
+): void {
+  emitBranch(instr, { kind: "empty" }, ctx, out);
+}
 
 // #2952 slice 4 — switch over literal tests: the block-per-case
 // ladder documented on IrInstrSwitch (nodes.ts). Dispatch is an

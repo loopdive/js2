@@ -76,3 +76,15 @@ The medians of crypto jump between two speeds, as #9313 describes; the minimum w
 - The mark on the step of an index that is unknown (#9313): no difference in navier-stokes, none in crypto.
 - A shared function for the rare paths: see the table. It would only make the modules smaller.
 - The vector's data as the reference that is null: 4744 against 4930 with an i31. Too special for 4 %.
+
+## Review (2026-12-25, fresh context)
+
+No wrong result found: 400 random bodies on WasmGC and in linear memory, 45 random programs of five loops each against node, and programs with
+break, continue, throw, return, `finally`, a generator, an async function, inherited elements and a setter on `Array.prototype`.
+
+- **Duplicate, fixed:** the copy of a body for one block more existed twice, in `rare-arms.ts` and, for `br` and `br_if` alone, as `rebase` in
+  `ascii-word-values.ts`. Both use `src/wasm/model/branch-targets.ts` now. navier-stokes, crypto and Acorn keep their bytes.
+  `bumpBranches` in `exception-control.ts` stays: it changes its input in place and moves by several blocks.
+- **Tests, fixed:** the generator had its fuel test twice, no `br_if` and no linear memory; jumps out of arms had no program of their own.
+- **Open, speed only:** `split-numbers.ts` drops the mark where it splits an `if` for the number in a boxed result. An array of numbers gives an
+  f64, which that pass leaves alone.
