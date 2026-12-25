@@ -105,7 +105,7 @@ if (f(1) !== 2) throw 1;
   it.each([
     [`Function("var x = 1; return x;")`, ["function"]],
     [`Function("a", "a = 2; return a;")`, ["function"]],
-    [`Function("y = 1;")`, []],
+    [`Function("y = 1;")`, ["function"]],
     [`Function("var eval;")`, []],
     [`Function(x)`, []],
   ])("%s qualifies as %j", (source, kinds) => {

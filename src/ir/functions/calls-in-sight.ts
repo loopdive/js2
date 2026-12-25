@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8886, #8968, #9065) The functions all of whose calls the source spells, and what those pass for a parameter. */
 import { hasDynamicScope, identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
-import { aliasedSymbol } from "../../shared/aliased-symbol.js";
+import { aliasedSymbol, exportedValues } from "../../shared/aliased-symbol.js";
 import { hidesNameByBlockFunction } from "../../shared/annexb-block-functions.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
 import { sourceMayTakeScriptFunction } from "../../shared/intrinsic-prototype-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { ambiguousDeclarations } from "../analysis/object-flow/source-index.js";
+import { isAsyncFunction } from "../async/generator-selection.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
 
@@ -29,25 +30,25 @@ export function callsInSight(
   // A direct eval may call any function of its module, and a name that the checker takes for another may pass anything.
   if (sources.some(hasDynamicScope) || scripts.some((script) => misreadsBlockFunction(checker, script))) return calls;
   const names = new Set<string>();
-  const areExportsNamed = entry !== undefined && !sources.some(readsWholeModule);
+  // (#9270) Without it, a function that any module exports may have other callers.
+  const calledFromOutside = entry && !sources.some(readsAnyModule) ? openExports(checker, sources, entry) : undefined;
+  const isOpen = (fn: NamedFunction): boolean => calledFromOutside?.has(fn) ?? (fn.modifiers?.length ?? 0) > 0;
   for (const source of sources) {
     const isScript = scripts.includes(source);
     const ambiguous = ambiguousDeclarations(source, isScript);
     for (const statement of source.statements) {
-      if (ts.isImportDeclaration(statement)) renamedImports(statement).forEach((name) => names.add(name));
-      if (!isClosedFunction(statement) || callReadsBinding(checker, statement)) continue;
+      renamed(statement).forEach((name) => names.add(name));
+      if (!isClosedFunction(statement) || callReadsBinding(checker, statement) || isOpen(statement)) continue;
       if (statement.parameters.some((parameter) => ambiguous.has(parameter))) continue;
       if (isScript && !isClosedInScript(statement, sources)) continue;
-      if (statement.modifiers?.length && (!areExportsNamed || source === entry)) continue;
       calls.set(statement, []);
       names.add(statement.name.text);
     }
   }
   const visit = (node: ts.Node): void => {
-    if (areExportsNamed && ts.isImportDeclaration(node)) return;
+    if (calledFromOutside && passesNamesOn(node)) return;
     if (ts.isIdentifier(node) && names.has(node.text)) {
-      const symbol = identifierValueSymbol(checker, node);
-      const declaration = symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
+      const declaration = declarationRead(checker, node);
       const known = declaration && calls.get(declaration);
       if (known && (declaration as NamedFunction).name !== node) {
         const call = node.parent;
@@ -67,6 +68,12 @@ export function lazyCallsInSight(...program: Parameters<typeof callsInSight>): (
   return () => (calls ??= callsInSight(...program));
 }
 
+/** The declaration of the value `name` reads, in the module that has it. */
+export function declarationRead(checker: ts.TypeChecker, name: ts.Identifier): ts.Declaration | undefined {
+  const symbol = identifierValueSymbol(checker, name);
+  return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
+}
+
 /** The function `call` calls, if all of its calls are in sight. */
 export function calledFunction(
   { expression }: ts.CallExpression,
@@ -77,22 +84,54 @@ export function calledFunction(
   return callee && calls.has(callee) ? (callee as NamedFunction) : undefined;
 }
 
-/** Reads every export of a module at once: `import * as m`, `export * from`, `import()`, `require()`. */
-function readsWholeModule(node: ts.Node): boolean {
+/** What the host reads from `entry`, and code from a module it takes as an object: `import * as m`, `export * as m`. */
+function openExports(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+): ReadonlySet<ts.Declaration> {
+  const objects = sources.flatMap(({ statements }) => statements.flatMap((statement) => moduleObject(statement) ?? []));
+  const modules = objects.map(({ name }) => aliasedSymbol(checker, checker.getSymbolAtLocation(name)!));
+  modules.push(checker.getSymbolAtLocation(entry));
+  return new Set(modules.flatMap((module) => exportedValues(checker, module).map(([, declaration]) => declaration)));
+}
+
+function moduleObject(statement: ts.Statement): ts.NamespaceImport | ts.NamespaceExport | undefined {
+  const bindings = ts.isImportDeclaration(statement)
+    ? statement.importClause?.namedBindings
+    : ts.isExportDeclaration(statement)
+      ? statement.exportClause
+      : undefined;
+  return bindings && (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings)) ? bindings : undefined;
+}
+
+/** `import()` and `require()` read the exports of a module that no name says. */
+function readsAnyModule(node: ts.Node): boolean {
   return (
-    ts.isNamespaceImport(node) ||
-    (ts.isExportDeclaration(node) && (!node.exportClause || ts.isNamespaceExport(node.exportClause))) ||
     isImportCall(node) ||
     (ts.isIdentifier(node) && node.text === "require") ||
-    forEachChild(node, readsWholeModule) === true
+    forEachChild(node, readsAnyModule) === true
   );
 }
 
-/** The local names in `import { f as g }`. */
-function renamedImports({ importClause }: ts.ImportDeclaration): readonly string[] {
-  const bindings = importClause?.namedBindings;
-  if (!bindings || !ts.isNamedImports(bindings)) return [];
-  return bindings.elements.filter(({ propertyName }) => propertyName).map(({ name }) => name.text);
+/** An import or an export of names: those who call them are elsewhere. */
+const passesNamesOn = (node: ts.Node): boolean =>
+  ts.isImportDeclaration(node) ||
+  ts.isExportDeclaration(node) ||
+  (ts.isExportAssignment(node) && ts.isIdentifier(node.expression));
+
+/** The names that `import f, { g as h }` and `export { f as g }` add. */
+function renamed(statement: ts.Statement): readonly string[] {
+  const added = (specifiers: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>): string[] =>
+    specifiers.filter(({ propertyName }) => propertyName).map(({ name }) => name.text);
+  if (ts.isExportDeclaration(statement)) {
+    const { exportClause } = statement;
+    return exportClause && ts.isNamedExports(exportClause) ? added(exportClause.elements) : [];
+  }
+  if (!ts.isImportDeclaration(statement)) return [];
+  const { name: byDefault, namedBindings } = statement.importClause ?? {};
+  const names = namedBindings && ts.isNamedImports(namedBindings) ? added(namedBindings.elements) : [];
+  return byDefault ? [byDefault.text, ...names] : names;
 }
 
 /** A function with no entry but its parameters. */
@@ -101,7 +140,7 @@ function isClosedFunction(statement: ts.Statement): statement is NamedFunction {
     ts.isFunctionDeclaration(statement) &&
     statement.name !== undefined &&
     statement.body !== undefined &&
-    (statement.modifiers?.every(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) ?? true) &&
+    !isAsyncFunction(statement) &&
     statement.asteriskToken === undefined &&
     // The arguments behind a rest parameter are read by the entry's count, which every parameter then shares.
     !statement.parameters.some(({ dotDotDotToken }) => dotDotDotToken) &&

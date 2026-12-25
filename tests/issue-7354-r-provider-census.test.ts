@@ -156,13 +156,20 @@ describe("#7354 R — the Prepared presentation's provider census", () => {
     expect(f(2)).toBe(1);
   });
 
-  it.each(["wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
+  it("boxes a thrown number natively in a WASI command too (#8920)", async () => {
     const result = await compile(
       "export function f(x: number): number { if (x !== 1) throw x; return x; }",
-      options(target, "entry.ts"),
+      options("wasi", "entry.ts"),
     );
-    expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain("js.number.box is unavailable under number-boundary policy");
+    expect(result.success, messages(result).join("\n")).toBe(true);
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    // (#9157) The host's calls report what leaves `_start`; none of them boxes the number.
+    const calls = WebAssembly.Module.imports(module).map(({ module: from, name }) => `${from}.${name}`);
+    expect(calls).toEqual(["fd_write", "poll_oneoff", "proc_exit"].map((name) => `wasi_snapshot_preview1.${name}`));
+    const host = { wasi_snapshot_preview1: { fd_write: () => 0, poll_oneoff: () => 0, proc_exit: () => {} } };
+    const f = new WebAssembly.Instance(module, host).exports.f as (x: number) => number;
+    expect(f(1)).toBe(1);
+    expect(() => f(2)).toThrow();
   });
 
   // (#7354 Str) String constants are selected now. (#7354 L0a) The presentation still selects no `js.string.compare`
