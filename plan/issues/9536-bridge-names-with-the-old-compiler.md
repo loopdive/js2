@@ -24,9 +24,9 @@ related: [9300, 9434]
 
 Two tests are red on main (552b9ba5a3, 2026-12-25):
 
-- `issue-9300-strings-cross-in-packs`, "leaves a program's own function of such a name alone": with `ir: false`,
+- `tests/issue-9300-strings-cross-in-packs.test.ts`, "leaves a program's own function of such a name alone": with `ir: false`,
   `function __js2b_unit_at(a, b) { return a + b; }` is a compile error since PR 9337 (`954f8c6c3a`).
-- `issue-8932-value-bridge`, "keeps a string function small": 2,477 instead of 2,061 bytes since PR 9278 (`ae769a7e0c`).
+- `tests/issue-8932-value-bridge.test.ts`, "keeps a string function small": 2,477 instead of 2,061 bytes since PR 9278 (`ae769a7e0c`).
 
 ## Implementation Plan
 
