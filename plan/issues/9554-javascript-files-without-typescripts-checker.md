@@ -1,13 +1,14 @@
 ---
 id: 9554
-title: "IR: JavaScript files compile without TypeScript's type checker"
-status: in-progress
+title: "IR: no type of a JavaScript file comes from TypeScript's inference"
+status: done
 sprint: current
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: high
-horizon: l
-complexity: L
+horizon: m
+complexity: M
 feasibility: medium
 reasoning_effort: high
 task_type: refactor
@@ -21,7 +22,7 @@ assignee: "ttraenkler/claude-drop-typescript"
 origin: "Project lead, 2026-12-25: drop the `typescript` dependency, in five steps. This is the second."
 ---
 
-# #9554 — JavaScript files compile without TypeScript's type checker
+# #9554 — no type of a JavaScript file comes from TypeScript's inference
 
 ## Problem
 
@@ -53,20 +54,46 @@ expressions, declarations and results where the checker's type was asked, on two
 
 ## Implementation Plan
 
-1. `src/checker/source-names.ts` (new): the declaration of a name, from the binder's tables. It returns the binder's own
-   symbols, so the 188 places that compare symbols do not change. `FileBinder` (`src/checker/binder.ts`) keeps to the
-   legacy oracle and goes with it.
-2. `src/checker/source-type-checker.ts` (new): the part of `ts.TypeChecker` that the Prepared path asks (about 20
-   methods), over 1 and the types js2's flow finds. `AnalyzeOptions` hands it the flow, as it does `provenTypes`, so that
-   `src/checker` does not import `src/ir`. The flow runs once per file: `provenTypes` already has it.
-3. `programTypeChecker` is the only place that takes a checker. It gives the new one to a program whose own files are all
-   JavaScript.
-4. The two programs above: a `var` that starts as `undefined`, and a call in a program without function values.
-5. The types of built-ins come from the library files until a table replaces them; that is a separate change.
+| Change | Where |
+| --- | --- |
+| The checker for a graph's JavaScript files: names, annotations and the library from TypeScript, values from the flow, everything else `any` | `src/checker/flow-checker.ts` (new) |
+| What the flow finds, as one primitive type | `src/ir/functions/found-types.ts` (new), over `knownTypes`; the interface in `src/shared/found-types.ts` (new) |
+| The flow reaches the checker as an option, like `provenTypes`, so `src/checker` does not import `src/ir` | `AnalyzeOptions.findTypes`, given by `standaloneSourceAnalysis` |
+| The flow that `provenTypes` ran over a file of its own is used again | the `flows` it fills |
+| A result that the flow knows as a number and the propagation does not is an `f64` | `propagatedResult` in `source-dynamic-contracts.ts` |
+| `n += null` with a number `n`, refused before where the checker typed `n` as well | `lowerForToNumber` in `from-ast.ts`, which the prefix operators share |
+
+The flow looks at one file. What it gets from another module is unknown to it, except for a call of an imported function,
+which asks the flow of that file.
+
+TypeScript answers `number` for the element of an array of numbers, and for a `var` from its initializer on. The flow
+adds `undefined` in both cases. Every user of these answers already asks for a missing element or an early read itself,
+so `found-types.ts` leaves `undefined` out there.
 
 ### Acceptance criteria
 
 - The `.js` programs of the corpus compile as before, and no module grows by more than 5 %.
 - The speed programs are as fast as before.
 - The merge queue's test262 editions lose nothing.
-- Code quality: no analysis learns which checker it asks, and no second name resolution is added beside 1.
+- Code quality: no analysis learns which checker it asks.
+
+## Result
+
+Measured on 2026-12-25 against the base fab4ca5e1:
+
+- `tests/issue-9554-javascript-without-inference.test.ts` compiles 6 programs on both backends with a checker that throws
+  when it is asked for the type of anything in a JavaScript file.
+- Of the 529 `.js` programs of the corpus the same 523 compile, 453 to the same bytes. The others differ by -6 to +35
+  bytes, all modules together by +0.1 %. The `.ts` programs have the same bytes.
+- 8 speed programs (Fibonacci, Mandelbrot, sieve, n-body, trees, strings, closures, maps) have the same bytes.
+- Acorn with a driver: 2,095,321 bytes (2,095,358 before), parses as fast. It compiles in 38.6 s instead of 33.6 s,
+  because the flow runs over Acorn's module, which it did not before. A program in one file runs it once, as before.
+- 236 small programs answer as before. Three did not at first: `n += null`, and results only the flow knows (above).
+- 497 test262 files that passed before, chosen at random without Temporal, Intl and staging: 496 pass, one needs a newer
+  Node than the 22 it ran on.
+
+## Not done
+
+- Names still come from the checker. The first trial above shows that the binder's tables suffice; that is the next change.
+- The types of built-ins come from the library files until a table replaces them.
+- TypeScript files keep their checker: their annotations are hints that the third step reads from the text.

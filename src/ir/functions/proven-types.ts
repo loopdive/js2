@@ -29,12 +29,16 @@ import {
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
-/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
+/**
+ * What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. `flows` gets the
+ * flow this ran over a file, which holds for the file with the proven types declared as well.
+ */
 export function provenTypes(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   isScript?: boolean,
+  flows?: Map<ts.SourceFile, KnownTypes>,
 ): readonly ProvenDeclaration[] {
   const calls = callsInSight(checker, sources, entry);
   if (calls.size === 0) return [];
@@ -63,6 +67,7 @@ export function provenTypes(
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
   const types = knownTypes(source, checker, { proven: numberOf, isScript });
+  flows?.set(source, types);
   for (const fn of calls.keys() as Iterable<NamedFunction>)
     if (fn.getSourceFile() === source)
       proven.push(...typesInFunction(fn, types, calls).filter(({ declaration }) => !declared.has(declaration)));

@@ -163,6 +163,7 @@ type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringCo
 /** The policy a declaration's lane is decided under: with whether the host calls a declaration (its export leaves). */
 type LanePolicy = SourcePolicy & { readonly hostCalled: (declaration: ts.FunctionDeclaration) => boolean };
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
+const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
 /**
  * The families whose own conversion to a primitive may re-enter ToPrimitive, a cycle only a lifted call breaks:
@@ -1126,6 +1127,8 @@ function propagatedResult(
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
   // (#9289) An object of the realm the propagation has no type for (`return Math;`).
   if ((result.flags & ts.TypeFlags.Object) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
+  // (#9554) The flow follows a value further than the propagation: `const n = true + 1; const f = () => n;`.
+  if ((result.flags & ts.TypeFlags.NumberLike) !== 0) return F64;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",
