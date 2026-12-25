@@ -10,7 +10,7 @@ import {
   whereModuleBinding,
 } from "./module-namespace-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildBuiltinVectorCall,
   type BuiltinCallArguments,
@@ -290,16 +290,16 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/**
- * `then` where SameValue holds of the local `subject` and the value `value` pushes. (#7692) With {@link testEachKey},
- * the test of a listed (object, key) pair the proven own misses and the realm's unheld keys share.
- */
-export const ifSameValue = (
-  sameValue: FuncHandle,
-  subject: number,
-  value: readonly NeutralInstr[],
-  then: NeutralInstr[],
-): NeutralInstr[] => [get(subject), ...structuredClone(value), call(sameValue), { op: "if", blockType: empty, then }];
+const COMPARABLE: readonly NeutralInstr[] = [{ op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }];
+/** `then` where the local `subject`, an object, is the object that `value` pushes. */
+export const ifSameObject = (subject: number, value: readonly NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
+  get(subject),
+  ...COMPARABLE,
+  ...structuredClone(value),
+  ...COMPARABLE,
+  { op: "object.same" },
+  { op: "if", blockType: empty, then },
+];
 /** `matched` (which takes an i32) after each SameValue of the local `key` and one of `keys`. */
 export const testEachKey = (
   sameValue: FuncHandle,
