@@ -21,7 +21,7 @@ import {
 import { type ModuleCall, PythonBody } from "./body.js";
 import { type InstanceType, isInstance } from "./classes.js";
 import { type PythonPosition, refuse } from "./diagnostics.js";
-import { isInstanceValue, none, present } from "./instances.js";
+import { none, present } from "./instances.js";
 import { lowerStatements } from "./lower-statement.js";
 import { type FunctionSignature, type ModuleStorage, type PythonFunction, PythonModule } from "./module.js";
 import { parsePython } from "./parser.js";
@@ -194,14 +194,14 @@ class ProgramBuilder implements ModuleStorage {
     builder.openBlock();
     const body = new PythonBody(builder, module, this.prelude, owner);
     definition.parameters.forEach((parameter, index) => {
-      const value = { type: parameters[index]!, id: ids[index]! };
+      const id = ids[index]!;
       // A method is only called on an instance.
-      const isSelf = index === 0 && name !== definition.name && isInstanceValue(value);
-      body.assign(parameter.name, isSelf ? present(body, value) : value, parameter, true);
+      const self = index === 0 && owner.receiver && present(body, { type: owner.receiver, id });
+      body.assign(parameter.name, self || { type: parameters[index]!, id }, parameter, true);
     });
     lowerStatements(body, definition.body, false);
-    body.shareInstance(definition);
-    body.checkInitialization();
+    body.initialization?.share(body.bound, definition);
+    body.initialization?.check();
     if (!body.bound) builder.terminate({ kind: "unreachable" });
     else if (returns === "None") builder.terminate({ kind: "return", values: [] });
     else if (isInstance(returns)) builder.terminate({ kind: "return", values: [none(body, returns).id] });

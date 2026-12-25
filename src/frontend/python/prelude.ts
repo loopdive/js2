@@ -119,8 +119,11 @@ def _float_text(value: float) -> str:
 
 def _list_text(items: list[T]) -> str:
     text = "["
-    for place in range(len(items)):
+    place = 0
+    # The text of an element can come from code that changes the list.
+    while place < len(items):
         text += repr(items[place]) if place == 0 else ", " + repr(items[place])
+        place += 1
     return text + "]"
 
 def _repeated(items: list[T], count: int) -> list[T]:

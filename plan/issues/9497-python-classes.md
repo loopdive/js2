@@ -40,6 +40,8 @@ threads that work on sealed instances were told what the frontend relies on.
 
 - `classes.ts`: a class as a type, with its struct. `instances.ts`: what code does with instances and None.
 - `targets.ts`: variable, element and field as one kind of assignment target, for `=` and the augmented forms.
+- `initialization.ts`: the proof that an instance is complete. `annotations.ts`: what Python evaluates in an annotation.
+  `texts.ts`: `str` and `repr` of every type.
 - `types.ts`: types are objects that exist once instead of a fixed set of names, so lists of anything follow.
 - The support code for lists is written once, for `list[T]`, instead of once per element type from a text template.
 
@@ -53,7 +55,11 @@ JavaScript dialect; no change under `src/ir/`; one concern per module.
 ## Result (2026-12-25)
 
 - `tests/issue-9491-python-frontend.test.ts` with the fixture `classes.py`: same output as CPython 3.13.18 on both
-  backends. About 55 further small programs run the same or are refused; none ran differently.
+  backends.
+- A review with fresh context wrote about 145 further programs, 500 random class programs and 9,000 mutations. It found
+  eleven differences in corner cases (a `__repr__` that a list calls before a name is bound, a function outside of a class
+  named `__init__`, what a `__str__` prints while `print` writes, shadowed names). Eight are fixed or refused now, with
+  tests; three are listed as known differences in the README (endless `__repr__`, Python's hints, memory on linear).
 - No file outside of `src/frontend/python/`, the tests and the plan changed, so JavaScript output is the same.
 - Median run time in ms, Node 22, one machine, one run of the comparison (3 calls for CPython, 9 for the others). "JS" is
   a hand-written equivalent in V8.

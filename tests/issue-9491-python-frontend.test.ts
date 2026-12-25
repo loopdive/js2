@@ -104,7 +104,7 @@ it("refuses what it would not run as Python does", () => {
     "def f(x) -> int:\n    return x": /the parameter 'x' needs a type/,
     "x = []": /an empty list needs a type/,
     "x = [True]": /a list of bool is not supported/,
-    "print(['a'])": /the text of a str inside of a list/,
+    "print(['a'])": /the text of a str with its quotes/,
     "x = None": /None is only supported where an instance/,
     "x = [1]\nx *= 2": /'\*=' on a list/,
     "import math\ndef math() -> int:\n    return 1\nprint(math.sqrt(4.0))": /'math'/,
@@ -123,6 +123,17 @@ it("refuses what it would not run as Python does", () => {
     "class A:\n    x: int\nA()": /has fields but no __init__/,
     "class A:\n    def same(self, other: A) -> bool:\n        return self is other": /'A' may have no value here/,
     "class A:\n    pass\nprint(A())": /A has no __repr__/,
+    "class A:\n    def __repr__(self) -> str:\n        return name\nprint([A()])\nname = 'n'":
+      /line 4, column 1: A.__repr__\(\) may run before 'name' has a value/,
+    "class A:\n    def __init__(self):\n        self.x = 1\ndef __init__(a: A) -> None:\n    a.y = 3":
+      /A has no field 'y'/,
+    "class A:\n    def f(self) -> int:\n        return __g()": /names with two underscores in front/,
+    "print(len('a'))\nlen = 5": /'len' is a variable, no function/,
+    "class A:\n    def list(self) -> int:\n        return 1\n    def all(self) -> list[int]:\n        return [1]":
+      /'list' can be the method of the class here/,
+    "list = 3\nx: list[int] = [1]": /the program gives 'list' another meaning/,
+    "class A:\n    'a' if print('hi') else 'b'": /code in a class is not supported/,
+    [`${NODE}Node(1).__init__(2)`]: /a direct call of __init__ is not supported/,
     [`${NODE}Node(1).z = 1`]: /Node has no field 'z'/,
     [`x = Node(1)\n${NODE}`]: /Node\(\) may run before 'Node' has a value/,
     "try:\n    pass\nexcept:\n    pass": /'try' is not supported/,

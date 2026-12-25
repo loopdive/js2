@@ -211,8 +211,9 @@ class StatementParser extends ExpressionParser {
       const { position } = this.token;
       if (this.accept("def")) methods.push(this.definition({ position }, name));
       else if (this.accept("pass")) this.simple(undefined);
-      else if (this.atA("str")) this.simple(this.expression());
-      else {
+      else if (this.atA("str")) {
+        if (this.simple(this.expression()).kind !== "str") refuse("code in a class is not supported", { position });
+      } else {
         const field = this.name();
         const annotation = this.accept(":") ? this.annotation() : undefined;
         if (!annotation || this.at("=")) return refuse("a value of the class itself is not supported", { position });

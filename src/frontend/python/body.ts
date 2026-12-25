@@ -4,10 +4,11 @@ import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrLabelId, IrValueId } from "../../ir/core/nodes.js";
 import { asVal, type IrType } from "../../ir/core/types.js";
 import { refuse } from "./diagnostics.js";
-import { type InstanceType, isInstance } from "./classes.js";
+import { Initialization } from "./initialization.js";
 import type { ModuleVariable, PythonFunction, PythonModule } from "./module.js";
-import type { Annotation, Expression, Node, Statement } from "./syntax.js";
-import { irTypeOf, type ListType, type ResultType, sharedStorage, storageType, type ValueType } from "./types.js";
+import { assignedNames } from "./names.js";
+import type { Annotation, Expression, Node } from "./syntax.js";
+import { irTypeOf, type ListType, type ResultType, sharedStorage, ownStorage, type ValueType } from "./types.js";
 
 /** Bounds of an integer that are known without running the program. */
 export interface IntRange {
@@ -33,22 +34,10 @@ export interface Loop {
   readonly breaks: Bound[];
 }
 
-/** A place in the code, and what is bound there. */
-interface BoundAt extends Node {
-  readonly bound: ReadonlySet<string>;
-}
-
 /** A call from the module's own code, which runs while the module's names are being bound. */
-export interface ModuleCall extends BoundAt {
+export interface ModuleCall extends Node {
+  readonly bound: ReadonlySet<string>;
   readonly name: string;
-}
-
-/** The body of `__init__`: what it assigns to `self` are the fields, and nobody else may see it before it has them all. */
-interface Initialization {
-  readonly type: InstanceType;
-  readonly self: string;
-  /** Where other code gets the instance. */
-  readonly shared: BoundAt[];
 }
 
 type Place = { readonly type: ValueType } & (
@@ -61,7 +50,8 @@ export class PythonBody {
   bound: Bound;
   readonly loops: Loop[] = [];
   readonly moduleCalls: ModuleCall[] = [];
-  private readonly initialization: Initialization | undefined;
+  /** In `__init__`. */
+  readonly initialization: Initialization | undefined;
   private readonly places = new Map<string, Place>();
   /** How often the text assigns each local variable; the module's own code has none. */
   private readonly assignments: ReadonlyMap<string, number>;
@@ -74,16 +64,15 @@ export class PythonBody {
     /** Absent: the module's own code. */
     readonly owner?: PythonFunction,
   ) {
-    const names = owner ? assignedNames(owner.definition.body) : { globals: [], locals: [] };
+    const names = assignedNames(owner?.definition.body ?? []);
     this.globals = new Set(names.globals);
     const counts = new Map<string, number>();
     const parameters = owner?.definition.parameters ?? [];
     for (const name of [...parameters.map((parameter) => parameter.name), ...names.locals])
       if (!this.globals.has(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
     this.assignments = counts;
-    const type = owner?.parameters[0];
-    if (owner?.definition.name === "__init__" && type && isInstance(type))
-      this.initialization = { type, self: parameters[0]!.name, shared: [] };
+    if (owner?.receiver && owner.definition.name === "__init__")
+      this.initialization = new Initialization(owner.receiver, parameters[0]!.name);
     this.bound = new Set();
   }
 
@@ -93,11 +82,11 @@ export class PythonBody {
 
   /** Whether a name is a variable here, whatever else it could mean. */
   isVariable(name: string): boolean {
-    return this.assignments.has(name) || this.module.variable(name) !== undefined;
+    return this.assignments.has(name) || this.module.assigned.has(name);
   }
 
   read(name: string, at: Node): PythonValue {
-    if (name === this.initialization?.self) this.shareInstance(at);
+    if (name === this.initialization?.self) this.initialization.share(this.bound, at);
     return this.valueOf(name, at);
   }
 
@@ -110,7 +99,7 @@ export class PythonBody {
     const { type } = place;
     const id =
       place.kind === "slot"
-        ? this.builder.emitSlotReadAs(place.slot, storageType(type))
+        ? this.builder.emitSlotReadAs(place.slot, ownStorage(type))
         : this.builder.emitGlobalGet(place.ref, sharedStorage(type));
     return this.fromStorage(type, id);
   }
@@ -127,39 +116,11 @@ export class PythonBody {
     return asVal(storage)?.kind === "externref" ? this.builder.emitCoerceToExternref(id) : id;
   }
 
-  /**
-   * The instance that `__init__` works on where `object` names it, with the name under which `bound` keeps the field
-   * `field`.
-   */
-  unfinished(object: Expression, field: string): { readonly self: PythonValue; readonly key: string } | undefined {
-    const self = this.initialization?.self;
-    if (object.kind !== "name" || object.name !== self) return undefined;
-    return { self: this.valueOf(self, object), key: `${self}.${field}` };
-  }
-
-  /** Other code sees the instance from here on: the caller, or a function that gets it. */
-  shareInstance({ position }: Node): void {
-    if (this.initialization && this.bound) this.initialization.shared.push({ position, bound: this.bound });
-  }
-
-  /** Once the body is translated: refuse it if other code could see an instance without all its fields. */
-  checkInitialization(): void {
-    if (!this.initialization) return;
-    const { type, self, shared } = this.initialization;
-    for (const { bound, position } of shared)
-      for (const field of type.fieldNames)
-        if (!bound.has(`${self}.${field}`)) refuse(`'${self}.${field}' may have no value here`, { position });
-  }
-
-  /** Python evaluates `annotation` here, so what it names has to be bound. */
-  evaluate(annotation: Annotation): void {
-    if (this.module.defersAnnotations) return;
-    if (annotation.kind === "list") this.evaluate(annotation.element);
-    else if (annotation.kind === "optional") {
-      if (annotation.type.kind === "quoted") refuse("write the quotes around the whole type: 'X | None'", annotation);
-      this.evaluate(annotation.type);
-    } else if (annotation.kind === "name" && this.module.class(annotation.name))
-      this.useOfModule(annotation.name, annotation);
+  /** The instance that `__init__` works on, where `object` names it. */
+  unfinished(object: Expression): { readonly initialization: Initialization; readonly self: PythonValue } | undefined {
+    const { initialization } = this;
+    if (object.kind !== "name" || object.name !== initialization?.self) return undefined;
+    return { initialization, self: this.valueOf(object.name, object) };
   }
 
   typeNamed(annotation: Annotation): ValueType {
@@ -189,7 +150,7 @@ export class PythonBody {
       refuse(`'${name}' is of type ${place.type} and cannot hold a value of type ${value.type}`, at);
     this.bind(name);
     if (place.kind === "value") return;
-    if (place.kind === "slot") this.builder.emitSlotWrite(place.slot, this.intoStorage(value, storageType(value.type)));
+    if (place.kind === "slot") this.builder.emitSlotWrite(place.slot, this.intoStorage(value, ownStorage(value.type)));
     else this.builder.emitGlobalSet(place.ref, this.intoStorage(value, sharedStorage(value.type)));
   }
 
@@ -199,7 +160,7 @@ export class PythonBody {
   }
 
   call(callee: PythonFunction, args: readonly PythonValue[], at: Node): PythonValue | undefined {
-    if (callee.module === this.module) this.useOfCallee(callee.name, at);
+    this.useOfCallee(callee, at);
     const { returns } = callee;
     const ids = args.map(({ id }) => id);
     if (returns !== "None")
@@ -211,8 +172,9 @@ export class PythonBody {
     return undefined;
   }
 
-  /** Note that the code here runs the function or makes an instance of the class `name`. */
-  useOfCallee(name: string, at: Node): void {
+  /** Note that the code here runs a function or makes an instance of a class. */
+  useOfCallee({ module, name }: Pick<PythonFunction, "module" | "name">, at: Node): void {
+    if (module !== this.module) return;
     if (this.owner) this.useOfModule(name, at);
     else if (this.bound) this.moduleCalls.push({ name, bound: this.bound, position: at.position });
   }
@@ -270,7 +232,7 @@ export class PythonBody {
         : {
             kind: "slot",
             type,
-            slot: this.declareSlot(name, storageType(type)),
+            slot: this.declareSlot(name, ownStorage(type)),
           };
     this.places.set(name, place);
     return place;
@@ -283,35 +245,4 @@ const NOWHERE: Node = { position: { line: 0, column: 0 } };
 /** What is bound where two ways meet. */
 export function meet(left: Bound, right: Bound): Bound {
   return left && right ? new Set([...left].filter((name) => right.has(name))) : (left ?? right);
-}
-
-function assignedNames(statements: readonly Statement[]): {
-  globals: string[];
-  locals: string[];
-} {
-  const globals: string[] = [];
-  const locals: string[] = [];
-  const visit = (statement: Statement): void => {
-    switch (statement.kind) {
-      case "global":
-        globals.push(...statement.names);
-        return;
-      case "assign":
-      case "augmented":
-        if (statement.target.kind === "name") locals.push(statement.target.name);
-        return;
-      case "if":
-        statement.then.forEach(visit);
-        statement.otherwise.forEach(visit);
-        return;
-      case "for":
-        locals.push(statement.target);
-        statement.body.forEach(visit);
-        return;
-      case "while":
-        statement.body.forEach(visit);
-    }
-  };
-  statements.forEach(visit);
-  return { globals, locals };
 }

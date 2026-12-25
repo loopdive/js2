@@ -4,7 +4,7 @@ import { irBool } from "../../ir/numeric/boolean-brand.js";
 import type { PythonBody, PythonValue } from "./body.js";
 import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
-import { callListMethod, indexed, joined, newList, textOf, truth } from "./containers.js";
+import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { construct, isInstanceValue, isSame, methodOf, none, readField } from "./instances.js";
 import type { PythonFunction } from "./module.js";
@@ -20,6 +20,7 @@ import {
 } from "./numbers.js";
 import { runtimeCall } from "./runtime-calls.js";
 import type { ArithmeticOperator, ComparisonOperator, Expression, ExpressionOf, Node } from "./syntax.js";
+import { textOf } from "./texts.js";
 import { irTypeOf, isList, isNumeric, listOf, type ValueType } from "./types.js";
 
 type Lower<K extends Expression["kind"]> = (
@@ -108,8 +109,8 @@ const LOWER: { readonly [K in Expression["kind"]]: Lower<K> } = {
       (type) => lowerExpression(body, at.whenFalse, type),
     ),
   attribute: (body, at) => {
-    const own = body.unfinished(at.object, at.name);
-    if (own) body.checkBound(own.key, at);
+    const own = body.unfinished(at.object);
+    if (own) body.checkBound(own.initialization.keyOf(at.name), at);
     return readField(body, own?.self ?? lowerExpression(body, at.object), at.name, at);
   },
   index: (body, at) => indexed(body, lowerExpression(body, at.object), lowerExpression(body, at.index), at),

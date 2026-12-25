@@ -139,6 +139,19 @@ class Child:
 print(Child(Parent(Child(Parent(None)))).size)
 
 
+class Loud:
+    def __init__(self, items: list[int]) -> None:
+        self.items = items
+
+    def __repr__(self) -> str:
+        self.items.append(len(self.items))
+        print("<", end="")
+        return f"Loud {self.items}"
+
+
+print("before", Loud([]), [Loud([5]), None], sep="|", end="!\n")
+
+
 def last(nodes: list[Node]) -> int:
     node: Node | None = None
     for node in nodes:

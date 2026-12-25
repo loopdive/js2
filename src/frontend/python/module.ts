@@ -2,8 +2,9 @@
 /** The names a module defines: its functions, its classes and its variables. */
 import type { IrFuncRef, IrGlobalRef } from "../../ir/core/value-references.js";
 import type { IrClassId } from "../../shared/contracts/ir-identity.js";
-import { InstanceType, methodName } from "./classes.js";
+import { InstanceType, isInstance, methodName } from "./classes.js";
 import { refuse } from "./diagnostics.js";
+import { assignedNames } from "./names.js";
 import type { Annotation, ClassDefinition, FunctionDefinition, Node, Statement } from "./syntax.js";
 import { isScalar, listOf, type ResultType, type ValueType } from "./types.js";
 
@@ -15,6 +16,8 @@ export interface FunctionSignature {
   readonly definition: FunctionDefinition;
   readonly parameters: readonly ValueType[];
   readonly returns: ResultType;
+  /** The class whose method it is. */
+  readonly receiver: InstanceType | undefined;
   /** What `T` stands for in a function of the prelude that is written for lists of any type. */
   readonly element: ValueType | undefined;
 }
@@ -36,7 +39,7 @@ export interface ModuleStorage {
   /** The function that makes an instance and runs `__init__` on it. */
   constructorRef(type: InstanceType): IrFuncRef;
   variableRef(module: PythonModule, name: string, type: ValueType): IrGlobalRef;
-  classId(definition: ClassDefinition): IrClassId;
+  classId(): IrClassId;
   /** Translate the body of `callee` now, if that has not begun yet. */
   lower(callee: PythonFunction): void;
 }
@@ -46,6 +49,8 @@ export class PythonModule {
   readonly imports: ReadonlySet<string>;
   /** Python does not evaluate the annotations: `from __future__ import annotations`. */
   readonly defersAnnotations: boolean;
+  /** The variables that its own code assigns, now or later. */
+  readonly assigned: ReadonlySet<string>;
   private readonly definitions = new Map<string, FunctionDefinition | ClassDefinition>();
   private readonly functions = new Map<string, PythonFunction>();
   private readonly classes = new Map<string, InstanceType>();
@@ -59,6 +64,7 @@ export class PythonModule {
   ) {
     this.imports = new Set(statements.flatMap((statement) => (statement.kind === "import" ? statement.module : [])));
     this.defersAnnotations = statements.some(({ kind }) => kind === "future");
+    this.assigned = new Set(assignedNames(statements).locals);
     for (const statement of statements)
       if (statement.kind === "function") this.define(statement.name, statement);
       else if (statement.kind === "class") {
@@ -88,7 +94,9 @@ export class PythonModule {
     if (!found) {
       const parameters = definition.parameters.map(({ annotation }) => this.typeOf(annotation, element));
       const returns = definition.returns ? this.resultOf(definition.returns, element) : "None";
-      const signature = { module: this, name, definition, parameters, returns, element };
+      const [first] = parameters;
+      const receiver = name !== definition.name && first && isInstance(first) ? first : undefined;
+      const signature = { module: this, name, definition, parameters, returns, receiver, element };
       found = { ...signature, ref: this.storage.functionRef(signature), needs: new Set() };
       this.functions.set(key, found);
     }
@@ -100,7 +108,7 @@ export class PythonModule {
     if (definition?.kind !== "class") return undefined;
     let found = this.classes.get(name);
     if (!found) {
-      found = new InstanceType(this, definition, this.storage.classId(definition));
+      found = new InstanceType(this, definition, this.storage.classId());
       // First, because a field can hold an instance of the same class.
       this.classes.set(name, found);
       found.defineMembers();
@@ -128,21 +136,28 @@ export class PythonModule {
       case "optional": {
         const type = this.typeOf(annotation.type, element);
         // Every instance can be None.
-        return type instanceof InstanceType ? type : refuse(`'${type} | None' is not supported`, annotation);
+        return isInstance(type) ? type : refuse(`'${type} | None' is not supported`, annotation);
       }
       case "list": {
+        if (this.givesMeaning("list")) refuse("the program gives 'list' another meaning", annotation);
         const inside = this.typeOf(annotation.element, element);
         return listOf(inside) ?? refuse(`a list of ${inside} is not supported`, annotation);
       }
       case "name": {
         const { name } = annotation;
         if (element && name === "T") return element;
-        const type = this.class(name) ?? name;
-        return typeof type !== "string" || isScalar(type)
-          ? type
+        const type = this.class(name);
+        if (type) return type;
+        return isScalar(name) && !this.givesMeaning(name)
+          ? name
           : refuse(`the type '${name}' is not supported`, annotation);
       }
     }
+  }
+
+  /** Whether the program itself says what `name` is. */
+  private givesMeaning(name: string): boolean {
+    return this.definitions.has(name) || this.assigned.has(name);
   }
 
   private resultOf(annotation: Annotation, element?: ValueType): ResultType {

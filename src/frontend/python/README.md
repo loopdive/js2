@@ -38,6 +38,11 @@ line and the reason. Known differences:
   as `NameError`.
 - Without `from __future__ import annotations`, a class whose annotation Python
   would evaluate too early is refused; Python raises `NameError` there.
+- The text of an instance whose `__repr__` comes back to the same list ends in a
+  host error; Python writes `[...]` there.
+- An `AttributeError` comes without Python's hint "Did you mean".
+- On linear memory nothing is freed yet, so a program that makes instances
+  without end runs out of memory.
 - The code has to be valid Python; not every syntax error is reported.
 
 Types come from the annotations of parameters and results and from the first
@@ -68,7 +73,8 @@ generators, slices, and everything else.
 
 `tokens.ts` → `expressions.ts`, `parser.ts` (tree: `syntax.ts`) →
 `lower-statement.ts`, `lower-expression.ts` (with `numbers.ts`,
-`containers.ts`, `instances.ts`, `targets.ts`, `builtins.ts`,
-`runtime-calls.ts`; state: `body.ts`, `module.ts`; types: `types.ts`,
+`containers.ts`, `instances.ts`, `texts.ts`, `targets.ts`, `annotations.ts`,
+`builtins.ts`, `runtime-calls.ts`; state: `body.ts`, `initialization.ts`,
+`module.ts`; types: `types.ts`,
 `classes.ts`) → `program.ts`, the whole program.
 `src/compiler/python-program.ts` compiles and runs it.

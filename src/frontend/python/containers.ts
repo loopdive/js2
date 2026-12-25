@@ -6,13 +6,12 @@ import { irIntrinsicFuncRef } from "../../ir/core/callable-bindings.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
 import { irVecElemSetSymbol } from "../../ir/vector-runtime.js";
 import type { ListValue, PythonBody, PythonValue } from "./body.js";
-import { isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
-import { instanceText, isInstanceValue, isNotNone } from "./instances.js";
+import { isInstanceValue, isNotNone } from "./instances.js";
 import { floatConstant, rangeOf } from "./numbers.js";
-import { numberText, partOfText } from "./runtime-calls.js";
+import { partOfText } from "./runtime-calls.js";
 import type { Node } from "./syntax.js";
-import { sharedStorage, F64, I32, isList, type ListType, type ScalarType, STRING } from "./types.js";
+import { sharedStorage, F64, I32, isList, type ListType } from "./types.js";
 
 const isListValue = (value: PythonValue): value is ListValue => isList(value.type);
 
@@ -138,48 +137,6 @@ export function callListMethod(
   if (!isListValue(object) || !Object.hasOwn(LIST_METHODS, name))
     return refuse(`the method '${name}' of ${object.type} is not supported`, at);
   return LIST_METHODS[name]!(body, object, args, at);
-}
-
-/** What `str(value)` returns. */
-export function textOf(body: PythonBody, value: PythonValue, at: Node): IrValueId {
-  if (value.type === "str") return value.id;
-  return isInstanceValue(value) ? instanceText(body, value, ["__str__", "__repr__"], at) : reprOf(body, value, at);
-}
-
-/** What `repr(value)` returns. */
-export function reprOf(body: PythonBody, value: PythonValue, at: Node): IrValueId {
-  const { builder } = body;
-  if (isInstanceValue(value)) return instanceText(body, value, ["__repr__"], at);
-  if (isListValue(value)) {
-    checkElementText(value.type, at);
-    return body.callListPrelude("_list_text", value).id;
-  }
-  switch (value.type as ScalarType) {
-    case "str":
-      return refuse(NO_TEXT_REPR, at);
-    case "int": {
-      const { min, max } = rangeOf(value);
-      return min === max ? builder.emitStringConst(String(min)) : numberText(body, value.id);
-    }
-    case "bool":
-      return builder.emitIfElseValue(
-        value.id,
-        () => builder.emitStringConst("True"),
-        () => builder.emitStringConst("False"),
-        STRING,
-      );
-    case "float":
-      return body.callPrelude("_float_text", value).id;
-  }
-}
-
-const NO_TEXT_REPR = "the text of a str inside of a list, with its quotes, is not supported";
-
-/** The prelude asks for the text of each element, at no place in the program: refuse here what it cannot get. */
-function checkElementText({ element }: ListType, at: Node): void {
-  if (isList(element)) checkElementText(element, at);
-  else if (element === "str") refuse(NO_TEXT_REPR, at);
-  else if (isInstance(element) && !element.method("__repr__")) refuse(`${element} has no __repr__`, at);
 }
 
 export function joined(body: PythonBody, texts: readonly IrValueId[]): PythonValue {

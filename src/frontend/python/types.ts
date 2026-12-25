@@ -66,4 +66,4 @@ export function listOf(element: ValueType): ListType | undefined {
 }
 
 /** What a local variable or a field holds: an instance keeps its type there. */
-export const storageType = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));
+export const ownStorage = (type: ValueType): IrType => (type === "str" || isList(type) ? EXTERNREF : irTypeOf(type));

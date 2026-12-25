@@ -7,7 +7,7 @@ import { type InstanceType, isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { PythonFunction } from "./module.js";
 import type { Node } from "./syntax.js";
-import { storageType, type ValueType } from "./types.js";
+import { ownStorage, type ValueType } from "./types.js";
 
 export type InstanceValue = PythonValue & { readonly type: InstanceType };
 export const isInstanceValue = (value: PythonValue): value is InstanceValue => isInstance(value.type);
@@ -18,7 +18,8 @@ export const none = ({ builder }: PythonBody, type: InstanceType): InstanceValue
 });
 
 /** Whether `value` is surely no None, by the type of what carries it. */
-const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean => builder.typeOf(id).kind === "class";
+export const isPresent = ({ builder }: PythonBody, { id }: InstanceValue): boolean =>
+  builder.typeOf(id).kind === "class";
 
 /** `value`, which is no None. */
 export const present = (body: PythonBody, value: InstanceValue): InstanceValue =>
@@ -49,14 +50,14 @@ function fieldOf(
 export function readField(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
   const { instance, type } = fieldOf(object, name, at);
   const { id } = checked(body, instance, "_no_attribute", name);
-  return body.fromStorage(type, body.builder.emitClassGet(id, name, storageType(type)));
+  return body.fromStorage(type, body.builder.emitClassGet(id, name, ownStorage(type)));
 }
 
 export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
   const { instance, type } = fieldOf(object, name, at);
   if (type !== value.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
   const { id } = checked(body, instance, "_no_attribute_to_set", name);
-  body.builder.emitClassSet(id, name, body.intoStorage(value, storageType(type)));
+  body.builder.emitClassSet(id, name, body.intoStorage(value, ownStorage(type)));
 }
 
 /** The method `name` of an instance, bound to it: Python looks it up before it evaluates the arguments. */
@@ -66,15 +67,17 @@ export function methodOf(
   name: string,
   at: Node,
 ): { readonly instance: InstanceValue; readonly method: PythonFunction } {
+  // None has these too.
+  if (name.startsWith("__")) refuse(`a direct call of ${name} is not supported`, at);
   const method = object.type.method(name) ?? refuse(`${object.type} has no method '${name}'`, at);
   return { instance: checked(body, object, "_no_attribute", name), method };
 }
 
 /** `type(…)`; `args` are those of `__init__` without the instance. */
 export function construct(body: PythonBody, type: InstanceType, args: readonly PythonValue[], at: Node): PythonValue {
-  body.useOfCallee(type.definition.name, at);
+  body.useOfCallee({ module: type.module, name: type.definition.name }, at);
   const initializer = type.method("__init__");
-  if (initializer) body.useOfCallee(initializer.name, at);
+  if (initializer) body.useOfCallee(initializer, at);
   const ids = args.map(({ id }) => id);
   const made = body.builder.emitCall(type.module.constructorRef(type), ids, type.irType);
   return present(body, { type, id: made });
@@ -88,19 +91,3 @@ export const isNotNone = (body: PythonBody, value: InstanceValue): IrValueId =>
   isPresent(body, value)
     ? body.builder.emitConst({ kind: "bool", value: true }, irBool())
     : body.builder.emitUnary("i32.eqz", body.builder.emitRefIsNull(value.id), irBool());
-
-/** `str(value)`, or `repr(value)` where `names` leaves `__str__` out. */
-export function instanceText(
-  body: PythonBody,
-  value: InstanceValue,
-  names: readonly ("__str__" | "__repr__")[],
-  at: Node,
-): IrValueId {
-  const { builder } = body;
-  const method = names.map((name) => value.type.method(name)).find((found) => found);
-  if (!method) return refuse(`${value.type} has no ${names.at(-1)}, and its address is no text to rely on`, at);
-  const text = (): IrValueId => body.call(method, [present(body, value)], at)!.id;
-  return isPresent(body, value)
-    ? text()
-    : body.choose("str", builder.emitRefIsNull(value.id), () => builder.emitStringConst("None"), text).id;
-}

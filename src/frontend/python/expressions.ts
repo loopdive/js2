@@ -54,6 +54,8 @@ export class ExpressionParser {
   protected name(): string {
     const token = this.take();
     if (token.kind !== "name" || KEYWORDS.has(token.text)) refuse(`expected a name but found '${token.text}'`, token);
+    // Inside of a class such a name stands for another one.
+    if (/^__.*(?<!__)$/.test(token.text)) refuse("names with two underscores in front are not supported", token);
     return token.text;
   }
 
@@ -193,7 +195,10 @@ export class ExpressionParser {
         if (token.text === "True" || token.text === "False")
           return { kind: "bool", value: token.text === "True", position };
         if (token.text === "None") return { kind: "none", position };
-        if (!KEYWORDS.has(token.text)) return { kind: "name", name: token.text, position };
+        if (!KEYWORDS.has(token.text)) {
+          this.index--;
+          return { kind: "name", name: this.name(), position };
+        }
         break;
       case "operator":
         if (token.text === "[")

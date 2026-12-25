@@ -2,16 +2,18 @@
 /** Python's statements as IR. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
 import { irBool } from "../../ir/numeric/boolean-brand.js";
+import { requireBound, requireMembers, requireSignature } from "./annotations.js";
 import { type Bound, meet, type PythonBody, type PythonValue } from "./body.js";
 import { LIBRARY } from "./builtins.js";
 import { methodName } from "./classes.js";
-import { elementAt, joined, lengthOf, textOf, truth, withinLength } from "./containers.js";
+import { elementAt, joined, lengthOf, truth, withinLength } from "./containers.js";
 import { refuse } from "./diagnostics.js";
 import { isOwnName, lowerAs, lowerCall, lowerExpression, operated } from "./lower-expression.js";
 import { floatConstant, intConstant, MAX_INT, rangeOf } from "./numbers.js";
 import { writeText } from "./runtime-calls.js";
-import type { Expression, ExpressionOf, FunctionDefinition, Statement, StatementOf } from "./syntax.js";
+import type { Expression, ExpressionOf, Statement, StatementOf } from "./syntax.js";
 import { targetOf, targetType } from "./targets.js";
+import { textOf } from "./texts.js";
 import { F64, I32, isList } from "./types.js";
 
 /** The exceptions whose message is the text they are raised with. */
@@ -32,16 +34,13 @@ type Lower<K extends Statement["kind"]> = (body: PythonBody, statement: Statemen
 const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
   function: (body, at, nested) => {
     if (body.owner || nested) refuse("a function inside of another statement is not supported", at);
-    evaluateSignature(body, at);
+    requireSignature(body, at);
     body.bind(at.name);
   },
   class: (body, at, nested) => {
     if (body.owner || nested) refuse("a class inside of another statement is not supported", at);
-    for (const { annotation } of at.fields) body.evaluate(annotation);
-    for (const method of at.methods) {
-      evaluateSignature(body, method);
-      body.bind(methodName(at.name, method.name));
-    }
+    requireMembers(body, at);
+    for (const { name } of at.methods) body.bind(methodName(at.name, name));
     body.bind(at.name);
   },
   import: (body, at, nested) => {
@@ -63,13 +62,13 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     const lowered = known ? lowerAs(body, value, known, "the value") : lowerExpression(body, value);
     targetOf(body, target, !nested).write(lowered);
     // In a function Python does not evaluate it.
-    if (annotation && !body.owner) body.evaluate(annotation);
+    if (annotation && !body.owner) requireBound(body, annotation);
   },
   augmented: (body, { target, operator, value }) => {
-    const place = targetOf(body, target, false);
-    const old = place.read();
+    const written = targetOf(body, target, false);
+    const old = written.read();
     if (isList(old.type)) refuse(`'${operator}=' on a list, which changes it in place, is not supported`, target);
-    place.write(operated(body, operator, old, lowerExpression(body, value), target));
+    written.write(operated(body, operator, old, lowerExpression(body, value), target));
   },
   if: (body, { condition, then, otherwise }) => {
     const cond = truth(body, lowerExpression(body, condition));
@@ -122,7 +121,7 @@ const LOWER: { readonly [K in Statement["kind"]]: Lower<K> } = {
     } else if (at.value && at.value.kind !== "none")
       refuse(`${owner.name}() has to declare the type of what it returns: def f() -> int`, at);
     else {
-      body.shareInstance(at);
+      body.initialization?.share(body.bound, at);
       builder.emitEarlyReturn(null);
     }
     body.bound = undefined;
@@ -158,11 +157,6 @@ export function lowerStatements(body: PythonBody, statements: readonly Statement
 
 const lowerBlock = (body: PythonBody, statements: readonly Statement[]): IrInstr[] =>
   body.builder.collectBodyInstrs(() => lowerStatements(body, statements, true));
-
-function evaluateSignature(body: PythonBody, { parameters, returns }: FunctionDefinition): void {
-  for (const { annotation } of parameters) body.evaluate(annotation);
-  if (returns) body.evaluate(returns);
-}
 
 /** Emit a loop, behind which `after` is bound besides what every `break` had bound. */
 function loop(

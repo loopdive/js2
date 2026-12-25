@@ -33,15 +33,15 @@ export function targetOf(body: PythonBody, target: Expression, once: boolean): T
     }
     case "attribute": {
       const { name } = target;
-      const own = body.unfinished(target.object, name);
+      const own = body.unfinished(target.object);
       if (own)
         return {
           read: () => lowerExpression(body, target),
           write: (value) => {
-            const { type } = own.self;
-            if (isInstance(type) && !type.knows(name)) type.defineField(name, value.type, target);
-            writeField(body, own.self, name, value, target);
-            body.bind(own.key);
+            const { initialization, self } = own;
+            if (!initialization.type.knows(name)) initialization.type.defineField(name, value.type, target);
+            writeField(body, self, name, value, target);
+            body.bind(initialization.keyOf(name));
           },
         };
       const object = lowerExpression(body, target.object);

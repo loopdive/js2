@@ -11,7 +11,7 @@ import type { IrClassId } from "../../shared/contracts/ir-identity.js";
 import type { PythonFunction, PythonModule } from "./module.js";
 import { refuse } from "./diagnostics.js";
 import type { ClassDefinition, FunctionDefinition, Node } from "./syntax.js";
-import { ReferenceType, type ResultType, storageType, type ValueType } from "./types.js";
+import { ReferenceType, type ResultType, ownStorage, type ValueType } from "./types.js";
 
 /** The special methods whose meaning this frontend knows, and what they return. */
 const SPECIAL_METHODS: ReadonlyMap<string, ResultType> = new Map([
@@ -75,7 +75,7 @@ export class InstanceType extends ReferenceType {
     if (name.startsWith("__")) refuse(`the field '${name}' is not supported`, at);
     if (this.knows(name)) refuse(`the field '${name}' is declared twice`, at);
     if (this.method(name)) refuse(`'${name}' is a field and a method`, at);
-    const storage = storageType(type);
+    const storage = ownStorage(type);
     this.fields.set(name, type);
     this.layout.push({ name, type: storage });
     this.contents.push(storage);
