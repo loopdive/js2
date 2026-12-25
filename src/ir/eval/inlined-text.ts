@@ -13,6 +13,7 @@
  * in a function that stands at the script's start, one that `Function` makes where strict code cannot hold it
  * (`sloppy-function-call.ts`).
  */
+import { globalEvalCallee } from "../../eval-call-shape.js";
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
@@ -38,7 +39,7 @@ export function inlinedText(
   kind: TextKind,
 ): string | undefined {
   const { script, text, direct } = site;
-  const { facts, fresh, late, declaring } = rewrite;
+  const { facts, fresh, late, ownEval, declaring } = rewrite;
   const isEval = kind !== "script";
   if (!hasMeaningInCaller(site)) return undefined;
   const isSloppy = isSloppyInStrictCaller(call, site, rewrite);
@@ -49,7 +50,9 @@ export function inlinedText(
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
-  const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript);
+  const callee = globalEvalCallee(call)?.evalIdentifier;
+  const evalIsBuiltin = callee !== undefined && facts.isBuiltin(callee) && !ownEval.has(body!);
+  const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript, evalIsBuiltin);
   const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
     places &&
@@ -63,12 +66,14 @@ export function inlinedText(
   if (!declarations) return undefined;
   const namesAt = (wanted: NamePlace) => [...places].filter(([, place]) => place === wanted).map(([name]) => name);
   const [freshNames, lateNames] = [namesAt("fresh"), namesAt("late")];
-  if (freshNames.length + lateNames.length > 0) {
+  const givesOwnEval = places.get("eval") === "built-in";
+  if (freshNames.length + lateNames.length > 0 || givesOwnEval) {
     // The caller has its `var`s whatever the guess is worth.
     if (kind === "guess") return undefined;
     declaring.add(call);
   }
   if (freshNames.length > 0) fresh.set(body!, new Set([...freshBefore, ...freshNames]));
+  if (givesOwnEval) ownEval.add(body!);
   if (lateNames.length > 0) {
     const statement = statementRunningOnce(body!.parent, call)!;
     late.set(statement, [...(late.get(statement) ?? []), ...lateNames]);

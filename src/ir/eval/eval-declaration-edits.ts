@@ -83,6 +83,7 @@ export function declarationEdits(
   const checked = observesGlobalObject ? [...places.keys()] : globals;
   // §16.1.7 asks of every name whether it can be declared, then makes the functions, then the `var`s.
   const created = [
+    ...(places.get("eval") === "built-in" ? ["eval = void 0;"] : []),
     ...(held ? checked.map((name) => checkDeclarable(name, receiver, functions.has(name), held)) : []),
     ...globals.filter((name) => functions.has(name)).map((name) => createFunction(name, receiver, held)),
     ...globals.filter((name) => !functions.has(name)).map((name) => createVar(name, receiver, held)),

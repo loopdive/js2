@@ -25,10 +25,11 @@ import { WRITTEN_NAME_PREFIX } from "./written-names.js";
  * - `fresh`: a `var` the caller gets, which nothing outside the text names, or only code after the call;
  * - `late`: a `let` at the call's statement, for a name that means nothing before it, so that a read there throws the
  *   same ReferenceError;
+ * - `built-in`: the name `eval` as a `var` that starts as the realm's function, which the name means until the text runs;
  * - `global`: a property the text creates on the global object;
  * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4).
  */
-export type NamePlace = "caller" | "fresh" | "late" | "global" | "hidden";
+export type NamePlace = "caller" | "fresh" | "late" | "built-in" | "global" | "hidden";
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
@@ -36,7 +37,8 @@ export type NamePlaces = ReadonlyMap<string, NamePlace>;
 /**
  * Undefined where a name has no such place. `freshBefore`: what earlier evals of the caller declared so.
  * `observesGlobalObject`: code may see a global the source does not spell. `atScript`: the text runs in a function of
- * the script's own level, where no binding around the call hides a global one.
+ * the script's own level, where no binding around the call hides a global one. `evalIsBuiltin`: only this text may
+ * give the name `eval` another meaning.
  */
 export function placeNames(
   call: ts.CallExpression,
@@ -44,6 +46,7 @@ export function placeNames(
   freshBefore: ReadonlySet<string>,
   observesGlobalObject: boolean,
   atScript: boolean,
+  evalIsBuiltin: boolean,
 ): NamePlaces | undefined {
   const { script, direct } = site;
   const places = new Map<string, NamePlace>();
@@ -70,6 +73,7 @@ export function placeNames(
     if (!isSeen && !isHidden && !runsAgain) return "text";
     if (isCallers) return "caller";
     if (isGlobal) return "global";
+    if (name === "eval") return evalIsBuiltin && !runsAgain && !deletesName(owner) ? "built-in" : undefined;
     if (!isSeen || (namedOnlyAfter(owner, call, name) && !deletesName(owner))) return "fresh";
     return !observesGlobalObject && isUnresolvableBefore(owner, call, name) ? "late" : undefined;
   };

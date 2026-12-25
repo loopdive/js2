@@ -7,6 +7,7 @@ import {
   assignedValue,
   isAssignmentOperator,
   isStoreOnlyTarget,
+  isNonReferenceName,
   isStoreTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
@@ -34,6 +35,14 @@ function instancePrototype(node: ts.Node): ts.Expression | undefined {
   return memberName(skipOuterExpressions(node.left)) === "prototype" ? assignedValue(node) : undefined;
 }
 
+/** `Function` as a value: neither what a call or `new` calls nor the object of a member. */
+function isFunctionValue(node: ts.Node): boolean {
+  if (!ts.isIdentifier(node) || node.text !== "Function" || isNonReferenceName(node)) return false;
+  const { parent } = node;
+  const reads = ts.isCallExpression(parent) || ts.isNewExpression(parent) || ts.isPropertyAccessExpression(parent);
+  return !(reads && parent.expression === node);
+}
+
 /** A function, or a call or `new` of `Function`, `Function.prototype`, or the prototype of another value. */
 function spellsFunction(value: ts.Expression): boolean {
   if (ts.isFunctionExpression(value) || ts.isArrowFunction(value) || ts.isClassExpression(value)) return true;
@@ -50,6 +59,7 @@ export function functionPrototypeSurvey() {
   const functionNames = new Set<string>();
   const givenNames = new Set<string>();
   let [givesFunction, readsPrototypes, createIsValue] = [false, false, false];
+  let [givesNewTarget, passesFunction] = [false, false];
   return {
     note(node: ts.Node, created: ts.Expression | undefined): void {
       const given = created ?? instancePrototype(node);
@@ -66,14 +76,22 @@ export function functionPrototypeSurvey() {
           spellsFunction(skipOuterExpressions(node.initializer)));
       if (isFunction && node.name && ts.isIdentifier(node.name)) functionNames.add(node.name.text);
       const member = memberName(node);
+      givesNewTarget ||= member === "construct" && ts.isCallExpression(node.parent) && node.parent.arguments.length > 2;
+      passesFunction ||= isFunctionValue(node);
       readsPrototypes ||= member === "getPrototypeOf";
       createIsValue ||=
         member === "create" &&
         !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
         !(ts.isExpression(node) && isStoreOnlyTarget(node));
     },
-    /** Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. */
+    /**
+     * Bundlers call both statics by names of their own: `__create(__getProtoOf(module))`. `Reflect.construct(F, [],
+     * Function)` makes an object whose prototype is `Function.prototype`, a function.
+     */
     mayLinkFunction: (): boolean =>
-      givesFunction || (createIsValue && readsPrototypes) || [...givenNames].some((name) => functionNames.has(name)),
+      givesFunction ||
+      (createIsValue && readsPrototypes) ||
+      (givesNewTarget && passesFunction) ||
+      [...givenNames].some((name) => functionNames.has(name)),
   };
 }

@@ -11,11 +11,12 @@ import type { TextEdit } from "../../shared/written-over-source.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
-const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
+/** The name that holds the realm's `eval`. */
+export const BUILT_IN_EVAL = `${WRITTEN_NAME_PREFIX}eval`;
 const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 
 /** The end of the program, as at every string that reaches the realm's `eval` as a value. */
-export const ABORT = `${BUILT_IN}("")`;
+export const ABORT = `${BUILT_IN_EVAL}("")`;
 
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
@@ -23,7 +24,11 @@ export const ABORT = `${BUILT_IN}("")`;
  * the object of a `with` may hold the callee, which its call then gets as `this`.
  */
 export const guardedEvalCall = (call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string =>
-  guardedCall(call, [{ builtIn: BUILT_IN, inlined }], declaresInCaller || isInWithBody(call, true) ? ABORT : undefined);
+  guardedCall(
+    call,
+    [{ builtIn: BUILT_IN_EVAL, inlined }],
+    declaresInCaller || isInWithBody(call, true) ? ABORT : undefined,
+  );
 
 /** The code `inlined` that a call runs where its callee is the realm's function that the name `builtIn` holds. */
 interface GuardedArm {
@@ -52,10 +57,10 @@ export function isGuardedCallee(name: ts.Identifier): boolean {
 }
 
 /** Whether the written `code` compares a callee with the realm's `eval`. */
-export const asksForBuiltInEval = (code: string): boolean => code.includes(BUILT_IN);
+export const asksForBuiltInEval = (code: string): boolean => code.includes(BUILT_IN_EVAL);
 
 /** What gives the first script to run the realm's `eval`. */
-export const BUILT_IN_EVAL_CAPTURE = `const ${BUILT_IN} = eval; `;
+export const BUILT_IN_EVAL_CAPTURE = `const ${BUILT_IN_EVAL} = eval; `;
 
 /** `text`, a call expression, in place of `call`. */
 export function callReplacement(call: ts.CallExpression | ts.NewExpression, text: string): TextEdit {

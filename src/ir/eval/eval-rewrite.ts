@@ -32,6 +32,8 @@ export interface EvalRewrite {
   readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The function bodies whose `eval` is a `var` that starts as the realm's function. */
+  readonly ownEval: Set<ts.Node>;
   /** The `let`s each statement gets before it. */
   readonly late: Map<ts.Statement, readonly string[]>;
   /** The calls whose texts have `var`s among those. */
@@ -48,6 +50,7 @@ export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts, holders:
   holders,
   inParameters: [],
   fresh: new Map(),
+  ownEval: new Set(),
   late: new Map(),
   declaring: new Set(),
   atScript: [],
