@@ -5,7 +5,7 @@
  * those modules.
  */
 import { cutFiles, type OwnText } from "./cut-files.js";
-import type { LibraryFile, LibraryFiles } from "./library-file.js";
+import type { LazyExports, LibraryFile, LibraryFiles } from "./library-file.js";
 import { primordialsText } from "./primordials.js";
 
 /** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */
@@ -70,6 +70,28 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/errors", ["internal/v8/startup_snapshot"]],
 ]);
 
+/** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
+const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  [
+    "fs",
+    [
+      { name: "internal/fs/promises", members: ["promises"] },
+      { name: "internal/fs/read/context", members: ["readFile"] },
+      {
+        name: "internal/fs/streams",
+        members: [
+          "createReadStream",
+          "createWriteStream",
+          "FileReadStream",
+          "FileWriteStream",
+          "ReadStream",
+          "WriteStream",
+        ],
+      },
+    ],
+  ],
+]);
+
 /** Whether the files of a program have the word `name` in their text. */
 export type Mentions = (name: string) => boolean;
 const mentionsNothing: Mentions = () => false;
@@ -86,7 +108,7 @@ function programFiles(
     .flatMap(({ id, process, lazyExports }) => [
       ...(FIRST_USE.get(id) ?? []),
       ...(!id.startsWith("internal/") && process.includes("emitWarning") ? WARNINGS : []),
-      ...lazyExports.flatMap(({ name, members }) =>
+      ...[...lazyExports, ...(FIRST_USE_OF.get(id) ?? [])].flatMap(({ name, members }) =>
         members.some(mentions) && missingParts(library, name).length === 0 ? [name] : [],
       ),
     ])
@@ -115,11 +137,12 @@ export function missingParts(library: LibraryFiles, id: string): string[] {
   return [...missing, ...new Set(bindings.map((name) => `internalBinding('${name}')`))];
 }
 
-/** js2's part of Node, for what it asks of Node's files. */
-const ownTexts = (library: LibraryFiles): OwnText[] => [
+/** js2's part of Node, for what it asks of Node's files; `parts` are those that not every program has. */
+const ownTexts = (library: LibraryFiles, parts: readonly string[]): OwnText[] => [
   { name: "process", text: library.runtime("process")! },
   // `runtime/loader.js` calls it when the module has loaded.
   { name: "loader", text: 'requireBuiltin("internal/util/debuglog").initializeDebugEnv;' },
+  ...parts.map((name) => ({ name, text: library.runtime(name)! })),
   ...library.bindingNames().map((name) => ({ name, text: bindingSource(library, name)! })),
 ];
 
@@ -128,15 +151,22 @@ export const shippedFiles = (
   library: LibraryFiles,
   ids: readonly string[],
   mentions: Mentions = () => true,
-): LibraryFile[] => cutFiles(libraryFiles(library, ids, mentions), ids, ownTexts(library));
+  parts: readonly string[] = [],
+): LibraryFile[] => cutFiles(libraryFiles(library, ids, mentions), ids, ownTexts(library, parts));
 
 /**
  * An expression: the function `(gaps, cwd) => require` for the public modules `ids`. What the program asks for beyond
  * the files that load with them, or of a binding js2 lacks, throws and goes to the array `gaps`. An export such as
- * `util.parseArgs`, which loads a module of its own, is there where the program `mentions` it.
+ * `util.parseArgs`, which loads a module of its own, is there where the program `mentions` it. `parts` names what else of
+ * js2's own (`scripts/node-lib/runtime/`) asks for these files.
  */
-export function libraryText(library: LibraryFiles, ids: readonly string[], mentions?: Mentions): string {
-  const files = shippedFiles(library, ids, mentions ?? mentionsNothing);
+export function libraryText(
+  library: LibraryFiles,
+  ids: readonly string[],
+  mentions: Mentions = mentionsNothing,
+  parts: readonly string[] = [],
+): string {
+  const files = shippedFiles(library, ids, mentions, parts);
   const names = new Set(files.flatMap((file) => file.primordials));
   const primordials = primordialsText(library.primordialsSource(), names);
   if (primordials.unknown.length > 0)

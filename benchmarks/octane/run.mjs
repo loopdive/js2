@@ -29,6 +29,7 @@ import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { COLD_ROUNDS, measureColdFiles } from "../cold/measure.mjs";
 import { READY_MARKER, ROW_MARKER, SAMPLES } from "./common.mjs";
 import { ensureOctaneSources, MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
@@ -110,6 +111,21 @@ function runWorker(bench, lane, opts, reps) {
       });
     });
   });
+}
+
+/** Add `coldUs` to the node row and to `row`, one js2 build that ran warm. The driver and the `.wasm` are on disk. */
+async function addColdTimes(bench, nodeRow, row) {
+  if (!isPass(nodeRow) || !isPass(row) || !row.wasm) return;
+  const lanes = [
+    { kind: "js", file: nodeRow.driver },
+    { kind: "wasm", file: row.wasm },
+  ];
+  try {
+    const call = { entry: "octane_run", args: [MANIFEST.benchmarks[bench].minReps] };
+    [nodeRow.coldUs, row.coldUs] = await measureColdFiles(lanes, call);
+  } catch (error) {
+    row.coldError = String(error.message).split("\n")[0];
+  }
 }
 
 function machineInfo() {
@@ -200,6 +216,7 @@ const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf-8"));
 const rows = [];
 for (const bench of benches) {
   let reps = opts.reps;
+  let nodeRow;
   for (const lane of opts.lanes) {
     let row;
     if (opts.tamper && !MANIFEST.benchmarks[bench].tamper) {
@@ -209,8 +226,12 @@ for (const bench of benches) {
       row = await runWorker(bench, lane, opts, reps);
       process.stderr.write(`${row.status}${row.error ? ` — ${String(row.error).slice(0, 120)}` : ""}\n`);
     }
-    // The node row fixes the reps every other lane runs (identical work).
-    if (lane === "node" && reps == null && isPass(row)) reps = row.reps;
+    if (lane === "node") {
+      nodeRow = row;
+      // The node row fixes the reps every other lane runs (identical work).
+      if (isPass(row)) reps ??= row.reps;
+    }
+    await addColdTimes(bench, nodeRow, row);
     rows.push(row);
   }
 }
@@ -239,6 +260,7 @@ const report = {
       : "node-calibrated (one octane_run(reps) call ≥ 50 ms), same reps on every lane",
     warmup: "calibration calls (node) or one validated octane_run(reps) call; Setup once, TearDown once at the end",
     samples: SAMPLES,
+    cold: `coldUs: median of ${COLD_ROUNDS} fresh processes, each from the program in memory to the end of the first octane_run(minReps)`,
     score: "Octane v9: reference[0] / meanUsPerRun × 100 (base.js NotifyResult/FormatScore)",
     ratio: "node.minUsPerRun / lane.minUsPerRun (min-of-N, as benchmarks/cross-engine)",
     deviationsFromOctane: [
