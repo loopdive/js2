@@ -9,7 +9,7 @@ import { int32Range } from "../analysis/integer-range.js";
 import type { ProgramRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { WordCalls } from "../analysis/word-calls.js";
-import { isWordOperator } from "../analysis/operator-ranges.js";
+import { isWordOperator } from "../core/number-operators.js";
 import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {

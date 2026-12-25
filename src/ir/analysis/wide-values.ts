@@ -24,7 +24,7 @@ import { usesOf, type FunctionUses } from "./function-uses.js";
 import { indexConversionsOf } from "./index-conversions.js";
 import { int32Range, integersOf, safeRange, type NumberRange } from "./integer-range.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
-import { isWordOperator } from "./operator-ranges.js";
+import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
 export const WIDE_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([

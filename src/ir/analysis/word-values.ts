@@ -23,7 +23,7 @@ import {
 import { asVal, irTypeIsBoolean } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
-import { isWordOperator } from "./operator-ranges.js";
+import { isWordOperator } from "../core/number-operators.js";
 import type { IntegerRanges } from "./value-ranges.js";
 import type { WordCalls, WordSignature } from "./word-calls.js";
 import { isMagnitude, WordOperations } from "./word-operations.js";

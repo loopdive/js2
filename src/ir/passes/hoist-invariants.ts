@@ -27,6 +27,7 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
+import { isWordOperator } from "../core/number-operators.js";
 import { irVal } from "../core/types.js";
 import { renameDirectOperands } from "./inline-small.js";
 
@@ -67,8 +68,9 @@ function isCheap(instr: IrInstr): boolean {
     case "slot.read":
       return true;
     case "unary":
+      return !SLOW_OPERATORS.has(instr.op);
     case "binary":
-      return !SLOW_OPERATORS.has(instr.op) && !instr.op.startsWith("js.");
+      return !SLOW_OPERATORS.has(instr.op) && !isWordOperator(instr.op);
     default:
       return false;
   }

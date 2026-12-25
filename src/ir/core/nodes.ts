@@ -387,10 +387,8 @@ export type IrBinop =
   | "i32.ge_u"
   // Slice 11 (#1169n) — JS bitwise ops on f64 operands.
   // Each lowers to: ToInt32(lhs); ToInt32(rhs); i32.<op>; convert back to f64.
-  // The `js.*` prefix marks them as composite (multi-Wasm-instr) ops; the
-  // lowerer's `case "binary"` arm dispatches on this prefix to emit the
-  // ToInt32 / convert dance using a per-function shared scratch local.
-  // Result type is f64 for all.
+  // The `js.*` prefix marks them as composite (multi-Wasm-instr) ops; `word`
+  // in number-operators.ts names the i32 op.
   //
   // #1126 Stage 3 — when BOTH operands' IrTypes are already i32-shaped,
   // the lowerer emits the native `i32.*` op directly and skips the

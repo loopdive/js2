@@ -53,8 +53,8 @@ import {
 } from "../nodes.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { isWordOperator } from "../analysis/operator-ranges.js";
 import { isBranch } from "../core/node-questions.js";
+import { isWordOperator } from "../core/number-operators.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
