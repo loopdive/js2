@@ -46,6 +46,8 @@ import {
 } from "./dynamic-iterator-record.js";
 import { WHAT } from "./dynamic-shared-iteration.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { PROMISE_ID } from "./dynamic-promise-capability.js";
+import { promiseResolve } from "./dynamic-promise-statics.js";
 import { operand } from "./dynamic-realm-calls.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -129,6 +131,12 @@ export function dynamicSyncIteratorCall(b: ObjectStaticBuilders, instr: Call): I
     ...byFamily(b, slots, (family) => byMode(b, mode, (name) => call(family, name))),
     readSlot(slots.value, instr.result!, CARRIER),
   ];
+}
+
+/** `IR_DYN_SYNC_ITERATOR_VALUE(value)`: PromiseResolve(%Promise%, value) (§27.1.5.4 step 6). */
+export function dynamicSyncIteratorValue(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const ctor = b.fresh();
+  return [...b.realmIntrinsic(PROMISE_ID, ctor), ...promiseResolve(b, instr, ctor, instr.args[0]!, instr.result!)];
 }
 
 /**

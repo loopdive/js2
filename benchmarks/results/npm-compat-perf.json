@@ -1,12 +1,52 @@
 [
   {
+    "name": "uuid · standalone · compile-time static",
+    "path": "dist/index.js#standalone",
+    "wasmUs": 0.7957092197779128,
+    "jsUs": 0.18083284026179428,
+    "wasmStdUs": 0.07104823261908749,
+    "jsStdUs": 0.04333253891555366,
+    "ratioStd": 0.03781574226470893,
+    "wasmOptimized": true,
+    "wasmOptimizeLevel": 4,
+    "wasmOmittedPasses": [
+      "flatten"
+    ],
+    "warmupRounds": 2,
+    "measuredRounds": 9,
+    "sampleOp": "validate(uuid) + version(uuid)",
+    "harnessPlacement": "standalone",
+    "inputMode": "compile-time-static",
+    "compilerPath": "prepared-ir"
+  },
+  {
+    "name": "uuid · standalone · runtime dynamic",
+    "path": "dist/index.js#standaloneDynamic",
+    "wasmUs": 0.7889396814817433,
+    "jsUs": 0.1911543655944254,
+    "wasmStdUs": 0.13988530040882668,
+    "jsStdUs": 0.001023592894024126,
+    "ratioStd": 0.027572616812887335,
+    "wasmOptimized": true,
+    "wasmOptimizeLevel": 4,
+    "wasmOmittedPasses": [
+      "flatten"
+    ],
+    "warmupRounds": 2,
+    "measuredRounds": 9,
+    "sampleOp": "validate(uuid) + version(uuid)",
+    "harnessPlacement": "standalone",
+    "inputMode": "runtime-dynamic",
+    "compilerPath": "prepared-ir"
+  },
+  {
     "name": "acorn · standalone · runtime dynamic",
     "path": "dist/acorn.mjs#standaloneDynamic",
-    "wasmUs": 15920.621000000392,
-    "jsUs": 6323.927499999991,
-    "wasmStdUs": 592.4908563761448,
-    "jsStdUs": 158.8601228327215,
-    "ratioStd": 0.011287261342455562,
+    "wasmUs": 37378.88883333168,
+    "jsUs": 11193.442833333393,
+    "wasmStdUs": 764.5567443729665,
+    "jsStdUs": 520.1684047596791,
+    "ratioStd": 0.013857640434516153,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -20,13 +60,33 @@
     "compilerPath": "prepared-ir"
   },
   {
+    "name": "acorn · linear memory · runtime dynamic",
+    "path": "dist/acorn.mjs#linearDynamic",
+    "wasmUs": 37995.13599999773,
+    "jsUs": 10558.38550000044,
+    "wasmStdUs": 1215.436462674748,
+    "jsStdUs": 903.1832422768582,
+    "ratioStd": 0.020566319996574923,
+    "wasmOptimized": true,
+    "wasmOptimizeLevel": 4,
+    "wasmOmittedPasses": [
+      "flatten"
+    ],
+    "warmupRounds": 2,
+    "measuredRounds": 9,
+    "sampleOp": "parse(unchanged dist/acorn.mjs loaded after instantiation).body.length",
+    "harnessPlacement": "linear",
+    "inputMode": "runtime-dynamic",
+    "compilerPath": "prepared-ir"
+  },
+  {
     "name": "cookie · standalone · compile-time static",
     "path": "dist/index.js#standalone",
-    "wasmUs": 5.024042203089694,
-    "jsUs": 0.44107670180243774,
-    "wasmStdUs": 0.04581036512298564,
-    "jsStdUs": 0.01951515035490176,
-    "ratioStd": 0.0039978678531469745,
+    "wasmUs": 4.509799458355636,
+    "jsUs": 0.4143908497603305,
+    "wasmStdUs": 0.04275913481148695,
+    "jsStdUs": 0.006386532267584797,
+    "ratioStd": 0.001957979018273562,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -42,11 +102,11 @@
   {
     "name": "cookie · standalone · runtime dynamic",
     "path": "dist/index.js#standaloneDynamic",
-    "wasmUs": 5.10238176847331,
-    "jsUs": 0.5527379186390637,
-    "wasmStdUs": 0.017752146876996895,
-    "jsStdUs": 0.01046976399544721,
-    "ratioStd": 0.002068850000237897,
+    "wasmUs": 4.825312220781074,
+    "jsUs": 0.5722780419850123,
+    "wasmStdUs": 0.270540690933799,
+    "jsStdUs": 0.03802549990637248,
+    "ratioStd": 0.006137283145282429,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -62,11 +122,11 @@
   {
     "name": "clsx · standalone · compile-time static",
     "path": "dist/clsx.mjs#standalone",
-    "wasmUs": 0.10412537779674481,
-    "jsUs": 0.016288051653215598,
-    "wasmStdUs": 0.0007670523705476911,
-    "jsStdUs": 0.0002456967552506394,
-    "ratioStd": 0.0022430139254840877,
+    "wasmUs": 0.10176365121979689,
+    "jsUs": 0.01670191222730052,
+    "wasmStdUs": 0.0018236039754605349,
+    "jsStdUs": 0.00008428898006277175,
+    "ratioStd": 0.0030710292209291993,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -82,11 +142,11 @@
   {
     "name": "clsx · standalone · runtime dynamic",
     "path": "dist/clsx.mjs#standaloneDynamic",
-    "wasmUs": 0.31220595283004954,
-    "jsUs": 0.05573702908489006,
-    "wasmStdUs": 0.0015414018545910828,
-    "jsStdUs": 0.0003763089913408713,
-    "ratioStd": 0.0012886822001778441,
+    "wasmUs": 0.33109896282018775,
+    "jsUs": 0.05544088353961354,
+    "wasmStdUs": 0.0050086735593789945,
+    "jsStdUs": 0.000377947429266743,
+    "ratioStd": 0.0025018229326802923,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -97,6 +157,24 @@
     "sampleOp": "op_two_strings.length (runtime-generated arguments; driver compiled to Wasm)",
     "harnessPlacement": "standalone",
     "inputMode": "runtime-dynamic",
+    "compilerPath": "prepared-ir"
+  },
+  {
+    "name": "marked · standalone · compile-time static",
+    "path": "lib/marked.esm.js#standalone",
+    "wasmUs": 68.31166243654974,
+    "jsUs": 4.616157360406912,
+    "wasmStdUs": 4.644262770165664,
+    "jsStdUs": 1.3186805525283736,
+    "ratioStd": 0.020288181072052262,
+    "wasmOptimized": true,
+    "wasmOptimizeLevel": 2,
+    "wasmOmittedPasses": [],
+    "warmupRounds": 2,
+    "measuredRounds": 9,
+    "sampleOp": "marked(markdown).length",
+    "harnessPlacement": "standalone",
+    "inputMode": "compile-time-static",
     "compilerPath": "prepared-ir"
   }
 ]

@@ -8,6 +8,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
+import { FOLDER_SCOPES } from "../scripts/lib/test262-scopes.mjs";
+
 /** Categories of test262 tests to scan */
 export const TEST_CATEGORIES = [
   // ── harness self-tests ──
@@ -110,6 +112,13 @@ export const TEST_CATEGORIES = [
   "annexB/built-ins",
   "annexB/language",
 ];
+
+/**
+ * All of test262 (#9306): the categories above and the folders that belong to
+ * no ECMA-262 edition. The IR path measures these; the legacy lane keeps its
+ * own set until it is retired.
+ */
+export const ALL_TEST_CATEGORIES = [...TEST_CATEGORIES, ...FOLDER_SCOPES.keys()];
 
 /** A test file, as opposed to a fixture or a module-graph helper. */
 function isTest262TestFile(name: string): boolean {

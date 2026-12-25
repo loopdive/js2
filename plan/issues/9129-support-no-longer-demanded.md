@@ -31,10 +31,15 @@ without an owner, and the check after the optimizer rejects support that nothing
 A RegExp literal in code that never runs has the same fault: `if (false) /b/.test("b");` stops with `native strings:
 missing literal "lastIndex"`.
 
+Since PR 8393 (main `5d16af8c3`) the optimizer also folds the test for radix 10, so `var s = new Number(255).toString(16);`
+alone stops with `native number format requirements: missing or duplicate formatter provider`: every call left is the
+support's own body, and the adapter for the default format, which the setup always bound, is no longer planned.
+
 ## Implementation Plan
 
 - `src/ir/program/runtime-support.ts`: `demandedIrRuntimeSupport`, which came to main with PR 8393 for the formatter,
   also drops the RegExp table where no call takes a row of it.
+- The adapter: #9159 on main requests its provider for every number format, a radix one included.
 
 Acceptance: `tests/issue-9129-support-no-longer-demanded.test.ts` prints what Node prints. A program that still formats a
 number compiles to the same bytes.

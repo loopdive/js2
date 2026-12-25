@@ -18,6 +18,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
@@ -37,6 +38,7 @@ import {
 } from "../ir/eval/literal-dynamic-code.js";
 import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
+import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
@@ -62,6 +64,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** The run-time checks that miss, so that their slow paths run. */
+  readonly forcedMisses?: ForcedMisses;
   /**
    * (#9021) `"throw"`: code that cannot be compiled throws a catchable Error when it is reached, and
    * {@link requiredPreparedUnsupportedCode} lists it. Omitted, it ends the program, so that no test262 or benchmark
@@ -563,7 +567,6 @@ function present(
     singleSource &&
     standalone &&
     scriptGoal &&
-    !options.sourceMap &&
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const readable = mayRewriteScript ? readableScript(source) : undefined;
@@ -697,6 +700,17 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
     );
   return withoutDiagnostics(ast, duplicate);
 }
+/** The source map for the files the caller supplied: a library or a dynamic-code text has no place in them. */
+function suppliedSourceMap(json: string, files: Record<string, string>): string {
+  const texts = new Map(Object.entries(files).map(([file, text]) => [normalizeMultiFileName(file), text]));
+  const map = JSON.parse(json) as SourceMapV3;
+  const supplied = map.sources.flatMap((source) => {
+    const text = texts.get(normalizeMultiFileName(source));
+    return text === undefined ? [] : [[source, text] as const];
+  });
+  const contents = new Map(supplied);
+  return JSON.stringify(relocateSourceMap(map, (place) => (contents.has(place.file) ? place : undefined), contents));
+}
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
   { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable }: PresentRequest,
@@ -739,7 +753,7 @@ function presentAnalyzed(
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
   const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
-  const outcome = pipeline(
+  const outcome = withForcedMisses(options.forcedMisses, () => pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
@@ -764,7 +778,7 @@ function presentAnalyzed(
     onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
-  );
+  ));
   if (outcome.kind === "output-failed") {
     // Query immediately for this call's actual outcome. No duplicate early-error
     // detection, text/name inference, registration API or decoded certificate.
@@ -809,7 +823,10 @@ function presentAnalyzed(
         }),
       ),
     ]);
-  const result: CompileResult = outcome.artifacts;
+  const result: CompileResult = {
+    ...outcome.artifacts,
+    sourceMap: outcome.artifacts.sourceMap && suppliedSourceMap(outcome.artifacts.sourceMap, exactFiles),
+  };
   if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
     throw new Error("prepared artifacts lack finalized adapter/target metadata");
   const plan = emittedPhysicalSetupPlan(outcome.emission);

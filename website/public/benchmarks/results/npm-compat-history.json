@@ -67188,6 +67188,85 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-25T03:23:38.793Z",
+      "sourceRevision": "89fea0ec92659f78908d7f7a3e75cd79dbaa51d7",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.34321529376367194
+          },
+          "linear": {
+            "dynamic": 0.34963643912074005
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.07502615324937523,
+            "dynamic": 0.09429207442301539
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1553919847228459,
+            "dynamic": 0.1793453732330241
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-25T07:23:21.034Z",
+      "sourceRevision": "f57984a024ea692fda41aa261c9b3fe3881fb914",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.22697644502987255,
+            "dynamic": 0.24315584862310247
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.2961938457480726
+          },
+          "linear": {
+            "dynamic": 0.27741858852672335
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.0918867576234589,
+            "dynamic": 0.11935447602702352
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16431704087172638,
+            "dynamic": 0.16707453058914234
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06533064116473879
+          }
+        }
+      }
     }
   ]
 }

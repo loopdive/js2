@@ -231,8 +231,6 @@ export const MEMBER_ACCESS_ARM: Readonly<
  * as [[Construct]]'s prototype, and only its chain is walked by `instanceof`.
  */
 export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "object";
-/** (#8361) The kinds of the objects whose @@iterator the lazy iterators read. */
-export const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kind === "function";
 /** (#7934) A Symbol, the one kind that is its own property key (ToPropertyKey, §7.1.19). */
 export const isSymbolKind = (kind: CarrierKind): boolean => kind === "symbol";
 /** The kinds of a property key, of the `admitted` ones. */
@@ -279,8 +277,8 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and (#9040)
-   * those that a parameter in one of the two places may hold. (#9028)
+   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
@@ -356,6 +354,8 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /** (#9240) The program holds a module namespace object, whose exports a define may not change (`allowsChange`). */
+  readonly moduleNamespaces?: true;
   /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
   readonly setsPrototypeOf: boolean;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */

@@ -21,6 +21,11 @@ export function hasNestedBuffers(instr: IrInstr): boolean {
   return bufferFields(instr.kind).length > 0;
 }
 
+/** Whether what is nested in the instruction can run more than once. */
+export function isLoop({ kind }: IrInstr): boolean {
+  return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
+}
+
 /** A generator or an async function: it may stop and go on later, and its locals live in its frame. */
 export function suspendsFunction(fn: IrFunction): boolean {
   return fn.asyncPlan !== undefined || fn.generatorBufferSlot !== undefined || (fn.funcKind ?? "regular") !== "regular";
@@ -45,7 +50,3 @@ export const isPlainCarrier = (t: IrType | null | undefined) =>
 /** A pass can append to an arm. A labeled exit must stay the last instruction of its own. */
 export const endsInLabeledExit = (i: IrInstrIf) =>
   i.then.at(-1)?.kind === "br.label" || i.else.at(-1)?.kind === "br.label";
-
-export function isLoop({ kind }: IrInstr): boolean {
-  return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
-}

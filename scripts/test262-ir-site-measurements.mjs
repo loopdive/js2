@@ -327,6 +327,7 @@ function publishLane(fs, { target, root, ir, full, editions }) {
     ["test262-standalone-editions.json", "editions"],
     ["test262-category-editions.json", "data"],
     ["test262-file-editions.json", "data"],
+    ["feature-examples-standalone.json", "features"],
   ]) {
     const edition = optional(fs, `${latest.directory}/ir/${file}`);
     if (!edition) continue;
