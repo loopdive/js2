@@ -76,7 +76,13 @@ classic endpoint (`gh api repos/loopdive/js2wasm/branches/main/protection`) answ
 
 ### Optional / informational checks (NOT required to merge)
 
-None of these runs on a pull request any more (#7558): the `ci.yml` jobs
+**What a pull request runs before the queue (#9619):** the cheap gate also runs the ratchets of the queue's `ir` and
+`ratchets` lanes (`scripts/hooks/quality-ratchets.sh --all`, under a minute), and, unless the PR is a draft,
+`quality-lane (root-tests, n/3)` runs the root test files the PR changes on its merge with main. Neither is a verdict
+of its own in the ruleset, but the enqueue sweep skips a PR with a red one and waits for a running one. The push hook
+runs the same checks; many clones do not have it installed.
+
+None of the following runs on a pull request (#7558): the `ci.yml` jobs
 run in `merge_group` and on push, the path-filtered lanes on push to `main`
 only (detected after merge). A failure here does not block a merge.
 

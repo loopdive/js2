@@ -235,6 +235,9 @@ export function requiredCheckNames(repo = REPO, runner = ghMaybe) {
 }
 
 const PENDING_CHECK_STATES = new Set(["pending", "queued", "in_progress"]);
+// (#9619) The changed root tests of a pull request. Not required, because the queue runs them again, but a PR queued
+// before they finish brings the failure along.
+const AWAITED_CHECK = /^quality-lane\b/;
 
 /**
  * #4094 — classify a PR's checks from real check rows (`{name, state}`).
@@ -266,7 +269,7 @@ export function classifyChecks(rows, requiredNames) {
       failures.push(`${name}: ${state}`);
       continue;
     }
-    if (!required.has(name)) continue;
+    if (!required.has(name) && !AWAITED_CHECK.test(name)) continue;
     if (PENDING_CHECK_STATES.has(state)) pendingRequired.push(`${name}: ${state}`);
     else seenRequired.add(name);
   }
