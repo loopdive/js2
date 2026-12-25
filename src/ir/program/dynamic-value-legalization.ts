@@ -90,7 +90,6 @@ import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-er
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
-import { FUNCTION_CHAIN_HELPER, functionChainWalk } from "./prototype-chain.js";
 import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
@@ -265,7 +264,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -361,7 +360,6 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
-  [FUNCTION_CHAIN_HELPER, functionChainWalk],
   [REALM_ARRAY_HELPER, realmArray],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
@@ -469,6 +467,18 @@ const carrierEntry =
         );
     }
   };
+
+/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
+const needsDynamicLegalization = (fn: IrFunction): boolean =>
+  mentionsDynamicDialect(fn) ||
+  fn.blocks.some(({ instrs }) =>
+    instrs.some(
+      (instr) =>
+        instr.kind === "call" &&
+        instr.target.binding.kind === "runtime" &&
+        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
+    ),
+  );
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's

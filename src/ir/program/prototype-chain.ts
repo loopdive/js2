@@ -27,7 +27,6 @@ import {
   type CarrierKind,
 } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-types.js";
-import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 
 type InheritanceBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "program">;
 const no: Arm = (r) => [booleanConst(false, r)];
@@ -131,8 +130,9 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
- * that defines derived classes ({@link heritageWalkTest}). (#8781) Those answers name the running realm's prototypes; a
- * program that makes realms walks the links instead ({@link functionChainWalk}).
+ * that defines derived classes ({@link heritageWalkTest}). (#9020) A program that may change a function's
+ * [[Prototype]] walks the links as they are, and so does (#8781) one that makes realms, whose answers would otherwise
+ * name the running realm's prototypes: the kernel's [[GetPrototypeOf]] runs in the function's realm.
  */
 function functionChainAnswer(
   b: InheritanceBuilders,
@@ -142,7 +142,8 @@ function functionChainAnswer(
   r: IrValueId,
 ): IrInstr[] {
   const { program } = b;
-  if (crossesRealms(program)) return [sharedCall(instr, FUNCTION_CHAIN_HELPER, [fn, prototype], r, BOOLEAN)];
+  if (program.objects.setsPrototypeOf || crossesRealms(program))
+    return [realmCall("js.object.function-inherits", [fn, prototype], r)];
   const yes: Arm = (s) => [booleanConst(true, s)];
   // Function.prototype's own [[Prototype]] is the root.
   const functionPrototype = (s: IrValueId): IrInstr[] => {
@@ -152,8 +153,7 @@ function functionChainAnswer(
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
   // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
   // whose heritage is a generator function throws (no constructor), one that names `Function` as its heritage is
-  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one, and
-  // Object.setPrototypeOf of a function aborts
+  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {
@@ -177,42 +177,4 @@ function functionChainAnswer(
     ...(program.objects.derivedClasses ? [() => heritageWalkTest(b, instr, prototype)] : []),
   ];
   return builtinMethodChain(b, tests, no, BOOLEAN)(r);
-}
-
-/** (#8781) The helper symbol of the walk over a function's [[Prototype]] links ({@link functionChainWalk}). */
-export const FUNCTION_CHAIN_HELPER = "__ir_function_chain";
-
-/** (#8781) The shared function of {@link functionChainWalk}, if `symbol` names it. */
-export const sharedFunctionChain = (symbol: string): SharedFunction | undefined =>
-  symbol === FUNCTION_CHAIN_HELPER
-    ? { name: "__function_chain", parameters: ["fn", "prototype"], result: BOOLEAN }
-    : undefined;
-
-/**
- * (#8781) The body of the shared function: whether `prototype` is on the chain of the function `fn` (its first
- * operand), by its links, not by the names of the running realm's prototypes, since `fn` may be another realm's. A
- * function's link is a function or an ordinary object (`js.object.get-prototype-of`, which stops at a link it cannot
- * name); the walk goes on by this function for the one and by `js.object.inherits` for the other.
- */
-export function functionChainWalk(b: ChainBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
-  const [fn, prototype] = call.args as [IrValueId, IrValueId];
-  const [parent, same] = [b.fresh(), b.fresh()];
-  const further: Arm = (r) => {
-    const callable = b.callable(call, parent);
-    return [
-      ...callable.instrs,
-      b.branch(
-        callable.cond,
-        (s) => [sharedCall(call, FUNCTION_CHAIN_HELPER, [parent, prototype], s, BOOLEAN)],
-        (s) => [realmCall("js.object.inherits", [parent, prototype], s)],
-        r,
-        BOOLEAN,
-      ),
-    ];
-  };
-  return [
-    realmCall("js.object.get-prototype-of", [fn], parent),
-    b.intrinsic(call, "js.value.strict_eq", [parent, prototype], same),
-    b.branch(same, (s) => [booleanConst(true, s)], further, call.result!, BOOLEAN),
-  ];
 }

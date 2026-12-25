@@ -20,8 +20,12 @@ loc-budget-allow:
   # 2026-12-23 (#8781): one optional field on IrFunction, `realmOfParameter`, the identity by which the realm copies
   # find the functions they route (review finding: no function found by its name). IrFunction's fields live here.
   - src/ir/core/nodes.ts
+func-budget-allow:
+  # 2026-12-25 (#8781): one field, `makesRealms`, on the LegalizationProgram literal of programDynamicContracts, which
+  # main (bab1f9edd5) grew to its 300-line budget; the record is built in one literal there, a hot file of another lane.
+  - src/ir/dynamic/source-dynamic-contracts.ts::programDynamicContracts
 import-cycles-allow:
-  - ir->backend: 28 # 2026-12-24 (#8781): +1 edge over main's 27, src/ir/prepared-program/program-consumer.ts -> src/backend/wasmgc/program/realm-copies.ts, which builds the realm-copy slots the consumer attaches next to invocationContext; the consumer already imports its other emission modules from that directory, and no strongly connected component grows
+  - ir->backend: 29 # 2026-12-25 (#8781): +1 edge over main's 28 (bab1f9edd5; the baseline file still says 27), src/ir/prepared-program/program-consumer.ts -> src/backend/wasmgc/program/realm-copies.ts, which builds the realm-copy slots the consumer attaches next to invocationContext; the consumer already imports its other emission modules from that directory, and no strongly connected component grows
 ---
 
 # A second realm on standalone

@@ -25,11 +25,7 @@ import {
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { RealmCopySlots, WasmFunction } from "../../../wasm/model/module-records.js";
-import type {
-  FunctionReservation,
-  PhysicalModuleReservations,
-  PhysicalModuleStorage,
-} from "../../../wasm/physical/module-reservations.js";
+import type { PhysicalModuleReservations, PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalFunctionSignatures } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { BUILTIN_FUNCTION_REALM_FIELD } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
@@ -47,19 +43,28 @@ import type { nativeRealmReservationInventory } from "./native-realm.js";
  * reads it. A call of a built-in needs none: it calls the function its object holds, which is its realm's.
  */
 const ROUTED_ROLES = ["getPrototypeOf"] as const;
+/** The realm's entry, whose k-th call answers the k-th copy's global object. */
+const CREATE_REALM = "js.object.create-realm";
 
 /**
- * The slots of a program that makes `count` realms, from its realm's reservations and its entry; `routed` are the
- * program's functions that run in their callee's realm. A realm's globals are its kernel's, and (#8781) the key count
- * its arrays' prototypes were last checked at (`dense-array-bodies.ts`), which is of the realm's own prototypes.
+ * The slots of a program whose realm serves the entry `js.object.create-realm`, else none: from its realm's
+ * reservations, and the count of realms each of the entry's `uses` carries as its selector, one per Script. `routed`
+ * are the program's functions that run in their callee's realm. A realm's globals are its kernel's, and (#8781) the
+ * key count its arrays' prototypes were last checked at (`dense-array-bodies.ts`), which is of the realm's own
+ * prototypes.
  */
 export function realmCopySlots(
   tx: PhysicalModuleReservations,
   { kernel, sourceObjects, arrayCheckedKeys, proxies }: RealmReservations,
-  entry: FunctionReservation,
-  count: number,
+  uses: readonly { readonly feature: string; readonly selector?: number }[],
   routed: RealmCopySlots["routed"],
-): RealmCopySlots {
+): RealmCopySlots | undefined {
+  const entry = sourceObjects.find(({ feature }) => feature === CREATE_REALM)?.token;
+  if (!entry) return undefined;
+  const counts = new Set(uses.flatMap(({ feature, selector }) => (feature === CREATE_REALM ? [selector] : [])));
+  const [count] = counts;
+  if (counts.size !== 1 || count === undefined || count < 1)
+    throw new Error("realm copies: a realm entry without one count of realms");
   const globalKeys = nativeRealmCopyGlobalKeys(tx, kernel);
   const globals = [
     ...nativeBuiltinFunctionReservationInventory(tx, kernel).globals,

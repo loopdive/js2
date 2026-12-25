@@ -70,7 +70,6 @@ import {
   buildSourceObjectCreateWithPrototypeDefinition,
   buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
-  buildSourceObjectInheritsDefinition,
   buildPrimitiveSetDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
@@ -80,10 +79,7 @@ import {
   type SourceObjectCreateOperands,
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
-import {
-  buildSourceFunctionInitDefinition,
-  buildSourceFunctionIsConstructorDefinition,
-} from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
+import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
@@ -130,11 +126,7 @@ import {
   buildUriEncodeDefinition,
   URI_MALFORMED,
 } from "../../../runtime/wasmgc/values/uri-bodies.js";
-import {
-  builtinTypeError,
-  hasSourceClosureLayout,
-  readBuiltinRealmGlobal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   heldPrototype,
   nativeBuiltinFunctionOperands,
@@ -1057,17 +1049,6 @@ const ROWS = {
     },
   },
   ...sourceFunctionRows(sourceFunctionInit, fail),
-  "js.object.has-source-closure-layout": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => ({
-      locals: [],
-      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
-    }),
-  },
-  "js.object.is-constructor": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
   "js.object.same-value": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => ({
@@ -1078,10 +1059,6 @@ const ROWS = {
         { op: "call", funcIdx: nativeBuiltinFunctionOperands(tx, kernel).sameValue },
       ],
     }),
-  },
-  "js.object.inherits": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.get-prototype-of": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

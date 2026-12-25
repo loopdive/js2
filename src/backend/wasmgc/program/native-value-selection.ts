@@ -83,6 +83,7 @@ export function selectNativeValueResources(
       toBoolean: nativeRealmNeedsToBoolean(realm.intrinsics, realm.features),
       bigInts: realm.intrinsics.includes(BIGINT_ID),
     },
+    demands.program.wholeRuntime,
   );
   // A refused source body can leave live brand tests and matching code without any constructor selector.
   const regexpPrograms =
