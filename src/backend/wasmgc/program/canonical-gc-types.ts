@@ -2,4 +2,4 @@
 //
 // (#8405) The rule is the same for every backend. The path stays: it is an entry of the backend-wasmgc layer, which
 // `check-compiler-boundaries` does not let go.
-export { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
+export { canonicalTypes, subtypesOf } from "../../../wasm/physical/canonical-types.js";
