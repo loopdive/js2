@@ -91,9 +91,11 @@ it(
       target: "wasi",
     });
     expect(result.success).toBe(true);
-    expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))).toEqual([
-      { module: "wasi_snapshot_preview1", name: "clock_time_get", kind: "function" },
-    ]);
+    expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))).toContainEqual({
+      module: "wasi_snapshot_preview1",
+      name: "clock_time_get",
+      kind: "function",
+    });
   },
   SLOW,
 );

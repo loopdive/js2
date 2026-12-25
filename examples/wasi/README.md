@@ -33,7 +33,7 @@ runtime.
 
 ```bash
 mkdir -p out
-npx js2wasm examples/wasi/hello-fs.ts --no-ir --target wasi -o out
+npx js2wasm examples/wasi/hello-fs.ts --target wasi -o out
 ```
 
 This produces `out/hello-fs.wasm` (~4 KB), `out/hello-fs.wat` (text
@@ -193,7 +193,7 @@ without source changes:
 
 ```bash
 # WASI mode → standalone .wasm, runs anywhere
-npx js2wasm examples/wasi/hello-fs.ts --no-ir --target wasi -o out
+npx js2wasm examples/wasi/hello-fs.ts --target wasi -o out
 
 # JS-host mode → .wasm + imports.js helper, runs in Node/browser
 npx js2wasm examples/wasi/hello-fs.ts -o out
