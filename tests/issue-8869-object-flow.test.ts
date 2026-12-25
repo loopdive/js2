@@ -3,7 +3,7 @@
 // (#8869) What the type view knows of objects, methods, built-ins and code outside the file. Each program runs too: a
 // value of a type that the view does not name is a wrong claim.
 import { describe, expect, it } from "vitest";
-import { typeName, viewTypes } from "../scripts/lib/type-view/spots.mts";
+import { typeNameOf, viewTypes } from "../scripts/lib/type-view/spots.mts";
 import { checkClaims } from "./helpers/type-claims.ts";
 import { programsIn } from "./helpers/type-view-programs.ts";
 
@@ -18,7 +18,7 @@ function typesAtEnd(source: string): string[] {
   return asked.map((name) => {
     const spot = spots.find(({ kind, node }) => kind === "expression" && node.pos >= start && node.getText() === name)!;
     if (spot.known.open) return `any, ${spot.known.open.reason}`;
-    return typeName(spot.known, "expression") || "never";
+    return typeNameOf(spot.known, "expression") || "never";
   });
 }
 

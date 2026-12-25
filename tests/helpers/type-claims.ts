@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import type { Known } from "../../src/ir/analysis/object-flow/known.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
 import { type FieldType, type SealedLayout, sealedLayouts } from "../../src/ir/analysis/object-flow/sealed-layouts.ts";
-import { typeName } from "../../scripts/lib/type-view/spots.mts";
+import { typeNameOf } from "../../scripts/lib/type-view/spots.mts";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { isStoreTarget } from "../../src/shared/binding-writes.ts";
 import { ts } from "../../src/ts-api.ts";
@@ -146,7 +146,7 @@ export async function checkClaims(source: string): Promise<Checked> {
     reached.add(index);
     if (!holds(known, value)) {
       const real = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
-      wrong.add(`${node.getText()}: ${typeName(known, "expression") || "never"}, but it is ${real}`);
+      wrong.add(`${node.getText()}: ${typeNameOf(known, "expression") || "never"}, but it is ${real}`);
     }
     const called = calledWith(node, value);
     const target = called && sealed.target(called.call);

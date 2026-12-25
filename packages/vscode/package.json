@@ -1,0 +1,53 @@
+{
+  "name": "js2-types",
+  "displayName": "js2 types",
+  "description": "Shows which types the js2 compiler can tell in JavaScript while you write, and marks those it cannot",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "loopdive",
+  "license": "Apache-2.0 WITH LLVM-exception",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/loopdive/js2",
+    "directory": "packages/vscode"
+  },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact"
+  ],
+  "main": "./dist/extension.cjs",
+  "files": [
+    "dist/extension.cjs",
+    "dist/server.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "js2 types",
+      "properties": {
+        "js2.typescript": {
+          "type": "boolean",
+          "default": false,
+          "description": "Check TypeScript files too. The compiler goes by what the code does and not by its annotations. Takes effect after the window is reloaded."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "package": "npm run build && vsce package --no-dependencies --skip-license"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.82.0",
+    "@vscode/vsce": "^3.0.0",
+    "vscode-languageclient": "9.0.1"
+  }
+}

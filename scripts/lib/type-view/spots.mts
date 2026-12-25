@@ -7,7 +7,7 @@ import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { type SealedLayouts, sealedLayouts } from "../../../src/ir/analysis/object-flow/sealed-layouts.ts";
 import { ts as api } from "../../../src/ts-api.ts";
-import { isNumber, type Known, map } from "../../../src/ir/analysis/object-flow/known.ts";
+import type { Known } from "../../../src/ir/analysis/object-flow/known.ts";
 import { contradicts, knownTypes } from "../../../src/ir/analysis/object-flow/known-types.ts";
 import { type Observation, observeTypes, typeIn } from "./observe.mts";
 import {
@@ -16,6 +16,7 @@ import {
   isBinding,
   isFunction,
 } from "../../../src/ir/analysis/object-flow/source-index.ts";
+import { typeName, withoutInt32 } from "../../../src/ir/analysis/object-flow/type-name.ts";
 import { withoutTypeScriptTypes } from "./without-typescript.mts";
 
 export type Evidence =
@@ -77,7 +78,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
       if (held) return [held, typeIn(inferred, node) ? "TypeScript" : "annotation"];
       if (what.open) return ["any", "open"];
       if (what.types.size === 0) return ["never", "unreached"];
-      return [typeName(what, kind), what.types.size === 1 ? "unused" : "partly"];
+      return [typeNameOf(what, kind), what.types.size === 1 ? "unused" : "partly"];
     })();
     return { kind, node, type, evidence, known: what, annotated: annotation !== undefined };
   };
@@ -107,19 +108,13 @@ const isAny = ({ kind }: ts.TypeNode): boolean =>
   kind === api.SyntaxKind.AnyKeyword || kind === api.SyntaxKind.UnknownKeyword;
 
 /** The file shows the type too, without the evidence it is held for. */
-export const isShownByFile = ({ known, kind, type }: Spot): boolean => !known.open && typeName(known, kind) === type;
+export const isShownByFile = ({ known, kind, type }: Spot): boolean => !known.open && typeNameOf(known, kind) === type;
 
-/** The same without telling int32 from other numbers. */
-const withoutInt32 = (known: Known): Known => map(known, (type) => (isNumber(type) ? "number" : type));
-
-export function typeName({ types }: Known, kind: Spot["kind"]): string {
-  const names = [...new Set([...types].map((type) => (typeof type === "string" ? type : type.name)))].sort(
-    (a, b) => Number(isNullishName(a)) - Number(isNullishName(b)) || (a < b ? -1 : 1),
-  );
-  return kind === "result" && names.join() === "undefined" ? "void" : names.join(" | ");
+/** A function that returns nothing gives `void`. */
+export function typeNameOf(known: Known, kind: Spot["kind"]): string {
+  const name = typeName(known);
+  return kind === "result" && name === "undefined" ? "void" : name;
 }
-
-const isNullishName = (type: string): boolean => type === "undefined" || type === "null";
 
 /** A binding by its name, which starts where it did before its annotation was erased, and a function by its start. */
 const annotationKey = (node: ts.Node): string =>

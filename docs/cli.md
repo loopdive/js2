@@ -594,3 +594,41 @@ Inspect generated WAT for a single file:
 ```bash
 js2wasm scratch.ts --wat | head -80
 ```
+
+## Checking types without a compile
+
+### `js2wasm types <file.js> ...`
+
+Show where the compiler can tell the types of a file and where it cannot. It runs the analysis of the compiler
+(`src/ir/analysis/object-flow/`) and nothing else: most small files take well under a second, Acorn (230 kB) three to five.
+
+```
+app.js:12:9: variable `data`: unknown (what a JSON text holds, from 12:16 `JSON.parse(text)`)
+app.js:22:10: result `find`: Point | null
+```
+
+After the names without one known type come the places that unknown types start from, with the number of expressions that
+depend on each, then the constructors whose objects cannot have fixed fields.
+
+- Each file counts as the whole program, unless it imports others. A function that nothing in the file calls or exports
+  has no types. What an import gives is unknown.
+- A known type is what the compiler **can** use. Whether the compiled code uses it is in the performance report.
+- `--json` prints an array with one report per file, for scripts and agents.
+- The exit code is 1 for a syntax error and 2 for a wrong command. Unknown types are no error.
+
+`--performance <file>` adds what the missing types cost in a real run. It takes a performance report with measured times:
+
+```bash
+js2wasm app.js --no-optimize -o out
+node --cpu-prof --cpu-prof-name=app.cpuprofile run.mjs   # loads out/app.wasm
+js2wasm app.js --no-optimize --cpu-profile app.cpuprofile -o out
+js2wasm types app.js --performance out/app.performance.json
+```
+
+Each name comes with its share of the time and the type that the source shows there: where that is one type, the compiler
+knows it and the generated code does not use it. The time of a function is split evenly among its slow operations.
+
+### `js2wasm lsp`
+
+A language server on stdin and stdout with the same results for an editor: types behind names, unknown types as warnings
+and the type of any expression on hover. The extension for VS Code is in `packages/vscode`.

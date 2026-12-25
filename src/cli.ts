@@ -1,10 +1,10 @@
 #!/usr/bin/env node
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { openCacheDirectory } from "./cli-cache-directory.js";
+import { enableCliCompileCache } from "./cli-compile-cache.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import type { PerformanceReport } from "./ir/text/performance-report.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
@@ -42,6 +42,19 @@ if (args.includes("--ts7")) {
   process.env.JS2WASM_TS7 = "1";
 }
 
+// (#9622) The commands that check types and compile nothing.
+if (args[0] === "types") {
+  const { typesCommand } = await import("./type-check/cli-types.js");
+  const { output, exitCode } = typesCommand(args.slice(1));
+  // process.exit() alone would cut off a long report in a pipe.
+  await new Promise((written) => process.stdout.write(output, written));
+  process.exit(exitCode);
+}
+if (args[0] === "lsp") {
+  const { serveLanguage } = await import("./type-check/language-server/server.js");
+  process.exit(await serveLanguage(process.stdin, process.stdout));
+}
+
 const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
   await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
@@ -67,6 +80,8 @@ if (args.includes("--version") || args.includes("-V")) {
 if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
   console.log(`Usage: js2wasm <input.ts> [options]
        js2wasm explain <input.ts> [--json] [options]
+       js2wasm types <file.js> ... [--json]   show which types the compiler can tell, without compiling
+       js2wasm lsp                            the same for an editor: a language server on stdin and stdout
 
 Compile a TypeScript file to WebAssembly (GC proposal).
 
@@ -724,7 +739,9 @@ if (native) {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
   try {
-    const { compiler } = buildExecutable(result.binary, programPath, { cpu: nativeCpu });
+    const { compiler } = buildExecutable(result.binary, programPath, {
+      cpu: nativeCpu,
+    });
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);
   } catch (error) {
     if (!(error instanceof NativeBuildError || error instanceof NativeUnsupportedError)) throw error;

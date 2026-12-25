@@ -7,7 +7,8 @@ import { annotateSource } from "../../../src/ir/text/annotate-source.ts";
 import { ts as api } from "../../../src/ts-api.ts";
 import type { Open } from "../../../src/ir/analysis/object-flow/known.ts";
 import { isFunction } from "../../../src/ir/analysis/object-flow/source-index.ts";
-import { isShownByFile, type Spot, typeName, type TypeView } from "./spots.mts";
+import { closingParenthesis } from "../../../src/type-check/check-types.ts";
+import { isShownByFile, type Spot, typeNameOf, type TypeView } from "./spots.mts";
 
 const LEGEND = "//| A type without a note is proven by the compiler alone.\n";
 const MAX_EXCERPT = 40;
@@ -56,7 +57,7 @@ function remarkOn(spot: Spot): string | undefined {
     case "source any":
       return known.open || known.types.size === 0
         ? "any in the source"
-        : `any in the source, holds ${typeName(known, kind)}`;
+        : `any in the source, holds ${typeNameOf(known, kind)}`;
     case "open":
       return describe(known.open!, node);
     case "unreached":
@@ -81,12 +82,6 @@ function nameOf(node: ts.Node): string {
     node.name ?? (api.isVariableDeclaration(holder) || api.isPropertyAssignment(holder) ? holder.name : undefined);
   if (name) return `${name.getText()}()`;
   return api.isBinaryExpression(holder) && holder.right === node ? `${holder.left.getText()}()` : "result";
-}
-
-/** Where the parameter list ends: at its parenthesis, or behind the bare parameter of an arrow function. */
-function closingParenthesis(fn: ts.SignatureDeclaration): number {
-  const parenthesis = fn.getChildren().find(({ kind }) => kind === api.SyntaxKind.CloseParenToken);
-  return parenthesis?.end ?? fn.parameters.end;
 }
 
 const isBareParameter = (node: ts.Node): boolean =>
