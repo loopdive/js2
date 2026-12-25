@@ -178,16 +178,15 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const place = fn && inPlaceCall(fn);
     return place !== undefined && isVector(place.receiver);
   };
+  const sources = { oracle, carries, otherWrites, isInitializedLocal, solved };
   const { isTypedNumber, isNumber, onlyHoldsNumbers } = provenNumbers({
-    oracle,
-    carries,
-    otherWrites,
-    isInitializedLocal,
+    ...sources,
     readsNumber: (read) => readsNumber(read),
-    solved,
   });
+  const { isNumber: isNumberOrMissing } = provenNumbers({ ...sources, readsNumber: (read) => readsArrayNumber(read) });
   const mayInheritElements = solved(
-    (files: readonly ts.SourceFile[]) => !prototypesArePristine("Array", files, isTypedNumber),
+    (files: readonly ts.SourceFile[]) =>
+      !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
   const buffers = sourceNumberBuffers({
     sourceFiles,
@@ -195,6 +194,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     solved,
     isPristineGlobal,
     isNumber,
+    isNumberOrMissing,
     isReadAsNumber: (element) => isConsumedAsNumber(element),
     mayBeMissing,
     mayBeNaN,
@@ -212,6 +212,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     mayBeMissing,
     mayBeNaN,
     tellsMissingApart: buffers.tellsMissingApart,
+    mayNameProperty: buffers.mayNameProperty,
     calls,
     answeredTo: (value) => answeredTo(value),
     argumentOf: (value) => argumentOf(value),

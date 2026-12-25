@@ -61,15 +61,14 @@ export function buildTrigGlobal(
 
 /** Reserves the storage in a Prepared module: its array type, and each global beside the initializer it takes. */
 export function reserveTrigStorage(tx: PhysicalModuleReservations, contents: TrigGlobalContents) {
-  const arrayType = tx.reserveType("physical:math-trig:array", {
-    kind: "array",
-    name: "__math_trig_array",
-    element: { kind: "f64" },
-    mutable: true,
-  });
+  const arrayType = tx.reserveType(
+    "physical:math-trig:array",
+    { kind: "array", name: "__math_trig_array", element: { kind: "f64" }, mutable: true },
+    "program",
+  );
   const globals = mapTrigGlobals((role) => {
     const { name, type, mutable, init } = buildTrigGlobal(role, arrayType.typeIndex, contents);
-    return { token: tx.reserveGlobal(`physical:math-trig:${role}`, name, type, mutable), init };
+    return { token: tx.reserveGlobal(`physical:math-trig:${role}`, name, type, mutable, "program"), init };
   });
   return { arrayType, globals };
 }
