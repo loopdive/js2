@@ -3,6 +3,8 @@ export { reserveExceptionReader } from "./native-exception-kind.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
+import type { GlobalVariableSlots } from "./global-variable-cells.js";
+import { globalVariableSlots } from "./global-variable-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -1241,6 +1243,7 @@ export interface EmittedNativeRealmSlots {
   readonly numericCarriers?: NativeNumberSlots;
   readonly receiverLayout?: NativeReceiverSlots;
   readonly builtinSingletons?: BuiltinSingletonReadSlots;
+  readonly globalVariables?: GlobalVariableSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */
   readonly functions: readonly { readonly index: number; readonly key: string }[];
   readonly types: ReadonlySet<number>;
@@ -1455,6 +1458,7 @@ export function requireCompletedNativeRuntimeSlots(
           initializers: intrinsicIndices(recordInitializers),
         },
       }),
+    globalVariables: k && globalVariableSlots(tx, pack, k, intrinsicIndex),
     ...(values && {
       numericCarriers: {
         ...(k &&

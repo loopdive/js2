@@ -219,6 +219,11 @@ type PhysicalData =
 export class PhysicalModuleReservations {
   readonly #module: PhysicalModuleStorage;
   readonly #keepsNeutral: boolean;
+  /**
+   * Whether {@link verifyLayout} audits this ledger. (#9174) Without it no snapshot is taken: only that audit
+   * compares them, and they are as large as the module.
+   */
+  readonly #audited = preparedValidationEnabled();
   #state: PhysicalModuleState = "reserving";
   readonly #cache = new Map<string, number>();
   readonly #keys = new Set<PhysicalResourceKey>();
@@ -246,8 +251,6 @@ export class PhysicalModuleReservations {
   #canonicalGroupRegistered = false;
   #importsClosed = false;
   #checkingSelfDefinition = false;
-  /** Read once: an audit needs the snapshots taken since the first reservation. */
-  readonly #audited = preparedValidationEnabled();
   #runtimeTypeKeys: readonly string[] | undefined;
   readonly #held: HeldResources | undefined;
   readonly #startValues = new Map<GlobalReservation, LoweredInstr[]>();
@@ -380,7 +383,6 @@ export class PhysicalModuleReservations {
     }
   }
 
-  /** What the layout audit compares against. A ledger that never audits records nothing. */
   #snapshot(data: PhysicalData): string {
     if (!this.#audited) return "";
     try {
