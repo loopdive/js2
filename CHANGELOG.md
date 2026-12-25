@@ -8,6 +8,11 @@
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
 
+### Changed
+
+- A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
+- With `ir: true`, syntax errors that TypeScript does not report are errors, as on the default path.
+
 ### Fixed: wrong results
 
 - With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.

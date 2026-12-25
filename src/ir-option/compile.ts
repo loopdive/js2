@@ -8,6 +8,7 @@
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
+import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { requestedCompileTarget } from "../target-profile.js";
@@ -135,9 +136,10 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     program.resolutions,
   );
   const errors = typeErrors(ast);
-  const fails = (source: ts.SourceFile): boolean =>
-    isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
-  if (ast.sourceFiles.some(fails)) return failResult(errors);
+  const typeScript = ast.sourceFiles.filter(({ fileName }) => isTypeScriptName(fileName));
+  if (typeScript.some((source) => sourceFailsCompileGates(source, ast, options))) {
+    return failResult([...errors, ...typeScript.flatMap((source) => sourceEarlyErrors(source, options))]);
+  }
 
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
@@ -147,6 +149,8 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     entry,
     {
       allowJs: true,
+      // As on the default path: a program of one file is the user's own, several can hold a package.
+      enforceJsEarlyErrors: Object.keys(files).length === 1,
       ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },

@@ -29,21 +29,21 @@ const errorsFor = (source: string) =>
 
 describe("#7761 required statement syntax", () => {
   it.each([
-    ["if () {}", /expected in if statement/],
-    ["if (true) else {}", /expected in if statement/],
-    ["for () {}", /expected in for statement/],
-    ["delete = 1;", /expected after unary operator/],
-    ["typeof = 1;", /expected after unary operator/],
-    ["void = 1;", /expected after unary operator/],
-    ["throw = 1;", /expected before binary operator/],
-    ["{} * 1;", /expected before binary operator/],
-    ["function f() { &1; }", /expected before binary operator/],
-    ["in = 1;", /expected before binary operator/],
-    ["instanceof = 1;", /expected before binary operator/],
-  ])("diagnoses missing syntax in %s", (source, message) => {
+    "if () {}",
+    "if (true) else {}",
+    "for () {}",
+    "delete = 1;",
+    "typeof = 1;",
+    "void = 1;",
+    "throw = 1;",
+    "{} * 1;",
+    "function f() { &1; }",
+    "in = 1;",
+    "instanceof = 1;",
+  ])("diagnoses missing syntax in %s", (source) => {
     expect(() => runInNewContext(source)).toThrow(/Unexpected token/);
     expect(errorsFor(source)).toEqual(
-      expect.arrayContaining([expect.objectContaining({ message: expect.stringMatching(message) })]),
+      expect.arrayContaining([expect.objectContaining({ message: "Expression expected" })]),
     );
   });
 
@@ -70,7 +70,7 @@ describe("#7761 required statement syntax", () => {
     expect(requiredPreparedEmission(result)).toBeUndefined();
     expect(requiredPreparedFrontendFailure(result)).toMatchObject({
       phase: "early",
-      diagnostics: [{ message: "Expression or semicolon expected in for statement", severity: "error" }],
+      diagnostics: [{ message: "Expression expected", severity: "error" }],
       sources: [{ file: "test.js", text: source }],
     });
   });
