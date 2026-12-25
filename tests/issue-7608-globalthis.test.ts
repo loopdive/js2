@@ -65,14 +65,8 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "makes the realm hold the global object when only globalThis names it (its toString tag aborts, as this's)",
-    () =>
-      abortsAtRunTime(
-        "var t = Object.prototype.toString.call(globalThis);",
-        runnerOptions(),
-        "Object.prototype.toString of the global object",
-        (body) => runInNewContext(body, {}),
-      ),
+    "makes the realm hold the global object when only globalThis names it",
+    () => agreesWithNode("var out = Object.prototype.toString.call(globalThis);", true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 

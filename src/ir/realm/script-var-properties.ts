@@ -24,7 +24,12 @@ import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
-import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
+import {
+  BUILTIN_RUNG_NAMES,
+  inheritedGlobalKey,
+  OBJECT_PROTOTYPE_KEYS,
+  REALM_GLOBAL_NAMES,
+} from "../program/builtin-prototype-keys.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 import { memberWrites } from "./realm-member-writes.js";
 
@@ -156,7 +161,7 @@ export function scriptVarProperties({
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
-          !isRealmGlobalKey(name.text) &&
+          !isOwnRealmKey(name.text) &&
           startup.includes(name.getSourceFile()) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
@@ -265,7 +270,7 @@ export function scriptVarProperties({
       const observedOnGlobal = observed.has(key);
       if (
         (!observedOnGlobal && (dynamicScope || !otherMemberUses.has(key))) ||
-        isRealmGlobalKey(key) ||
+        isOwnRealmKey(key) ||
         unavailable.has(key) ||
         names.has(key) ||
         annexBWritesScriptBinding(script, key)
@@ -375,6 +380,9 @@ const isRealmGlobalKey = (name: string): boolean =>
   OBJECT_PROTOTYPE_KEYS.has(name) ||
   !name.length;
 
+/** (#9254) A realm key that is no inherited name: the first store to one of those (`toString = f`) creates a property. */
+const isOwnRealmKey = (name: string): boolean => isRealmGlobalKey(name) && !inheritedGlobalKey(name);
+
 /** A key that code in a function may not name as a global: the realm's, or `arguments`, which the function binds. */
 export const excludedGlobalKey = (name: string): boolean => name === "arguments" || isRealmGlobalKey(name);
 /** `x = v`, or (#8403) a `for (p in o)` or pattern target: its PutValue creates the property as an assignment does. */
@@ -390,7 +398,8 @@ const mayUseGlobalObject = (text: string, scriptReceiverWrites: boolean): boolea
 function globalThisWrites(node: ts.Node, { isPristineGlobal }: RealmGlobals): readonly string[] {
   const keys: string[] = [];
   memberWrites(node, (write) => {
-    if (!("key" in write) || write.key === undefined || !write.receiver || excludedGlobalKey(write.key)) return;
+    if (!("key" in write) || write.key === undefined || !write.receiver) return;
+    if (write.key === "arguments" || isOwnRealmKey(write.key)) return;
     if (readsGlobalThisObject(skipOuterExpressions(write.receiver), isPristineGlobal)) keys.push(write.key);
   });
   return keys;
