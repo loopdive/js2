@@ -113,6 +113,7 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
+  readonly outside: { readonly builtIns?: AbstractObject };
 }
 
 /** Where an object comes from. */
@@ -370,12 +371,13 @@ export class AbstractObject {
     found.add(this.#others);
     if (isIndex(key)) found.add(this.elements);
     if (key === ANY) found.add(this.shape.unspelled?.() ?? NONE);
-    this.#anyHandedOut?.read(key, run, found, NONE, seen);
+    const others = this.isBuiltIn ? this.progress.outside.builtIns : this.#anyHandedOut;
+    others?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      return;
+      if (!this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);

@@ -267,19 +267,22 @@ export class Evaluation {
   }
 
   self(node: ts.Node): Known {
-    const atTop = this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED;
-    const self = this.place.own?.self ?? atTop;
-    if (self.open || objectsOf(self).some(isGlobalObject)) this.#reachGlobals(node);
+    const self = this.place.own?.self ?? (this.isScript ? this.flow.builtIns.globalObject(node) : UNDEFINED);
+    // Strict code gets the global object only from code that names it, or that passes on its own `this`.
+    const mayBeGlobal = self.open ? !this.flow.isStrict(node) : objectsOf(self).some(isGlobalObject);
+    if (mayBeGlobal) this.#reachGlobals(node);
     return self;
   }
 
-  /** `node` may be the global object, which has the `var`s and the functions of a script as properties. */
+  /** `node` may be the global object, which has the built-ins, and the `var`s and functions of a script. */
   #reachGlobals(node: ts.Node): void {
     const { parent } = outermostParenthesized(node as ts.Expression);
     const isAccess = api.isPropertyAccessExpression(parent) || api.isElementAccessExpression(parent);
     const key = isAccess ? literalFieldName(parent) : undefined;
-    if (key !== undefined && !isGlobalObjectName(key)) this.names.reachAsProperty(key, node);
-    else if (!isOperandUse(parent)) this.names.reachAsProperty(undefined, node);
+    const isSpelled = key !== undefined && !isGlobalObjectName(key);
+    if (!isSpelled && isOperandUse(parent)) return;
+    this.names.reachAsProperty(isSpelled ? key : undefined, node);
+    if (!isSpelled || this.flow.builtIns.global(key)) this.flow.outside.handOutBuiltIns();
   }
 
   #identifier(node: ts.Identifier): Known {

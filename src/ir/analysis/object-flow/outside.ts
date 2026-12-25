@@ -67,6 +67,8 @@ const READ_BY_BUILT_INS: ReadonlySet<Key> = new Set<Key>([
 
 export class Outside {
   readonly anything: Known;
+  /** (#9417) What happens to open values, once one of them can be an object of the language. */
+  builtIns?: AbstractObject;
   /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
@@ -141,6 +143,18 @@ export class Outside {
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
   }
 
+  /** (#9417) An open value can be an object of the language, too. An audit reports what happens to those itself. */
+  handOutBuiltIns(): void {
+    if (this.flow.audit || this.builtIns) return;
+    this.builtIns = this.#anyHandedOut;
+    this.flow.growth.count++;
+  }
+
+  /** (#9417) Whether an open value that got the property `name`, or lost it, can have been the global object. */
+  mayChangeGlobal(name: string): boolean {
+    return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
+  }
+
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
     const keys = [...this.#shared.keys()].filter(
@@ -191,7 +205,11 @@ export class Outside {
   handOut(values: Known, self: Known = NONE): void {
     this.touch(values);
     for (const object of objectsOf(values)) {
-      if (object.isBuiltIn) continue;
+      if (object.isBuiltIn) {
+        // A method alone, such as the one that iterates an array, leads to no other.
+        if (!object.code || object.offers("prototype")) this.handOutBuiltIns();
+        continue;
+      }
       this.#give(object, this.#handedOut, () => {
         if (!this.#handedOut.has(object)) this.#handedOut.set(object, this.flow.cell());
         object.release(this.#anyHandedOut);

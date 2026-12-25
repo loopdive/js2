@@ -170,7 +170,9 @@ export class Names {
     return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
   }
 
-  isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);
+  isGlobalWritten(name: string): boolean {
+    return this.#globalWrites.has(name) || this.flow.outside.mayChangeGlobal(name);
+  }
 
   #cell(symbol: ts.Symbol): Cell {
     const key = this.#key(symbol);

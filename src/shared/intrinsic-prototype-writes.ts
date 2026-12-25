@@ -227,7 +227,8 @@ export function sourceMayWriteBindingUnseen(
 
 /**
  * (#9417) Whether the source may take the value of a script's function `name` without spelling its name: by code it does
- * not spell, or as a property of the global object, by a member of that name or a computed one.
+ * not spell, or as a property of the global object, by a member of that name or a computed one. It does not see that a
+ * method of the global object can give that object back (`this.valueOf()[k]`), whose properties no path reads yet.
  */
 export function sourceMayTakeScriptFunction(sourceFile: ts.SourceFile, name: string): boolean {
   const { memberNames, globalObjectEscapes } = prototypeUse(sourceFile);

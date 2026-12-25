@@ -185,6 +185,7 @@ export class ProgramFlow implements Machine {
     const found = new Cell();
     found.add(this.audit?.propertyOf(of, key) ?? openPart(of));
     if (of.open && this.audit) found.add(this.outside.sharedUnder(key));
+    if (of.open && (key === "__proto__" || key === "constructor")) this.outside.handOutBuiltIns();
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {

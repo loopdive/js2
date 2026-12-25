@@ -4,6 +4,7 @@
 // counts as the whole program.
 import type ts from "typescript";
 import { isHoistedVar } from "../../functions/function-hoisting.js";
+import { GLOBAL_CONSTANTS } from "../../../shared/ambient-intrinsics.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
 import {
   hasDynamicScope,
@@ -57,6 +58,30 @@ function isAmbiguous(declarations: readonly ts.Declaration[], isScript: boolean)
   );
 }
 
+const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+};
+
+/** The parameters, `var`s and functions whose name the checker does not take for the one binding that it is. */
+export function ambiguousDeclarations(source: ts.SourceFile, isScript: boolean): ReadonlySet<ts.Declaration> {
+  const declared = new Map<ts.Node, Map<string, ts.Declaration[]>>();
+  const visit = (node: ts.Node): void => {
+    const scope = varScopeOf(node, isScript);
+    const name = scope && (node as ts.FunctionDeclaration | Binding).name;
+    // Not its source text: a function that the compiler adds stands at the place of another (#9018).
+    if (scope && name && api.isIdentifier(name)) {
+      if (!declared.has(scope)) declared.set(scope, new Map());
+      push(declared.get(scope)!, name.text, node as ts.Declaration);
+    }
+    api.forEachChild(node, visit);
+  };
+  visit(source);
+  const names = [...declared.values()].flatMap((each) => [...each.values()]);
+  return new Set(names.filter((each) => isAmbiguous(each, isScript)).flat());
+}
+
 /** Every declaration and store of a file. */
 function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
   const stores = new Map<ts.Symbol, IdentifierWrite[]>();
@@ -68,14 +93,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
   const declarations: ts.NamedDeclaration[] = [];
   /** Some access may spell `f.caller`, which gives the function that called `f`. */
   let readsCaller = false;
-  /** The parameters, `var`s and functions of each function, by name. */
-  const shared = new Map<ts.Node, Map<string, ts.Declaration[]>>();
   let hasExports = false;
-  const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
-    const list = map.get(key);
-    if (list) list.push(value);
-    else map.set(key, [value]);
-  };
   const visit = (node: ts.Node, own: ts.Node | undefined): void => {
     if (isFunction(node) || (isBinding(node) && !isTypePosition(node))) nodes.push(node);
     if (isBinding(node) || isFunction(node) || api.isClassLike(node)) declarations.push(node);
@@ -83,13 +101,6 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     if (api.isStringLiteralLike(node) && node.text === "caller") readsCaller = true;
     if (api.isExportSpecifier(node) || api.isExportAssignment(node) || isExported(node)) hasExports = true;
     if (api.isIdentifier(node)) push(mentions, node.text, node);
-    const scope = varScopeOf(node, isScript);
-    const name = scope && (node as ts.FunctionDeclaration | Binding).name;
-    // Not its source text: a function that the compiler adds stands at the place of another (#9018).
-    if (scope && name && api.isIdentifier(name)) {
-      if (!shared.has(scope)) shared.set(scope, new Map());
-      push(shared.get(scope)!, name.text, node as ts.Declaration);
-    }
     if (
       api.isIdentifier(node) &&
       node.text === "arguments" &&
@@ -107,9 +118,7 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boole
     api.forEachChild(node, (child) => visit(child, own));
   };
   visit(source, undefined);
-  const declared = [...shared.values()].flatMap((names) => [...names.values()]);
-  const ambiguous = new Set(declared.filter((each) => isAmbiguous(each, isScript)).flat());
-  return { nodes, declarations, stores, mentions, readsCaller, ambiguous, aliased, hasExports };
+  return { nodes, declarations, stores, mentions, readsCaller, aliased, hasExports };
 }
 
 export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
@@ -146,23 +155,27 @@ export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
 
 /** With `isAudit`, code that a text gives is reported by itself, and does not count here. */
 export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
-  const { ambiguous, ...index } = collect(source, checker, isScript);
+  const index = collect(source, checker, isScript);
+  const ambiguous = ambiguousDeclarations(source, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic =
     hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.readsCaller;
 
+  /** (#9045) Whether it is a `var` or a function at the top of a script, which the global object has as a property. */
+  const isGlobalProperty = (declaration: ts.Declaration): boolean =>
+    isScript && varScopeOf(declaration, isScript) === source;
+
   /** Why code that does not spell the name may read or write it, if it may. */
-  const hiddenName = (declaration: ts.Declaration): string | undefined => {
+  const hiddenName = (declaration: ts.NamedDeclaration): string | undefined => {
     if (ambiguous.has(declaration)) return "name that is declared twice";
+    // `var NaN = 1` in a script finds the property of the global object, and stores nothing.
+    if (isGlobalProperty(declaration) && GLOBAL_CONSTANTS.has((declaration.name as ts.Identifier).text))
+      return "global constant";
     const reason = "name that code the file does not spell out can reach";
     if (hasDynamicScope(source)) return reason;
     if (!isScript || api.findAncestor(declaration.parent, api.isFunctionLike)) return undefined;
     return sourceRunsDynamicCode(source) ? reason : undefined;
   };
-
-  /** (#9045) Whether it is a `var` or a function at the top of a script, which the global object has as a property. */
-  const isGlobalProperty = (declaration: ts.Declaration): boolean =>
-    isScript && varScopeOf(declaration, isScript) === source;
 
   /** A `var` that code may read before its first store. */
   const startsUndefined = (declaration: ts.VariableDeclaration): boolean => {
