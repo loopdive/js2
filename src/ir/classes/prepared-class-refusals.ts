@@ -9,9 +9,8 @@
  *   expression, or where its program has another source, which may read it. Such a class is refused in a program with
  *   dynamic code, whose text may read it (#7842), off the standalone native lane, or for a member the path does not
  *   make yet: (#8336) a field `fieldRefusal` names or a static block `memberRefusal` names. (#8329) It may be
- *   anywhere: in a block, a function or another class. A read inside a nested class of its name must not be one its
- *   definition evaluates (its TDZ, #7842); any other read tests the
- *   binding, (#8825) a top-level declaration's or (#8925) its block's. Nothing may write the binding.
+ *   anywhere: in a block, a function or another class. A read of its name tests the binding where
+ *   it may come first: (#8825) a top-level declaration's, (#8925) its block's or (#9182) a nested class's own.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that (#7961) has a
@@ -19,7 +18,7 @@
  */
 import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { outermostParenthesized } from "../../shared/binding-writes.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
@@ -29,15 +28,17 @@ import { decoratorRefusal } from "./class-decorators.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import {
   classHeritage,
+  decoratorsOf,
   hasDecorators,
   isClassDefinition,
   isErasedField,
+  isTopLevelClass,
   runsInitializer,
 } from "../../shared/class-syntax.js";
 import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
-import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
-import { bindingReadsUnder, declaredClassReads, exportsClass, readsAfterDefinition } from "./class-binding-reads.js";
+import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { declaredClassReads, exportsClass, innerNameReads } from "./class-binding-reads.js";
 import { type DynamicImports, importingParts } from "../modules/dynamic-imports.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import {
@@ -97,10 +98,9 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   const sources = partOf([...program.identity.sourceFileBySourceId.values()], file);
   const alone = sources.length === 1;
   for (const node of classes) {
-    const written = bindingWritten(program, node);
     const exported = exportsClass(program.checker, node);
-    if (written === undefined && alone && !exported) continue;
-    const refusal = classRefusal(program, sources, node, written ?? false, exported);
+    if (alone && !exported && !isClassValue(program, node)) continue;
+    const refusal = classRefusal(program, sources, node, exported);
     if (refusal) return { node, refusal };
   }
   return undefined;
@@ -110,7 +110,6 @@ function classRefusal(
   program: ClassValueProgram,
   sources: readonly ts.SourceFile[],
   node: ts.ClassLikeDeclaration,
-  written: boolean,
   exported: boolean,
 ): ClassRefusal | undefined {
   const name = className(node);
@@ -139,15 +138,14 @@ function classRefusal(
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   const heritage = heritageRefusal(program.checker, node);
   if (heritage) return unsupported(heritage);
-  if (written) return unsupported("has a binding the program writes (#7842)");
-  if (topLevel && readsNameInDecoratorCode(program.checker, node) && runsInitializer(node, "static"))
+  const inner = innerNameReads(program.checker, node);
+  // The class's own name (§15.7.14 step 3) shares the declaration's one home, so a write would show inside too.
+  if (inner.length > 0 && ts.isClassDeclaration(node) && preparedBindingRewritten(program.checker, node.name!))
+    return unsupported("reads its name, whose binding the program writes (#7842)");
+  if (topLevel && inner.some(isInDecoratorCode) && runsInitializer(node, "static"))
     return unsupported("is read by code of its decorators, which its static elements may run (#7842)");
-  // A read outside a declaration tests its binding: (#8825) the home of a top-level one has a TDZ slot
-  // (`readBeforeDefinition`), (#8925) the entry of its block makes any other's (`entry-lexicals.ts`).
-  const named = topLevel || !node.name ? [] : bindingReadsUnder(program.checker, node.name, node);
-  const early = named.find((read) => !readsAfterDefinition(read, node));
-  if (early)
-    return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
+  if (inner.some((read) => decoratorsOf(node).some((each) => isDescendantOf(read, each))))
+    return unsupported("is named by its own decorator, which runs outside the scope of the name (#7842)");
   return exported && exportLeavesProgram(node, program.carrierExports) && !exportsCarriers(node, program.carrierExports)
     ? {
         code: "class-export-unsupported",
@@ -157,45 +155,25 @@ function classRefusal(
 }
 
 /**
- * Does the program write the binding of a class's value: a declaration's, or the one a class expression initializes?
- * Undefined: the class takes no part in the value path (an unread top-level declaration without units, which evaluates
- * nothing observable; (#8329) a nested one is a value).
+ * Whether the class takes part in the value path: every class but a top-level declaration that nothing reads and that
+ * evaluates nothing observable, without units of its own. (#8329) A nested one is a value.
  */
-function bindingWritten({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): boolean | undefined {
-  const site = ts.isClassExpression(node) ? outermostParenthesized(node) : undefined;
-  const name = ts.isClassDeclaration(node)
-    ? node.name
-    : site &&
-        ts.isVariableDeclaration(site.parent) &&
-        site.parent.initializer === site &&
-        ts.isIdentifier(site.parent.name)
-      ? site.parent.name
-      : undefined;
-  if (!name) return site ? false : unitsOnly(identity, node);
-  if (ts.isClassDeclaration(node) && declaredClassReads(checker, node).length === 0) return unitsOnly(identity, node);
-  return preparedBindingRewritten(checker, name);
-}
-
-/**
- * (#9161) Whether a function in a decorator of `node` or of its elements reads the class's name. It reads the inner
- * binding, which is initialized before the static elements; a top-level class's only home still tests its TDZ then.
- */
-const readsNameInDecoratorCode = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean =>
-  node.name !== undefined &&
-  bindingReadsUnder(checker, node.name, node).some((read) => {
-    const code = ts.findAncestor(read, (each) => ts.isFunctionLike(each) || ts.isDecorator(each) || each === node)!;
-    return ts.isFunctionLike(code) && ts.findAncestor(code, (each) => ts.isDecorator(each) || each === node) !== node;
-  });
-
-/** A class nothing reads takes part where its units are lowered or (#8329) it is nested, whose definition makes a value. */
-const unitsOnly = (identity: IrPlanningIdentityContext, node: ts.ClassLikeDeclaration): false | undefined =>
+const isClassValue = ({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): boolean =>
+  !isTopLevelClass(node) ||
+  declaredClassReads(checker, node).length > 0 ||
   node.members.some(isClassMemberDeclaration) ||
   identity.classInitializersByDeclaration.has(node) ||
-  classHeritage(node) ||
-  hasDecorators(node) ||
-  !ts.isSourceFile(node.parent)
-    ? false
-    : undefined;
+  classHeritage(node) !== undefined ||
+  hasDecorators(node);
+
+/**
+ * (#9161) Whether `read`, of a class's name in the class, stands in a function of an element's decorator. It reads the inner
+ * binding, which is initialized before the static elements; a top-level class's only home still tests its TDZ then.
+ */
+const isInDecoratorCode = (read: ts.Node): boolean => {
+  const code = ts.findAncestor(read, (each) => ts.isFunctionLike(each) || ts.isDecorator(each));
+  return code !== undefined && ts.isFunctionLike(code) && ts.findAncestor(code, ts.isDecorator) !== undefined;
+};
 
 /** A member the value path does not define yet; a TypeScript signature, index signature or erased field defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {
@@ -263,19 +241,18 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 
 /**
  * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
- * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
+ * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no
+ * `prototype`; where the program gives it one, only `super(…)` is the run-time abort.
  */
 function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
-  if (!heritage) return undefined;
-  if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
-  const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
-  if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
-    const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
-    if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
-      return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
-  }
-  return undefined;
+  if (!heritage || !ts.isIdentifier(heritage)) return undefined;
+  const ctor = realmConstructorId(heritage.text);
+  if (ctor && ctor.family !== "function") return undefined;
+  const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile)
+    ? `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`
+    : undefined;
 }
 
 /** Whether `root` or any node under it, nested functions and classes included, is one `test` accepts. */

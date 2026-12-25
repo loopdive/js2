@@ -25,52 +25,78 @@ export const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
   ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
 
 /**
- * The realm constructor whose objects `node` may make with another prototype, by the spelling of its
- * {@link newTargetCallee}: `Map`, `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
+ * The realm constructor whose objects `node` may make with another prototype, by the spelling of its `callee`: `Map`,
+ * `primordials.Map`. `Reflect.construct(RegExp, …)` is not served.
  */
-function newTargetConstructor(node: ts.Node): NamedConstructor | undefined {
-  const callee = newTargetCallee(node);
-  const access = callee && (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee));
+function newTargetConstructor(node: ts.Node, callee: ts.Expression): NamedConstructor | undefined {
+  const access = ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee);
   const name = access ? memberKeyOf(callee) : callee;
   const builtin = name && isNameOrText(name) ? realmConstructorId(name.text) : undefined;
   if (builtin === undefined || !isNamedConstructor(builtin)) return undefined;
   return builtin.family === "regexp" && ts.isCallExpression(node) ? undefined : builtin;
 }
 
-/** (#9040) Whether `node` runs a parameter of a function around it: `(Base) => class extends Base {}`. */
-function constructsParameter(node: ts.Node): boolean {
-  const callee = newTargetCallee(node);
-  if (!callee || !ts.isIdentifier(callee)) return false;
+/** (#9040) Whether `callee` names a parameter of a function around `node`: `(Base) => class extends Base {}`. */
+function namesParameter(node: ts.Node, callee: ts.Identifier): boolean {
   const declares = (scope: ts.Node) =>
     ts.isFunctionLike(scope) && scope.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === callee.text);
   return ts.findAncestor(node.parent, declares) !== undefined;
 }
 
 /**
+ * The variable to which `node` gives an element of a list: `var C = list[i]`, `C = list[i]`, `for (const C of list)`. A
+ * key written out (`list["Map"]`) is a member's name.
+ */
+function listElementName(node: ts.Node): string | undefined {
+  const isElement = (value: ts.Expression | undefined): boolean =>
+    value !== undefined && ts.isElementAccessExpression(value) && memberKeyOf(value) === undefined;
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
+    return isElement(node.initializer) || ts.isForOfStatement(node.parent.parent) ? node.name.text : undefined;
+  return ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && isElement(node.right)
+    ? node.left.text
+    : undefined;
+}
+
+/**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
  * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. (#9040) Where a parameter
- * is the callee, each built-in that the program reads as a value may be it. Under another name still, the construction
- * is the run-time abort.
+ * or (#9202) a variable of a list's elements is the callee, each built-in that the program reads as a value may be it;
+ * such a variable is known by its name in any scope, which can only hold more constructors. Under another name still,
+ * the construction is the run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<NamedConstructor>();
   const read = new Set(byName);
   const values = new Set(byName.filter(isNamedConstructor));
+  const listElements = new Set<string>();
+  const callees = new Set<string>();
   let anyValue = false;
+  const noteCallee = (node: ts.Node, callee: ts.Expression): void => {
+    const target = newTargetConstructor(node, callee);
+    if (target !== undefined) targets.add(target);
+    if (!ts.isIdentifier(callee)) return;
+    callees.add(callee.text);
+    anyValue ||= namesParameter(node, callee);
+  };
+  /** The constructors that count because a parameter or a list's variable may hold them. */
+  const unnamed = (): ReadonlySet<NamedConstructor> =>
+    anyValue || [...callees].some((name) => listElements.has(name)) ? values : new Set();
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
     note(node: ts.Node, global: RealmConstructor | undefined, asValue: boolean) {
-      const target = newTargetConstructor(node);
-      if (target !== undefined) targets.add(target);
-      anyValue ||= constructsParameter(node);
+      const callee = newTargetCallee(node);
+      if (callee) noteCallee(node, callee);
+      const element = listElementName(node);
+      if (element !== undefined) listElements.add(element);
       if (global === undefined) return;
       read.add(global);
       if (asValue && isNamedConstructor(global)) values.add(global);
     },
+    unnamed,
     held(): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));
-      const newTargetConstructors = new Set(anyValue ? [...named, ...values] : named);
+      const newTargetConstructors = new Set([...named, ...unnamed()]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },
   };

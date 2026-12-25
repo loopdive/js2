@@ -14,9 +14,10 @@
  * TypeScript's decorators of parameters ({@link decoratorRefusal}). A name the program computes is not found there and
  * reads `undefined`.
  */
-import { isBindingSiteName, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { decoratorsOf, hasDecorators, isDecorated, isStaticElement } from "../../shared/class-syntax.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import {
@@ -205,7 +206,8 @@ function unmadeMemberNamed(node: ts.Node): string | undefined {
   return ts.forEachChild(node, unmadeMemberNamed);
 }
 
+/** `access` in `c.access`, `{ access: a }` and the shorthand `{ access }`, a pattern's or a literal's. */
 const isPropertyKey = (node: ts.Identifier): boolean =>
-  ts.isBindingElement(node.parent)
-    ? (node.parent.propertyName ?? node.parent.name) === node && ts.isObjectBindingPattern(node.parent.parent)
-    : ts.isShorthandPropertyAssignment(node.parent) || (isNonReferenceName(node) && !isBindingSiteName(node));
+  isPropertyKeyName(node) ||
+  ts.isShorthandPropertyAssignment(node.parent) ||
+  (ts.isBindingElement(node.parent) && ts.isObjectBindingPattern(node.parent.parent) && !node.parent.propertyName);

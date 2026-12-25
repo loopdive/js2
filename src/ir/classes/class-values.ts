@@ -26,8 +26,9 @@ import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.j
 import { endTdz } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
-import type { CaptureCellContext } from "../functions/closure-captures.js";
-import { initializeEntryLexical } from "../functions/entry-lexical-cells.js";
+import type { CaptureCellContext, LaneContext } from "../functions/closure-captures.js";
+import { bindUninitialized, initializeCell, initializeEntryLexical } from "../functions/entry-lexical-cells.js";
+import { namesItselfEarly } from "./class-binding-reads.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
 import {
   emitSourceCallableObject,
@@ -142,6 +143,7 @@ export interface ClassValueHost
     FunctionValueHost,
     DecoratorHost,
     Pick<CaptureCellContext, "scope">,
+    Pick<LaneContext, "checker">,
     Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
   /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
   memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
@@ -217,12 +219,12 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
 
 /**
  * (#8329) The value of a class whose name is a binding of `cx`'s scope: a cell its member closures capture before
- * the definition, which initializes it.
+ * the definition, which initializes it. (#9182) Code that may run before that tests it.
  */
 function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
-  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), DYNAMIC);
-  cx.bindLocal(node.name!.text, cell);
-  return defineClass(cx, node, name, (value) => cx.builder.emitRefCellSet(cell, value));
+  const { text: className } = node.name!;
+  const binding = bindUninitialized(className, namesItselfEarly(cx.checker!, node), cx);
+  return defineClass(cx, node, name, (value) => initializeCell(className, binding, value, cx));
 }
 
 /**
