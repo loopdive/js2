@@ -21,6 +21,7 @@ import {
   nativeAsyncProviderMismatch,
   nativeAsyncCallablePolicyMismatch,
   irNativeAsyncCallableDeclaration,
+  irStringConcatManyDeclaration,
 } from "./native-async-callables.js";
 import {
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
@@ -112,6 +113,7 @@ export function irRuntimeCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableD
   return ref.binding.kind === "runtime" && ref.binding.symbol === "__new_ReferenceError"
     ? REFERENCE_ERROR_DECLARATION
     : (irNativeAsyncCallableDeclaration(ref) ??
+        irStringConcatManyDeclaration(ref) ??
         irVectorCallableDeclaration(ref) ??
         irOrdinaryObjectCallableDeclaration(ref) ??
         irNumberConversionCallableDeclaration(ref) ??

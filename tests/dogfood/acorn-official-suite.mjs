@@ -13,29 +13,23 @@
 // used only to build EXPECTED-AST fixtures, never to do the actual
 // parsing-under-test), then call `runTests` with compiled-acorn's `parse`.
 //
-// Compiled-acorn's `throw` lowers to a bare WebAssembly.Exception with no
-// JS-reflectable payload (confirmed: `Object.keys(e)` is empty, `.message`
-// and `.stack` are undefined) — acorn's driver needs a real `.message` to
-// compare against expected error text. `extractWasmExceptionMessage`
-// (tests/test262-runner.ts, the project's own established mechanism for
-// exactly this problem, #2962) recovers it via the module's own
-// `__exn_tag`/render exports.
+// It is the product as an embedder uses it: compiled on the default path (the
+// IR), called through `wrapExports`, which hands trees and errors over as
+// JavaScript values. The driver compares their messages and positions.
 //
 // Invoke:  pnpm run dogfood:acorn-official-suite
 //          npx tsx tests/dogfood/acorn-official-suite.mjs --json
 
-import "../../scripts/lib/direct-path.mjs";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 
-import { compile } from "../../src/index.ts";
+import { compileProject } from "../../src/index.ts";
 import { wrapExports } from "../../src/runtime.ts";
 import { setupAcorn } from "./setup-acorn.mjs";
 import { setupAcornTestSuite } from "./setup-acorn-test-suite.mjs";
-import { extractWasmExceptionMessage } from "../test262-runner.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPORT_PATH = join(HERE, "report", "acorn-official-suite.json");
@@ -78,6 +72,29 @@ const TEST_FILES = [
   "tests-commonjs.js",
 ];
 
+const PROGRAM_PATH = join(HERE, ".acorn", "suite-program.mjs");
+
+/** The options in which acorn collects what it saw, where the caller gives an array. */
+const LISTS = ["onComment", "onToken"];
+
+/**
+ * The compiled program: acorn, and one function that calls its `parse`. Values cross by copy, functions not at all, so
+ * what acorn writes into the caller's arrays and the calls of its callbacks are part of the answer. A token's type
+ * loses its method; the driver compares no function.
+ */
+const programSource = (acornPath) => `import { parse } from ${JSON.stringify(acornPath)};
+
+const typeData = (type) => ({ ...type, updateContext: null });
+
+export function parseForSuite(code, options, callbacks) {
+  const calls = [];
+  for (const name of callbacks) options[name] = (...args) => { calls.push([name, args]); };
+  const ast = parse(code, options);
+  const onToken = (options.onToken || []).map((token) => ({ ...token, type: typeData(token.type) }));
+  return { ast, calls, onComment: options.onComment || [], onToken };
+}
+`;
+
 // Classify each failure into a stable bucket so the report is triageable,
 // not just a raw pass count.
 function bucketOf(message) {
@@ -115,11 +132,11 @@ export async function runHarness({ quiet = false } = {}) {
   };
   log(`[dogfood] acorn@${version} official suite @ ${suitePin.tag} (${suitePin.commit.slice(0, 12)})`);
 
-  const acornSource = readFileSync(entryModulePath, "utf-8");
-
   // --- 2. COMPILE ------------------------------------------------------------
   const t0 = performance.now();
-  const result = await compile(acornSource, { fileName: "acorn.mjs", skipSemanticDiagnostics: true });
+  mkdirSync(dirname(PROGRAM_PATH), { recursive: true });
+  writeFileSync(PROGRAM_PATH, programSource(entryModulePath));
+  const result = await compileProject(PROGRAM_PATH, { allowJs: true, skipSemanticDiagnostics: true, ir: true });
   const compileMs = Math.round(performance.now() - t0);
   report.compile = { success: result.success, durationMs: compileMs, binaryBytes: result.binary?.length ?? 0 };
   log(`[dogfood] compile() success=${result.success} in ${compileMs}ms, binary ${result.binary?.length ?? 0} bytes`);
@@ -145,21 +162,10 @@ export async function runHarness({ quiet = false } = {}) {
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setInstance?.(instance);
   const exp = wrapExports(instance, { signatures: result.exportSignatures });
-  if (typeof exp.parse !== "function") {
-    report.summary = { headline: "binary validates but exposes no callable `parse` export" };
+  if (typeof exp.parseForSuite !== "function") {
+    report.summary = { headline: "binary validates but exposes no callable `parseForSuite` export" };
     return finalize(report, log);
   }
-
-  // Unwrap compiled-acorn's opaque WebAssembly.Exception throws into real
-  // Error objects the driver's message comparisons can read (#2962).
-  const nativeParse = exp.parse;
-  const safeParse = (code, options) => {
-    try {
-      return nativeParse(code, options);
-    } catch (e) {
-      throw new SyntaxError(extractWasmExceptionMessage(e, instance));
-    }
-  };
 
   // --- 4. LOAD acorn's real driver + test files --------------------------
   const require = createRequire(pathToFileURL(join(testDir, "run.js")).href);
@@ -171,7 +177,24 @@ export async function runHarness({ quiet = false } = {}) {
   let failed = 0;
   const buckets = {};
   const t1 = performance.now();
-  driver.runTests({ parse: safeParse }, (state, code, message) => {
+  const parse = (code, options) => {
+    const callbacks = Object.keys(options).filter((name) => typeof options[name] === "function");
+    let answer;
+    try {
+      answer = exp.parseForSuite(
+        code,
+        { ...options, ...Object.fromEntries(callbacks.map((name) => [name, undefined])) },
+        callbacks,
+      );
+    } catch (error) {
+      // The driver ends the run at any other error; here it fails its own test.
+      throw error instanceof SyntaxError ? error : new SyntaxError(error.message);
+    }
+    for (const [name, args] of answer.calls) options[name](...args);
+    for (const name of LISTS) options[name]?.push(...answer[name]);
+    return answer.ast;
+  };
+  driver.runTests({ parse }, (state, code, message) => {
     if (state === "ok") {
       passed++;
       return;

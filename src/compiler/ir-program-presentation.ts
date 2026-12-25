@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isInstanceViewed } from "../ir/core/frame-forms.js";
 import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
@@ -38,6 +39,7 @@ import {
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
+import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
@@ -169,10 +171,15 @@ export type IrProgramPresentationStartup =
       readonly unitIds: readonly IrUnitId[];
       readonly exportName: "__module_init";
     };
+/**
+ * What a presented program still says about its source. (#9290) It has no bodies: the analyses of the acceptance live
+ * as long as they do, and the stages behind the presentation read only the module.
+ */
+export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi">;
 export type IrProgramPresentationResult =
   | {
       readonly kind: "prepared-presentation";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly output: PipelineOutputContext;
       readonly startup: IrProgramPresentationStartup;
@@ -210,7 +217,7 @@ export type PreparedIrPresentationArtifacts = Pick<
 export type PreparedIrPipelinePresentationResult =
   | {
       readonly kind: "artifacts";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
@@ -599,7 +606,9 @@ function checkAbiExports(
   const native = nativeDynamicLane(capture.backend);
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
-  const inCall = (type: IrType) => type.kind === "string" || (native && type.kind === "vec") || carried(type);
+  // (#9045) A direct call passes a sealed instance as the reference it is; the function object's entry never does.
+  const inCall = (type: IrType) =>
+    type.kind === "string" || carried(type) || (native && (type.kind === "vec" || isInstanceViewed(type)));
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
@@ -1089,7 +1098,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
-    const receiverLayout = runtime?.receiverLayout;
+    const receiverLayout = runtime?.receiverLayout && {
+      ...runtime.receiverLayout,
+      ...(emittedPhysicalSetupPlan(emission).sealedClasses && {
+        sealedAllocations: sealedAllocations(program.ir.functions),
+      }),
+    };
     if (get) {
       // Numeric consumers need the read identity even when no compact allocation is possible.
       const probes = slots!
@@ -1113,9 +1127,10 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
         registerPropertyReadSlots(mod.types, reads);
     }
   }
+  const { inventory, units, derivedUnits, abi } = program;
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
-    program,
+    program: Object.freeze({ inventory, units, derivedUnits, abi }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),
     startup,

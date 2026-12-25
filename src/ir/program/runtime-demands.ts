@@ -262,6 +262,7 @@ export function irNativeStringDemands(fns: readonly IrFunction[]) {
     eq: stringEq(),
     len: stringLen(),
     concat: stringConcat(),
+    concatMany: stringConcatMany(),
     stdoutAppend: stdoutAppend(),
   });
 }

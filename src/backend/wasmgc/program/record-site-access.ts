@@ -4,15 +4,8 @@
  * module give its key: one key comparison proves the property and its place. Then it asks its cache (`record-site-cache`).
  * Every other receiver takes the original call, with the original operands.
  */
-import {
-  ifEmpty,
-  localGet as get,
-  localTee as tee,
-  recordGet as field,
-  nullableRef as nullable,
-} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { ifEmpty, localGet as get, nullableRef as nullable } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -26,14 +19,16 @@ import {
   emptySite,
   fillOwnerSite,
   fillSite,
-  readOwnerSite,
-  readSite,
+  missedOwnerRead,
+  ownerRead,
+  recordRead,
   sameChain,
+  siteLocals,
   siteType,
-  siteValue,
   slotValue,
   type SiteLocals,
   type SiteTypes,
+  whenRecord,
 } from "./record-site-cache.js";
 
 type Local = Extract<NeutralInstr, { op: "local.get" }>;
@@ -50,7 +45,6 @@ interface Accessors {
 const PREDICTED = 2;
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const empty = { kind: "empty" } as const;
 
 /** The slots of each key over all constructors, the most frequent first. */
 function predictSlots(layouts: readonly (readonly number[])[]) {
@@ -73,21 +67,14 @@ function installCache(
 ): SiteTypes {
   const first = indexPhysicalTypes(module.types).entries.length;
   const fill = module.functions.length;
-  const types: SiteTypes = { site: first, fill, fillOwner: fill + 1, chain: fill + 2, slot: fill + 3, value: fill + 4 };
+  const types: SiteTypes = { site: first, fill, chain: fill + 1, slot: fill + 2 };
   module.types.push(
     siteType(d),
     { kind: "func", params: [anyref, nullable(d.hashedString), nullable(first)], results: [i32] },
     { kind: "func", params: [nullable(first)], results: [i32] },
     { kind: "func", params: [nullable(d.record), i32], results: [anyref] },
-    { kind: "func", params: [anyref, nullable(first)], results: [anyref] },
   );
-  module.functions.push(
-    fillSite(d, types, first + 1),
-    fillOwnerSite(d, types, first + 1),
-    sameChain(d, types, first + 2),
-    slotValue(d, first + 3),
-    siteValue(d, types, first + 4),
-  );
+  module.functions.push(fillSite(d, types, first + 1), sameChain(d, types, first + 2), slotValue(d, first + 3));
   return types;
 }
 
@@ -107,22 +94,6 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
 
   const isRead = (index: number) => index === targets.get || index === targets.fused;
 
-  // V8 drops the check of a cast in the arm that its test guards, but not behind a branch on the negated test.
-  function whenRecord(base: Local, at: SiteLocals, body: NeutralInstr[]): NeutralInstr[] {
-    return [
-      base,
-      { op: "object.is", type: d.record },
-      ifEmpty([
-        base,
-        { op: "object.as", type: d.record },
-        tee(at.owner),
-        field(d.record, d.offset),
-        { op: "local.set", index: at.shape },
-        ...body,
-      ]),
-    ];
-  }
-  const literal = (key: Global): NeutralInstr[] => [key, { op: "object.as", type: d.hashedString }];
   const holds = (key: Global, slot: number, at: SiteLocals): NeutralInstr[] => [
     get(at.shape),
     shapeKey(d, slot),
@@ -130,38 +101,38 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
     { op: "object.same" },
   ];
 
-  function read(base: Local, key: Global, original: NeutralInstr[], owned: boolean, at: SiteLocals): NeutralInstr {
-    const index = globals.length;
-    globals.push({
-      name: "propertySite" + index,
-      type: { kind: "ref", typeIdx: cache.site },
-      mutable: false,
-      init: emptySite(d, cache.site),
-    });
-    const fill = (funcIdx: number, found: number): NeutralInstr[] => [
-      base,
-      ...literal(key),
-      { op: "global.get", index },
-      { op: "call", funcIdx },
-      ifEmpty([base, { op: "global.get", index }, { op: "call", funcIdx: cache.value }, { op: "br", depth: found }]),
-    ];
-    return {
-      op: "block",
-      blockType: { kind: "val", type: anyref },
-      body: [
-        ...(owned ? readOwnerSite(d, cache, index, base.index, at) : []),
-        ...whenRecord(base, at, [
-          ...slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
-            ...holds(key, slot, at),
-            ifEmpty([...loadValue(d, at.owner, slot), { op: "br", depth: 2 }]),
-          ]),
-          { op: "block", blockType: empty, body: readSite(d, cache, index, at) },
-          ...fill(cache.fill, 2),
-        ]),
-        ...(owned ? fill(cache.fillOwner, 1) : []),
-        ...original,
-      ],
-    };
+  const newSite = (): Global => {
+    const type = { kind: "ref", typeIdx: cache.site } as const;
+    const init = emptySite(cache.site);
+    return { op: "global.get", index: globals.push({ name: "propertySite", type, mutable: false, init }) - 1 };
+  };
+
+  let fillOwner: number | undefined;
+  const missedReads = new Map<number, number>();
+  /** The function that answers for a module variable instead of a call of `funcIdx`. */
+  function missedOwner(funcIdx: number): number {
+    let index = missedReads.get(funcIdx);
+    if (index === undefined) {
+      fillOwner ??= functions.push(fillOwnerSite(d, cache, cache.site + 1)) - 1;
+      const signature = signatures[mod.functions[funcIdx]!.typeIdx]!.definition;
+      if (signature.kind !== "func") throw new Error("A property read has no signature");
+      const typeIdx = indexPhysicalTypes(types).entries.length;
+      types.push({ ...signature, params: [...signature.params, nullable(cache.site)] });
+      index = functions.push(missedOwnerRead(d, cache, funcIdx, fillOwner, typeIdx)) - 1;
+      missedReads.set(funcIdx, index);
+    }
+    return index;
+  }
+
+  function read(base: Local, key: Global, operands: NeutralInstr[], funcIdx: number, owned: boolean, at: SiteLocals) {
+    const access = { base, key, site: newSite(), at };
+    if (owned)
+      return ownerRead(d, cache, access, [...operands, access.site, { op: "call", funcIdx: missedOwner(funcIdx) }]);
+    const predicted = slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
+      ...holds(key, slot, at),
+      ifEmpty([...loadValue(d, at.owner, slot), { op: "br", depth: 2 }]),
+    ]);
+    return recordRead(d, cache, access, predicted, [...operands, { op: "call", funcIdx }]);
   }
 
   // A key of the shape is a writable data property: every other attribute turns the record into an ordinary object.
@@ -171,6 +142,7 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
       blockType: { kind: "val", type: i32 },
       body: [
         ...whenRecord(
+          d,
           base,
           at,
           slotsOf(key.index).flatMap((slot): NeutralInstr[] => [
@@ -191,14 +163,9 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
     const locals = [...fn.locals];
     let at: SiteLocals | undefined;
     const allocate = () => {
-      const local = (name: string, type: ValType) => params + locals.push({ name, type }) - 1;
-      return {
-        owner: local("siteOwner", nullable(d.record)),
-        shape: local("siteShape", nullable(d.shape)),
-        site: local("site", nullable(cache.site)),
-        cell: local("siteCell", nullable(d.propEntry)),
-        value: local("siteValue", anyref),
-      };
+      const table = siteLocals(d, cache, params + locals.length);
+      locals.push(...table.locals);
+      return table.at;
     };
     // Most functions have no site.
     let held: ReturnType<typeof globalLocals> | undefined;
@@ -223,15 +190,15 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
           : receiver?.op !== "local.get" || receiver.index !== base.index
       )
         return;
-      const stored = count === 4 && value?.op === "local.get" && slotsOf(key.index).length ? value : undefined;
-      if (count === 4 && !stored) return;
+      const stored = target === targets.set ? value : undefined;
+      if (stored && (stored.op !== "local.get" || !slotsOf(key.index).length)) return;
       if (forcesMiss()) return;
-      const original = [base, ...operands.slice(1), op];
-      const save: NeutralInstr[] = first.op === "local.tee" ? [{ op: "local.set", index: first.index }] : [];
       out.length -= count;
-      out.push(...save);
-      if (stored) return write(base, key, stored, original, (at ??= allocate()));
-      return read(base, key, original, globalsOf().variable(base.index), (at ??= allocate()));
+      if (first.op === "local.tee") out.push({ op: "local.set", index: first.index });
+      at ??= allocate();
+      const again = [base, ...operands.slice(1)];
+      if (stored?.op === "local.get") return write(base, key, stored, [...again, op], at);
+      return read(base, key, again, target, globalsOf().variable(base.index), at);
     }
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     function rewrite(ops: NeutralInstr[]): NeutralInstr[] {

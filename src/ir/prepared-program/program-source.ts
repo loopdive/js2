@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
+import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
@@ -1342,6 +1343,12 @@ export function prepareIrProgramSources(
   }
 }
 
+type PreparedGlobal = IrProgramSourcePreparation["globals"][number];
+
+function addGlobals(globalById: Map<string, PreparedGlobal>, added: readonly PreparedGlobal[]): void {
+  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
+}
+
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
 function prepareInitializedSources(
   input: IrProgramSourceInput,
@@ -1379,7 +1386,7 @@ function prepareInitializedSources(
   const allocations = new AllocSiteRegistry();
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
-  const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
+  const globalById = new Map<string, PreparedGlobal>();
   const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
@@ -1403,9 +1410,12 @@ function prepareInitializedSources(
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source) && !imports.deferred.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
+    const own = ownSources(sourceFiles);
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
+      sealedFacts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
@@ -1513,7 +1523,6 @@ function prepareInitializedSources(
       diagnostic,
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
-    const own = ownSources(sourceFiles);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
@@ -1523,8 +1532,9 @@ function prepareInitializedSources(
       globalByDeclaration,
     );
     const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
-    for (const global of [...(blockFunctionHomes?.globals ?? []), ...templates.values()])
-      globalById.set(global.binding.globalRef.binding.bindingId, global);
+    addGlobals(globalById, [...(blockFunctionHomes?.globals ?? []), ...templates.values()]);
+    const storage = { startup, globalById, sourceMapRequest };
+    const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
@@ -1557,6 +1567,7 @@ function prepareInitializedSources(
       globals,
       globalByDeclaration,
       postStartupUnits,
+      sealed,
       moduleInitStatements,
       moduleExports,
       exportedUnits,
@@ -1596,16 +1607,11 @@ function prepareInitializedSources(
     }
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
-    const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readOrigin && sharedReadBase) {
+    const readBase = dynamicContracts.propertyReadBase?.(functions);
+    if (entryOwner && readOrigin && readBase) {
       diagnostic.active = entryOwner.id;
-      functions.push(sharedReadBase);
-      derivedUnits.push({
-        ...readOrigin,
-        id: sharedReadBase.unitId,
-        sourceId: entryId,
-        terminalOwnerId: entryOwner.id,
-      });
+      functions.push(readBase);
+      derivedUnits.push({ ...readOrigin, id: readBase.unitId, sourceId: entryId, terminalOwnerId: entryOwner.id });
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;

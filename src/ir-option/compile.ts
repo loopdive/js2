@@ -319,6 +319,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     entry,
     {
       allowJs: true,
+      // As on the default path: a program of one file is the user's own, several can hold a package.
+      enforceJsEarlyErrors: Object.keys(files).length === 1,
       ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },

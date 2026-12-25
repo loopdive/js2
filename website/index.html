@@ -561,6 +561,9 @@
         margin-top: 42px;
       }
 
+      #acorn-bench-group perf-benchmark-chart {
+        --bench-name-width: 172px;
+      }
       .host-bench-group:first-of-type {
         margin-top: 32px;
       }
@@ -3580,12 +3583,56 @@ match (value) {
             means embedding a JS interpreter inside the WebAssembly module. This increases module size and slows
             execution.
           </p>
-          <p class="bench-disclaimer">
-            These are microbenchmarks — small single-kernel programs (tight numeric loops, string hashing, array and
-            object operations) that each isolate one class of operation. They indicate where ahead-of-time compilation
-            helps or hurts at the kernel level; they are not full-application workloads, so the ratios shouldn't be read
-            as a general speedup. Each figure is the median of multiple measured rounds taken after warm-up.
+        </div>
+
+        <div class="host-bench-group" id="acorn-bench-group">
+          <h3 class="host-bench-title">Acorn, a JavaScript parser from npm</h3>
+          <p class="host-bench-subcopy">
+            The unchanged
+            <a href="https://github.com/acornjs/acorn">Acorn</a>
+            package, 230 kB of JavaScript: run as it is by Node.js, and compiled by JS² for linear memory and for
+            WasmGC. Times in milliseconds, lower is better.
           </p>
+          <p class="host-bench-section-desc">
+            <strong>Cold</strong>
+            is measured in a fresh process, from opening the parser's file to the first finished parse; starting Node.js
+            or Wasmtime itself is not included.
+            <strong>Warm</strong>
+            is one of many later parses in the same process. Wasmtime loads machine code that was made ahead of time.
+            Node.js receives WebAssembly and turns it into machine code while the program runs.
+          </p>
+          <div class="conformance-diagrams">
+            <div class="diagram-panel" data-benchmark-src="./benchmarks/results/acorn-benchmark.json">
+              <perf-benchmark-chart
+                src="./benchmarks/results/acorn-benchmark.json"
+                benchmark="acorn"
+                src-filter="start"
+                mode="absolute-lower-better"
+                title="cold, parsing one line"
+                baseline-label="JS"
+              ></perf-benchmark-chart>
+            </div>
+            <div class="diagram-panel" data-benchmark-src="./benchmarks/results/acorn-benchmark.json">
+              <perf-benchmark-chart
+                src="./benchmarks/results/acorn-benchmark.json"
+                benchmark="acorn"
+                src-filter="first"
+                mode="absolute-lower-better"
+                title="cold, parsing Acorn itself"
+                baseline-label="JS"
+              ></perf-benchmark-chart>
+            </div>
+            <div class="diagram-panel" data-benchmark-src="./benchmarks/results/acorn-benchmark.json">
+              <perf-benchmark-chart
+                src="./benchmarks/results/acorn-benchmark.json"
+                benchmark="acorn"
+                src-filter="warm"
+                mode="absolute-lower-better"
+                title="warm, parsing Acorn itself"
+                baseline-label="JS"
+              ></perf-benchmark-chart>
+            </div>
+          </div>
         </div>
 
         <div class="host-bench-group" id="wasmtime-bench-group">
@@ -3604,6 +3651,12 @@ match (value) {
             <strong>Engine</strong>
             — a full JS engine bundled inside Wasm with AOT pre-init. Each chart shows every execution-model lane for
             two scenarios: a fresh context or instance per request (cold) and a reused one (warm).
+          </p>
+          <p class="bench-disclaimer">
+            These are microbenchmarks — small single-kernel programs (tight numeric loops, string hashing, array and
+            object operations) that each isolate one class of operation. They indicate where ahead-of-time compilation
+            helps or hurts at the kernel level; they are not full-application workloads, so the ratios shouldn't be read
+            as a general speedup. Each figure is the median of multiple measured rounds taken after warm-up.
           </p>
           <div class="conformance-diagrams">
             <h4 class="host-bench-section-title">

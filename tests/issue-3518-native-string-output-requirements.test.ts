@@ -237,17 +237,14 @@ describe("native string output requirements over the complete prepared family", 
         ]);
         expect(program.derivedUnits).toHaveLength(11);
         expect(demands.owners).toHaveLength(16);
-        expect(demands.buffers).toHaveLength(80);
-        // (#7354 L0c) 16 of them are the cells of `delay`'s parameters its closures share, made at entry, and their
-        // reads, in `delay` and its inlined copy in fetchUser's async state, in both views.
-        // (#3760) 8 of them came with Number counters, for loops up to a `length` that proves no bound.
-        expect(demands.occurrences).toHaveLength(240);
-        expect(demands.buffers.filter((row) => row.path.length > 0)).toHaveLength(12);
+        expect(demands.buffers).toHaveLength(84);
+        expect(demands.occurrences).toHaveLength(194);
+        expect(demands.buffers.filter((row) => row.path)).toHaveLength(16);
         expect(demands.allocations).toBe(program.allocations);
         expect(new Set(demands.buffers.map((row) => row.root.kind))).toEqual(
           new Set(["block", "async-plan", "async-runtime"]),
         );
-        expect(demands.buffers.some((row) => row.path.length > 0)).toBe(true);
+        expect(demands.buffers.some((row) => row.path)).toBe(true);
         const output = requireOutput(demands, emptyIdentity);
         record(`${gvn}-${view}-${emptyIdentity}-after`, demands, output);
         expect(output.demands).toBe(demands);
@@ -496,7 +493,7 @@ describe("native string output requirements over the complete prepared family", 
     ] as const) {
       const demands = collectNativeStringValueDemands(data.program, data.projection);
       const buffers = demands.buffers.filter(
-        (buffer) => buffer.view === view && buffer.root.kind === "block" && buffer.path.length === 0,
+        (buffer) => buffer.view === view && buffer.root.kind === "block" && !buffer.path,
       );
       let inserted = false;
       for (const buffer of buffers) {

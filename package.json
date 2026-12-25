@@ -285,6 +285,7 @@
     "refresh:benchmarks:no-jit": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-playground-benchmark-sidebar-no-jit.mjs",
     "refresh:benchmarks:wasmtime": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-wasmtime-hot-runtime.mjs",
     "check:speed": "node benchmarks/speed-guard/run.mjs",
+    "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
     "benchmark:octane:fetch": "node benchmarks/octane/fetch.mjs",
     "benchmark:lifecycle": "node scripts/benchmark-lifecycle.mjs",
@@ -342,6 +343,13 @@
   },
   "dependencies": {
     "typescript": "^5.7"
+  },
+  "optionalDependencies": {
+    "@wasm-opt/darwin-arm64": "2.0.1",
+    "@wasm-opt/linux-arm64": "2.0.1",
+    "@wasm-opt/linux-x64": "2.0.1",
+    "@wasm-opt/win32-arm64": "2.0.1",
+    "@wasm-opt/win32-x64": "2.0.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^1",

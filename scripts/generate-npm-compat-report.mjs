@@ -1539,8 +1539,8 @@ if (!perfOnly && selectedPackages.has("eslint")) {
       eslintSuite.results?.scored > 0
         ? Number(((eslintSuite.results.passed / eslintSuite.results.scored) * 100).toFixed(1))
         : null,
-    admitted: eslintSuite.extraction?.admitted ?? null,
-    upstreamTestsSeen: eslintSuite.extraction?.upstreamTestsSeen ?? null,
+    admitted: eslintSuite.extraction?.testsRegistered ?? null,
+    upstreamTestsSeen: eslintSuite.extraction?.testsRegistered ?? null,
     harnessIncompatible: 0,
     scope: eslintSuite.upstreamSuite?.scope ?? null,
     sourceFiles: eslintSuite.upstreamSuite?.testFiles ?? [],

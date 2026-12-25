@@ -26,6 +26,7 @@ benchmarks/results/*.json
 !benchmarks/results/playground-benchmark-sidebar.json
 !benchmarks/results/playground-benchmark-sidebar-no-jit.json
 !benchmarks/results/size-benchmarks.json
+!benchmarks/results/acorn-benchmark.json
 !benchmarks/results/loadtime-benchmarks.json
 !benchmarks/results/test262-standalone-highwater.json
 !benchmarks/results/npm-compat.json
