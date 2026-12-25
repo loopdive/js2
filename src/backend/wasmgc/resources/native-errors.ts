@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type {
   PhysicalModuleReservations,
   TypeReservation,
@@ -129,6 +130,8 @@ export function requireNativeErrorReservations(
     owner.dependencies.create !== expectedDependencies.create
   )
     throw new Error("native errors: substituted or stale producer inputs");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return pack;
   for (const error of owner.errors) requireNativeStringLiteral(tx, expectedDependencies.strings, error.name);
   if (tx.state === "reserving") tx.assertTypeReservation(pack.type);
   else {
