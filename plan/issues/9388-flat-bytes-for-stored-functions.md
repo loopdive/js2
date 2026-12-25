@@ -38,7 +38,7 @@ threads can read it later.
 | `src/ir/function-objects/flat-data.ts` (new) | plain data as 32-bit words and back; knows nothing of functions |
 | `src/ir/function-objects/relocatable-function.ts` | says which fields are numbered; its spelling of values in JSON strings goes |
 | `src/ir/function-objects/function-stage.ts` | question and answer are one block each; the JSON around the function goes |
-| `src/cli-function-store.ts` | reads and writes bytes |
+| `src/cli-function-store.ts`, `src/cli-cache-directory.ts` | a question may be bytes |
 
 What stays: fields decide what is numbered, never the look of a string; the rules of #9376; the result is frozen from the
 leaves up; a function that holds something the form cannot say is compiled as before.
@@ -55,16 +55,17 @@ stay as in #9376; the three steps take less than half the time.
 
 ## Result
 
-Acorn, 2026-12-25, Node 24, 4 cores, milliseconds in one build:
+Acorn on main `552b9ba5a3`, 2026-12-25, Node 24, 4 cores, 1,872 questions, milliseconds in one build:
 
 | | JSON text | Words |
 | --- | --- | --- |
-| Every function stored: write questions, read answers, hash and load | 2,080 | 790 |
-| No function stored: write questions and answers, hash and save | 2,120 | 1,050 |
-| Files on disk | 69 MB | 20 MB |
+| Every function stored: write questions, read answers, hash and load | 2,420 | 1,040 |
+| No function stored: write questions and answers, hash and save | 2,530 | 1,170 |
+| Files on disk | 77 MB | 23 MB |
 
-The rest of the build is unchanged, so a build of Acorn with all functions stored gets about 1.3 of 32 s faster. No thread
-uses the form yet: threads for the per-function passes were measured and save less than 1 s.
+So a build of Acorn (about 34 s) gets about 1.4 s faster with `--cache-dir`; builds without it do not change. The 805 proving
+programs have the same bytes without a store, while it fills and from it. No thread uses the form yet: threads for the
+per-function passes were measured and save less than 1 s.
 
 ## Review
 
