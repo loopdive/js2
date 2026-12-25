@@ -59,7 +59,9 @@ slower.
   does.
 - 385 more, compiled with this change and with main on both backends: no function answers differently. Another 142
   trapped with both.
-- Finding the parts takes a quarter to a third of the time of the parse for the 9 MB of `typescript.js`.
+- Only nodes around the word `var` are visited, so that the 9 MB of `typescript.js` take 16 ms beside a parse of 750 to
+  1,000 ms. The first version visited all and exceeded the budget of `check:harness-compile-budget` in the merge queue
+  (270,014 of 266,744 traversals, main alone needs 266,095); it is 266,122 now.
 - `check:speed`: Octane and Acorn within the noise (deltablue and navier-stokes 1.00, splay 1.09 times as fast, the rest
   compiles to the same code).
 

@@ -31,11 +31,11 @@ interface Part {
 /** Give the parts of the repeated variables of the unchecked `file` their own names. Its text stays. */
 export function separateRepeatedVariables(file: ts.SourceFile): void {
   const scopes = variablesByScope(file);
-  const hasRepeated = [...scopes.values()].some(({ repeated }) => repeated.size > 0);
-  if (!hasRepeated || hasDynamicScope(file)) return;
+  const repeating = [...scopes].filter(([, { repeated }]) => repeated.size > 0);
+  if (repeating.length === 0 || hasDynamicScope(file)) return;
   const names = new Map<number, string>();
   const freshName = freshNames(file);
-  for (const scope of scopes.keys()) {
+  for (const [scope] of repeating) {
     for (const [name, uses] of usesOfRepeated(scope, scopes)) {
       for (const part of partsOf(uses)?.slice(1) ?? []) {
         const fresh = freshName(name);
@@ -47,45 +47,64 @@ export function separateRepeatedVariables(file: ts.SourceFile): void {
 }
 
 interface ScopeVariables {
-  /** The names that mean variables of the scope everywhere in it. */
-  readonly own: ReadonlySet<string>;
-  /** The names it declares with `var` more than once. */
+  /** The names it declares with `var`, and those it declares so more than once. */
+  readonly declared: ReadonlySet<string>;
   readonly repeated: ReadonlySet<string>;
 }
 
 type VariablesByScope = ReadonlyMap<Scope, ScopeVariables>;
 
+/** The scopes that hold a `var`. Only the nodes around one are visited: it runs for every file. */
 function variablesByScope(file: ts.SourceFile): VariablesByScope {
   const scopes = new Map<Scope, ScopeVariables>();
+  const holdsVar = wordFinder(file.text, /\bvar\b/g);
   const visitScope = (scope: Scope): void => {
-    const own = new Set<string>();
+    const declared = new Set<string>();
     const repeated = new Set<string>();
     const visit = (node: ts.Node): void => {
+      if (!holdsVar(node)) return;
       if (opensVarScope(node)) {
         visitScope(node);
         return;
       }
-      if (isPlainVar(node)) {
-        const { text } = node.name;
-        if (own.has(text)) repeated.add(text);
-        own.add(text);
-      }
+      // The word stands in front of the declarations, not in them.
+      const declarations = ts.isVariableDeclarationList(node) ? node.declarations.filter(isPlainVar) : [];
+      for (const { name } of declarations) (declared.has(name.text) ? repeated : declared).add(name.text);
       forEachChild(node, visit);
     };
     forEachChild(scope, visit);
-    const parameters = ts.isSourceFile(scope) ? [] : parametersOf(scope);
-    // The initializers of parameters do not see the `var`s of the body.
-    const isSimple = isSimpleParameterList(parameters);
-    for (const { name } of parameters) if (ts.isIdentifier(name)) own.add(name.text);
     // The variables of a script are properties of the global object.
     const isGlobal = ts.isSourceFile(scope) && !ts.isExternalModule(scope);
-    scopes.set(scope, { own: isSimple ? own : NO_NAMES, repeated: isGlobal ? NO_NAMES : repeated });
+    scopes.set(scope, { declared, repeated: isGlobal ? NO_NAMES : repeated });
   };
   visitScope(file);
   return scopes;
 }
 
+/** Tells whether the text of a node holds a match of `word`, in a comment perhaps. */
+function wordFinder(text: string, word: RegExp): (range: ts.TextRange) => boolean {
+  const places = Array.from(text.matchAll(word), ({ index }) => index);
+  return ({ pos, end }) => {
+    let [low, high] = [0, places.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (places[middle]! < pos) low = middle + 1;
+      else high = middle;
+    }
+    return low < places.length && places[low]! < end;
+  };
+}
+
 const NO_NAMES: ReadonlySet<string> = new Set();
+
+/** The names that mean variables of the inner `scope` everywhere in it. */
+function ownNames(scope: VarScope, scopes: VariablesByScope): ReadonlySet<string> {
+  const parameters = parametersOf(scope);
+  // The initializers of parameters do not see the `var`s of the body.
+  if (!isSimpleParameterList(parameters)) return NO_NAMES;
+  const names = parameters.flatMap(({ name }) => (ts.isIdentifier(name) ? [name.text] : []));
+  return new Set([...names, ...(scopes.get(scope)?.declared ?? [])]);
+}
 
 const isPlainVar = (node: ts.Node): node is VarDeclaration =>
   ts.isVariableDeclaration(node) &&
@@ -105,7 +124,7 @@ function usesOfRepeated(scope: Scope, scopes: VariablesByScope): ReadonlyMap<str
       else uses.get(node.text)?.push(node);
     }
     const isInner = node !== scope && opensVarScope(node);
-    const inside = isInner ? without(visible, scopes.get(node)!.own) : visible;
+    const inside = isInner ? without(visible, ownNames(node, scopes)) : visible;
     // Inner functions and the initializers of fields run at any time, and the members of an enum have names, too.
     const runsLater = isLater || isInner || ts.isPropertyDeclaration(node) || ts.isEnumDeclaration(node);
     if (inside.size > 0) forEachChild(node, (child) => visit(child, inside, runsLater));
