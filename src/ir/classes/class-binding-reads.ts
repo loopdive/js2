@@ -8,7 +8,8 @@
  *   source is found by symbol. One in another source runs through an import (`ModuleExports.importsMayReadEarly`).
  */
 import { ts } from "../../ts-api.js";
-import { identifierValueSymbol, isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isTypePosition } from "../../shared/binding-writes.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import {
   classHeritage,
   evaluatedKey,
@@ -22,36 +23,26 @@ import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers } from "../modules/module-init-plan.js";
 
 /**
- * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read of the
- * class, though the checker resolves it to the enclosing one.
+ * The reads of the binding `name` declares, under `root` in document order. A read bears the binding's own name (an alias
+ * is a symbol of its own), so the file's name index finds the candidates (#9174). The `target` of a `new.target` is no
+ * read of the class, though the checker resolves it to the enclosing one.
  */
-export function symbolReads(
-  checker: ts.TypeChecker,
-  symbol: ts.Symbol | undefined,
-  root: ts.Node,
-  exclude: ts.Identifier,
-): ts.Identifier[] {
-  const reads: ts.Identifier[] = [];
-  const visit = (child: ts.Node): void => {
-    if (
-      ts.isIdentifier(child) &&
-      child !== exclude &&
-      !isTypePosition(child) &&
-      !isNonReferenceName(child) &&
-      !isMetaPropertyName(child) &&
-      checker.getSymbolAtLocation(child) === symbol
-    )
-      reads.push(child);
-    ts.forEachChild(child, visit);
-  };
-  visit(root);
-  return reads;
+export function bindingReadsUnder(checker: ts.TypeChecker, name: ts.Identifier, root: ts.Node): ts.Identifier[] {
+  const symbol = checker.getSymbolAtLocation(name);
+  return referencesTo(name.text, name.getSourceFile()).filter(
+    (candidate) =>
+      candidate !== name &&
+      candidate.pos >= root.pos &&
+      candidate.end <= root.end &&
+      !isTypePosition(candidate) &&
+      !isMetaPropertyName(candidate) &&
+      checker.getSymbolAtLocation(candidate) === symbol,
+  );
 }
 
 /** The reads of a class declaration's binding in its own source, but through an import of itself. */
 export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclaration): ts.Identifier[] {
-  const { name } = node;
-  return name ? symbolReads(checker, checker.getSymbolAtLocation(name), node.getSourceFile(), name) : [];
+  return node.name ? bindingReadsUnder(checker, node.name, node.getSourceFile()) : [];
 }
 
 /**

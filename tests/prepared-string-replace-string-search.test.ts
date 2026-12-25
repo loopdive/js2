@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -51,12 +51,15 @@ it(
 );
 
 it(
-  "a template that holds '$' replacing a string search's match is the run-time abort",
+  "a template that holds '$' gives its GetSubstitution, where it is known and where it is not, for replace and replaceAll",
   () =>
-    abortsAtRunTime(
-      `var out = "abc".replace("b", "[$&]");`,
-      runnerOptions(),
-      "String.prototype.replace with a string search and a replacement template that holds '$'",
-    ),
+    agrees(`
+    var texts = ["abcab", "", "b", "x$b$&", "\\ud83d\\ude00b"], searches = ["b", "", "ab", "$", "\\ud83d"];
+    var templates = ["$", "$$", "$&", "[$\`|$']", "$1$01$<a>$0", "$$&", "a$", "$$$", "-", "$&$&", "$x"];
+    var out = "abc".replace("b", "[$&$$$\`$'$1$<n>$]") + "aba".replaceAll("a", "$&!") + "abc".replace("b", "x");
+    texts.forEach(function (text) { searches.forEach(function (search) { templates.forEach(function (template) {
+      out += "|" + text.replace(search, template) + "|" + text.replaceAll(search, template);
+    }); }); });
+  `),
   SLOW,
 );

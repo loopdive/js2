@@ -3,6 +3,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { CompileError } from "../index.js";
+import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
@@ -52,6 +53,18 @@ function typeExportEdits(statement: ts.Statement, checker: ts.TypeChecker): Text
   return statement.exportClause.elements
     .filter((specifier) => !specifier.isTypeOnly && isType(specifier))
     .map((specifier) => [specifier.getStart(), specifier.getStart(), "type "]);
+}
+
+/** Whether the statements or the static class members of `source` do something when the program starts. */
+export function runsAtStart(source: ts.SourceFile): boolean {
+  const initializes = (member: ts.ClassElement): boolean =>
+    ts.isClassStaticBlockDeclaration(member) ||
+    (ts.isPropertyDeclaration(member) && hasStaticModifier(member) && member.initializer !== undefined);
+  return (
+    !source.isDeclarationFile &&
+    (collectModuleInitPopulation(source).length > 0 ||
+      source.statements.some((statement) => ts.isClassDeclaration(statement) && statement.members.some(initializes)))
+  );
 }
 
 /** The source with the exports the IR path takes; every line stays where it is. */
