@@ -20,9 +20,9 @@ import { callbackCall, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.j
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
 import { sharedCall } from "./shared-function-family.js";
-import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 
-import { joinElement, separatorText } from "./joined-text.js";
+import { joinElement, separatorText, unlessJoining } from "./joined-text.js";
 import { emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
@@ -132,7 +132,7 @@ function joinElements(
     ...separatorText(b, instr, separator, text),
     numberConst(0, zero),
     ...emptyText(b, output),
-    ...indexLoop(b, `${METHOD} index`, zero, length, visit),
+    ...unlessJoining(b, object, indexLoop(b, `${METHOD} index`, zero, length, visit)),
     readSlot(output, result, CARRIER),
   ];
 }
