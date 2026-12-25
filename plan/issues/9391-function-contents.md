@@ -52,7 +52,8 @@ Left as they are: `native-realm-requirements.ts` (blocks only, without async sta
 
 ## Result
 
-- The outcome is equal on all 805 programs of `scripts/prepared-byte-identity.mts`, against main `552b9ba5a`.
+- The outcome is equal on all 805 programs of `scripts/prepared-byte-identity.mts`, against main `552b9ba5a` and again, with the newest
+  main merged, against `52fd9a9e8`.
 - Second compile in one process, three interleaved runs each, against the same main: Acorn 21.8 to 20.5 s (21.1, 22.6,
   21.8 and 20.8, 21.1, 19.6), a program that prints one object 7.4 to 6.8 s (7.3, 7.4, 7.4 and 7.0, 7.1, 6.4).
 - `tests/issue-9391-function-contents.test.ts`: order, places, async states, one read, a function changed in
