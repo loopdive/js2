@@ -37,14 +37,23 @@ nobody models.
 
 ## Implementation Plan
 
-All in `src/ir/dynamic/source-dynamic-provenance.ts`: a realm conversion joins the calls of `Math` in the one test for "a
+In `src/ir/dynamic/source-dynamic-provenance.ts` a realm conversion joins the calls of `Math` in the one test for "a
 value from-ast lowers to a typed one whatever it reads" (`answersNumber`, now `answersTyped`), which both questions ask.
 The separate case in `callsDispatcher` goes, since no conversion reaches it any more.
+
+`storeRetypes` (`src/ir/modules/heterogeneous-module-bindings.ts`) learns that a sum is no Boolean: the checker gives
+`true + Boolean(x)` no type, so `let r = true; r = r + Boolean(x)` kept a Boolean's slot. In a program with BigInts only
+the "dynamic" conversion had hidden that; without them it aborted before too.
 
 Acceptance: the answers of Node for sums with every conversion, also beside a dynamic value and with names the program
 declares itself; the variable stays typed; no rule for one operator or one conversion.
 
 ## Result
 
-2026-12-25, on main db5b051cd4. `tests/issue-9408-conversion-in-sum.test.ts` compares 18 stores over 12 values each with
-Node.
+2026-12-25, on main db5b051cd4.
+
+- `tests/issue-9408-conversion-in-sum.test.ts` compares 24 stores over 12 values each with Node, with and without BigInts
+  in the program.
+- 803 of the 805 rows of `scripts/prepared-byte-identity.mts` equal main. The other two return `parseInt(v)` and
+  `String(v)` from a function, whose result is typed now.
+- A fresh-context review found the Boolean variables.

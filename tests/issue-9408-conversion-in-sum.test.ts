@@ -30,6 +30,14 @@ const STORES = {
     "r = r + isNaN(x);",
     "r = r + escape(String(x));",
   ],
+  "a variable created with another type": [
+    "let q = true; q = q + Boolean(x); r = q;",
+    "let q = Boolean(x); q = q + 1; r = r + q;",
+    "let q = false; q += isNaN(x); r = q;",
+    "let q = false; q = (q + Number(x)); r = q;",
+    "let q = null; q = q + Number(x); r = q;",
+    "let q; q = q + Number(x); r = q;",
+  ],
   "a dynamic value beside the conversion": [
     "r = r + Number(x) + x;",
     "r = x + Number(x);",
@@ -41,8 +49,9 @@ const STORES = {
   ],
 } as const;
 
-const program = (stores: readonly string[]): string =>
+const program = (stores: readonly string[], prelude: string): string =>
   [
+    prelude,
     `var out = "", total = 1;`,
     ...stores.map(
       (
@@ -56,8 +65,15 @@ out += f${i}(${VALUES}) + "\\n";`,
     "out += typeof total + total;",
   ].join("\n");
 
+/** In a program that holds BigInts more values may be dynamic. */
+const PRELUDES = { "without BigInts": "", "with BigInts": 'BigInt("5");' };
+
 for (const [name, stores] of Object.entries(STORES))
-  it(`stores a sum of ${name} as node does`, async () => agreesWithNode(program(stores), true, runnerOptions()), SLOW);
+  it.each(Object.entries(PRELUDES))(
+    `stores a sum of ${name} as node does, %s`,
+    async (_, prelude) => agreesWithNode(program(stores, prelude), true, runnerOptions()),
+    SLOW,
+  );
 
 it(
   "keeps a variable of numbers typed",
