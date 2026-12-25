@@ -1,10 +1,10 @@
 ---
 id: 6504
 title: "Linked lane: `await thenable` yields the thenable instead of its resolved value — and pre-#6492-r6 the resulting failure was reported as a PASS"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-09-18
-updated: 2026-09-18
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -456,3 +456,7 @@ its value assertions pass and it reaches the `asyncTest` seam, where
 - The extra microtask tick on the short-circuit path (the spec skips the await
   entirely); removing it needs the segment split into two CFG states.
 - try/catch ACROSS the await.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-18. The open points above are unchanged.

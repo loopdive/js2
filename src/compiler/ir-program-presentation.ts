@@ -129,7 +129,7 @@ export function preparedBackendOptions(
 ): PreparedIrBackendOptions {
   const native = backend === "wasmgc" && target === "standalone";
   return {
-    ...(options.exceptionKindExport === true && native ? { exceptionKindExport: true as const } : {}),
+    ...(options.exceptionKindExport === true && target === "standalone" ? { exceptionKindExport: true as const } : {}),
     backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
@@ -444,7 +444,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
-    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+    (options.exceptionKindExport === true && backend.target === "standalone") !==
       (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||

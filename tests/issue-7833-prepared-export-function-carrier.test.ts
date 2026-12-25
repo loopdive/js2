@@ -2,7 +2,7 @@
 //
 // #7833 — on the standalone Prepared path a function declaration the `export` modifier exports (`export function`,
 // `export default function`, generators included) is presented as #7829's `export { f }` is: when its signature is
-// not primitive, its export is the `(mut externref)` global of its function value. A primitive signature keeps its
+// not primitive, its export is the `(mut eqref)` global of its function value. A primitive signature keeps its
 // direct function export, and a `--wit` program keeps refusing a non-primitive one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -45,12 +45,12 @@ const asserting = (answer: string, later = "") => `${BODY}if (out !== ${JSON.str
 
 describe("#7833 — `export function` declarations as carrier exports on the standalone Prepared path", () => {
   it(
-    "exports `export function f(o)` as the live externref global of its function value, and runs as node does",
+    "exports `export function f(o)` as the live carrier global of its function value, and runs as node does",
     async () => {
       const expected = nodeAnswer();
       // A later write of the binding is the export's own storage: the export shows it (a live binding).
       const { types, exports } = await compiled(asserting(expected, "var before = wrap;\nwrap = null;\n"));
-      expect(types.wrap).toBe("(mut externref)");
+      expect(types.wrap).toBe("(mut eqref)");
       expect((exports.wrap as WebAssembly.Global).value).toBeNull();
       expect(await runPrepared(asserting(expected), moduleOptions())).toBe("returned");
       expect(await runPrepared(asserting(`${expected}!`), moduleOptions())).toBe("threw");
@@ -69,10 +69,10 @@ if (count !== 1 || g.tag !== "t" || typeof g !== "function") throw 1;
 `;
       const { types, exports, aborts } = await compiled(source);
       expect(aborts).toEqual([]);
-      expect(types).toMatchObject({ g: "(mut externref)", default: "(mut externref)" });
+      expect(types).toMatchObject({ g: "(mut eqref)", default: "(mut eqref)" });
       for (const name of ["g", "default"]) expect((exports[name] as WebAssembly.Global).value).not.toBeNull();
       const named = await compiled("export default function* G() {}\nG.foo = '';\n");
-      expect(named.types.default).toBe("(mut externref)");
+      expect(named.types.default).toBe("(mut eqref)");
       expect((named.exports.default as WebAssembly.Global).value).not.toBeNull();
     },
     SLOW,
@@ -90,7 +90,7 @@ f("a").then((x) => { out += x + f.tag; });
 g("b", 1).next().then((r) => { out += r.value; });
 Promise.resolve().then(() => {}).then(() => {}).then(() => {}).then(() => { if (out !== "atb") throw 1; else out = null; });
 `);
-      expect(types).toMatchObject({ f: "(mut externref)", g: "(mut externref)", default: "(mut externref)" });
+      expect(types).toMatchObject({ f: "(mut eqref)", g: "(mut eqref)", default: "(mut eqref)" });
       expect((exports.out as WebAssembly.Global).value).toBeNull();
       expect(aborts).toEqual([]);
     },

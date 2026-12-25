@@ -1,10 +1,11 @@
 ---
 id: 4664
 title: "ES5 standalone: a deleted RegExp.prototype ACCESSOR is resurrected by the member CSV — 3 rows, same defect #4491 T9 closed for `constructor`, one member-kind over"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-24
-updated: 2026-08-24
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -282,3 +283,7 @@ Evidence on the final working tree:
 
 The RegExp parser/VM, dynamic pattern grammar, Test262 skip policy, and
 non-standalone host path remain unchanged.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4953 (`cf34253f50`, 2026-08-26); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

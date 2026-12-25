@@ -1,10 +1,11 @@
 ---
 id: 7106
 title: "IR: ship the six test262 harness units (assert.js + sta.js) so a fallback-free pass is possible"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-20
-updated: 2026-11-08
+updated: 2026-12-25
 
 updated: 2026-11-07
 priority: high
@@ -10244,3 +10245,7 @@ a newly claimed file. The 23 targets claim and run on both lanes.
   legacy ignores a patched `RegExp.prototype.exec`, `Object.prototype[@@search]`,
   an aliased or member-reached constructor patch, and a computed global write,
   so the guarded rows assert the refusal and are not compared against JS.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `b6f2e0896f` (2026-11-08); 16 of the 16 test262 files it names pass in the standalone baseline of 2026-12-25.
