@@ -13,15 +13,23 @@
  * in a function that stands at the script's start.
  */
 import type { ParsedEvalScript } from "../../frontend/eval/script.js";
+import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { containsArguments } from "../../shared/identifier-positions.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
-import { placeNames, scriptDeclares, textMayName } from "./eval-name-places.js";
+import { placeNames } from "./eval-name-places.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
-import { bindsTheSameAtCall, callerBody, hasOtherMeaningInCaller, namesLaterParameter } from "./text-at-call.js";
+import {
+  bindsTheSameAtCall,
+  callerBody,
+  hasOtherMeaningInCaller,
+  namesLaterParameter,
+  runsInFunction,
+} from "./text-at-call.js";
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -47,15 +55,13 @@ export function inlinedText(
   )
     return undefined;
   const atScript = !direct && !(isEval && bindsTheSameAtCall(call, site, fresh));
-  // An arrow function of the script lowers `arguments` only where the script declares that name.
-  if (atScript && (!facts.isOnlyScript || (textMayName(text, "arguments") && !scriptDeclares(call, "arguments"))))
-    return undefined;
+  if (atScript && !(facts.isOnlyScript && bindsArguments(call, script))) return undefined;
   if (!atScript && namesLaterParameter(call, text)) return undefined;
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
   const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript);
   const declarations =
-    places && declarationEdits(script, places, !atScript && callerBody(call) ? "globalThis" : "this", isEval);
+    places && declarationEdits(script, places, !atScript && runsInFunction(call) ? "globalThis" : "this", isEval);
   if (!declarations) return undefined;
   const freshNames = [...places].filter(([, place]) => place === "fresh").map(([name]) => name);
   // The caller has its `var`s whatever the guess is worth.
@@ -69,6 +75,10 @@ export function inlinedText(
   if (!atScript) return expressions ?? `(() => ${run})()`;
   return runAtScriptStart(rewrite, run);
 }
+
+/** Whether the script of `call` declares the `arguments` that `script` reads, if it does: an arrow function lowers no other. */
+const bindsArguments = (call: ts.Node, script: ParsedEvalScript): boolean =>
+  !containsArguments(script.sourceFile) || scriptGlobalDeclarations(call.getSourceFile()).names.includes("arguments");
 
 /** `(0, a, b)` for the text `a; b`. */
 const expressionsOf = ({ sourceFile, statements }: ParsedEvalScript): string =>

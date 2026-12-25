@@ -3,6 +3,7 @@
 import { globalEvalCallee } from "../../eval-call-shape.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
+import { containsArguments } from "../../shared/identifier-positions.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 import { opensVarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
@@ -43,6 +44,10 @@ export function namesLaterParameter(call: ts.Node, text: string): boolean {
     .some(({ name }) => [...collectPatternBindingNames(name)].some((bound) => textMayName(text, bound)));
 }
 
+/** Whether `call` runs in a function, whose `this` and `arguments` differ from the script's: a class initializer is one. */
+export const runsInFunction = (call: ts.Node): boolean =>
+  callerBody(call) !== undefined || ts.findAncestor(call, isInitializerCode) !== undefined;
+
 /** The string `name` holds at `call`: of a `let` or `const` nothing stores into, or of a script's first `var`s. */
 export function heldText(name: ts.Identifier, call: ts.CallExpression): string | undefined {
   const declaration = lexicalVariableDeclarationOf(name);
@@ -67,15 +72,14 @@ export function bindsTheSameAtCall(
 ): boolean {
   if (ts.isExternalModule(call.getSourceFile())) return false;
   const between = new Set(namesBeforeScript(call));
-  // A field's initializer runs as a method of its own (§15.7.10).
-  const runsAsFunction = callerBody(call) !== undefined || ts.findAncestor(call, isInitializerCode) !== undefined;
-  if (runsAsFunction) between.add("arguments");
+  const inFunction = runsInFunction(call);
+  if (inFunction && containsArguments(script.sourceFile)) return false;
   for (let body = callerBody(call); body; body = callerBody(body.parent.parent)) {
     for (const name of fresh.get(body) ?? []) between.add(name);
   }
   const differs = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && between.has(node.text)) ||
-    (runsAsFunction && node.kind === ts.SyntaxKind.ThisKeyword) ||
+    (inFunction && node.kind === ts.SyntaxKind.ThisKeyword) ||
     ts.forEachChild(node, differs) === true;
   return !differs(script.sourceFile);
 }

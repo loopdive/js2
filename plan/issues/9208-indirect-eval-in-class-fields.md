@@ -30,13 +30,13 @@ With #9075, five ES2022 files named `*indirect-eval-contains-arguments*` still f
 
 ## Implementation Plan
 
-- `text-at-call.ts`: an initializer (`isInitializerCode`) counts as a function there: `arguments` and `this` differ.
-- `eval-name-places.ts`: `scriptDeclares`, taken out of `callerDeclares`, is the one answer for "a `var` or function of the
-  script has this name".
-- `inlined-text.ts`: the text runs at the script where the script declares `arguments`.
+- `text-at-call.ts`: `runsInFunction` counts an initializer (`isInitializerCode`) as a function. `bindsTheSameAtCall` asks it
+  for `this` and `arguments`, and `inlined-text.ts` for the object that a `var` of the text goes to: it was the instance.
+- `inlined-text.ts`: the text runs at the script where the script declares `arguments` (`scriptGlobalDeclarations`).
+- Both ask `containsArguments` whether the text reads the name, not whether it spells the word.
 
-Acceptance criteria: the five files pass, none of the other `eval` files in classes is lost, no second walk over the
-script's declarations.
+Acceptance criteria: the five files pass, none of the other `eval` files in classes is lost, no second walk over
+the script's declarations.
 
 ## Result
 
