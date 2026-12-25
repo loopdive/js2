@@ -14,7 +14,7 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
-import { systemContract, type SystemHostCall } from "../../../shared/contracts/system-calls.js";
+import { SYSTEM_CONTRACTS, systemContract, type SystemHostCall } from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
@@ -57,6 +57,13 @@ const HOST_CALLS = {
   proc_exit: { params: [I32], results: [] },
 } satisfies Record<string, Pick<FuncTypeDef, "params" | "results">>;
 type HostCall = keyof typeof HOST_CALLS;
+
+/** Where the memory ends that `program` shares with its host: on linear memory its objects start there. */
+export function hostAreaEnd(program: Parameters<typeof contractPosition>[0]): number {
+  const { end, system } = HOST_AREA;
+  const hasLibrary = SYSTEM_CONTRACTS.some((contract) => contractPosition(program, contract) !== undefined);
+  return hasLibrary ? system.start + system.size : end;
+}
 
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
 export function toWasiCommand<M extends PhysicalModuleStorage>(program: M): M {
