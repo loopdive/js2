@@ -3,9 +3,9 @@
 // #8843 — Intl.Locale.
 import { toLowercase } from "../shared/ascii.js";
 import { type PropertyBag, getOption, getStringOption } from "../shared/get-option.js";
-import { createObject, rangeError, requireSlots, setSlots } from "../shared/intrinsics.js";
+import { rangeError, requireSlots, setSlots } from "../shared/intrinsics.js";
 import { indexOf } from "../shared/lists.js";
-import { toObject } from "./intrinsics.js";
+import { toOptions } from "./intrinsics.js";
 import {
   type BaseSubtags,
   type LanguageId,
@@ -45,11 +45,6 @@ const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /** RequireInternalSlot(value, [[InitializedLocale]]). */
 function requireLocale(value: object): LocaleSlots {
   return requireSlots(localeSlots, value, "Intl.Locale");
-}
-
-/** CoerceOptionsToObject. */
-function toOptions(options: unknown): PropertyBag {
-  return options === undefined ? createObject(null) : toObject(options);
 }
 
 /** The option `name` in lower case if it is a subtag of the kind, or `fallback` where it is absent. */

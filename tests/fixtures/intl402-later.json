@@ -164,5 +164,6 @@
     "prototype/formatToParts/pl-pl-style-long.js",
     "prototype/formatToParts/pl-pl-style-narrow.js",
     "prototype/formatToParts/pl-pl-style-short.js"
-  ]
+  ],
+  "Segmenter": ["constructor/constructor/proto-from-ctor-realm.js", "proto-from-ctor-realm.js"]
 }
