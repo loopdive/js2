@@ -259,6 +259,7 @@ export function planNativeVectorResources(
     );
   }
   return deriveNativeVectorResourcePlan({
+    wholeRuntime: program.wholeRuntime === true,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

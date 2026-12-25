@@ -43,6 +43,8 @@ export interface NumberConsumption
   readonly tellsMissingApart: (equality: ts.BinaryExpression) => boolean;
   /** (#9127) The call takes each of its arguments for a number, or drops it. */
   readonly convertsArguments: (call: ts.CallExpression) => boolean;
+  /** The access may read or store the property "undefined" of such an array. */
+  readonly mayNameProperty: (access: ts.ElementAccessExpression) => boolean;
 }
 
 /**
@@ -53,7 +55,7 @@ export interface NumberConsumption
 export function numberConsumers(program: NumberConsumption): (value: ts.Expression) => boolean {
   const { oracle, solved, isNumber, holdsNumbers, mayBeMissing, mayBeNaN, tellsMissingApart } = program;
   const { answeredTo, argumentOf, convertsArguments, isDiscarded, isBuffer } = program;
-  const { isInitializedLocal, onlyHoldsNumbers, calls } = program;
+  const { isInitializedLocal, onlyHoldsNumbers, calls, mayNameProperty } = program;
 
   const isConsumedAsNumber = (consumed: ts.Expression): boolean => {
     const value = outermostParenthesized(consumed);
@@ -63,7 +65,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     const local = localTaking(value);
     if (local) return onlyHoldsNumbers(local) && !hasOtherUser(local);
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
-    if (ts.isConditionalExpression(user) && user.condition !== value) return isConsumedAsNumber(user);
+    // An arm that is the dynamic value makes the conditional one, and NaN then is no missing element.
+    if (ts.isConditionalExpression(user) && user.condition !== value) return isNumber(user) && isConsumedAsNumber(user);
     const answered = answeredTo(value);
     if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
@@ -78,7 +81,11 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
       );
     // Neither key names an element, but a store creates the property `undefined` names.
     if (ts.isElementAccessExpression(user))
-      return user.argumentExpression === value && (isStoreTarget(user) ? isBuffer : holdsNumbers)(user.expression);
+      return (
+        user.argumentExpression === value &&
+        (isStoreTarget(user) ? isBuffer : holdsNumbers)(user.expression) &&
+        !isAmbiguousFor(user, value)
+      );
     if (!ts.isBinaryExpression(user)) return false;
     const operator = user.operatorToken.kind;
     const other = user.left === value ? user.right : user.left;
@@ -88,7 +95,8 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
         user.right === value &&
         isDiscarded(user) &&
         ts.isElementAccessExpression(other) &&
-        holdsNumbers(other.expression)
+        holdsNumbers(other.expression) &&
+        !isAmbiguousFor(other, value)
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     // Two missing elements are equal; two NaN are not.
@@ -98,6 +106,13 @@ export function numberConsumers(program: NumberConsumption): (value: ts.Expressi
     }
     return (operator === ts.SyntaxKind.PlusToken || isNumericReaderOperator(operator)) && isNumber(other);
   };
+
+  /**
+   * (#9148) `value`, the key or what is stored, may be NaN and may be missing, which the property "undefined" keeps
+   * apart.
+   */
+  const isAmbiguousFor = (access: ts.ElementAccessExpression, value: ts.Expression): boolean =>
+    mayNameProperty(access) && mayBeMissing(value) && mayBeNaN(value);
 
   /** The local `value` goes to and nowhere else. */
   const localTaking = (value: ts.Expression): InitializedLocal | undefined => {
