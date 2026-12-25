@@ -40,6 +40,8 @@ export interface GeneratorCreateOperands extends GeneratorOperands, ProxyOperand
   readonly get: FuncHandle;
   readonly match: FuncHandle;
   readonly prototypeKey: readonly NeutralInstr[];
+  /** (#9247) What the realm records of a link to the object in the local `prototype`. */
+  readonly recordLink: (prototype: number) => NeutralInstr[];
 }
 
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
@@ -70,6 +72,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
     body: [
       { op: "call", funcIdx: d.initializer },
       ...kernelGetInto(d.get, [get(0), ...structuredClone(d.prototypeKey), get(0)], PROTOTYPE),
+      ...d.recordLink(PROTOTYPE),
       get(PROTOTYPE),
       { op: "value.to_object" },
       { op: "object.is", type: d.objectTypeIdx },
