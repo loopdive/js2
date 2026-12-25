@@ -94,6 +94,15 @@ function fixtureRoot(): string {
   ]);
   write(resolve(results, "latest.md"), "# synthetic benchmark\n");
   writeJson(resolve(results, "history.json"), []);
+  writeJson(resolve(results, "octane.json"), {
+    generatedAt: "2026-07-29T12:00:00.000Z",
+    js2Commit: SOURCE_SHA,
+    compilerPath: "prepared-ir",
+    programs: [
+      { bench: "richards", name: "Richards", wasmUs: 100, jsUs: 50, coldWasmUs: 900, coldJsUs: 300 },
+      { bench: "zlib", name: "zlib", error: "RuntimeError: unreachable" },
+    ],
+  });
   writeJson(resolve(results, "playground-benchmark-sidebar.json"), [
     { path: "examples/bench.ts", mode: "warm", compilerPath: "prepared-ir", wasmUs: 100, jsUs: 200 },
   ]);
@@ -286,6 +295,14 @@ describe("benchmark artifact lifecycle", () => {
     );
 
     expect(source).toContain("/** @param {number} n @returns {number} */\nfunction fib(n)");
+  });
+
+  it("rejects an Octane program with neither figures nor an error", () => {
+    const root = fixtureRoot();
+    mutateJson(resolve(root, "benchmarks/results/octane.json"), (document) => {
+      document.programs[0].coldWasmUs = undefined;
+    });
+    expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
   });
 
   it("rejects missing, stale, and unsafe compiled loadtime asset sets", () => {

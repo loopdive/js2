@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// (#9435) The cold time of an npm-compat lane: package, driver and first call, in a fresh process.
+import { measureCold } from "../../benchmarks/cold/measure.mjs";
+import { NPM_COMPAT_PERF_BENCHMARK_EXPORT } from "../../tests/dogfood/npm-compat-perf-specs.mjs";
+
+/**
+ * @param {{ program: object, runtimeArgument?: number, inputText?: string }} lane
+ * @param {Uint8Array} binary
+ * @returns {Promise<{ coldWasmUs: number, coldNodeUs: number } | { coldDiagnostic: string }>} A lane whose cold runs
+ *   fail keeps its warm figures and says why it has no cold ones.
+ */
+export async function measureLaneCold({ program, runtimeArgument, inputText }, binary) {
+  const args = runtimeArgument === undefined ? [1] : [1, runtimeArgument];
+  try {
+    const call = { entry: NPM_COMPAT_PERF_BENCHMARK_EXPORT, args, input: inputText };
+    const { jsUs, wasmUs } = await measureCold(program, [binary], call);
+    return { coldWasmUs: wasmUs[0], coldNodeUs: jsUs };
+  } catch (error) {
+    return { coldDiagnostic: error instanceof Error ? error.message : String(error) };
+  }
+}

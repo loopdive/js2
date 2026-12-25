@@ -2820,6 +2820,14 @@
       "nextBoundary": "Frontend lowering of the expression forms of one reference (#8385), shared by object environments and private names; moves with object-environment.ts."
     },
     {
+      "path": "src/ir/objects/borrowed-array-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9345",
+      "nextBoundary": "Frontend source scan for the objects a program needs (#9345: an Array method called on a string); moves with source-plain-objects.ts, its one user."
+    },
+    {
       "path": "src/ir/objects/realm-record.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5084,14 +5092,6 @@
       "nextBoundary": "Move TypeScript eval declaration and conflict proofs to the frontend with prepared Script admission."
     },
     {
-      "path": "src/ir/eval/lexical-block-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "7363",
-      "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
-    },
-    {
       "path": "src/ir/eval/eval-call-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5106,14 +5106,6 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
-    },
-    {
-      "path": "src/ir/eval/isolated-activation-eval.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "7363",
-      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
       "path": "src/ir/eval/local-eval-var.ts",
@@ -5698,14 +5690,6 @@
       "destination": "frontend-ts",
       "owner": "8828",
       "nextBoundary": "Module evaluation order over the requests of the program's source files (#8828), pure apart from the TypeScript statement kinds; moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
-    },
-    {
-      "path": "src/ir/modules/early-module-reads.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "8828",
-      "nextBoundary": "Frontend source-shape refusal of reads that may run before their module on an import cycle (#8828); goes when the var and function homes are filled at link time (#8616), else moves with the other source-admission helpers."
     },
     {
       "path": "src/shared/var-declaration-lists.ts",
@@ -7667,6 +7651,14 @@
       "nextBoundary": "Separate strict Test262 request capture and frontend analysis from prepared-program orchestration and optional legacy API delegation before compiler-layer activation."
     },
     {
+      "path": "src/test262/prepared-inlined-evals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8958",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: a source-text pre-pass that writes literal eval texts into their callers."
+    },
+    {
       "path": "src/test262/prepared-importable-modules.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7825,6 +7817,14 @@
       "destination": "frontend-ts",
       "owner": "8537",
       "nextBoundary": "Syntactic answer which callbacks can be put in place of their call (#8537); moves with vector-methods.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/source-for-in-plans.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The for-in contracts of the Prepared native lane (#7377); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
       "path": "src/ir/dynamic/source-dynamic-provenance.ts",
@@ -8221,6 +8221,11 @@
     },
     {
       "path": "src/ir/program/dynamic-class-heritage.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-define-properties.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -8628,6 +8633,14 @@
       "nextBoundary": "The syntax questions which reads of `constructor` and the conversion methods hand on what the realm holds (#9147); moves with source-plain-objects.ts, its only user, under frontend/ts."
     },
     {
+      "path": "src/ir/objects/function-prototypes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9007",
+      "nextBoundary": "Reads the source for `source-plain-objects.ts` (#9007); moves with it."
+    },
+    {
       "path": "src/ir/objects/new-target-survey.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8882,6 +8895,11 @@
     },
     {
       "path": "src/ir/program/proxy-dispatch.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prototype-chain-links.ts",
       "state": "clean",
       "layer": "ir-program"
     },

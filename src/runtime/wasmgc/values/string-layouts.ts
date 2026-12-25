@@ -213,6 +213,10 @@ export const HASHED_STRING_HASH_FIELD = 3;
 /** Prepared Standalone uses `cacheGen` as the checked own-property table slot hint. */
 export const HASHED_STRING_SLOT_HINT_FIELD = 4;
 
+/** Prepared Standalone keeps the pieces of a split (entry) by a separator (owner) here, see string-split-memo.ts. */
+export const HASHED_STRING_CACHE_OWNER_FIELD = 5;
+export const HASHED_STRING_CACHE_ENTRY_FIELD = 6;
+
 export function createHashedStringType(layout: NativeStringLayout): TypeDef {
   return numericStringShape(
     createHashedStringShape({ kind: "ref", typeIdx: layout.nativeStrDataTypeIdx }, layout.nativeStrTypeIdx),

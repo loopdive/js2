@@ -102,6 +102,7 @@ import {
   STANDALONE_PERF_LANES,
   childLaneFailureDiagnostic,
 } from "./lib/npm-compat-perf.mjs";
+import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
 import {
   laneBudgetOverrun,
   optimizationReceiptHolds,
@@ -489,7 +490,8 @@ async function buildPreparedLaneBinary(lane, fail) {
  * @param {{ inputMode: string, sampleOp: string, program: object,
  *   prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
- *   target?: "standalone" | "linear", oracleFailure?: string }} lane
+ *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
+ *   `prepareRuntimeInput` leaves in the program
  */
 async function measurePreparedLane(lane) {
   const { inputMode, runtimeArgument, target: placement = "standalone" } = lane;
@@ -603,6 +605,7 @@ async function measurePreparedLane(lane) {
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
     return {
       ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode }),
+      ...(await measureLaneCold(lane, binary)),
       compilerPath: PREPARED_COMPILER_PATH,
       ...checked,
       ...(runtimeArgument === undefined ? {} : { runtimeArgumentSuppliedAfterCompile: true }),
@@ -640,6 +643,7 @@ async function perfAcorn() {
       inputMode: "runtime-dynamic",
       sampleOp,
       program: acornDriverProgram(source),
+      inputText: source,
       prepareRuntimeInput(exports) {
         // Reject stale drivers and verify that the same instance really switches input.
         const probe = "export const probe = 1;";

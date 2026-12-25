@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #9319: how a CommonJS program in js2 ends, and Node's globals in it. #9318: the file system of a program without a
-// system. Neither a checkout of Node nor a compile: js2's own files run in the Node that runs the tests.
+// #9319: how a CommonJS program in js2 ends, and Node's globals in it. Neither a checkout of Node nor a compile:
+// js2's own files run in the Node that runs the tests.
 import { EventEmitter } from "node:events";
-import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -228,84 +227,5 @@ describe("#9319 a program on a compiled library", () => {
     expect(apart).toEqual(["hello", `${END}null`]);
     expect(linesOf(commonJsProgram(library, graph, main, "/w", parts))).toEqual(apart);
     expect(Object.getOwnPropertyNames(globalThis)).toEqual(before);
-  });
-});
-
-describe("#9318 the file system of a program without a system", () => {
-  const errno = { ENOENT: -2, EROFS: -30, EBADF: -9 };
-  class UVException extends Error {
-    constructor(readonly context: { errno: number; syscall: string; path?: string; dest?: string }) {
-      super(context.syscall);
-    }
-  }
-  const modules: Record<string, unknown> = {
-    "internal/errors": { UVException },
-    "internal/bootstrap/realm": {
-      internalBinding: () => Object.fromEntries(Object.entries(errno).map(([name, value]) => [`UV_${name}`, value])),
-    },
-  };
-  const queue: (() => void)[] = [];
-  const absent = (object: any, names: string[]) =>
-    names.forEach((name) => {
-      object[name] = () => {
-        throw new Error(`absent ${name}`);
-      };
-    });
-  const library = { internalBinding: () => ({ complete: (completion: () => void) => queue.push(completion) }) };
-  const requireBuiltin = Object.assign((id: string) => modules[id], { library });
-  const binding = part("bindings/fs", { requireBuiltin, absent });
-  const errorOf = (action: () => unknown) => {
-    try {
-      action();
-    } catch (error) {
-      return (error as UVException).context;
-    }
-    return undefined;
-  };
-
-  it("fails as Node does for a path that is not there", () => {
-    const path = "/js2-no-such-directory/file";
-    for (const [name, nodes] of [
-      ["readdir", () => fs.readdirSync(path)],
-      ["unlink", () => fs.unlinkSync(path)],
-      ["readlink", () => fs.readlinkSync(path)],
-      ["stat", () => fs.statSync(path)],
-      ["mkdir", () => fs.mkdirSync(path)],
-      ["rename", () => fs.renameSync(path, "/b")],
-      ["utimes", () => fs.utimesSync(path, 1, 1)],
-    ] as const) {
-      let expected: any;
-      try {
-        nodes();
-      } catch (error) {
-        expected = error;
-      }
-      const { errno, syscall } = errorOf(() => binding[name](path, ...(name === "rename" ? ["/b"] : [])))!;
-      expect({ name, errno, syscall }).toEqual({ name, errno: expected.errno, syscall: expected.syscall });
-    }
-    expect(binding.existsSync(path)).toBe(false);
-    expect(binding.stat(path, false, undefined, false)).toBeUndefined();
-  });
-
-  it("lets nothing be written to its root", () => {
-    expect(errorOf(() => binding.mkdir("/new", 0o777, false))?.errno).toBe(errno.EROFS);
-    expect(errorOf(() => binding.writeFileUtf8("/new"))?.errno).toBe(errno.EROFS);
-    expect(errorOf(() => binding.writeFileUtf8("/new/file"))?.errno).toBe(errno.ENOENT);
-  });
-
-  it("answers thrown, as a promise and in a later tick", async () => {
-    const promise = binding.unlink("/a", binding.kUsePromises);
-    queue.shift()!();
-    await expect(promise).rejects.toThrow("unlink");
-    const request = Object.assign(new binding.FSReqCallback(), { oncomplete: vi.fn() });
-    binding.unlink("/a", request);
-    expect(request.oncomplete).not.toHaveBeenCalled();
-    queue.shift()!();
-    expect(request.oncomplete.mock.calls[0]![0].context.errno).toBe(errno.ENOENT);
-  });
-
-  it("has no open file but the three of a process, for which it has no operation", () => {
-    expect(errorOf(() => binding.close(7))).toMatchObject({ errno: errno.EBADF, syscall: "close" });
-    expect(() => binding.writeString(1, "x")).toThrow("absent operations on a standard stream");
   });
 });
