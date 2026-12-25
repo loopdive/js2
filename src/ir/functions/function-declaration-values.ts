@@ -24,7 +24,6 @@ import { isResolvedBinding, type ModuleExports } from "../modules/module-export-
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { importMetaDeclaration } from "../modules/import-meta.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
-import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
@@ -197,8 +196,6 @@ export function declarationsReadAsValues(
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
-  const supportsModuleHome = (declaration: ts.FunctionDeclaration): boolean =>
-    canHaveHome(declaration) && isFunctionConstructor(declaration);
   // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
   // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
   const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
@@ -254,11 +251,11 @@ export function declarationsReadAsValues(
     !multiple || moduleExports.initializesBeforeItsReaders(source);
   // The declaration has a home whatever its receiver is.
   const hasOwnHome = (declaration: ts.FunctionDeclaration): boolean =>
-    (!multiple || supportsModuleHome(declaration)) &&
+    (!multiple || canHaveHome(declaration)) &&
     (read.has(declaration) ||
+      isGeneratorDeclaration(declaration) ||
       (declaration.name !== undefined &&
         (declarationsStoreInto(declaration.name) ||
-          isGeneratorDeclaration(declaration) ||
           buildsArgumentsWithHome(declaration) ||
           (calledWithSpread.has(declaration) &&
             canHaveHome(declaration) &&
@@ -277,8 +274,7 @@ export function declarationsReadAsValues(
     !modules ||
     [...calledByName].every(
       (node) =>
-        !bindsReceiver(node) ||
-        (prologueRunsFirst(node.getSourceFile()) && (supportsModuleHome(node) || hasOwnHome(node))),
+        !bindsReceiver(node) || (prologueRunsFirst(node.getSourceFile()) && (canHaveHome(node) || hasOwnHome(node))),
     );
   // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
   // needs the home it stores into.
