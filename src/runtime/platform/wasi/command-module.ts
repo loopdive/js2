@@ -6,19 +6,15 @@
  * clock and entropy in place of the program's own, and printed text handed over when the program waits and when `_start`
  * or an exported function ends, also by an exception. What a trap or an endless loop leaves behind is not handed over.
  */
-import {
-  commitDefinedFuncOrdinal,
-  inLiveShiftRange,
-  mintDefinedFunc,
-} from "../../../wasm/physical/function-handles.js";
+import { commitDefinedFuncOrdinal, mintDefinedFunc } from "../../../wasm/physical/function-handles.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
-import { liveFunctionShifter } from "../../../wasm/physical/live-function-shift.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { AGENT_NOW, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
+import { contractPosition, importHostFunctions, openModule, position, replaceBody } from "../host-functions.js";
 import { HOST_AREA } from "./host-area.js";
 import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
 import { flushBody, writeBytesBody } from "./stdout-flush.js";
@@ -48,16 +44,8 @@ type HostCall = keyof typeof HOST_CALLS;
 
 /** `program` belongs to its command afterwards: the functions its instructions name are renumbered in place. */
 export function toWasiCommand<M extends PhysicalModuleStorage>(program: M): M {
-  const { types, imports, functions, globals, memories, funcOrdinalToPosition } = program;
-  const module = {
-    ...program,
-    types: [...types],
-    imports: [...imports],
-    functions: [...functions],
-    globals: [...globals],
-    memories: memories.length ? memories : [{ min: 1 }],
-    funcOrdinalToPosition: [...funcOrdinalToPosition],
-  };
+  const module = openModule(program);
+  if (!module.memories.length) module.memories = [{ min: 1 }];
   new CommandModule(module).build();
   return module;
 }
@@ -77,9 +65,9 @@ class CommandModule {
     const taken = module.exports.find(({ name }) => name === START || name === MEMORY);
     if (taken) throw new Error(`a WASI command exports its own \`${taken.name}\`: rename the export of that name`);
     this.#module = module;
-    const { functions, globals } = module;
+    const { globals } = module;
     [this.#clockNow, this.#agentNow, this.#agentWait] = [CLOCK_NOW, AGENT_NOW, AGENT_WAIT].map((contract) =>
-      position(functions, `:${contract}`),
+      contractPosition(module, contract),
     );
     this.#randomState = position(globals, MATH_RANDOM_STATE);
     this.#prints = this.#exported(PREPARE) !== undefined;
@@ -119,20 +107,10 @@ class CommandModule {
       clock_time_get: waits || this.#agentNow !== undefined || this.#clockNow !== undefined,
       random_get: this.#randomState !== undefined,
     };
-    const module = this.#module;
     const calls = (Object.keys(HOST_CALLS) as HostCall[]).filter((name) => needed[name]);
-    for (const name of calls) {
-      const typeIdx = this.#signature({ kind: "func", params: [...HOST_CALLS[name]], results: [I32] });
-      module.imports.push({ module: WASI, name, desc: { kind: "func", typeIdx } });
-    }
-    const shift = liveFunctionShifter(0, calls.length);
-    const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, 0) ? handle + calls.length : handle);
-    for (const { body } of module.functions) shift(body);
-    for (const { init } of module.globals) shift(init);
-    module.elements = module.elements.map((row) => ({ ...row, funcIndices: row.funcIndices.map(moved) }));
-    module.declaredFuncRefs = module.declaredFuncRefs.map(moved);
-    module.exports = module.exports.map((entry) =>
-      entry.desc.kind === "func" ? { ...entry, desc: { ...entry.desc, index: moved(entry.desc.index) } } : entry,
+    importHostFunctions(
+      this.#module,
+      calls.map((name) => ({ module: WASI, name, params: HOST_CALLS[name], results: [I32] })),
     );
     return (name) => calls.indexOf(name);
   }
@@ -141,14 +119,9 @@ class CommandModule {
   #connectClock(call: (name: HostCall) => FuncHandle, flush: FuncHandle | undefined): void {
     const [clockTimeGet, pollOneoff] = [call("clock_time_get"), call("poll_oneoff")];
     const beforeWait: Instr[] = flush === undefined ? [] : [{ op: "call", funcIdx: flush }];
-    this.#replaceBody(this.#clockNow, { locals: [], body: clockNowBody(clockTimeGet) });
-    this.#replaceBody(this.#agentNow, { locals: [], body: agentNowBody(clockTimeGet) });
-    this.#replaceBody(this.#agentWait, agentWaitBody({ clockTimeGet, pollOneoff }, beforeWait));
-  }
-
-  #replaceBody(at: number | undefined, code: Pick<WasmFunction, "locals" | "body">): void {
-    const { functions } = this.#module;
-    if (at !== undefined) functions[at] = { ...functions[at]!, ...code };
+    replaceBody(this.#module, this.#clockNow, { locals: [], body: clockNowBody(clockTimeGet) });
+    replaceBody(this.#module, this.#agentNow, { locals: [], body: agentNowBody(clockTimeGet) });
+    replaceBody(this.#module, this.#agentWait, agentWaitBody({ clockTimeGet, pollOneoff }, beforeWait));
   }
 
   /** `[] -> []`: `Math.random` starts from the host's entropy; the generator's state is never zero. */
@@ -229,12 +202,4 @@ class CommandModule {
     this.#module.functions.push({ name, typeIdx, locals, body, exported: false });
     return handle;
   }
-}
-
-/** Where the one entry of that name is; undefined when there is none. A name that starts with a colon ends a realm's. */
-function position(rows: readonly { readonly name: string }[], sought: string): number | undefined {
-  const isIt = sought.startsWith(":") ? (name: string) => name.endsWith(sought) : (name: string) => name === sought;
-  const found = rows.flatMap(({ name }, at) => (isIt(name) ? [at] : []));
-  if (found.length > 1) throw new Error(`wasi command: more than one ${sought}`);
-  return found[0];
 }

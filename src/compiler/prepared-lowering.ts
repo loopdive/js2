@@ -4,6 +4,7 @@
 // backend, which decides how objects are stored.
 import type { StartModule } from "../wasm/physical/started-module.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
+import { trappingOnClock, withHostClock } from "../runtime/platform/embedder/host-clock.js";
 import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
@@ -65,7 +66,9 @@ export function lowerPreparedProgram(
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
   // What a command does on starting is for its host to see, so it does not start now.
-  return command ? toWasiCommand(finish(passed)) : finish(passed, startModule);
+  if (command) return toWasiCommand(finish(passed));
+  if (!options.hostClock) return finish(passed, startModule);
+  return withHostClock(finish(passed, (module) => startModule(trappingOnClock(module))));
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */

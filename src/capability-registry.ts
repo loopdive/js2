@@ -169,7 +169,7 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       provider("wasi-preview1", ["wasi"], "wasi_snapshot_preview1", [
         { name: "clock_time_get", kind: "func", params: ["i32", "i64", "i32"], results: ["i32"] },
       ]),
-      provider("embedder", ["none"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
+      provider("embedder", ["none", "unknown"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
     ],
   ),
   randomness: capability(
@@ -477,7 +477,7 @@ export function buildCapabilityRequirements(
     // The clock import's public name/signature can be reproduced by an
     // ambient source declaration.  Only the exact Import object allocated by
     // the compiler-owned Date snapshot provider may mint clock@1 authority.
-    if (environment === "none" && entry.family === "clock") {
+    if ((environment === "none" || environment === "unknown") && entry.family === "clock") {
       const imported = mod.imports[index];
       const provenance = imported ? mod.platformCapabilityImportProvenance?.get(imported) : undefined;
       if (provenance?.capabilityId !== "clock" || provenance.providerId !== "embedder") continue;

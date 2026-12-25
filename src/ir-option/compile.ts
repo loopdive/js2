@@ -156,6 +156,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
+      hostClock: true,
     },
     (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
