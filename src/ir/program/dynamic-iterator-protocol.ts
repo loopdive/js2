@@ -17,15 +17,16 @@ import {
   iteratorNextId,
   type IteratorObjectKind,
   OBJECT_PROTOTYPE_ID,
+  REALM_BRAND,
   realmMethodId,
 } from "./builtin-prototype-keys.js";
-import type { InPlaceCall } from "./builtin-method-algorithms.js";
+import { undefinedAnswer, type InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
 import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
 import { stringIteratorNext } from "./dynamic-string-iterators.js";
 import { regexpStringIteratorNext } from "./regexp-string-iterator.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { doneResult, generatorMethod } from "./dynamic-generators.js";
+import { builtinMethodChain, identityTest, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { doneResult, generatorMethod, generatorStepValue } from "./dynamic-generators.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { attempt, callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
@@ -248,7 +249,8 @@ const DEFAULT_ITERATOR_ROOTS: readonly (readonly [holds: (program: LegalizationP
  * a method the iterator inherits is one on %ArrayIteratorPrototype%'s chain where the program holds (#8119) array
  * iterators, %IteratorPrototype%'s where it holds another iterator family (generators, (#8126) Map and Set iterators),
  * Object.prototype's alone where it holds none, and none where it cannot obtain the root either (it holds no Object
- * family). Its call needs the iterator object: such a method is the run-time abort `doing`, else there is none.
+ * family). (#9598) A program that leaves the
+ * iteration of arrays alone has none either. Its call needs the iterator object: such a method is the run-time abort `doing`, else there is none.
  */
 function defaultIteratorMethod(
   b: ObjectStaticBuilders,
@@ -256,6 +258,7 @@ function defaultIteratorMethod(
   name: ProtocolMethod,
   doing: string,
 ): IrInstr[] | undefined {
+  if (b.program.arrayIterationIsRealms) return undefined;
   const id = DEFAULT_ITERATOR_ROOTS.find(([holds]) => holds(b.program))?.[1];
   if (id === undefined) return undefined;
   const [prototype, inherited] = [b.fresh(), b.fresh()];
@@ -326,7 +329,51 @@ export function stepInPlace(
   ];
 }
 
-/** {@link iteratorStep}, then `proceeds` with the `value` of its answer, or `ends` where the iterator is done. */
+/**
+ * IteratorStepValue (§7.4.10) of `record`: Get(answer, "value") of the answer of `step` into `value`, and whether it
+ * came into `proceed`; `value` is `undefined` where the iterator is done. (#9598) A generator is stepped without a
+ * result object.
+ */
+function stepValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  record: IteratorRecord,
+  step: typeof iteratorStep,
+  value: IrValueId,
+  proceed: IrValueId,
+): IrInstr[] {
+  const byResult = (came: IrValueId): Arm => {
+    const answer = b.fresh();
+    const read: Arm = (r) => {
+      const get = getNamedOf(b, answer, "value", r);
+      return [...get.instrs, get.get];
+    };
+    return (r) => [
+      ...step(b, instr, what, record, answer, came),
+      b.branch(came, read, undefinedAnswer(b, instr), r, CARRIER),
+    ];
+  };
+  if (!holdsFamily(b.program, "generator") || b.program.objects.delegatesYield) return byResult(proceed)(value);
+  const cameSlot = b.slot(`${what} value came`, { kind: "i32" });
+  const writing =
+    (steps: (came: IrValueId) => Arm): Arm =>
+    (r) => {
+      const came = b.fresh();
+      return [...steps(came)(r), writeSlot(cameSlot, came)];
+    };
+  const receiver = { instr, receiver: record.iterator, detached: true };
+  const resume = writing((came) => (r) => generatorStepValue(b, instr, record.iterator, r, came));
+  const pristine = identityTest(b, instr, realmMethodId("GeneratorPrototype", "next"), record.next, (r) =>
+    requireReceiverBrand(b, receiver, REALM_BRAND.generator, "[Generator]", "next", resume, r),
+  );
+  return [
+    ...builtinMethodChain(b, [() => pristine], writing(byResult), CARRIER)(value),
+    readSlot(cameSlot, proceed, BOOLEAN),
+  ];
+}
+
+/** {@link stepValue}, then `proceeds` with the value, or `ends` where the iterator is done. */
 export function iteratorStepValue(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -335,17 +382,16 @@ export function iteratorStepValue(
   proceeds: (value: IrValueId) => IrInstr[],
   ends: IrInstr[] = [],
 ): IrInstr[] {
-  const [answer, proceed, value] = [b.fresh(), b.fresh(), b.fresh()];
-  const read = getNamedOf(b, answer, "value", value);
+  const [value, proceed] = [b.fresh(), b.fresh()];
   return [
-    ...iteratorStep(b, instr, what, record, answer, proceed),
-    statementIf(proceed, [...read.instrs, read.get, ...proceeds(value)], ends),
+    ...stepValue(b, instr, what, record, iteratorStep, value, proceed),
+    statementIf(proceed, proceeds(value), ends),
   ];
 }
 
 /**
  * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): the loop ends where {@link iteratorStep}
- * does not proceed, else `step` runs on Get(answer, "value"). What `step` throws closes the iterator
+ * does not proceed, else `step` runs on the value. What `step` throws closes the iterator
  * ({@link closingOnThrow}); what the protocol's own steps throw does not. The count of values lives in the slot
  * `${what} index`. (#8358) `stop`: a Boolean `step` defines; where it holds, that value is the loop's last and the
  * iterator is closed.
@@ -358,12 +404,14 @@ export function forEachIteratorValue(
   step: ValueStep,
   stop?: IrValueId,
 ): IrInstr[] {
-  const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
+  const valueSlot = b.slot(`${what} iterator value`, { kind: "externref" });
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
-  const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
-  const readValue = getNamedOf(b, current, "value", value);
+  const [zero, stepped, proceed, value, index, following] = Array.from({ length: 6 }, b.fresh);
   // A call in each step would cost the loop of a built-in, which the program holds once, up to a sixth of its speed.
-  const advance: Arm = (r) => [...stepInPlace(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
+  const advance: Arm = (r) => [
+    ...stepValue(b, instr, what, record, stepInPlace, stepped, r),
+    writeSlot(valueSlot, stepped),
+  ];
   const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [
     numberConst(0, zero),
     writeSlot(countSlot, zero),
@@ -372,9 +420,7 @@ export function forEachIteratorValue(
       cond,
       condValue: proceed,
       body: [
-        readSlot(answerSlot, current, CARRIER),
-        ...readValue.instrs,
-        readValue.get,
+        readSlot(valueSlot, value, CARRIER),
         readSlot(countSlot, index),
         closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), steps),
         ...successor(b, index, following),

@@ -235,7 +235,8 @@ export function iterationByMethod(
  * (#8083) GetMethod(`object`, @@iterator) for a built-in that iterates an object with an iterator and reads any other as
  * an array-like (Array.from), as far as the realm answers it ({@link symbolMethodOf}). A method that is `undefined` or
  * `null` is `arrayLike`, any other answers {@link iterationByMethod}. `iterated` is told the family of the
- * iterator and the reads of a program iterator's record.
+ * iterator and the reads of a program iterator's record. (#9598) An array of a program that leaves the iteration of
+ * arrays alone is not asked for its method.
  */
 export const iteratorMethodOf = (
   b: ObjectStaticBuilders,
@@ -247,7 +248,10 @@ export const iteratorMethodOf = (
   arrayLike: Arm,
 ): Arm => {
   const iterate = (method: IrValueId): Arm => iterationByMethod(b, instr, object, kind, what, iterated, method);
-  return symbolMethodOf(b, instr, object, kind, what, "iterator", iterate, arrayLike);
+  const byMethod = symbolMethodOf(b, instr, object, kind, what, "iterator", iterate, arrayLike);
+  return isOrdinaryObject(kind) && b.program.arrayIterationIsRealms && holdsFamily(b.program, "array")
+    ? branded(b, object, REALM_BRAND.array, iterated("array"), byMethod)
+    : byMethod;
 };
 
 /** The generator families, whose objects walk through an identity-only object: the prototype the walk must reach, and the

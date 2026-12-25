@@ -216,6 +216,24 @@ export function buildDenseElements(d: DenseArrayTypes): Definition {
   return { locals, body: orNull([...requireDense(d, receiver, at), get(at.elements), { op: "value.from_object" }]) };
 }
 
+/** (#9598) `(value, index: f64) -> element`: that of a dense array; null for a hole and an index past the end. */
+export function buildDenseElement(d: DenseArrayTypes): Definition {
+  const { at, locals } = denseLocals(d, 2);
+  const index: NeutralInstr[] = [get(1), { op: "i32.trunc_sat_f64_u" }];
+  const element: NeutralInstr[] = [
+    ...requireDense(d, receiver, at),
+    ...index,
+    get(at.elements),
+    { op: "sequence.length" },
+    { op: "i32.ge_u" },
+    { op: "br_if", depth: 0 },
+    get(at.elements),
+    ...index,
+    { op: "sequence.get", type: d.elementsTypeIdx },
+  ];
+  return { locals, body: orNull(element) };
+}
+
 /** (#9074) `(value) -> length: i32`: the length of a dense array, -1 for anything else. */
 export function buildDenseLength(d: DenseArrayTypes): Definition {
   const { at, locals } = denseLocals(d, 1);

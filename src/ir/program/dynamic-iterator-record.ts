@@ -20,6 +20,7 @@
  *
  * A built-in that consumes an iterable holds its whole loop (`overIterable`, `dynamic-iterated-values.ts`), over the same record.
  */
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
@@ -38,6 +39,7 @@ import {
   type RecordRead,
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { recordIn } from "./dynamic-iterator-pair.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { SHARED_ITERATION, WHAT } from "./dynamic-shared-iteration.js";
@@ -231,21 +233,36 @@ function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationS
   ];
 }
 
-/** One step of a default iterator's walk: below the length, the value at the index, and the index advanced. */
+/**
+ * One step of a default iterator's walk: below the length, the value at the index, and the index advanced. (#9598) An
+ * element of a dense array is there below the length, and reading it runs no code.
+ */
 function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots, family: IndexedFamily): IrInstr[] {
-  const [object, index, end, below, value, following] = Array.from({ length: 6 }, b.fresh);
-  return [
-    readSlot(slots.iterator, object, CARRIER),
-    readSlot(slots.index, index),
-    ...iteratedLength(b, instr, family)(object, end),
-    booleanOf("f64.lt", index, end, below),
-    statementIf(below, [
-      ...getIndex(b, object, index, value),
-      writeSlot(slots.value, value),
+  const [object, index, end, below, value, element, missed] = Array.from({ length: 7 }, b.fresh);
+  const came = (yielded: IrValueId): IrInstr[] => {
+    const following = b.fresh();
+    return [
+      writeSlot(slots.value, yielded),
       ...successor(b, index, following),
       writeSlot(slots.index, following),
       ...writeDone(b, slots, false),
-    ]),
+    ];
+  };
+  const specified = [
+    ...iteratedLength(b, instr, family)(object, end),
+    booleanOf("f64.lt", index, end, below),
+    statementIf(below, [...getIndex(b, object, index, value), ...came(value)]),
+  ];
+  return [
+    readSlot(slots.iterator, object, CARRIER),
+    readSlot(slots.index, index),
+    ...(family === "array" && !forcesMiss()
+      ? [
+          realmCall("js.object.dense-element", [object, index], element),
+          { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN } as const,
+          statementIf(missed, specified, came(element)),
+        ]
+      : specified),
   ];
 }
 

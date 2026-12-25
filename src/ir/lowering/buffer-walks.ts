@@ -45,9 +45,25 @@ export function bufferHasBrLabel(body: readonly IrInstr[], label: IrLabelId, mod
 }
 
 /** The buffer at whose end the next pass of a loop begins. */
-export function latchBuffer(loop: IrInstrWhileLoop | IrInstrForLoop): readonly IrInstr[] {
+function latchBuffer(loop: IrInstrWhileLoop | IrInstrForLoop): readonly IrInstr[] {
   if (loop.kind === "for.loop") return loop.update;
   return loop.postCond ? loop.cond : loop.body;
+}
+
+/** The values `instr` reads after the last instruction of one of its buffers, each with that buffer. */
+export function bufferEndUses(instr: IrInstr): (readonly [IrValueId, readonly IrInstr[]])[] {
+  switch (instr.kind) {
+    case "if":
+      return [
+        [instr.thenValue, instr.then],
+        [instr.elseValue, instr.else],
+      ];
+    case "while.loop":
+    case "for.loop":
+      return [[instr.condValue, instr.cond], ...(instr.nexts ?? []).map((next) => [next, latchBuffer(instr)] as const)];
+    default:
+      return [];
+  }
 }
 
 /**

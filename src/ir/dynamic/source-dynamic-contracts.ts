@@ -985,6 +985,8 @@ export function programDynamicContracts(
     (program ??= {
       objects,
       stringMethodsArePristine: provenance.stringMethodsArePristine(),
+      // Code of another realm is not looked at, and an array may be that realm's.
+      arrayIterationIsRealms: !makesRealms(sourceFiles) && provenance.arrayIterationIsRealms(),
       memberIsRealms: provenance.memberIsRealms,
       catches: costs.catches,
       sharedBuiltinCaller: builtinCaller,

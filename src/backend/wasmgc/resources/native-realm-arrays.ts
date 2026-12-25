@@ -9,6 +9,7 @@ import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wa
 import { buildBackwardArrayScan } from "../../../runtime/wasmgc/values/backward-array-scan-body.js";
 import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
+  buildDenseElement,
   buildDenseElements,
   buildDenseLength,
   buildDenseNumber,
@@ -384,6 +385,7 @@ export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.dense-elements"
   | "js.object.dense-length"
   | "js.object.dense-number"
+  | "js.object.dense-element"
   | "js.object.try-array-tail-read"
   | "js.object.try-array-backward-mask-scan"
   | "js.object.try-scope-scan-guard"
@@ -405,6 +407,7 @@ export const ARRAY_ACCESS_ROWS: Record<
     ({ types }, _, values) => buildDenseNumber(types, values.types.boxedNumber.typeIndex),
     { type: F64, miss: { op: "f64.const", value: Number.NaN } },
   ),
+  "js.object.dense-element": arrayOperation([EXTERNREF, F64], ({ types }) => buildDenseElement(types)),
   "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
     buildFieldTailRead(operands(), types),
   ),

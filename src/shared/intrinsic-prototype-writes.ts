@@ -303,6 +303,12 @@ const ARRAY_ITERATOR_ROUTES = [
 /** Names that copy the members of a literal onto an object which exists. */
 const MEMBER_COPIERS = ["assign", "defineProperties"];
 
+/** (#9598) Whether the source has a symbol at hand that is the key of a member: no array has an iterator of its own else. */
+export const sourceNamesSymbolKey = (sourceFile: ts.SourceFile): boolean => {
+  const { memberNames, spelledNames } = prototypeUse(sourceFile);
+  return SYMBOL_KEY_ROUTES.some((name) => spelledNames.has(name) || memberNames.has(name));
+};
+
 /**
  * (#8532) Whether the source may replace what a spread takes an array's elements from: the
  * `Symbol.iterator` member of `Array.prototype`, or `next` of `%ArrayIteratorPrototype%`, which only a

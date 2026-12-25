@@ -22,6 +22,7 @@ import {
   sourceMayPatchPrototype,
   sourceMayWriteGlobalObject,
   sourceNamesReflectiveRoute,
+  sourceNamesSymbolKey,
   sourceOnlyReadsMember,
   sourceRunsDynamicCode,
   sourceWritesMemberNamed,
@@ -86,6 +87,16 @@ export function prototypesArePristine(
       !handsOutPrototype(file),
   );
 }
+
+/**
+ * (#9598) Whether every array of the program is iterated as the realm iterates it: by index, with nothing to close. A
+ * program replaces the iterator of an array, of a class that extends `Array` or of `Array.prototype` under a symbol key,
+ * and the `next` or a `return` of the iterator on a prototype.
+ */
+export const arrayIterationIsRealms = (
+  sourceFiles: readonly ts.SourceFile[],
+  isNumber: (key: ts.Expression) => boolean,
+): boolean => !sourceFiles.some(sourceNamesSymbolKey) && prototypesArePristine("Array", sourceFiles, isNumber);
 
 /**
  * (#8624) Whether no object of the program has a member named `name` but the ones the realm made: whatever `x` is, `x.m`

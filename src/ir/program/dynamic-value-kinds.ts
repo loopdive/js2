@@ -455,6 +455,8 @@ export interface LegalizationProgram {
   readonly objects: ProgramObjects;
   /** (#8624) A String.prototype method read off a string is the realm's (`pristine-prototypes.ts`). */
   readonly stringMethodsArePristine?: boolean;
+  /** (#9598) Every array is iterated by index, as the realm iterates it (`pristine-prototypes.ts`). */
+  readonly arrayIterationIsRealms?: boolean;
   /** (#8624) No object of the program has a member of this name but the ones the realm made. */
   readonly memberIsRealms?: (name: string) => boolean;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
@@ -647,6 +649,7 @@ export function carrierKindOf(
     feature === "js.object.get" ||
     feature === "js.object.promise-result" ||
     feature === "js.object.get-index" ||
+    feature === "js.object.dense-element" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||

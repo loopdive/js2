@@ -91,7 +91,7 @@ import { type IrBodyLoweringContext } from "./lowering/body-context.js";
 import { emitAsyncInstr } from "./lowering/async-instructions.js";
 import { emitBinaryInstr } from "./lowering/binary-instructions.js";
 import { emitBoxingInstr } from "./lowering/boxing-instructions.js";
-import { collectIrUses, collectNestedUses, latchBuffer } from "./lowering/buffer-walks.js";
+import { collectIrUses, collectNestedUses, bufferEndUses } from "./lowering/buffer-walks.js";
 import { emitCallInstr } from "./lowering/call-instructions.js";
 import { emitClosureInstr } from "./lowering/closure-instructions.js";
 import {
@@ -384,16 +384,9 @@ export function lowerIrFunctionBody<S, Slot>(
         childRegions.push(childRegion);
         visitLexicalBuffer(buffer, childRegion);
       });
-      if (instr.kind === "if") {
-        const thenRegion = childRegions[0];
-        const elseRegion = childRegions[1];
-        if (thenRegion !== undefined) recordLexicalUse(instr.thenValue, thenRegion, instr.then.length);
-        if (elseRegion !== undefined) recordLexicalUse(instr.elseValue, elseRegion, instr.else.length);
-      }
-      if ((instr.kind === "while.loop" || instr.kind === "for.loop") && instr.nexts) {
-        const latch = latchBuffer(instr);
-        const latchRegion = childRegions.find((child) => lexicalInstrsByRegion.get(child) === latch)!;
-        for (const next of instr.nexts) recordLexicalUse(next, latchRegion, latch.length);
+      for (const [value, buffer] of bufferEndUses(instr)) {
+        const end = childRegions.find((child) => lexicalInstrsByRegion.get(child) === buffer)!;
+        recordLexicalUse(value, end, buffer.length);
       }
     }
   };

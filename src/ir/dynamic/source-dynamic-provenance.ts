@@ -56,7 +56,7 @@ import {
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { bigIntValues } from "./bigint-values.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
-import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
+import { arrayIterationIsRealms, memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
@@ -79,24 +79,27 @@ type Carries = (expression: ts.Expression) => boolean;
  */
 type Question = "may-carry" | "in-function";
 
-/** (#8624) What the sources leave of the realm's string methods. */
-interface StringMethodFacts {
+/** (#8624) What the sources leave of the realm's string methods, and (#9598) of its iteration of arrays. */
+interface PristineRealmFacts {
+  /** No code of the program changes how an array is iterated. */
+  readonly arrayIterationIsRealms: () => boolean;
   /** No code of the program changes `String.prototype`. */
   readonly stringMethodsArePristine: () => boolean;
   /** No object of the program has a member of this name but the ones the realm made. */
   readonly memberIsRealms: (name: string) => boolean;
 }
 
-const stringMethodFacts = (
+const pristineRealmFacts = (
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
   dynamicCarrier: boolean,
-): StringMethodFacts => ({
+): PristineRealmFacts => ({
+  arrayIterationIsRealms: () => dynamicCarrier && arrayIterationIsRealms(sourceFiles, isNumber),
   stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine("String", sourceFiles, isNumber),
   memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isNumber)),
 });
 
-export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMethodFacts {
+export interface SourceDynamicProvenance extends OrdinaryObjectAccess, PristineRealmFacts {
   /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">> &
     Pick<IrModuleBindingResolverOptions, "repeatedGlobals">;
@@ -432,7 +435,7 @@ function provenanceWith(
     lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    ...stringMethodFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
+    ...pristineRealmFacts(sourceFiles, typedNumbers(typeOracle, carries), dynamicCarrier),
     localNeedsDynamicCarrier,
     ...objectAccess,
   };
