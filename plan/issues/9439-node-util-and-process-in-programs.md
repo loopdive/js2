@@ -40,6 +40,9 @@ A program could import `path` (#9227) and nothing else of Node. Five of the pack
 - **Stand-ins** ship beside Node's own file, so that a program without `URL` does not hold Node's `internal/url`.
 - **`require`** (`cjs-loader-graph.ts`): a specifier of a shipped module stays in the graph as an import, which
   `withNodeModules` answers. A CommonJS file that reads the global `process` imports `node:process`.
+- **Which name is a module** (`module-names.ts`) and **what an import takes** (`module-statements.ts`) are modules of their
+  own, used for Node's files and the program's.
+- `scripts/npm-corpus` and the npm benchmark make their program with one function (`scripts/lib/resolved-program.mjs`).
 - Removed: `bindingsOf` with its pattern over texts, `isExportsValue`, a second copy of the import scan.
 
 Acceptance: `util` prints what Node prints; the packages above give Node's results but for what stops them elsewhere; no
@@ -55,7 +58,16 @@ files and the program's; no list of what a binding or a member needs.
 | `util.types` | 245 | 25 s |
 | `process.argv`, `process.platform` | 0 | |
 
-RESULTS
+Measured 2026-12-25 on 4 cores. In the npm corpus braces, fill-range, micromatch and parse-json now give Node's results.
+CORPUS
+
+Each of the 181 members of the shipped modules, alone in its cut library, answers 22 argument lists as in the whole
+library, in Node.
+
+A review with fresh context found ten ways to write a program whose members were cut away, each now a test: a module
+passed on by an exported variable or function, one name for two modules, `default` of a namespace, a pattern whose value
+is used. Scopes are not told apart, so such a name takes the module whole. A namespace that is passed on reads
+`undefined` for a member whose module the program lacks, because it names it nowhere.
 
 Not there: a global `process` in an ES module or in the program's own files (`import process from "node:process"`
 works); `qs` waits for `Object.prototype.__proto__` (#9155).
