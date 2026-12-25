@@ -146,14 +146,16 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     180_000,
   );
 
-  // (#7354 C2) Each refused at compile time before: a parameter may also be `undefined` or `null`, whose arm answers
-  // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
-  // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
+  // C6 (#8903): the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
   it.each([
-    // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
-    ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
-    ["C6: a strict __proto__ write", '"use strict"; function f(v){ v.__proto__ = 2; } f(1);'],
-  ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+    ["a sloppy", ""],
+    ["a strict", '"use strict"; '],
+  ])(
+    "C6: %s __proto__ write to a primitive changes nothing",
+    (_label, directive) =>
+      agreesWithNode(`${directive}function f(v){ v.__proto__ = 2; return v; } var out = f(1) + typeof f("a");`),
+    180_000,
+  );
 
   // (#8600) B24
   it(

@@ -42,21 +42,20 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.
   it.each([
     ["a dynamic value's __proto__", "function f(v){ return v.__proto__; } f(1);"],
-    // (#7354 P1) The routes a populated Object.prototype method opens: it is a built-in function object, and every key
-    // that would lead from it to Function aborts; (#7557) its `call` is the realm's Function.prototype.call.
-    ...["({})", "1"].map((receiver): [string, string] => [
-      `a method of ${receiver}'s constructor`,
-      `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.constructor; } f(${receiver});`,
-    ]),
-    // (#7354 G1) The Error family's values and prototypes are the program's to read and write, but none leads on to
-    // Function.
-    [
-      "the Error family's TypeError.constructor",
-      "var fv = function(){ return 1; }; fv(); function f(){ return TypeError.constructor; } f();",
-    ],
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+
+  // (#7354 P1, G1) Built-in functions lead on to the realm's Function.
+  it(
+    "answers the constructor of a built-in function and of an Error constructor",
+    () =>
+      agreesWithNode(
+        `var fv = function(){ return 1; }; fv(); function f(v){ return v.hasOwnProperty.constructor; }
+        var out = [f({}) === Function, f(1) === Function, TypeError.constructor === Function].join();`,
+      ),
+    180_000,
+  );
 
   // (#8903) The accessor `__proto__` answers the prototype the realm holds, whose identity shows.
   it(
