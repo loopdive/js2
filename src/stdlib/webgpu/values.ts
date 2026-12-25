@@ -20,10 +20,16 @@ export function whole(value: unknown, what: string, usual?: number, bits: 32 | 6
 }
 export const size = (value: unknown, what: string, usual?: number): number => whole(value, what, usual, 64);
 
+/** `value`, which must be a `Kind`. */
+export function needs<T>(value: unknown, Kind: abstract new (...args: never[]) => T, what: string): T {
+  if (value instanceof Kind) return value;
+  throw new TypeError(`${what} is of a wrong kind`);
+}
+
 /** The bytes of a view, of a part of it counted in its elements, or of a buffer. */
 export function bytesOf(data: ArrayBuffer | ArrayBufferView, offset?: number, count?: number): Uint8Array {
   const isView = ArrayBuffer.isView(data);
-  if (!isView && !(data instanceof ArrayBuffer))
+  if (!isView && !(data instanceof ArrayBuffer) && !((data as unknown) instanceof SharedArrayBuffer))
     throw new TypeError("the data must be an ArrayBuffer or a view of one");
   const elementSize = (isView && (data as Uint8Array).BYTES_PER_ELEMENT) || 1;
   const from = size(offset, "the data's offset", 0) * elementSize;

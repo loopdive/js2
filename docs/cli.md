@@ -330,6 +330,10 @@ itself, or from `<dir>`: ship the two files together.
   JavaScript would change.
 - `requestAdapter()` gives `null` where the machine has no graphics processor that the library can use.
 - `mapAsync()` and `onSubmittedWorkDone()` wait for the graphics processor, and timers run after them.
+- Mistakes are reported as in a browser, to an error scope or to `uncapturederror`. What nobody listens for is written to
+  the standard error output.
+- Memory on the graphics processor is freed by `destroy()` of the buffer or the device, and by nothing else. Bind groups
+  and pipelines stay until the program ends, so make them once and not in every step.
 - Without the option a program that names `navigator` does not compile, and with it one that names more of `navigator`
   than `gpu`.
 - Such a program takes one to three minutes to build.

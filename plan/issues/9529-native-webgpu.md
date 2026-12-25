@@ -55,6 +55,10 @@ Acceptance:
   processor was at hand, and CI has none either.
 - 16 MB go to the graphics library in 60 ms and back in 59 ms. Copying through an array that the library makes itself was
   what made writing fast (420 ms before): reads of an array of unproven origin are slow.
+- A fresh review found writes that a later `mapAsync` did not see, because wgpu keeps them until the next submit, and
+  mistakes at which wgpu ends the program (submitting commands that use a destroyed or mapped buffer, or after an error).
+  The library now finds these itself and reports them. All operands exist before the first one is written, so a getter of
+  the program can use WebGPU too.
 - A command that names a global of a web page, such as `document`, compiled since #9298 into a program that failed with
   "Uncaught exception". Now the compiler says that a command does not have it.
 

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9529) Shaders, and what binds buffers to them. */
 import { GPUBuffer } from "./buffer.js";
-import { checked } from "./errors.js";
-import { putNumber, putSize, putText, putWord, begin } from "./request.js";
-import { type Labeled, refuse, size, whole } from "./values.js";
+import type { DeviceState } from "./errors.js";
+import { type Operand, wide } from "./request.js";
+import { type Labeled, needs, refuse, size, whole } from "./values.js";
 
 export const GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
 
@@ -14,12 +14,9 @@ export interface ModuleDescriptor extends Labeled {
 export class GPUShaderModule {
   readonly __js2b_id: number;
   label: string;
-  constructor(device: number, { label = "", code }: ModuleDescriptor) {
+  constructor(device: DeviceState, { label = "", code }: ModuleDescriptor) {
     this.label = String(label);
-    begin(device);
-    putText(this.label);
-    putText(String(code));
-    this.__js2b_id = checked("createShaderModule");
+    this.__js2b_id = device.create("createShaderModule", this.label, [String(code)]);
   }
   getCompilationInfo(): never {
     return refuse("messages of a shader's compiler of their own: an error scope has its errors");
@@ -45,22 +42,22 @@ export class GPUBindGroupLayout {
   ) {}
 }
 
-export function bindGroupLayout(device: number, { label = "", entries }: LayoutDescriptor): GPUBindGroupLayout {
-  const list = [...entries];
-  begin(device);
-  putText(String(label));
-  putWord(list.length);
-  for (const { binding, visibility, buffer } of list) {
-    if (buffer === undefined) return refuse("bindings but those of buffers");
-    const kind = BUFFER_KINDS[buffer.type ?? "uniform"];
-    if (kind === undefined) throw new TypeError(`'${buffer.type}' is no kind of buffer binding`);
-    putWord(whole(binding, "the number of a binding"));
-    putWord(whole(visibility, "the visibility of a binding"));
-    putWord(kind);
-    putWord(buffer.hasDynamicOffset === true ? 1 : 0);
-    putSize(size(buffer.minBindingSize, "the least size of a binding", 0));
-  }
-  return new GPUBindGroupLayout(checked("createBindGroupLayout"), String(label));
+function layoutEntry({ binding, visibility, buffer }: LayoutEntry): readonly Operand[] {
+  if (buffer === undefined) return refuse("bindings but those of buffers");
+  const kind = BUFFER_KINDS[buffer.type ?? "uniform"];
+  if (kind === undefined) throw new TypeError(`'${buffer.type}' is no kind of buffer binding`);
+  return [
+    whole(binding, "the number of a binding"),
+    whole(visibility, "the visibility of a binding"),
+    kind,
+    buffer.hasDynamicOffset === true ? 1 : 0,
+    ...wide(size(buffer.minBindingSize, "the least size of a binding", 0)),
+  ];
+}
+export function bindGroupLayout(device: DeviceState, { label = "", entries }: LayoutDescriptor): GPUBindGroupLayout {
+  const list = [...entries].map(layoutEntry);
+  const text = String(label);
+  return new GPUBindGroupLayout(device.create("createBindGroupLayout", text, [list.length, ...list.flat()]), text);
 }
 
 export interface PipelineLayoutDescriptor extends Labeled {
@@ -70,14 +67,12 @@ export interface PipelineLayoutDescriptor extends Labeled {
 export class GPUPipelineLayout {
   readonly __js2b_id: number;
   label: string;
-  constructor(device: number, { label = "", bindGroupLayouts }: PipelineLayoutDescriptor) {
-    const list = [...bindGroupLayouts];
+  constructor(device: DeviceState, { label = "", bindGroupLayouts }: PipelineLayoutDescriptor) {
+    const list = [...bindGroupLayouts].map((layout) =>
+      layout ? needs(layout, GPUBindGroupLayout, "the layout of a bind group").__js2b_id : 0,
+    );
     this.label = String(label);
-    begin(device);
-    putText(this.label);
-    putWord(list.length);
-    for (const layout of list) putWord(layout?.__js2b_id ?? 0);
-    this.__js2b_id = checked("createPipelineLayout");
+    this.__js2b_id = device.create("createPipelineLayout", this.label, [list.length, ...list]);
   }
 }
 
@@ -94,30 +89,22 @@ export interface BindGroupDescriptor extends Labeled {
 export class GPUBindGroup {
   readonly __js2b_id: number;
   label: string;
-  constructor(device: number, { label = "", layout, entries }: BindGroupDescriptor) {
+  readonly __js2b_buffers: readonly GPUBuffer[];
+  constructor(device: DeviceState, { label = "", layout, entries }: BindGroupDescriptor) {
+    const buffers: GPUBuffer[] = [];
     const list = [...entries].map(({ binding, resource }) => {
       const bound: BufferBinding = resource instanceof GPUBuffer ? { buffer: resource } : resource;
-      if (!(bound?.buffer instanceof GPUBuffer)) return refuse("bindings but those of buffers");
+      const { buffer } = bound ?? {};
+      if (!(buffer instanceof GPUBuffer)) return refuse("bindings but those of buffers");
+      buffers.push(buffer);
       const from = size(bound.offset, "the offset of a binding", 0);
-      return {
-        number: whole(binding, "the number of a binding"),
-        buffer: bound.buffer,
-        from,
-        length: size(bound.size, "the size of a binding", Math.max(0, bound.buffer.size - from)),
-      };
+      const length = size(bound.size, "the size of a binding", Math.max(0, buffer.size - from));
+      return [whole(binding, "the number of a binding"), buffer.__js2b_id, ...wide(from), ...wide(length)];
     });
+    const { __js2b_id } = needs(layout, GPUBindGroupLayout, "the layout of a bind group");
     this.label = String(label);
-    begin(device);
-    putText(this.label);
-    putWord(layout.__js2b_id);
-    putWord(list.length);
-    for (const { number, buffer, from, length } of list) {
-      putWord(number);
-      putWord(buffer.__js2b_id);
-      putSize(from);
-      putSize(length);
-    }
-    this.__js2b_id = checked("createBindGroup");
+    this.__js2b_buffers = buffers;
+    this.__js2b_id = device.create("createBindGroup", this.label, [__js2b_id, list.length, ...list.flat()]);
   }
 }
 
@@ -133,29 +120,28 @@ export interface ComputePipelineDescriptor extends Labeled {
 export class GPUComputePipeline {
   readonly __js2b_id: number;
   label: string;
-  constructor(device: number, { label = "", layout, compute }: ComputePipelineDescriptor) {
-    if (layout !== "auto" && !(layout instanceof GPUPipelineLayout))
-      throw new TypeError("the layout of a pipeline must be a GPUPipelineLayout or 'auto'");
+  constructor(
+    private readonly device: DeviceState,
+    { label = "", layout, compute }: ComputePipelineDescriptor,
+  ) {
     const { module, entryPoint, constants = {} } = compute;
-    const names = Object.keys(constants);
+    const values = Object.keys(constants).map((name) => [
+      name,
+      new Uint8Array(new Float64Array([Number(constants[name])]).buffer),
+    ]);
     this.label = String(label);
-    begin(device);
-    putText(this.label);
-    putWord(layout === "auto" ? 0 : layout.__js2b_id);
-    putWord(module.__js2b_id);
-    putWord(entryPoint === undefined ? 0 : 1);
-    putText(String(entryPoint ?? ""));
-    putWord(names.length);
-    for (const name of names) {
-      putText(name);
-      putNumber(Number(constants[name]));
-    }
-    this.__js2b_id = checked("createComputePipeline");
+    this.__js2b_id = device.create("createComputePipeline", this.label, [
+      layout === "auto" ? 0 : needs(layout, GPUPipelineLayout, "the layout of a pipeline").__js2b_id,
+      needs(module, GPUShaderModule, "the module of a pipeline").__js2b_id,
+      entryPoint === undefined ? 0 : 1,
+      String(entryPoint ?? ""),
+      values.length,
+      ...values.flat(),
+    ]);
   }
 
   getBindGroupLayout(index: number): GPUBindGroupLayout {
-    begin(this.__js2b_id);
-    putWord(whole(index, "the index of a bind group"));
-    return new GPUBindGroupLayout(checked("getBindGroupLayout"), "");
+    const operands = [this.__js2b_id, whole(index, "the index of a bind group")];
+    return new GPUBindGroupLayout(this.device.run("getBindGroupLayout", operands).answer, "");
   }
 }

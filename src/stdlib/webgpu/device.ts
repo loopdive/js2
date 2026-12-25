@@ -2,7 +2,7 @@
 /** (#9529) `navigator.gpu`: the way to a graphics processor, and the device that makes everything else. */
 import { type BufferDescriptor, GPUBuffer } from "./buffer.js";
 import { GPUCommandEncoder, GPUQueue } from "./commands.js";
-import { ErrorSink, GPUError, collectErrors, sinks } from "./errors.js";
+import { DeviceState, GPUError, type Listener, collectErrors } from "./errors.js";
 import {
   type BindGroupDescriptor,
   type ComputePipelineDescriptor,
@@ -16,7 +16,7 @@ import {
   type PipelineLayoutDescriptor,
   bindGroupLayout,
 } from "./pipelines.js";
-import { perform, putSize, putText, putWord, takeSize, takeText, takeWord, begin } from "./request.js";
+import { type Operand, perform, takeSize, takeText, takeWord, wide } from "./request.js";
 import { type Labeled, operationError, refuse, size } from "./values.js";
 
 /** The names of limits and features by their numbers; the compiler writes them (`webgpu-abi.ts`). */
@@ -26,8 +26,7 @@ declare const FEATURES: readonly string[];
 type AdapterInfo = Readonly<Record<string, string | boolean>>;
 
 function adapterInfo(adapter: number): AdapterInfo {
-  begin(adapter);
-  perform("adapterInfo");
+  perform("adapterInfo", [adapter]);
   return {
     vendor: takeText(),
     architecture: takeText(),
@@ -44,9 +43,7 @@ interface Abilities {
 }
 
 function abilitiesOf(id: number, isDevice: boolean): Abilities {
-  begin(isDevice ? 1 : 0);
-  putWord(id);
-  perform("abilities");
+  perform("abilities", [isDevice ? 1 : 0, id]);
   const features = new Set<string>();
   for (const name of FEATURES) if (takeWord() === 1) features.add(name);
   const limits: Record<string, number> = {};
@@ -59,93 +56,93 @@ interface DeviceDescriptor extends Labeled {
   readonly requiredLimits?: Readonly<Record<string, number | undefined>>;
 }
 
-class GPUDevice {
+export class GPUDevice {
   readonly features: Abilities["features"];
   readonly limits: Abilities["limits"];
   readonly queue: GPUQueue;
   readonly lost: Promise<{ readonly reason: string; readonly message: string }>;
-  private readonly errors = new ErrorSink();
+  private readonly state: DeviceState;
   private lose: () => void = () => {};
 
   constructor(
-    readonly __js2b_id: number,
+    id: number,
     readonly adapterInfo: AdapterInfo,
     public label: string,
   ) {
-    const { features, limits } = abilitiesOf(__js2b_id, true);
+    const { features, limits } = abilitiesOf(id, true);
     this.features = features;
     this.limits = limits;
-    this.queue = new GPUQueue(__js2b_id);
+    this.state = new DeviceState(id);
+    this.queue = new GPUQueue(this.state);
     this.lost = new Promise((resolve) => {
       this.lose = () => resolve({ reason: "destroyed", message: "the program destroyed the device" });
     });
-    sinks.set(__js2b_id, this.errors);
   }
 
   createBuffer(descriptor: BufferDescriptor): GPUBuffer {
-    return new GPUBuffer(this.__js2b_id, descriptor);
+    return new GPUBuffer(this.state, descriptor);
   }
   createShaderModule(descriptor: ModuleDescriptor): GPUShaderModule {
-    return new GPUShaderModule(this.__js2b_id, descriptor);
+    return new GPUShaderModule(this.state, descriptor);
   }
   createBindGroupLayout(descriptor: LayoutDescriptor): GPUBindGroupLayout {
-    return bindGroupLayout(this.__js2b_id, descriptor);
+    return bindGroupLayout(this.state, descriptor);
   }
   createPipelineLayout(descriptor: PipelineLayoutDescriptor): GPUPipelineLayout {
-    return new GPUPipelineLayout(this.__js2b_id, descriptor);
+    return new GPUPipelineLayout(this.state, descriptor);
   }
   createBindGroup(descriptor: BindGroupDescriptor): GPUBindGroup {
-    return new GPUBindGroup(this.__js2b_id, descriptor);
+    return new GPUBindGroup(this.state, descriptor);
   }
   createComputePipeline(descriptor: ComputePipelineDescriptor): GPUComputePipeline {
-    return new GPUComputePipeline(this.__js2b_id, descriptor);
+    return new GPUComputePipeline(this.state, descriptor);
   }
   /** Unlike `createComputePipeline`, an error is the promise's and not the device's. */
   async createComputePipelineAsync(descriptor: ComputePipelineDescriptor): Promise<GPUComputePipeline> {
-    this.errors.push("validation");
-    this.errors.push("internal");
+    this.state.push("validation");
+    this.state.push("internal");
     let pipeline: GPUComputePipeline;
     let error: GPUError | null;
     try {
-      pipeline = new GPUComputePipeline(this.__js2b_id, descriptor);
+      pipeline = new GPUComputePipeline(this.state, descriptor);
     } finally {
-      const internal = this.errors.scopes.pop()!.error;
-      error = this.errors.scopes.pop()!.error ?? internal;
+      const internal = this.state.scopes.pop()!.error;
+      error = this.state.scopes.pop()!.error ?? internal;
     }
     if (error === null) return pipeline;
     const failure = new Error(error.message);
     failure.name = "GPUPipelineError";
     throw failure;
   }
-  createCommandEncoder(descriptor?: Labeled): GPUCommandEncoder {
-    return new GPUCommandEncoder(this.__js2b_id, descriptor);
+  createCommandEncoder(descriptor?: Labeled | null): GPUCommandEncoder {
+    return new GPUCommandEncoder(this.state, descriptor);
   }
 
   pushErrorScope(filter: string): void {
-    this.errors.push(filter);
+    this.state.push(filter);
   }
   async popErrorScope(): Promise<GPUError | null> {
-    const scope = this.errors.scopes.pop();
+    const scope = this.state.scopes.pop();
     if (scope === undefined) throw operationError("there is no error scope to leave");
     return scope.error;
   }
   get onuncapturederror() {
-    return this.errors.handler;
+    return this.state.handler;
   }
-  set onuncapturederror(handler: ErrorSink["handler"]) {
-    this.errors.handler = handler;
+  set onuncapturederror(handler: Listener | null) {
+    this.state.handler = handler;
   }
-  addEventListener(type: string, listener: ErrorSink["listeners"][number]): void {
-    if (type === "uncapturederror") this.errors.listeners.push(listener);
+  addEventListener(type: string, listener: Listener): void {
+    if (type === "uncapturederror") this.state.listeners.push(listener);
   }
-  removeEventListener(type: string, listener: ErrorSink["listeners"][number]): void {
-    const at = type === "uncapturederror" ? this.errors.listeners.indexOf(listener) : -1;
-    if (at >= 0) this.errors.listeners.splice(at, 1);
+  removeEventListener(type: string, listener: Listener): void {
+    const at = type === "uncapturederror" ? this.state.listeners.indexOf(listener) : -1;
+    if (at >= 0) this.state.listeners.splice(at, 1);
   }
 
   destroy(): void {
-    begin(this.__js2b_id);
-    perform("destroyDevice");
+    this.state.run("destroyDevice", [this.state.id]);
+    this.state.isLost = true;
     this.lose();
   }
 
@@ -169,7 +166,7 @@ class GPUDevice {
   }
 }
 
-class GPUAdapter {
+export class GPUAdapter {
   readonly info: AdapterInfo;
   readonly features: Abilities["features"];
   readonly limits: Abilities["limits"];
@@ -181,27 +178,25 @@ class GPUAdapter {
     this.limits = limits;
   }
 
-  async requestDevice(descriptor: DeviceDescriptor = {}): Promise<GPUDevice> {
-    const { label = "", requiredFeatures = [], requiredLimits = {} } = descriptor;
+  async requestDevice(descriptor?: DeviceDescriptor | null): Promise<GPUDevice> {
+    const { requiredFeatures = [], requiredLimits = {} } = descriptor ?? {};
+    const label = String(descriptor?.label ?? "");
     const features = [...requiredFeatures];
     const missing = features.find((name) => !this.features.has(name));
     if (missing !== undefined) throw new TypeError(`the adapter does not have the feature '${missing}'`);
-    const limits = Object.keys(requiredLimits).filter((name) => requiredLimits[name] !== undefined);
-    const unknown = limits.find((name) => !LIMITS.includes(name));
-    if (unknown !== undefined) throw operationError(`'${unknown}' is no limit of WebGPU`);
-    begin(this.__js2b_id);
-    putText(String(label));
-    putWord(features.length);
-    for (const name of features) putWord(FEATURES.indexOf(name));
-    putWord(limits.length);
-    for (const name of limits) {
-      putWord(LIMITS.indexOf(name));
-      putSize(size(requiredLimits[name], `the limit '${name}'`));
+    const limits: Operand[][] = [];
+    for (const name of Object.keys(requiredLimits)) {
+      const value = requiredLimits[name];
+      if (value === undefined) continue;
+      if (!LIMITS.includes(name)) throw operationError(`'${name}' is no limit of WebGPU`);
+      limits.push([LIMITS.indexOf(name), ...wide(size(value, `the limit '${name}'`))]);
     }
-    const id = perform("requestDevice");
+    const numbers = features.map((name) => FEATURES.indexOf(name));
+    const operands = [this.__js2b_id, label, numbers.length, ...numbers, limits.length, ...limits.flat()];
+    const id = perform("requestDevice", operands);
     const error = collectErrors();
     if (id === 0) throw operationError(error ?? "the adapter gives no device");
-    return new GPUDevice(id, this.info, String(label));
+    return new GPUDevice(id, this.info, label);
   }
 }
 
@@ -212,13 +207,11 @@ export const gpu = {
 
   /** `null` where the machine has no graphics processor that the library can use. */
   async requestAdapter(
-    options: { readonly powerPreference?: string; readonly forceFallbackAdapter?: boolean } = {},
+    options?: { readonly powerPreference?: string; readonly forceFallbackAdapter?: boolean } | null,
   ): Promise<GPUAdapter | null> {
-    const power = POWER.indexOf(options.powerPreference ?? "");
-    if (power < 0) throw new TypeError(`'${options.powerPreference}' is no power preference`);
-    begin(power);
-    putWord(options.forceFallbackAdapter === true ? 1 : 0);
-    const id = perform("requestAdapter");
+    const power = POWER.indexOf(options?.powerPreference ?? "");
+    if (power < 0) throw new TypeError(`'${options?.powerPreference}' is no power preference`);
+    const id = perform("requestAdapter", [power, options?.forceFallbackAdapter === true ? 1 : 0]);
     collectErrors();
     return id === 0 ? null : new GPUAdapter(id);
   },

@@ -135,6 +135,103 @@ device.queue.submit([copy.finish()]);
 await back.mapAsync(1);
 const result = new Uint32Array(back.getMappedRange());
 say(result.filter((value, i) => value !== numbers[i]).length, result.length);
+
+// The queue has what was written before the program reads, without a submit.
+const words = (...numbers) => new Uint32Array(numbers);
+const plain = device.createBuffer({ size: 16, usage: MAP_READ | COPY_DST });
+const read4 = async () => {
+  await plain.mapAsync(GPUMapMode.READ);
+  const text = [...new Uint32Array(plain.getMappedRange())].join();
+  plain.unmap();
+  return text;
+};
+device.queue.writeBuffer(plain, 0, words(1, 2, 3, 4));
+say(await read4());
+
+// Mistakes that a device reports, and that do not end the program.
+const reported = async (what, run) => {
+  device.pushErrorScope("validation");
+  run();
+  say(what, (await device.popErrorScope()) instanceof GPUValidationError);
+};
+const recorded = (buffer) => {
+  const commands = device.createCommandEncoder();
+  commands.clearBuffer(buffer);
+  return commands.finish();
+};
+const once = recorded(plain);
+await reported("first submit", () => device.queue.submit([once]));
+await reported("second submit", () => device.queue.submit([once]));
+await reported("destroyed", () => {
+  const gone = device.createBuffer({ size: 16, usage: COPY_DST });
+  const commands = recorded(gone);
+  gone.destroy();
+  device.queue.submit([commands]);
+});
+await reported("still mapped", () => {
+  const mapped = device.createBuffer({ size: 16, usage: COPY_DST, mappedAtCreation: true });
+  device.queue.submit([recorded(mapped)]);
+});
+await reported("bad commands", () => {
+  device.queue.submit([recorded(device.createBuffer({ size: 16, usage: STORAGE }))]);
+});
+await reported("bad shader", () => {
+  const broken = device.createShaderModule({ code: "nonsense" });
+  const commands = device.createCommandEncoder();
+  const bad = commands.beginComputePass();
+  bad.setPipeline(device.createComputePipeline({ layout: "auto", compute: { module: broken } }));
+  bad.dispatchWorkgroups(1);
+  bad.end();
+  device.queue.submit([commands.finish()]);
+});
+await reported("after the end", () => {
+  const commands = device.createCommandEncoder();
+  const ended = commands.beginComputePass();
+  ended.end();
+  ended.end();
+});
+await reported("finished twice", () => {
+  const commands = device.createCommandEncoder();
+  commands.finish();
+  commands.finish();
+});
+await reported("bad buffer", () => {
+  const bad = device.createBuffer({ size: 16, usage: MAP_READ | STORAGE, mappedAtCreation: true });
+  say(new Uint32Array(bad.getMappedRange()).join());
+  bad.unmap();
+});
+await caught("wrong pipeline", () => device.createCommandEncoder().beginComputePass().setPipeline(plain));
+await caught("wrong layout", () => device.createPipelineLayout({ bindGroupLayouts: [plain] }));
+
+// Code of the program that runs while an operation takes its operands.
+const offset = {
+  valueOf() {
+    device.queue.writeBuffer(plain, 0, words(7));
+    return 8;
+  },
+};
+device.queue.writeBuffer(plain, offset, words(9));
+say(await read4());
+
+// Dynamic offsets of any iterable, and `preventDefault`.
+const offsets = device.createCommandEncoder();
+const last = offsets.beginComputePass();
+last.setPipeline(scale);
+last.setBindGroup(0, group);
+const fresh = { buffer: device.createBuffer({ size: 512, usage: UNIFORM }), size: 16 };
+const other = device.createBindGroup({ layout: dynamic, entries: [{ binding: 0, resource: fresh }] });
+last.setBindGroup(1, other, new Set([256]));
+last.dispatchWorkgroups(1);
+last.end();
+await reported("offsets", () => device.queue.submit([offsets.finish()]));
+device.onuncapturederror = (event) => say("prevented", event.preventDefault());
+device.createShaderModule({ code: "nonsense" });
+await null;
+device.queue.writeBuffer(plain, 0, new SharedArrayBuffer(16));
+say(await read4());
 const lost = device.lost.then(({ reason }) => say("lost", reason));
 device.destroy();
 await lost;
+device.createShaderModule({ code: "nonsense" });
+device.queue.submit([device.createCommandEncoder().finish()]);
+await caught("map after the end", () => plain.mapAsync(GPUMapMode.READ));

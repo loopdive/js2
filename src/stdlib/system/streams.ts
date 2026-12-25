@@ -1,6 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) Reads and writes the bytes of an open file: a file, a pipe or a terminal, by its descriptor. */
-import { BYTES, BYTES_SIZE, ERROR, WORDS, check, loadBytes, loadWord, storeBytes, storeNumber } from "./memory.js";
+import {
+  BYTES,
+  BYTES_SIZE,
+  ERROR,
+  WORDS,
+  check,
+  loadBytes,
+  __js2b_load_word,
+  storeBytes,
+  storeNumber,
+} from "./memory.js";
 
 function __js2b_fd_read(descriptor: number, _vectors: number, _count: number, _size: number): number {
   return descriptor;
@@ -38,8 +48,8 @@ export function waitFor(descriptor: number, kind: number, milliseconds = Infinit
   }
   // A host that cannot wait for this descriptor lets the call itself decide.
   if (__js2b_poll_oneoff(SUBSCRIPTIONS, EVENTS, limited ? 2 : 1, SIZE) !== 0) return true;
-  const count = loadWord(SIZE);
-  for (let index = 0; index < count; index++) if (loadWord(EVENTS + 32 * index) === 0) return true;
+  const count = __js2b_load_word(SIZE);
+  for (let index = 0; index < count; index++) if (__js2b_load_word(EVENTS + 32 * index) === 0) return true;
   return false;
 }
 
@@ -54,7 +64,7 @@ export function readBytes(descriptor: number, length: number): Uint8Array {
     error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
   }
   check(error, "read");
-  return loadBytes(BYTES, loadWord(SIZE));
+  return loadBytes(BYTES, __js2b_load_word(SIZE));
 }
 
 /** Writes all of the bytes, waiting where the reader of a pipe is slow. */
@@ -69,7 +79,7 @@ export function writeBytes(descriptor: number, bytes: ArrayLike<number>): void {
     if (error === ERROR.again) waitFor(descriptor, WRITE);
     else {
       check(error, "write");
-      from += loadWord(SIZE);
+      from += __js2b_load_word(SIZE);
     }
   } while (from < bytes.length);
 }

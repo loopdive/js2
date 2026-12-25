@@ -27,4 +27,22 @@ bytes OperationError the part to write must be inside the data and a multiple of
 no bytes TypeError the data must be an ArrayBuffer or a view of one
 true
 2 300001
+1,2,3,4
+first submit false
+second submit true
+destroyed true
+still mapped true
+bad commands true
+bad shader true
+after the end true
+finished twice true
+0,0,0,0
+bad buffer true
+wrong pipeline TypeError the pipeline is of a wrong kind
+wrong layout TypeError the layout of a bind group is of a wrong kind
+7,0,9,0
+offsets false
+prevented undefined
+0,0,0,0
 lost destroyed
+map after the end OperationError the buffer cannot be mapped this way

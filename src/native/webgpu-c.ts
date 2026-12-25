@@ -72,22 +72,25 @@ static u32 gpu_new(gpu_kind kind, void *object) {
   gpu_objects[gpu_count] = (gpu_entry){object, kind};
   return gpu_count++;
 }
-static gpu_entry *gpu_find(gpu_kind kind) {
-  u32 number = gpu_word();
+static gpu_entry *gpu_find(gpu_kind kind, u32 number) {
   if (!number || number >= gpu_count || (gpu_objects[number].kind != kind && gpu_objects[number].kind))
     trap("a call of WebGPU got a wrong kind of object");
   return &gpu_objects[number];
 }
-#define GPU_OPTIONAL(KIND) (load_u32(gpu_next(0)) ? GPU_GET(KIND) : (gpu_next(4), (WGPU##KIND)0))
-#define GPU_GET(KIND) ((WGPU##KIND)gpu_live(gpu_find(GPU_KIND_##KIND)))
+#define GPU_GET(KIND) ((WGPU##KIND)gpu_live(gpu_find(GPU_KIND_##KIND, gpu_word())))
 #define GPU_NEW(KIND, OBJECT) gpu_new(GPU_KIND_##KIND, OBJECT)
 /* What an operation used up stays in the list without its object. */
 static void *gpu_live(gpu_entry *entry) {
   if (!entry->object) trap("a call of WebGPU got an encoder that has ended or commands that were submitted");
   return entry->object;
 }
+/* The object, or none for the number 0. */
+static void *gpu_optional(gpu_kind kind) {
+  u32 number = gpu_word();
+  return number ? gpu_live(gpu_find(kind, number)) : 0;
+}
 static void *gpu_take(gpu_kind kind) {
-  gpu_entry *entry = gpu_find(kind);
+  gpu_entry *entry = gpu_find(kind, gpu_word());
   void *object = gpu_live(entry);
   *entry = (gpu_entry){0, GPU_NONE};
   return object;
@@ -185,11 +188,19 @@ static u32 gpu_create_buffer(void) {
   descriptor.mappedAtCreation = gpu_word();
   return GPU_NEW(Buffer, wgpuDeviceCreateBuffer(device, &descriptor));
 }
-static u32 gpu_map(WGPUDevice device) {
+/* The library keeps what the program wrote until it submits something. */
+static void gpu_flush(WGPUDevice device) {
+  WGPUQueue queue = wgpuDeviceGetQueue(device);
+  wgpuQueueSubmit(queue, 0, 0);
+  wgpuQueueRelease(queue);
+}
+static u32 gpu_map(void) {
+  WGPUDevice device = GPU_GET(Device);
   WGPUBuffer buffer = GPU_GET(Buffer);
   u32 mode = gpu_word(), mapped = 2;
   u64 offset = gpu_size(), size = gpu_size();
   WGPUBufferMapCallbackInfo done = {.mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_gpu_map, .userdata1 = &mapped};
+  gpu_flush(device);
   wgpuBufferMapAsync(buffer, mode, offset, size, done);
   while (mapped == 2) wgpuDevicePoll(device, 1, 0);
   return mapped;
@@ -223,7 +234,7 @@ static u32 gpu_create_pipeline_layout(void) {
   WGPUPipelineLayoutDescriptor descriptor = {.label = gpu_text()};
   descriptor.bindGroupLayoutCount = gpu_word();
   WGPUBindGroupLayout *layouts = gpu_array(descriptor.bindGroupLayoutCount, sizeof *layouts);
-  for (u32 i = 0; i < descriptor.bindGroupLayoutCount; i++) layouts[i] = GPU_OPTIONAL(BindGroupLayout);
+  for (u32 i = 0; i < descriptor.bindGroupLayoutCount; i++) layouts[i] = gpu_optional(GPU_KIND_BindGroupLayout);
   descriptor.bindGroupLayouts = layouts;
   u32 result = GPU_NEW(PipelineLayout, wgpuDeviceCreatePipelineLayout(device, &descriptor));
   free(layouts);
@@ -250,7 +261,7 @@ static u32 gpu_create_pipeline(void) {
   WGPUDevice device = GPU_GET(Device);
   WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
   descriptor.label = gpu_text();
-  descriptor.layout = GPU_OPTIONAL(PipelineLayout);
+  descriptor.layout = gpu_optional(GPU_KIND_PipelineLayout);
   descriptor.compute.module = GPU_GET(ShaderModule);
   u32 is_named = gpu_word();
   WGPUStringView name = gpu_text();
@@ -270,7 +281,7 @@ static u32 gpu_create_pipeline(void) {
 static void gpu_set_group(void) {
   WGPUComputePassEncoder pass = GPU_GET(ComputePassEncoder);
   u32 index = gpu_word();
-  WGPUBindGroup group = GPU_OPTIONAL(BindGroup);
+  WGPUBindGroup group = gpu_optional(GPU_KIND_BindGroup);
   u32 count = gpu_word();
   u32 *offsets = gpu_array(count, 4);
   memcpy(offsets, gpu_next((size_t)count * 4), (size_t)count * 4);
@@ -298,11 +309,82 @@ static void gpu_write(void) {
   wgpuQueueRelease(queue);
 }
 
+static void gpu_wait(void) {
+  WGPUDevice device = GPU_GET(Device);
+  gpu_flush(device);
+  wgpuDevicePoll(device, 1, 0);
+}
+static void gpu_read_mapped(void) {
+  WGPUBuffer buffer = GPU_GET(Buffer);
+  u64 offset = gpu_size(), size = gpu_size();
+  const void *from = wgpuBufferGetConstMappedRange(buffer, offset, size);
+  if (!from && size) trap("WebGPU does not give the mapped bytes of a buffer");
+  gpu_put(&gpu_answer, from, size);
+}
+static void gpu_write_mapped(void) {
+  WGPUBuffer buffer = GPU_GET(Buffer);
+  u64 offset = gpu_size();
+  size_t size = gpu_request.length - gpu_request.at;
+  void *to = wgpuBufferGetMappedRange(buffer, offset, size);
+  if (!to && size) trap("WebGPU does not take the mapped bytes of a buffer");
+  if (size) memcpy(to, gpu_next(size), size);
+}
+static u32 gpu_group_layout(void) {
+  WGPUComputePipeline pipeline = GPU_GET(ComputePipeline);
+  return GPU_NEW(BindGroupLayout, wgpuComputePipelineGetBindGroupLayout(pipeline, gpu_word()));
+}
+static u32 gpu_create_encoder(void) {
+  WGPUDevice device = GPU_GET(Device);
+  WGPUCommandEncoderDescriptor descriptor = {.label = gpu_text()};
+  return GPU_NEW(CommandEncoder, wgpuDeviceCreateCommandEncoder(device, &descriptor));
+}
+static void gpu_copy(void) {
+  WGPUCommandEncoder encoder = GPU_GET(CommandEncoder);
+  WGPUBuffer source = GPU_GET(Buffer);
+  u64 from = gpu_size();
+  WGPUBuffer target = GPU_GET(Buffer);
+  u64 to = gpu_size();
+  wgpuCommandEncoderCopyBufferToBuffer(encoder, source, from, target, to, gpu_size());
+}
+static void gpu_clear(void) {
+  WGPUCommandEncoder encoder = GPU_GET(CommandEncoder);
+  WGPUBuffer buffer = GPU_GET(Buffer);
+  u64 offset = gpu_size();
+  wgpuCommandEncoderClearBuffer(encoder, buffer, offset, gpu_size());
+}
+static u32 gpu_begin_pass(void) {
+  WGPUCommandEncoder encoder = GPU_GET(CommandEncoder);
+  WGPUComputePassDescriptor descriptor = {.label = gpu_text()};
+  return GPU_NEW(ComputePassEncoder, wgpuCommandEncoderBeginComputePass(encoder, &descriptor));
+}
+static void gpu_set_pipeline(void) {
+  WGPUComputePassEncoder pass = GPU_GET(ComputePassEncoder);
+  wgpuComputePassEncoderSetPipeline(pass, GPU_GET(ComputePipeline));
+}
+static void gpu_dispatch(void) {
+  WGPUComputePassEncoder pass = GPU_GET(ComputePassEncoder);
+  u32 x = gpu_word(), y = gpu_word(), z = gpu_word();
+  wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
+}
+static void gpu_dispatch_indirect(void) {
+  WGPUComputePassEncoder pass = GPU_GET(ComputePassEncoder);
+  WGPUBuffer buffer = GPU_GET(Buffer);
+  wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, buffer, gpu_size());
+}
+static void gpu_end_pass(void) {
+  WGPUComputePassEncoder pass = gpu_take(GPU_KIND_ComputePassEncoder);
+  wgpuComputePassEncoderEnd(pass);
+  wgpuComputePassEncoderRelease(pass);
+}
+static u32 gpu_finish(void) {
+  WGPUCommandEncoder encoder = gpu_take(GPU_KIND_CommandEncoder);
+  WGPUCommandBufferDescriptor descriptor = {.label = gpu_text()};
+  u32 result = GPU_NEW(CommandBuffer, wgpuCommandEncoderFinish(encoder, &descriptor));
+  wgpuCommandEncoderRelease(encoder);
+  return result;
+}
+
 static u32 gpu_perform(u32 operation) {
-  WGPUCommandEncoder encoder;
-  WGPUComputePassEncoder pass;
-  WGPUBuffer buffer;
-  WGPUDevice device;
   switch (operation) {
     case GPU_requestAdapter: return gpu_request_adapter();
     case GPU_requestDevice: return gpu_request_device();
@@ -310,24 +392,9 @@ static u32 gpu_perform(u32 operation) {
     case GPU_abilities: gpu_abilities(); return 0;
     case GPU_destroyDevice: wgpuDeviceDestroy(GPU_GET(Device)); return 0;
     case GPU_createBuffer: return gpu_create_buffer();
-    case GPU_mapBuffer: device = GPU_GET(Device); return gpu_map(device);
-    case GPU_readMapped: {
-      buffer = GPU_GET(Buffer);
-      u64 offset = gpu_size(), size = gpu_size();
-      const void *from = wgpuBufferGetConstMappedRange(buffer, offset, size);
-      if (!from && size) trap("WebGPU does not give the mapped bytes of a buffer");
-      gpu_put(&gpu_answer, from, size);
-      return 0;
-    }
-    case GPU_writeMapped: {
-      buffer = GPU_GET(Buffer);
-      u64 offset = gpu_size();
-      size_t size = gpu_request.length - gpu_request.at;
-      void *to = wgpuBufferGetMappedRange(buffer, offset, size);
-      if (!to && size) trap("WebGPU does not take the mapped bytes of a buffer");
-      if (size) memcpy(to, gpu_next(size), size);
-      return 0;
-    }
+    case GPU_mapBuffer: return gpu_map();
+    case GPU_readMapped: gpu_read_mapped(); return 0;
+    case GPU_writeMapped: gpu_write_mapped(); return 0;
     case GPU_unmapBuffer: wgpuBufferUnmap(GPU_GET(Buffer)); return 0;
     case GPU_destroyBuffer: wgpuBufferDestroy(GPU_GET(Buffer)); return 0;
     case GPU_createShaderModule: return gpu_create_shader();
@@ -335,67 +402,20 @@ static u32 gpu_perform(u32 operation) {
     case GPU_createPipelineLayout: return gpu_create_pipeline_layout();
     case GPU_createBindGroup: return gpu_create_group();
     case GPU_createComputePipeline: return gpu_create_pipeline();
-    case GPU_getBindGroupLayout: {
-      WGPUComputePipeline pipeline = GPU_GET(ComputePipeline);
-      return GPU_NEW(BindGroupLayout, wgpuComputePipelineGetBindGroupLayout(pipeline, gpu_word()));
-    }
-    case GPU_createCommandEncoder: {
-      device = GPU_GET(Device);
-      WGPUCommandEncoderDescriptor descriptor = {.label = gpu_text()};
-      return GPU_NEW(CommandEncoder, wgpuDeviceCreateCommandEncoder(device, &descriptor));
-    }
-    case GPU_copyBuffer: {
-      encoder = GPU_GET(CommandEncoder);
-      buffer = GPU_GET(Buffer);
-      u64 from = gpu_size();
-      WGPUBuffer target = GPU_GET(Buffer);
-      u64 to = gpu_size();
-      wgpuCommandEncoderCopyBufferToBuffer(encoder, buffer, from, target, to, gpu_size());
-      return 0;
-    }
-    case GPU_clearBuffer: {
-      encoder = GPU_GET(CommandEncoder);
-      buffer = GPU_GET(Buffer);
-      u64 offset = gpu_size();
-      wgpuCommandEncoderClearBuffer(encoder, buffer, offset, gpu_size());
-      return 0;
-    }
-    case GPU_beginComputePass: {
-      encoder = GPU_GET(CommandEncoder);
-      WGPUComputePassDescriptor descriptor = {.label = gpu_text()};
-      return GPU_NEW(ComputePassEncoder, wgpuCommandEncoderBeginComputePass(encoder, &descriptor));
-    }
-    case GPU_setPipeline:
-      pass = GPU_GET(ComputePassEncoder);
-      wgpuComputePassEncoderSetPipeline(pass, GPU_GET(ComputePipeline));
-      return 0;
+    case GPU_getBindGroupLayout: return gpu_group_layout();
+    case GPU_createCommandEncoder: return gpu_create_encoder();
+    case GPU_copyBuffer: gpu_copy(); return 0;
+    case GPU_clearBuffer: gpu_clear(); return 0;
+    case GPU_beginComputePass: return gpu_begin_pass();
+    case GPU_setPipeline: gpu_set_pipeline(); return 0;
     case GPU_setBindGroup: gpu_set_group(); return 0;
-    case GPU_dispatch: {
-      pass = GPU_GET(ComputePassEncoder);
-      u32 x = gpu_word(), y = gpu_word(), z = gpu_word();
-      wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
-      return 0;
-    }
-    case GPU_dispatchIndirect:
-      pass = GPU_GET(ComputePassEncoder);
-      buffer = GPU_GET(Buffer);
-      wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, buffer, gpu_size());
-      return 0;
-    case GPU_endPass:
-      pass = gpu_take(GPU_KIND_ComputePassEncoder);
-      wgpuComputePassEncoderEnd(pass);
-      wgpuComputePassEncoderRelease(pass);
-      return 0;
-    case GPU_finish: {
-      encoder = gpu_take(GPU_KIND_CommandEncoder);
-      WGPUCommandBufferDescriptor descriptor = {.label = gpu_text()};
-      u32 result = GPU_NEW(CommandBuffer, wgpuCommandEncoderFinish(encoder, &descriptor));
-      wgpuCommandEncoderRelease(encoder);
-      return result;
-    }
+    case GPU_dispatch: gpu_dispatch(); return 0;
+    case GPU_dispatchIndirect: gpu_dispatch_indirect(); return 0;
+    case GPU_endPass: gpu_end_pass(); return 0;
+    case GPU_finish: return gpu_finish();
     case GPU_submit: gpu_submit(); return 0;
     case GPU_writeBuffer: gpu_write(); return 0;
-    case GPU_waitForQueue: wgpuDevicePoll(GPU_GET(Device), 1, 0); return 0;
+    case GPU_waitForQueue: gpu_wait(); return 0;
     default: trap("an unknown call of WebGPU");
   }
 }
@@ -419,7 +439,6 @@ u32 js2_webgpu(const memory *m, u32 operation, u32 address, u32 length) {
     return length;
   }
   if (operation == GPU_takeError) return gpu_take_error();
-  if (operation == GPU_more && !length) gpu_request.length = 0;
   gpu_put(&gpu_request, bytes, length);
   if (operation == GPU_more) return 0;
   gpu_answer.at = gpu_answer.length = 0;

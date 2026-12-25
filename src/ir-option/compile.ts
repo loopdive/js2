@@ -67,6 +67,7 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
+  if (options.webgpu && !isWasiCommand(options)) reasons.push("'webgpu' for anything but a WASI command");
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 

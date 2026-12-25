@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9529) The one call to the graphics library, and how operands and answers pass through the shared memory. */
 import { Utf8Decoder, utf8Bytes } from "../encoding/utf8.js";
-import { BYTES, BYTES_SIZE, __js2b_load_word, __js2b_store_word, loadWord, storeBytes } from "../system/memory.js";
+import { BYTES, BYTES_SIZE, __js2b_load_word, __js2b_store_word, storeBytes } from "../system/memory.js";
 
 /** The compiler puts the host's function in place of calls of this (`system-calls.ts`). */
 export function __js2b_webgpu(operation: number, _address: number, _length: number): number {
@@ -14,13 +14,10 @@ declare const OPERATIONS: Readonly<Record<string, number>>;
 const WORD = 4;
 
 let used = 0;
-/** The host has a part of the operands already. */
-let isPartSent = false;
 
 function room(size: number): number {
   if (used + size > BYTES_SIZE) {
     __js2b_webgpu(OPERATIONS.more!, BYTES, used);
-    isPartSent = true;
     used = 0;
   }
   const address = BYTES + used;
@@ -28,23 +25,10 @@ function room(size: number): number {
   return address;
 }
 
-/** Begins the operands of an operation; those of one that threw an error before it ran are gone. */
-export function begin(first: number): void {
-  if (isPartSent) __js2b_webgpu(OPERATIONS.more!, BYTES, 0);
-  isPartSent = false;
-  used = 0;
-  putWord(first);
-}
-
-export function putWord(value: number): void {
+function putWord(value: number): void {
   __js2b_store_word(room(WORD), value);
 }
-/** A size or an offset, 64 bits wide. */
-export function putSize(value: number): void {
-  putWord(value % 2 ** 32);
-  putWord(Math.floor(value / 2 ** 32));
-}
-export function putBytes(bytes: Uint8Array): void {
+function putBytes(bytes: Uint8Array): void {
   // In words, which start at a multiple of 4 in their buffer, and through an array made here: its reads are the fast ones.
   const { buffer, byteOffset, length } = bytes.byteOffset % WORD === 0 ? bytes : bytes.slice();
   const whole = length - (length % WORD);
@@ -57,21 +41,28 @@ export function putBytes(bytes: Uint8Array): void {
   }
   storeBytes(room(length - whole), bytes, whole, length - whole);
 }
-export function putNumber(value: number): void {
-  putBytes(new Uint8Array(new Float64Array([value]).buffer));
-}
-export function putText(text: string): void {
-  const bytes = utf8Bytes(text);
-  putWord(bytes.length);
-  putBytes(bytes);
-}
 
-/** Runs an operation on what was put since {@link begin}. */
-export function perform(operation: string): number {
-  const length = used;
+/** A word, a text or bytes. */
+export type Operand = number | string | Uint8Array;
+
+/** The two words of a size or an offset, which is 64 bits wide. */
+export const wide = (value: number): readonly Operand[] => [value % 2 ** 32, Math.floor(value / 2 ** 32)];
+
+/**
+ * Runs an operation. All its operands exist before the first one is written, so that code of the program that makes one,
+ * such as a getter, can use WebGPU itself.
+ */
+export function perform(operation: string, operands: readonly Operand[] = []): number {
   used = 0;
-  isPartSent = false;
-  return __js2b_webgpu(OPERATIONS[operation]!, BYTES, length);
+  for (const operand of operands) {
+    if (typeof operand === "number") putWord(operand);
+    else if (typeof operand === "string") {
+      const bytes = utf8Bytes(operand);
+      putWord(bytes.length);
+      putBytes(bytes);
+    } else putBytes(operand);
+  }
+  return __js2b_webgpu(OPERATIONS[operation]!, BYTES, used);
 }
 
 /** The next bytes of the answer. */
@@ -86,7 +77,7 @@ export function takeBytes(length: number): Uint8Array {
 }
 export function takeWord(): number {
   __js2b_webgpu(OPERATIONS.receive!, BYTES, WORD);
-  return loadWord(BYTES);
+  return __js2b_load_word(BYTES);
 }
 export function takeSize(): number {
   const low = takeWord();

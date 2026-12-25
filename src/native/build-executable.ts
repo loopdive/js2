@@ -62,6 +62,8 @@ export function buildExecutable(
     );
   const compiler = findClang(wanted);
   const text = moduleToLlvm(binary);
+  if (webgpu === undefined && text.includes("@js2_webgpu("))
+    throw new NativeBuildError("the program uses WebGPU: name a release of wgpu-native with --native-webgpu");
   // Beside the result, so that it appears there finished or not at all.
   const folder = mkdtempSync(join(tmpdir(), "js2-native-"));
   const unfinished = join(dirname(output), `.${process.pid}.js2-native`);

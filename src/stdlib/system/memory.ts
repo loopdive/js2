@@ -24,8 +24,6 @@ export const WORDS = SHARED;
 export const BYTES = SHARED + 256;
 export const BYTES_SIZE = SHARED_SIZE - 256;
 
-export const loadWord = (address: number): number => __js2b_load_word(address);
-
 /** Stores `size` bytes of a whole number. */
 export function storeNumber(address: number, value: number, size = 4): void {
   let rest = value;

@@ -35,6 +35,12 @@ describe("#9529: WebGPU in native programs", { timeout: 120_000 }, () => {
     const messages = (await errorsOf(source, WITH_WEBGPU)).join("\n");
     expect(messages).toMatch(/'navigator\.userAgent'/);
     expect(messages).toMatch(/'document'/);
+    expect((await errorsOf("console.log({} instanceof GPUTexture);", WITH_WEBGPU)).join()).toMatch(/'GPUTexture'/);
+  });
+
+  it("is for commands alone", async () => {
+    const [message] = await errorsOf("export const f = () => 1;", { target: "standalone", webgpu: true });
+    expect(message).toMatch(/'webgpu' for anything but a WASI command/);
   });
 
   it("leaves a `navigator` of the program alone", async () => {
@@ -57,6 +63,12 @@ describe("#9529: WebGPU in native programs", { timeout: 120_000 }, () => {
     const binary = await assemble(`(module (memory (export "memory") 1) (func (export "_start")))`);
     expect(() => nativeProgram(binary, { webgpu: FIXTURES })).toThrow(NativeBuildError);
     expect(() => nativeProgram(binary, { webgpu: FIXTURES })).toThrow(/lib\/libwgpu_native/);
+  });
+
+  it("says that a program with WebGPU needs the library", async () => {
+    const binary = await assemble(`(module (import "js2" "webgpu" (func (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1) (func (export "_start")))`);
+    expect(() => nativeProgram(binary)).toThrow(/--native-webgpu/);
   });
 
   it("asks for the folder on the command line", () => {

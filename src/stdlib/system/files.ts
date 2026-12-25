@@ -8,7 +8,7 @@ import {
   __js2b_load,
   check,
   loadBytes,
-  loadWord,
+  __js2b_load_word,
   refusal,
   storeBytes,
 } from "./memory.js";
@@ -102,7 +102,7 @@ function grantedDirectories() {
   if (granted !== undefined) return granted;
   granted = [];
   for (let descriptor = 3; __js2b_fd_prestat_get(descriptor, WORDS) === 0; descriptor++) {
-    const length = loadWord(WORDS + 4);
+    const length = __js2b_load_word(WORDS + 4);
     check(__js2b_fd_prestat_dir_name(descriptor, BYTES, length), "open");
     const name = decode(loadBytes(BYTES, length));
     granted.push({ descriptor, absolute: name.startsWith("/"), parts: partsOf(name) });
@@ -138,7 +138,7 @@ export function openSync(path: string, flag = "r"): number {
   const { directory, length } = locate(String(path), "open");
   const allowed = rights + MAY_ASK;
   check(__js2b_path_open(directory, FOLLOW, BYTES, length, create, allowed, allowed, flags, WORDS), "open", path);
-  return loadWord(WORDS);
+  return __js2b_load_word(WORDS);
 }
 
 export function closeSync(descriptor: number): void {
