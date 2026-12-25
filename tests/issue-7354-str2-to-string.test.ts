@@ -151,11 +151,7 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
       (ok: boolean) =>
         `function f(x) { var String = 2; String = 3; return x; }\nvar s = String("a");\nif (s !== ${ok ? '"a"' : '"b"'}) throw 1;`,
     ],
-    // (#8762, #9342) A write replaces the property of the global object.
-    ...['String = function () { return "x"; };', 'globalThis.String = function () { return "x"; };'].map(
-      (write) =>
-        [write, (ok: boolean) => `${write}\nvar s = String("a");\nif (s !== ${ok ? '"x"' : '"a"'}) throw 1;`] as const,
-    ),
+    // (#9342) A write that runs replaces it for the whole realm: tests/issue-9342-write-of-builtin-name.test.ts.
     [
       "a write in a function beside another's own String",
       (ok: boolean) =>

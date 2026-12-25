@@ -24,6 +24,8 @@ describe("#9342 — a write of a built-in's bare name", () => {
     240_000,
   );
   it.concurrent.each([
+    `String = function () { return "x"; }; var out = String("a");`,
+    `globalThis.String = function () { return "x"; }; var out = String("a");`,
     `Map = 5; var out = String(Map) + (this.Map === 5) + delete this.Map + typeof Map;`,
     `function f() { "use strict"; Object = 3; return Object; } var o = Object; var out = f() + o.keys({ a: 1 })[0];`,
     `var out = typeof Set; Set = Set; out += typeof Set + delete Set; out += typeof Set;`,
