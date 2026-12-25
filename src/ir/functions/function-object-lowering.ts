@@ -63,6 +63,7 @@ import {
 } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
+import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
@@ -97,8 +98,7 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
   };
 }
 
-export interface FunctionObjectLoweringHost {
-  readonly builder: IrFunctionBuilder;
+export interface FunctionObjectLoweringHost extends GuardedKeyContext {
   readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
@@ -656,9 +656,9 @@ export function dynamicMemberRead(
   const sealed = cx.sealedSites?.member(access);
   if (ts.isPropertyAccessExpression(access))
     return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
-  const { argumentExpression } = access;
-  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
-  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
+  const { argumentExpression: source } = access;
+  const key = functionObjectDynamicValue(cx.lowerExpression(source), source, cx);
+  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : guardedMemberRead(receiver, source, key, cx);
 }
 
 export function lowerFunctionObjectMemberCall(

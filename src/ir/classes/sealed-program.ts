@@ -96,6 +96,7 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
  * What is known of the program's sealed constructors; undefined where it has none, or too few to pay. `sources` stand in
  * the order in which they run. (#9165) Several are analysed together, where the imports between them say all that each gets
  * of the others. A library and a program on one (#8635) have none: the analysis would take the one for all of the program.
+ * Nor has a build that guards keys (#9190): the analysis does not know that such a key misses a built-in.
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
@@ -104,11 +105,13 @@ export function sealedProgramFacts(
     entrySource,
     entrySourceGoal,
     libraryRole,
-  }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal" | "libraryRole">,
+    guardsKeys,
+  }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys">,
   exports: ModuleExports,
 ): SealedFacts | undefined {
   const entry = entrySource ?? sources[0];
-  if (libraryRole || !entry || !sources.some((source) => mayHaveSealed(source, checker))) return undefined;
+  if (libraryRole || guardsKeys || !entry || !sources.some((source) => mayHaveSealed(source, checker)))
+    return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;

@@ -33,21 +33,8 @@ import { type KnownClosureGroup, knownClosures } from "./known-closures.js";
 import { isDeclaredNumber, provenNumbers, takesProvenType } from "./number-parameters.js";
 import { type TypedArrayGroup, typedArrayFlow } from "./typed-array-flow.js";
 
-export interface ProgramGoal {
-  readonly isScript?: boolean;
-  /** (#8635) A library or a program on one: the other may replace the built-ins that the object flow reads. */
-  readonly sharesRealm?: boolean;
-}
-
-/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
-export function provenTypes(
-  checker: ts.TypeChecker,
-  sources: readonly ts.SourceFile[],
-  entry: ts.SourceFile,
-  { isScript, sharesRealm }: ProgramGoal = {},
-): readonly ProvenDeclaration[] {
-  const calls = callsInSight(checker, sources, entry);
-  if (sources.some(hasDynamicScope)) return [];
+/** What `calls`, all in sight, prove of numbers and typed arrays: none of it depends on what an object's key finds. */
+function provenByCalls(checker: ts.TypeChecker, sources: readonly ts.SourceFile[], calls: CallsInSight) {
   const typedArrays = typedArrayFlow({
     sources,
     calls: () => calls,
@@ -64,12 +51,33 @@ export function provenTypes(
     ...numbers.map((declaration): ProvenDeclaration => ({ declaration, type: "number" })),
     ...typedArrays.groups.flatMap((group) => declaredByGroup(group, checker)),
   ];
+  return { numbers, proven };
+}
+
+export interface ProgramGoal {
+  readonly isScript?: boolean;
+  /** (#8635) A library or a program on one: the other may replace the built-ins that the object flow reads. */
+  readonly sharesRealm?: boolean;
+  /** (#9190) A guarded key misses a built-in, which the object flow does not know. */
+  readonly guardsKeys?: boolean;
+}
+
+/** What the declarations of `sources`, all files of the program with this `entry`, are proven to hold. */
+export function provenTypes(
+  checker: ts.TypeChecker,
+  sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
+  { isScript, sharesRealm, guardsKeys }: ProgramGoal = {},
+): readonly ProvenDeclaration[] {
+  const calls = callsInSight(checker, sources, entry);
+  if (sources.some(hasDynamicScope)) return [];
+  const { numbers, proven } = provenByCalls(checker, sources, calls);
   const heldNumbers: ReadonlySet<ts.Node> = new Set(numbers);
   const declared: ReadonlySet<ts.Node> = new Set(proven.map(({ declaration }) => declaration));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
   // Where no module does more than pass values, the entry, whose results the host gets.
   const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
-  if (others.length > 0 || sharesRealm) return proven;
+  if (others.length > 0 || sharesRealm || guardsKeys) return proven;
   const numberOf = (node: ts.Node) =>
     ts.isParameter(node) && (heldNumbers.has(node) || isDeclaredNumber(node)) ? "number" : undefined;
   const types = knownTypes(source, checker, { proven: numberOf, isScript });
