@@ -22904,6 +22904,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-typed-element-sites.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-typed-array-resize.ts",
       "state": "clean",
       "layer": "ir-program"

@@ -193,7 +193,8 @@ export const UINT8_ARRAY_TEXT_CONTRACTS = [
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element), (#8168) IsTypedArrayOutOfBounds and (#8332) a Uint8Array's text forms
+ * offset of an element), (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number element of a value that may
+ * be a TypedArray, and (#8332) a Uint8Array's text forms
  * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
@@ -208,6 +209,8 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-out-of-bounds",
+  "js.object.typed-array-read-number",
+  "js.object.typed-array-write-number",
   ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];

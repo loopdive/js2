@@ -70,6 +70,7 @@ import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
 import { constantIndex, deleteBy, getBy, setBy, whereIndex, type PropertyName } from "./dynamic-index-operations.js";
+import { typedElementOr } from "./dynamic-typed-element-sites.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
@@ -663,7 +664,7 @@ const hasElementArm = (b: MemberAccessBuilders, { recv, key, mode }: MemberSite)
 
 /**
  * (#8954) The element of an ordinary object at an integer index into `result`, or `other`. It is the most frequent access
- * by far that has a Number for a key, so nothing is asked before it.
+ * by far that has a Number for a key, so nothing but a TypedArray's element (#9058) is asked before it.
  */
 function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result: IrValueId): IrInstr[] {
   if (!hasElementArm(b, site)) return other(result);
@@ -680,7 +681,10 @@ function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result
  * shared function's (`dynamic-shared-member-access.ts`), or written at the site. (#8005) Reflect.get, Reflect.set and
  * Reflect.deleteProperty are this access of their object target.
  */
-export function computedMemberAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
+export const computedMemberAccess = (b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] =>
+  typedElementOr(b, site, (r) => generalAccess(b, site, r), result);
+
+function generalAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
   const call = (shared: SharedMode, ...value: IrValueId[]) => {
     const other: Arm = (r) => [sharedCall(instr, sharedHelperOf(shared), [recv, key, ...value], r, b.carrier)];

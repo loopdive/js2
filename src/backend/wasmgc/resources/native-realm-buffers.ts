@@ -96,12 +96,17 @@ import {
   buildTypedArrayCreateDefinition,
   buildTypedArrayElementDefinition,
   buildTypedArrayGetDefinition,
+  buildReadNumberContract,
+  buildTypedArrayReadNumberDefinition,
+  buildTypedArrayWriteNumberDefinition,
+  buildWriteNumberContract,
   buildTypedArrayLengthDefinition,
   buildTypedArrayOutOfBoundsDefinition,
   buildTypedArraySetDefinition,
   buildTypedArrayTagDefinition,
   buildTypedArrayNameGetter,
   buildTypedArrayViewDefinition,
+  type NumberElementOperands,
   type RealmTypedArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import {
@@ -123,6 +128,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import { bigIntCarriers } from "./native-bigint-operator-rows.js";
+import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
@@ -168,7 +174,7 @@ const BIGINT_BODIES: Readonly<
   "js.object.data-view-get-bigint": buildDataViewGetBigIntDefinition,
   "js.object.data-view-set-bigint": buildDataViewSetBigIntDefinition,
 };
-type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
+type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands & NumberElementOperands;
 const TYPED_ARRAY_BODIES: Readonly<
   Record<TypedArrayContract, (d: TypedArrayOperands) => ReturnType<typeof buildToIndexDefinition>>
 > = {
@@ -183,6 +189,8 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-buffer": buildTypedArrayBufferDefinition,
   "js.object.typed-array-byte-offset": buildTypedArrayByteOffsetDefinition,
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
+  "js.object.typed-array-read-number": buildReadNumberContract,
+  "js.object.typed-array-write-number": buildWriteNumberContract,
   "js.object.uint8-array-decoded-length": buildUint8ArrayDecodedLengthDefinition,
   "js.object.uint8-array-decode": buildUint8ArrayDecodeDefinition,
   "js.object.uint8-array-encode": buildUint8ArrayEncodeDefinition,
@@ -236,6 +244,8 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
  */
 interface TypedArrayFunctions {
   readonly elementGet: FunctionReservation;
+  /** (#9058) The Number elements' accesses behind their contracts. */
+  readonly numberElements: { readonly read: FunctionReservation; readonly write: FunctionReservation };
   readonly ownElements: { readonly descriptor: FunctionReservation; readonly count: FunctionReservation };
   readonly define: FunctionReservation;
   readonly delete: FunctionReservation;
@@ -333,6 +343,10 @@ export function reserveNativeRealmBuffers(
     ...(holdsTypedArrays && {
       typedArrays: Object.freeze({
         elementGet: reserve("typed-array-element-get", [EXT, F64], [EXT]),
+        numberElements: Object.freeze({
+          read: reserve("typed-array-number-read", [EXT, F64], [F64]),
+          write: reserve("typed-array-number-write", [EXT, F64, F64], [I32]),
+        }),
         ownElements: Object.freeze({
           descriptor: reserve("typed-array-own-element", [EXT, EXT], [I32, EXT]),
           count: reserve("typed-array-own-element-count", [EXT], [I32]),
@@ -357,8 +371,8 @@ const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
 
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
   if (!typed) return [];
-  const { ownElements, ...functions } = typed;
-  return [...Object.values(functions), ...Object.values(ownElements)];
+  const { ownElements, numberElements, ...functions } = typed;
+  return [...Object.values(functions), ...Object.values(ownElements), ...Object.values(numberElements)];
 };
 
 export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
@@ -371,8 +385,9 @@ export const nativeRealmBufferInventory = (buffers: NativeRealmBuffers) => ({
   types: [buffers.bytes, buffers.carrier],
 });
 
-/** What the bodies read beyond the kernel: the realm's strings, and its Number, Boolean and BigInt carriers. */
+/** What the bodies read beyond the kernel: the realm's strings and arrays, and its Number, Boolean and BigInt carriers. */
 export interface RealmBufferDependencies {
+  readonly arrays?: NativeRealmArrays;
   readonly bigints: NativeBigIntReservations;
   readonly flatten: NativeStringFlattenReservations;
   readonly values: NativeValueReservations;
@@ -382,7 +397,7 @@ export function fillNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   buffers: NativeRealmBuffers,
   kernel: NativeBuiltinFunctionReservations,
-  { bigints, flatten, values }: RealmBufferDependencies,
+  { arrays, bigints, flatten, values }: RealmBufferDependencies,
 ): void {
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const heldPrototype = (name: string) => d.objects.find(({ id }) => id === `%${name}.prototype%`)?.global;
@@ -440,6 +455,8 @@ export function fillNativeRealmBuffers(
       flatten: flatten.flatten.handle,
     },
     undecidedKey: typed.undecidedKey.handle,
+    denseArrayTypeIdx: arrays?.dense.types.arrayTypeIdx,
+    numberElements: { read: typed.numberElements.read.handle, write: typed.numberElements.write.handle },
   };
   for (const name of TYPED_ARRAY_CONTRACTS)
     if (buffers.contracts[name]) fill(buffers.contracts[name], TYPED_ARRAY_BODIES[name](typedOperands));
@@ -447,6 +464,8 @@ export function fillNativeRealmBuffers(
     buffers.algorithms[bufferGetterId("TypedArray", "Symbol.toStringTag")],
     buildTypedArrayNameGetter(typedOperands),
   );
+  fill(typed.numberElements.read, buildTypedArrayReadNumberDefinition(typedOperands));
+  fill(typed.numberElements.write, buildTypedArrayWriteNumberDefinition(typedOperands));
   const numberGet = buildTypedArrayGetDefinition(typedOperands);
   const bigIntArrays = buffers.bigints && bigIntArrayOperands(buffers, buffers.bigints, values, typedOperands);
   fill(typed.elementGet, bigIntArrays ? buildElementGetDefinition(bigIntArrays, numberGet) : numberGet);
