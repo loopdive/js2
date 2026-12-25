@@ -290,12 +290,10 @@ function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<o
     if (!descriptor || !("value" in descriptor)) {
       invalidPreparedData(`prepared data property ${String(key)} must be a non-executable data property`);
     }
-    Object.defineProperty(copy, key, {
-      value: copyItem(descriptor.value),
-      enumerable: descriptor.enumerable,
-      configurable: false,
-      writable: false,
-    });
+    const item = copyItem(descriptor.value);
+    // The copy has no prototype, so an assignment creates the property under any key; `freeze` below locks it.
+    if (descriptor.enumerable) copy[key] = item;
+    else Object.defineProperty(copy, key, { value: item });
   }
   activeCopies.delete(value);
   return Object.freeze(copy);

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import {
   forEachNestedBuffer,
   type AllocSiteId,
@@ -204,7 +205,7 @@ export function assertNativeNumberFormatRequirementsCurrent(
   if (input.integerBeforeScratch !== requirements.integerBeforeScratch) fail("stale formatter batch or option");
   // The re-derivation reads only the three input fields the requirements carry and equal, so it is a function of
   // the requirements alone.
-  currentRequirements.check(requirements, () => checkCurrent(requirements));
+  if (preparedValidationEnabled()) currentRequirements.check(requirements, () => checkCurrent(requirements));
 }
 const currentRequirements = settledChecks<NativeNumberFormatRequirements>();
 function checkCurrent(requirements: NativeNumberFormatRequirements): void {

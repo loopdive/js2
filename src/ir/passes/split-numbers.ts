@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { copiesInto, numberBoxes, numberJoins, numberSlots, type NumberJoin } from "../analysis/number-homes.js";
-import { isNumberReader, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
+import { isNeedlessShortcut, isNumberReader, testedAsNumbers, type NumberTests } from "../analysis/tested-numbers.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -15,6 +15,7 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
 import { type Arm, CARRIER, F64, I32, type Parts, PartsCode, type Where } from "./number-parts.js";
 
@@ -186,7 +187,10 @@ class NumberSplitter {
       const parts = isNumberReader(instr) ? this.#parts.get(instr.args[0]!) : undefined;
       const slots =
         instr.kind === "slot.read" || instr.kind === "slot.write" ? this.#numberSlots.get(instr.slotIndex) : undefined;
-      if (parts) this.#readNumber(instr as IrInstrIntrinsic, parts, out);
+      if (isNeedlessShortcut(instr, (value) => this.#parts.has(value))) {
+        const { result, resultType, site } = instr;
+        out.push({ kind: "const", value: { kind: "i32", value: I31_DIFFERENCE_MISS }, result, resultType, site });
+      } else if (parts) this.#readNumber(instr as IrInstrIntrinsic, parts, out);
       else if (slots && instr.kind === "slot.read") this.#readSlot(instr, slots, out);
       else if (slots) this.#writeSlot(instr as IrInstrSlotWrite, slots, out);
       else if (instr.kind === "if" || instr.kind === "if.stmt") this.#rewriteIf(instr, out);
@@ -213,8 +217,13 @@ export function splitNumbers(fn: IrFunction): IrFunction {
   if (boxes.size === 0) return fn;
   const joins = numberJoins(fn, boxes);
   const slots = numberSlots(fn, (value) => boxes.has(value) || joins.has(value));
-  const tests = testedAsNumbers(fn, new Set(joins.keys()), copiesInto(slots));
-  for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
+  let tests: NumberTests;
+  let before: number;
+  do {
+    before = joins.size;
+    tests = testedAsNumbers(fn, new Set(joins.keys()), copiesInto(slots));
+    for (const value of joins.keys()) if (!tests.tested.has(value) || tests.boxes.has(value)) joins.delete(value);
+  } while (joins.size !== before);
   if (joins.size === 0 && slots.size === 0) return fn;
   return new NumberSplitter(fn, { boxes, joins, slots, tests }).apply(fn);
 }
