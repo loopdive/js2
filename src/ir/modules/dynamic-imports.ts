@@ -9,8 +9,9 @@
 import { deferredNamespaceName, isDeferredModulesFile } from "../../shared/contracts/deferred-modules.js";
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
-import { moduleFile } from "../../shared/contracts/typed-module.js";
+import { moduleFile, moduleTypeOf } from "../../shared/contracts/typed-module.js";
 import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
+import { relativeSpecifier } from "../../shared/contracts/relative-specifier.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
@@ -166,7 +167,7 @@ export function importingParts(
   return startup.every(ts.isExternalModule) ? [[...startup, ...deferred]] : [startup, [...deferred]];
 }
 
-function importCalls(source: ts.SourceFile): readonly ImportCall[] {
+export function importCalls(source: ts.SourceFile): readonly ImportCall[] {
   const calls: ImportCall[] = [];
   const visit = (node: ts.Node): void => {
     if (isImportCall(node)) calls.push(node);
@@ -209,7 +210,7 @@ export function loadedModules(call: ImportCall, imports: DynamicImports): readon
   return targets.flatMap(({ module }) => [module, ...imports.evaluationOrder(module)]);
 }
 
-const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): readonly ImportCall[] =>
+export const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): readonly ImportCall[] =>
   calls.filter((call) => importPhase(call) === phase);
 
 const targetsOf = (named: NamedModules): readonly ImportTarget[] =>
@@ -227,7 +228,7 @@ function addName(named: NamedModules, module: ts.SourceFile, specifier: string):
  * every type where the attributes are. (#9089) In an installed package, a computed one names the package's modules here:
  * it is the package's own file, or the URL of a file the user names.
  */
-function namedModules(
+export function namedModules(
   source: ts.SourceFile,
   held: readonly ImportCall[],
   modules: readonly ts.SourceFile[],
@@ -238,8 +239,13 @@ function namedModules(
     arguments: [specifier],
   } of held) {
     if (!specifier || !ts.isStringLiteralLike(specifier)) continue;
-    const target = moduleOf(specifier);
-    const anyType = requestedType(specifier) === "other";
+    const type = requestedType(specifier);
+    const anyType = type === "other";
+    // TypeScript resolves the specifier of no `import.defer()` in a `with` body.
+    const spelled = (module: ts.SourceFile): boolean =>
+      spelledFrom(source, module) === specifier.text &&
+      (anyType || (moduleTypeOf(module.fileName) ?? "javascript") === type);
+    const target = moduleOf(specifier) ?? modules.find(spelled);
     const names = (module: ts.SourceFile): boolean =>
       module === target || (anyType && moduleFile(module.fileName) === moduleFile(target!.fileName));
     if (target) for (const module of modules.filter(names)) addName(named, module, specifier.text);
@@ -289,13 +295,3 @@ const spelledFrom = (source: ts.SourceFile, module: ts.SourceFile): string =>
 
 /** The directory of the installed package that holds `file`; empty for the program's own files. */
 const packageDirectory = (file: string): string => /^.*\bnode_modules\/(?:@[^/]+\/)?[^/]+\//.exec(file)?.[0] ?? "";
-
-/** How a specifier in the file `from` spells the file `to`: `./name` or `../name`. */
-export function relativeSpecifier(from: string, to: string): string {
-  const base = from.split("/").slice(0, -1);
-  const path = to.split("/");
-  let shared = 0;
-  while (shared < base.length && shared < path.length - 1 && base[shared] === path[shared]) shared++;
-  const up = base.slice(shared).map(() => "..");
-  return [...(up.length > 0 ? up : ["."]), ...path.slice(shared)].join("/");
-}

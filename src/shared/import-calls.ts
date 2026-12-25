@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9323) An `import()` and its phase (§13.3.10): `import.defer()` and `import.source()` stop before the evaluation. */
+/** (#9323) An `import()` and its phase (§13.3.10): `import.defer()` and `import.source()` stop before the evaluation.
+ * (#9336) `import.evaluate()` runs one module for `contracts/deferred-modules.ts`. */
 import { isDeferredModulesFile } from "./contracts/deferred-modules.js";
 import type { ImportPhase } from "./contracts/dynamic-import-helper.js";
 import { ts } from "../ts-api.js";

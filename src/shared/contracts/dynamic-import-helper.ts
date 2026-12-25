@@ -2,8 +2,8 @@
 /**
  * (#8894) The helper symbols of `import()` on the Prepared path (`modules/import-call-lowering.ts`). Each names one
  * source of the program by its place in the inventory: `importCallHelper(n, phase)(specifier, options)` answers the
- * promise of an `import()` of that phase the source holds, and `evaluateModuleHelper(n)()` runs that module's initializer once, and (#9336)
- * `evaluatedNamespaceHelper(n)()` answers its namespace object too.
+ * promise of an `import()` of that phase the source holds; `evaluateModuleHelper(n)()` runs that module's initializer
+ * once; (#9336) `evaluatedNamespaceHelper(n)()` does so and answers the module's namespace object.
  */
 /** (#9323) `import()`, `import.defer()`, `import.source()` and (#9336) the `import.evaluate()` of `deferred-modules.ts`. */
 export type ImportPhase = "evaluation" | "defer" | "source" | "evaluate";
