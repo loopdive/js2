@@ -22,6 +22,8 @@ export interface RealmLibrary {
   readonly globals: readonly string[];
   /** The keys it defines on objects the realm already holds (`Date.prototype.toTemporalInstant`). */
   readonly members: readonly string[];
+  /** (#9315) Its code may freeze the realm's built-ins while the program runs. */
+  readonly freezesBuiltIns?: true;
 }
 
 /**

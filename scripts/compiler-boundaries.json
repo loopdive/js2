@@ -5311,12 +5311,12 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/bridge-calls.ts",
+      "path": "src/ir/realm/compiler-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "3518-coordinator",
-      "nextBoundary": "Recognizes the calls of the value bridge by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
+      "nextBoundary": "Recognizes the calls of the compiler's own sources by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
     },
     {
       "path": "src/ir/modules/module-init-chunk-lowering.ts",
@@ -7217,6 +7217,14 @@
       "destination": "compiler",
       "owner": "9365",
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: rewrites a declaration TypeScript cannot parse before the program is compiled (#9365)."
+    },
+    {
+      "path": "src/ir-option/ses-package.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9315",
+      "nextBoundary": "Moves to the TypeScript frontend with the rest of src/ir-option; it changes a program's import graph before the Prepared compile."
     },
     {
       "path": "src/test262/prepared-importable-modules.ts",

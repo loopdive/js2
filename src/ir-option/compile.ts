@@ -22,6 +22,7 @@ import { failResult, generateDts } from "../compiler/output.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
+import { lockdownLibrary, provideSes } from "./ses-package.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -93,7 +94,12 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
 }
 
 /** What the checked program needs beyond its answers, and its exports that take or return more than data. */
-function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: CompileOptions): Lack[] {
+function programLacks(
+  ast: MultiTypedAST,
+  lost: readonly ts.Symbol[],
+  options: CompileOptions,
+  provided?: readonly string[],
+): Lack[] {
   const isFunction = (symbol: ts.Symbol): boolean =>
     ast.checker.getTypeOfSymbolAtLocation(symbol, ast.entryFile).getCallSignatures().length > 0;
   const functions = options.hostBridge === "off" ? [] : lost.filter(isFunction);
@@ -101,7 +107,7 @@ function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: C
     what: `the export '${symbol.name}', which takes or returns more than data,`,
     at: declarationOf(symbol, ast),
   }));
-  return [...programNeeds(ast), ...exports];
+  return [...programNeeds(ast, provided), ...exports];
 }
 
 /** Joins the value bridge to the program and answers the new entry. */
@@ -187,19 +193,21 @@ function userSourceMap(json: string, files: IrPathProgram["files"], locate: Defi
  * The program compiled on the IR path, or an error for each thing it asks for and this path lacks. Who names the path
  * (`ir: true`) gets the program without what only parts of it need: that code throws when it is reached.
  */
-export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+export async function compileOnIrPath(given: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
   rejectRemovedOptions(options);
+  const { program, refused: refusedSes, usesSes } = provideSes(given, options);
   const { files, locate: undefine } = definedProgram(program.files, options.define);
   const placeOf = (at: ts.Node) => undefine(placeIn(at.getSourceFile(), at.getStart()));
-  const failed = (lacks: readonly Lack[]): CompileResult =>
-    failResult(
-      lacks.map((lack) => ({
-        ...entryRow(program.entry, unsupported(lack), "error"),
-        ...(lack.at && placeOf(lack.at)),
-      })),
-    );
-  const refused = requestLacks(program, options);
-  if (refused.length > 0) return failed(refused);
+  const lackRows = (lacks: readonly Lack[]): CompileError[] =>
+    lacks.map((lack) => ({
+      ...entryRow(program.entry, unsupported(lack), "error"),
+      ...(lack.at && placeOf(lack.at)),
+    }));
+  const refused = [
+    ...lackRows(requestLacks(given, options)),
+    ...refusedSes.map(({ file, message }) => entryRow(file, message, "error")),
+  ];
+  if (refused.length > 0) return failResult(refused);
   const ast = analyzeMultiSource(
     files,
     program.entry,
@@ -219,8 +227,9 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
 
   const targets = programExports(ast, options);
   const lost = lostExports(ast, targets);
-  const lacks = options.ir ? [] : programLacks(ast, lost, options);
-  if (lacks.length > 0) return failed(lacks);
+  const library = usesSes ? lockdownLibrary(ast.sourceFiles) : undefined;
+  const lacks = options.ir ? [] : programLacks(ast, lost, options, library?.library.globals);
+  if (lacks.length > 0) return failResult(lackRows(lacks));
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
@@ -231,6 +240,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       allowJs: true,
       ...forwardedOptions(options),
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+      ...(library && { realmLibraries: [library] }),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
       exceptionKindExport: true,
@@ -239,7 +249,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   );
   const own: CompileResult = {
     ...result,
-    sourceMap: result.sourceMap && userSourceMap(result.sourceMap, program.files, locate),
+    sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
     errors: [
       ...errors,
       ...lost.map((symbol) => ({

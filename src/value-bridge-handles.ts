@@ -52,7 +52,7 @@ function packedTextHelpers(helper: HelperWriter): string {
   const { create, put, unitAt } = TEXT_CALLS;
   return [
     `let ${B}text = "";\n`,
-    // Never run (`bridge-calls.ts`), but what they return is the type of the calls.
+    // Never run (`compiler-calls.ts`), but what they return is the type of the calls.
     `function ${create}(n) { return ""; }\nfunction ${put}(t, i, c) {}\nfunction ${unitAt}(t, i) { return 0; }\n`,
     helper("text_start", { n: "number" }, "void", `${B}text = ${create}(+n);`),
     helper("text_put", { i: "number", c: "number" }, "void", `${put}(${B}text, +i, +c);`),

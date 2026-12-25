@@ -403,6 +403,8 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.create-arguments",
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
+  "js.object.built-ins",
+  "js.object.built-in-keys",
   "js.object.regexp-exec",
   "js.object.string-split",
   "js.object.regexp-split",

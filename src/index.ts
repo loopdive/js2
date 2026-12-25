@@ -1238,6 +1238,7 @@ import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.j
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";
+import { SES_PACKAGE } from "./shared/contracts/ses-package.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1439,7 +1440,11 @@ function resolveProject(entryFile: string, requested: CompileOptions | undefined
   const isJs = /\.[cm]?js$/.test(logicalEntry);
   const options = isJs && !requested?.allowJs ? { ...requested, allowJs: true } : requested;
 
-  const resolver = new ModuleResolver(path.dirname(logicalEntry), options);
+  const externals = [...(options?.externals ?? []), SES_PACKAGE];
+  const resolver = new ModuleResolver(
+    path.dirname(logicalEntry),
+    usesIrPath(options) ? { ...options, externals } : options,
+  );
   const resolvedEntry = resolver.canonicalize(logicalEntry);
   const rootDir = path.dirname(resolvedEntry);
   const allFiles = resolveAllImports(resolvedEntry, resolver);

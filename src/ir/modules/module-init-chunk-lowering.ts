@@ -24,6 +24,7 @@ import {
   type FunctionDeclarationValue,
   type FunctionValueHost,
 } from "../functions/function-declaration-values.js";
+import { emitFreezeBuiltIns } from "../realm/compiler-calls.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
@@ -205,8 +206,7 @@ function emitModuleInstantiation(cx: ModuleInitChunkHost): void {
   const imported = cx.resolver?.importedNamespace?.();
   if (imported) endTdz(cx.builder, imported);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
-  if (cx.resolver?.freezesBuiltIns?.() === true)
-    cx.builder.emitCall(irIntrinsicFuncRef("js.object.freeze-built-ins"), [], null);
+  if (cx.resolver?.freezesBuiltIns?.() === true) emitFreezeBuiltIns(cx.builder, false);
 }
 
 function lowerChunks<C extends ModuleInitChunkHost>(

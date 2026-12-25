@@ -168,16 +168,17 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): ProgramNe
   );
 }
 
-/** The needs, each once. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNeed[] {
+/** The needs, each once. `provided` are the globals of a library that joins the program. */
+export function programNeeds({ sourceFiles, checker }: MultiTypedAST, provided: readonly string[] = []): ProgramNeed[] {
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
-  const ofScripts = new Set(
-    sourceFiles
+  const defined = new Set([
+    ...provided,
+    ...sourceFiles
       .filter((file) => !ts.isExternalModule(file))
       .flatMap((file) => declaredNames(file.statements.filter((statement) => !isDeclaredOnly(statement)))),
-  );
+  ]);
   const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
     symbol?.declarations?.some(
       (declaration) =>
@@ -189,7 +190,7 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNe
   const isCandidate = (name: string): boolean => {
     let known = candidates.get(name);
     if (known === undefined)
-      candidates.set(name, (known = !ofScripts.has(name) && (ambient.has(name) || isHostGlobal(name, checker))));
+      candidates.set(name, (known = !defined.has(name) && (ambient.has(name) || isHostGlobal(name, checker))));
     return known;
   };
   const needs = new Map<string, ProgramNeed>();

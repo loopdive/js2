@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -37,7 +38,7 @@ export function inheritedSetCheck(
     field: fieldIdx,
   });
   // A prototype with one of these flags has no other properties than its map's. (#9262) A frozen one, too.
-  const plainFlags = flags.nullPrototype | (d.freezesBuiltIns ? FROZEN_OBJECT : 0);
+  const plainFlags = flags.nullPrototype | (d.freezesBuiltIns ? FROZEN_OBJECT | REALM_BRAND.hardened : 0);
   const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
   const excludeString = (depth: number): NeutralInstr[] =>
     stringWrapperType === undefined

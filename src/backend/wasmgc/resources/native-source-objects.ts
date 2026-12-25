@@ -85,7 +85,9 @@ import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
+  buildBuiltInLinkDefinition,
   buildFreezeBuiltInsDefinition,
+  buildHardenMarkDefinition,
   buildMayOverrideDefinition,
   isFrozenBuiltIn,
 } from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
@@ -592,6 +594,11 @@ const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = [])
   }),
 });
 /** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
+/** (#9262) A row over the built-ins as the realm stores them. */
+const builtInRow = (signature: Signature, build: typeof buildBuiltInLinkDefinition): Row => ({
+  signature,
+  body: ({ kernel }, tx) => build(nativeBuiltinFunctionOperands(tx, kernel)),
+});
 const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   literals: [URI_MALFORMED],
@@ -1224,14 +1231,10 @@ const ROWS = {
       return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
     },
   },
-  "js.object.freeze-built-ins": {
-    signature: { params: [], results: [] },
-    body: ({ kernel }, tx) => buildFreezeBuiltInsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
-  "js.object.may-override": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => buildMayOverrideDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
+  "js.object.built-in-link": builtInRow({ params: [EXTERNREF], results: [EXTERNREF] }, buildBuiltInLinkDefinition),
+  "js.object.harden-mark": builtInRow({ params: [EXTERNREF, I32], results: [I32] }, buildHardenMarkDefinition),
+  "js.object.freeze-built-ins": builtInRow({ params: [I32], results: [] }, buildFreezeBuiltInsDefinition),
+  "js.object.may-override": builtInRow({ params: [EXTERNREF, EXTERNREF], results: [I32] }, buildMayOverrideDefinition),
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildStringBuffer(stringLayout(tx, kernel)),
