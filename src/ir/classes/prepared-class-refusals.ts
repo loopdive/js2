@@ -200,8 +200,8 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 }
 
 /**
- * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step),
- * or what {@link initializerRefusal} names.
+ * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor that
+ * `auto-accessor-text.ts` left, or what {@link initializerRefusal} names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
