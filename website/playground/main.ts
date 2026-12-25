@@ -2238,7 +2238,6 @@ function normalizeBenchmarkHelperImport(source: string, entryPath: string | null
 
 async function buildCompileResultForEditorSource(source: string) {
   const options: CompileOptions = {
-    ir: true,
     target: selectedBackend().target,
     deferTopLevelInit: true,
   };
@@ -3716,7 +3715,7 @@ function generateModularOutput(result: CompileResult): string {
 import { buildCompiledImports, wrapCompiledExports } from "@loopdive/js2/runtime";
 import source from "./example.ts?raw";
 
-const result = await compile(source, { ir: true, target: "${selectedBackend().target}" });
+const result = await compile(source, { target: "${selectedBackend().target}" });
 
 if (!result.success) {
   throw new Error(
@@ -4250,11 +4249,7 @@ async function compileOnly() {
     if (f.folder === "output") f.compiled = true;
   }
 
-  const errorLines = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`);
-  if (!result.success && selectedBackend().target === "linear") {
-    errorLines.unshift("Linear memory can't run this program. It does not support everything yet. Try WasmGC.\n");
-  }
-  errorsPre.textContent = errorLines.join("\n");
+  errorsPre.textContent = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`).join("\n");
 
   timingSpan.textContent = `${compileTime.toFixed(1)}ms${result.success ? "" : " (failed)"}`;
   runBtn.disabled = false;

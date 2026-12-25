@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import { objectModes } from "./realm-object-modes.js";
 import { heldFamilies, type HeldFamilies } from "./native-realm-held-families.js";
 import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-literals.js";
@@ -436,20 +437,11 @@ function beginRealm(
     ...familyObjects(held, entryOf, readsStrings),
     ...(globalKeys && { globalKeys }),
   };
-  const uses = (...names: readonly string[]) => features.some((feature) => names.includes(feature));
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
     {
       ...builtinRows,
-      ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
-      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
-        ? { completeOwnKeys: true as const }
-        : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
-        ? { nonExtensibleObjects: true as const }
-        : {}),
-      ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
-      ...(uses("js.object.create-realm") ? { makesRealms: true as const } : {}),
+      ...objectModes(features),
     },
     {
       arguments: substrate.arguments,

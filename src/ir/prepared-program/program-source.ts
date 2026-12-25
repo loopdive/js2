@@ -22,7 +22,7 @@ import {
 } from "./program-source-units.js";
 import { storingUnit } from "./program-module-plans.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
-import type { TypedIrProgramInput } from "../program/input-contracts.js";
+import type { TypedIrProgramGlobal, TypedIrProgramInput } from "../program/input-contracts.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";
 import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -57,9 +57,14 @@ import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { realmCodeOf } from "../realm/realm-code.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
-import { instantiatingUnit, prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
-import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
-import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import {
+  instantiatingUnit,
+  prepareDeclarationValueGlobals,
+  prepareSourceGlobals,
+  type PreparedSourceGlobal,
+} from "./program-source-globals.js";
+import { makeIrIdentityModuleBindingResolver } from "../modules/module-bindings.js";
+import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
 import type { IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
@@ -74,11 +79,7 @@ import { classesEvaluatedAlone, readBeforeDefinition } from "../classes/class-bi
 import { postStartupCallableUnits } from "./program-startup-proof.js";
 import { prepareSourceDirectCalls, receiverlessFunctions } from "./program-source-direct-calls.js";
 import { prepareSourceFunctionSignatures } from "./program-source-signatures.js";
-import {
-  declarationValues,
-  isFunctionDeclarationValue,
-  type FunctionValueGlobal,
-} from "../functions/function-declaration-values.js";
+import { declarationValues, isFunctionDeclarationValue } from "../functions/function-declaration-values.js";
 import { templateHomes } from "../arrays/template-homes.js";
 import { scriptBlockFunctionVars } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
@@ -874,10 +875,7 @@ export interface IrProgramSourcePreparation {
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
   readonly startup: readonly IrModuleInitPlan[];
   readonly callables: readonly IrProgramCallableBindingRecord[];
-  readonly globals: readonly {
-    readonly binding: ModuleBindingGlobal;
-    readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
-  }[];
+  readonly globals: readonly TypedIrProgramGlobal[];
   readonly allocations: AllocSiteRegistry;
 }
 
@@ -1085,8 +1083,9 @@ function prepareNativePromiseDelaySourcePlans(
 function validateNativePromiseDelaySourceLowering(
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   delayPlans: NativePromiseDelaySourcePlans,
-  lowered: Omit<IrProgramSourcePreparation, "kind" | "inventory" | "ir"> & {
+  lowered: Omit<IrProgramSourcePreparation, "kind" | "inventory" | "ir" | "globals"> & {
     readonly functions: readonly IrFunction[];
+    readonly globals: readonly PreparedSourceGlobal[];
   },
   diagnostic: IrPlanningDiagnosticOwner,
 ): void {
@@ -1326,9 +1325,7 @@ export function prepareIrProgramSources(
   }
 }
 
-type PreparedGlobal = IrProgramSourcePreparation["globals"][number];
-
-function addGlobals(globalById: Map<string, PreparedGlobal>, added: readonly PreparedGlobal[]): void {
+function addGlobals(globalById: Map<string, PreparedSourceGlobal>, added: readonly PreparedSourceGlobal[]): void {
   for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
 }
 
@@ -1369,8 +1366,8 @@ function prepareInitializedSources(
   const allocations = new AllocSiteRegistry();
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
-  const globalById = new Map<string, PreparedGlobal>();
-  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
+  const globalById = new Map<string, PreparedSourceGlobal>();
+  const globalByDeclaration = new Map<ts.Node, PreparedSourceGlobal>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
@@ -1409,7 +1406,7 @@ function prepareInitializedSources(
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = startupPrologues(dynamicContracts, startupSources, input.entrySource, inventoryOptions);
+    const prologues = startupPrologues(dynamicContracts, startupSources, input, inventoryOptions);
     if (prologues.idle.length > 0) return { kind: "idle-initializers", sources: prologues.idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.

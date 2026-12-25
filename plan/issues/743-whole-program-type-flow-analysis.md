@@ -1,11 +1,11 @@
 ---
 id: 743
 title: "Whole-program type flow analysis"
-status: in-progress
+status: ready
 assignee: ttraenkler/fable-743-fixpoint
 pr: 4246
 created: 2026-03-22
-updated: 2026-08-08
+updated: 2026-12-25
 priority: critical
 horizon: xl
 feasibility: hard
@@ -2781,3 +2781,7 @@ narrowing reaches some of the same slots by a different proof. With it on, nine
 pins failed on their BASELINE assertion — reading as "S4a broke" when S4a had
 not moved. That suite now pins `JS2WASM_FNCTOR_CTOR_PARAM_TYPES=0` in BOTH
 lanes so it keeps measuring one variable.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-09. The open points above are unchanged.

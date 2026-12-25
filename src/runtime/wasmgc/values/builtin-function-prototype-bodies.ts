@@ -50,6 +50,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly makesRealms?: true;
   /** (#9317) The program links an ordinary object to %Function.prototype% (`js.object.link-function-prototype`). */
   readonly functionHeirs?: true;
+  /** (#9262) The program freezes the built-ins when it starts (`frozen-built-ins-body.ts`). */
+  readonly freezesBuiltIns?: true;
 }
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });

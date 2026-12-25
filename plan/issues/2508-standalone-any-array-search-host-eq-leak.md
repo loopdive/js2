@@ -1,10 +1,11 @@
 ---
 id: 2508
 title: "standalone: any[].indexOf/includes/lastIndexOf leak env.__host_eq/__same_value_zero (no native impl)"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/sdev-arrayrep
 created: 2026-06-19
-updated: 2026-06-19
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 task_type: bugfix
@@ -112,3 +113,7 @@ boolean literal as a number (so `[true].indexOf(true as any)` via a literal
 misses — works from an `any` var) is a separate pre-existing boxing quirk. Typed
 `string[]` indexOf/includes by value is its own pre-existing standalone gap
 (broken on main without this change).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `953261f248` (2026-06-19).
