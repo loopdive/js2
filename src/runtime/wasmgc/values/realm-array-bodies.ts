@@ -32,9 +32,9 @@ import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
   eachOwnKey,
-  type GlobalObjectNameOperands,
-  LISTED_KEYS_LOCALS,
-  listedOwnKeys,
+  type GlobalKeyWalkOperands,
+  eachListedKey,
+  listedKeyLocals,
   type OwnKeyWalkOperands,
   type PartialOwnKeyReceiver,
 } from "./own-key-walk-bodies.js";
@@ -158,7 +158,7 @@ export function createArrayDataProperty(
  * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8644)
  * GetOwnPropertyKeys with type symbol (`"symbols"`); (#8005) every own key, Symbols included ([[OwnPropertyKeys]],
  * `"all"`). Each reads the keys by the realm's own-key walk; (#9011) the table of the global object's keys adds the
- * names its storage lacks ({@link listedOwnKeys}).
+ * names its storage lacks ({@link eachListedKey}).
  */
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
@@ -168,7 +168,7 @@ export function buildOwnKeyListDefinition(
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
     readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
-  } & GlobalObjectNameOperands,
+  } & GlobalKeyWalkOperands,
 ): Definition {
   const [keys, array, index, key, word] = [1, 2, 3, 4, 5];
   const enumerableOnly = d.keys === "enumerable-strings";
@@ -179,38 +179,32 @@ export function buildOwnKeyListDefinition(
     { op: "i32.and" },
     { op: "if", blockType: empty, then: append },
   ];
-  const locals = { keys, index, key, ...(enumerableOnly ? { word } : {}) };
-  const listed = d.keys === "strings" || enumerableOnly;
-  const firstListed = enumerableOnly ? word + 1 : word;
+  const walk = { keys, index, key, ...(enumerableOnly ? { word } : {}) };
+  const ofKind: NeutralInstr[] = [
+    get(key),
+    { op: "value.to_object" },
+    { op: "object.is", type: d.anyStrTypeIdx },
+    ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
+    { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
+  ];
+  const listsStrings = d.keys === "strings" || enumerableOnly;
+  const own: LocalDef[] = [
+    { name: "keys", type: { kind: "externref" } },
+    { name: "array", type: { kind: "externref" } },
+    { name: "index", type: { kind: "i32" } },
+    { name: "key", type: { kind: "externref" } },
+    ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
+  ];
   return {
-    locals: [
-      { name: "keys", type: { kind: "externref" } },
-      { name: "array", type: { kind: "externref" } },
-      { name: "index", type: { kind: "i32" } },
-      { name: "key", type: { kind: "externref" } },
-      ...(enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
-      ...(listed && d.globalObject ? LISTED_KEYS_LOCALS : []),
-    ],
+    locals: [...own, ...(listsStrings ? listedKeyLocals(d) : [])],
     body: [
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(0)]),
       f64(0),
       call(d.createArray),
       set(array),
-      ...eachOwnKey(
-        d,
-        [get(0)],
-        locals,
-        d.keys === "all"
-          ? append
-          : [
-              get(key),
-              { op: "value.to_object" },
-              { op: "object.is", type: d.anyStrTypeIdx },
-              ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
-              { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
-            ],
-        listed ? listedOwnKeys(d, [get(0)], locals, firstListed, enumerableOnly ? "enumerable" : "strings") : undefined,
-      ),
+      ...(listsStrings
+        ? eachListedKey(d, [get(0)], walk, 1 + own.length, ofKind)
+        : eachOwnKey(d, [get(0)], walk, d.keys === "all" ? append : ofKind)),
       get(array),
     ],
   };

@@ -435,7 +435,7 @@ function partialShape(
 }
 /**
  * Whether a walk reads the keys an object stores: a for-in's (#8045) the global object's or (#8150) a shape's not seeded
- * whole, (#9011) a list of the global object's keys its own.
+ * whole, (#9011, #9369) or a list's, for the global object.
  */
 const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
   requirements.objects?.some(

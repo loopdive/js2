@@ -29,13 +29,13 @@ One ES5 file of test262 needs it: `built-ins/Object/defineProperties/15.2.3.7-2-
 
 ## Implementation Plan
 
-- `own-key-walk-bodies.ts`: `listedOwnKeys` leaves the key list of an object for the realm's one own-key walk
-  (`eachOwnKey`): for the global object the table's keys, then the stored ones. It replaces `eachGlobalObjectName`, a
-  walk of its own that `Object.getOwnPropertyNames` left early from; the walk's string test then drops the Symbols.
-  The realm's globals which the storage lacks are not enumerable, so an enumerable walk needs none of them.
+- `own-key-walk-bodies.ts`: `eachListedKey` is the realm's one own-key walk (`eachOwnKey`) for a caller that may get the
+  global object. There it walks the table's keys, then the stored ones. It replaces `eachGlobalObjectName`, a walk of its
+  own; the caller's string test then drops the Symbols. The realm's globals which the storage lacks are not enumerable,
+  so an enumerable walk needs none of them. The program's declarations are, so `Object.keys` reads no descriptor of them.
 - `realm-array-bodies.ts` (`Object.keys`) and `object-static-bodies.ts` (`Object.defineProperties`) use it.
-- `script-function-properties.ts`: all functions of the Script are stored properties where one of these statics takes the
-  object, for the walk reads their attributes and values.
+- `script-function-properties.ts`: all functions of the Script are stored properties where the object holds the
+  descriptors of a define, which reads their values. Any other program keeps its direct calls.
 - `script-var-properties.ts`: a `var` named as a global that only a host has (`global`, `print`) can be a property.
 - The kernel's list of stored keys becomes an operand next to the global object, in place of three copies.
 
@@ -49,8 +49,21 @@ object's keys or declare a `global`, `print`, `window` or `self`, 127 pass. The 
 need the `eval` work of other pull requests. `15.2.3.7-2-18.js` passes, and so do `getOwnPropertyDescriptor/15.2.3.3-4-9`,
 `-10` and `-11`, which declare `var global`: such a host's name is now a property like any other `var`.
 
-Limit: `Object.values`, `Object.entries`, `Object.assign` and a spread of the global object still stop the program: they
-copy from the list of all names, whose built-ins the storage lacks.
+Speed: a function of the Script is called through its property only in a program that spells
+`Object.defineProperties(o, this)` or `Object.create(p, this)`. A `var global` (or `print`, `window`, `self`) that the
+program may reach by the object is now as slow as any other such `var`.
+
+A review with fresh context ran 81 programs against node and found no wrong answer. It found that the first version took
+the direct calls from programs that only define properties on the object, and that `Object.keys(this)` still stopped
+beside the `var` of a loop. Both are fixed.
+
+Limits: these still stop the program, as before:
+
+- `Object.values`, `Object.entries`, `Object.assign` and a spread of the global object: they copy from the list of all
+  names, whose built-ins the storage lacks;
+- a define whose descriptors the global object holds, if the source does not spell the object there, or beside a
+  loop's `var`: the value of such a name is no property;
+- a list of the object's keys where it stores an array index (`this[0] = 1`).
 
 An older test (8897) expected `Object.keys(globalThis)` to stop the program; its row is gone.
 

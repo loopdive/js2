@@ -17,6 +17,11 @@ Object.defineProperty(this, "h", { value: 1, configurable: true }); this.gone = 
 var g = this, keys = Object.keys(g); out = [keys.sort().join(), f()].join("|");`,
     ],
     [
+      "Object.keys in a function, beside a loop's var and a repeated name",
+      `var out, print = 1, window = 2; for (var i = 0; i < 2; i++) window += i; var f; function f() { return 1; }
+function keys(o) { return Object.keys(o).sort().join(); } out = [keys(this), keys({ z: 1 }), window, typeof print, delete this.window].join("|");`,
+    ],
+    [
       "Object.getOwnPropertyNames leaves a Symbol out",
       `var out, a = 1; this[Symbol("s")] = 4; this.b = 2; out = Object.getOwnPropertyNames(this).filter(function (key) { return typeof key !== "string" || key === "a" || key === "b"; }).join();`,
     ],

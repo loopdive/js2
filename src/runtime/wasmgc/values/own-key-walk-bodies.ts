@@ -5,7 +5,7 @@
  * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
-import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { BlockType, FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   argumentVectorEach,
@@ -22,7 +22,9 @@ import {
   eachRealmGlobalKey,
   hasEnumerableState,
   mayHaveUnstoredKey,
-  type TableWalkLocals,
+  TABLE_WALK_LOCALS,
+  tableWalkFrom,
+  type GlobalObjectOperands,
 } from "./global-key-bodies.js";
 
 /** The kernel's own-key list and own-property read, and the vector its list is. */
@@ -42,11 +44,31 @@ export interface OwnKeyWalkLocals {
   readonly word?: number;
 }
 
+/** Sets `word`, where the walk names one, to the key's attribute word. */
+const readAttributeWord = (
+  d: OwnKeyWalkOperands,
+  object: readonly NeutralInstr[],
+  { key, word }: OwnKeyWalkLocals,
+): NeutralInstr[] =>
+  word === undefined
+    ? []
+    : [
+        ...object,
+        { op: "local.get", index: key },
+        { op: "call", funcIdx: d.ownDescriptor },
+        { op: "drop" },
+        { op: "drop" },
+        { op: "drop" },
+        { op: "local.set", index: word },
+        { op: "drop" },
+      ];
+
 /**
  * `body` for every own key of the object `object` leaves, in [[OwnPropertyKeys]] order (the kernel's `ownKeys`: array
  * indices ascending, then strings in insertion order, then Symbols), with the key in `key` and its attribute word in
  * `word` (`ownDescriptor`'s; 0 for a key `body` removed meanwhile, which is not enumerable). Symbols are walked too:
- * a caller that wants string keys skips the others. (#8045) `list` replaces the kernel's list of them.
+ * a caller that wants string keys skips the others. (#8045) `list` replaces the kernel's list of them, and `attribute` what sets
+ * `word`.
  */
 export function eachOwnKey(
   d: OwnKeyWalkOperands,
@@ -54,21 +76,9 @@ export function eachOwnKey(
   locals: OwnKeyWalkLocals,
   body: readonly NeutralInstr[],
   list: readonly NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
+  attribute: readonly NeutralInstr[] = readAttributeWord(d, object, locals),
 ): NeutralInstr[] {
-  const { keys, index, key, word } = locals;
-  const attribute: NeutralInstr[] =
-    word === undefined
-      ? []
-      : [
-          ...object,
-          { op: "local.get", index: key },
-          { op: "call", funcIdx: d.ownDescriptor },
-          { op: "drop" },
-          { op: "drop" },
-          { op: "drop" },
-          { op: "local.set", index: word },
-          { op: "drop" },
-        ];
+  const { keys, index, key } = locals;
   return [
     ...list,
     { op: "local.set", index: keys },
@@ -311,14 +321,14 @@ function shapeLevel(
 }
 
 /** What the walks over the global object's keys read. */
-export type GlobalObjectNameOperands = Pick<
+export type GlobalKeyWalkOperands = Pick<
   ForInKeysOperands,
   "arrayIndex" | "storedOwnKeys" | "globalObject" | "unmodelled" | "sameValue" | "newVector" | "push"
 >;
 
 /** Leaves the keys the global object `object` leaves stores; aborts for an array index, which precedes every other key. */
 function storedGlobalKeys(
-  d: ArgumentVectorTypes & GlobalObjectNameOperands,
+  d: ArgumentVectorTypes & GlobalKeyWalkOperands,
   object: readonly NeutralInstr[],
   keys: number,
 ): NeutralInstr[] {
@@ -343,64 +353,91 @@ function storedGlobalKeys(
   ];
 }
 
-/** The locals {@link listedOwnKeys} writes beyond the walk's, from `first` on. */
-export const LISTED_KEYS_LOCALS: readonly LocalDef[] = [
-  { name: "tablePart", type: { kind: "i32" } },
-  ...["part", "listed"].map((name) => ({ name, type: { kind: "externref" } as const })),
-];
+/** The locals {@link eachListedKey} writes beyond the walk's: the table walk's, then the list it makes. */
+export const listedKeyLocals = (d: GlobalKeyWalkOperands): readonly LocalDef[] =>
+  d.globalObject ? [...TABLE_WALK_LOCALS, { name: "listed", type: { kind: "externref" } }] : [];
 
 /**
- * (#9011, #9369) The key list {@link eachOwnKey} walks for the object `object` leaves, where the walk asks for its string
- * keys only (`"strings"`) or for its enumerable keys only (`"enumerable"`): of the global object, what its table knows,
- * then what the storage holds beside that, as they are created; of any other, the kernel's list. An enumerable walk
- * lists none of the realm's globals its storage lacks, which are not enumerable.
+ * (#9011, #9369) {@link eachOwnKey} for a caller that asks for string keys, or (where `locals` has a `word`) for
+ * enumerable ones, so that it may walk the global object, some of whose keys the storage lacks: the table names those.
+ * The realm's globals among them are not enumerable, and the program's declarations are, which needs no descriptor.
+ * `first`: the first of the {@link listedKeyLocals}.
  */
-export function listedOwnKeys(
-  d: OwnKeyWalkOperands & GlobalObjectNameOperands,
+export function eachListedKey(
+  d: OwnKeyWalkOperands & GlobalKeyWalkOperands,
   object: readonly NeutralInstr[],
-  { keys, index, key }: OwnKeyWalkLocals,
+  locals: OwnKeyWalkLocals,
   first: number,
-  kind: "strings" | "enumerable",
+  body: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  const kernelList: NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }];
-  if (!d.globalObject) return kernelList;
-  const walk: TableWalkLocals = { number: first, part: first + 1, position: index };
-  const listed = first + 2;
-  const undetermined = (): NeutralInstr[] => abortUnmodelledRow(d, [...object, { op: "value.to_object" }]);
-  const push = (name: NeutralInstr[]): NeutralInstr[] => [
-    { op: "local.get", index: listed },
-    ...name,
-    { op: "call", funcIdx: d.push },
-  ];
-  const isListed =
-    kind === "strings" ? mayHaveUnstoredKey(d.globalObject, key) : hasEnumerableState(d.globalObject, key);
-  return [
+  if (!d.globalObject) return eachOwnKey(d, object, locals, body);
+  const { word } = locals;
+  const whereGlobalObject = (
+    blockType: BlockType,
+    then: NeutralInstr[],
+    otherwise?: NeutralInstr[],
+  ): NeutralInstr[] => [
     ...object,
-    { op: "global.get", index: d.globalObject.object },
+    { op: "global.get", index: d.globalObject!.object },
     { op: "call", funcIdx: d.sameValue },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "externref" } },
-      then: [
-        { op: "call", funcIdx: d.newVector },
-        { op: "local.set", index: listed },
-        ...(kind === "strings" ? eachRealmGlobalKey(d, walk, undetermined(), push) : []),
-        ...eachEnumerableGlobalKey(d, walk, undetermined(), push),
-        ...eachOwnKey(
-          d,
-          object,
-          { keys, index, key },
-          [
-            ...isListed,
-            { op: "i32.eqz" },
-            { op: "if", blockType: { kind: "empty" }, then: push([{ op: "local.get", index: key }]) },
-          ],
-          storedGlobalKeys(d, object, keys),
-        ),
-        { op: "local.get", index: listed },
+    { op: "if", blockType, then, ...(otherwise && { else: otherwise }) },
+  ];
+  const list = whereGlobalObject(
+    { kind: "val", type: { kind: "externref" } },
+    globalKeyList({ ...d, globalObject: d.globalObject }, object, locals, first),
+    [...object, { op: "call", funcIdx: d.ownKeys }],
+  );
+  if (word === undefined) return eachOwnKey(d, object, locals, body, list);
+  const attribute: NeutralInstr[] = [
+    { op: "i32.const", value: 0 },
+    { op: "local.set", index: word },
+    ...whereGlobalObject({ kind: "empty" }, [
+      ...hasEnumerableState(d.globalObject, locals.key),
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          { op: "i32.const", value: flags.enumerable },
+          { op: "local.set", index: word },
+        ],
+      },
+    ]),
+    { op: "local.get", index: word },
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: readAttributeWord(d, object, locals) },
+  ];
+  return eachOwnKey(d, object, locals, body, list, attribute);
+}
+
+/** The list of the global object's keys: what its table knows of them, then what the storage holds beside that. */
+function globalKeyList(
+  d: OwnKeyWalkOperands & GlobalKeyWalkOperands & { readonly globalObject: GlobalObjectOperands },
+  object: readonly NeutralInstr[],
+  { keys, index, key, word }: OwnKeyWalkLocals,
+  first: number,
+): NeutralInstr[] {
+  const walk = tableWalkFrom(first);
+  const listed: PlainInstr = { op: "local.get", index: first + TABLE_WALK_LOCALS.length };
+  const allNames = word === undefined;
+  const undetermined = (): NeutralInstr[] => abortUnmodelledRow(d, [...object, { op: "value.to_object" }]);
+  const push = (name: NeutralInstr[]): NeutralInstr[] => [listed, ...name, { op: "call", funcIdx: d.push }];
+  return [
+    { op: "call", funcIdx: d.newVector },
+    { op: "local.set", index: listed.index },
+    ...(allNames ? eachRealmGlobalKey(d, walk, undetermined(), push) : []),
+    ...eachEnumerableGlobalKey(d, walk, undetermined(), push),
+    ...eachOwnKey(
+      d,
+      object,
+      { keys, index, key },
+      [
+        ...(allNames ? mayHaveUnstoredKey(d.globalObject, key) : hasEnumerableState(d.globalObject, key)),
+        { op: "i32.eqz" },
+        { op: "if", blockType: { kind: "empty" }, then: push([{ op: "local.get", index: key }]) },
       ],
-      else: kernelList,
-    },
+      storedGlobalKeys(d, object, keys),
+    ),
+    listed,
   ];
 }
 
