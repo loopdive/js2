@@ -12,6 +12,7 @@
  * with each (`literal-dynamic-code-lowering.ts`), and any other text ends where dynamic code without a source does.
  */
 import { ts } from "../../ts-api.js";
+import { nodesOf } from "../../shared/syntax-nodes.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
 
 /** More candidates than this at one site are a table of programs, which each would join the compiled one. */
@@ -76,15 +77,4 @@ function constantsByName(
     if (ts.isIdentifier(name) && text !== undefined) constants.set(name.text, text);
   }
   return constants;
-}
-
-/** The nodes of `root` that `is` answers for, in source order. */
-function nodesOf<T extends ts.Node>(root: ts.Node, is: (node: ts.Node) => node is T): readonly T[] {
-  const found: T[] = [];
-  const visit = (node: ts.Node): void => {
-    if (is(node)) found.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(root);
-  return found;
 }

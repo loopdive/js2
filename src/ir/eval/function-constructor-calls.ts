@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Calls of a function constructor that no global names: `GeneratorFunction`, `AsyncFunction` and
+ * The function constructors as values, and calls of one that no global names: `GeneratorFunction`, `AsyncFunction` and
  * `AsyncGeneratorFunction` (§27.3, §27.7, §27.4), which a program reaches as the `constructor` of a function's
  * prototype, and `Function` where it is reached in that way.
  *
- * Which constructor a callee holds is a guess from the first value its variable gets, or from its name. The written code compares the
- * callee with the realm's constructor of that kind, so a wrong one costs nothing.
+ * Which constructor a callee holds is a guess from the first value its variable gets, or from its name. The written code
+ * compares the callee with the realm's constructor of that kind, so a wrong one costs nothing.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -35,13 +35,30 @@ const isBareName = (callee: ts.Expression): boolean =>
 export function functionConstructorCall(call: FunctionSite, rewrite: EvalRewrite): string | undefined {
   const held = heldConstructorTexts(call);
   if (!held) return undefined;
-  const { keyword, texts } = held;
   const file = call.getSourceFile();
-  const made = functionOfKeyword(keyword, texts, file, rewrite);
-  if (made === undefined || (made === "error" && hidesGlobal(file, "SyntaxError"))) return undefined;
-  const code = made === "error" ? throwsSyntaxError(rewrite) : made;
-  return guardedCall(call, heldAtScriptStart(rewrite, KEYS[keyword], `(${keyword}() {}).constructor`), code);
+  const made = functionOfHeld(held.keyword, held.texts, file, rewrite);
+  return made && guardedCall(call, functionConstructor(held.keyword, file, rewrite), made);
 }
+
+/** What the constructor of `keyword` makes of `texts`, or the throw of its SyntaxError; undefined where neither is known. */
+export function functionOfHeld(
+  keyword: FunctionKeyword,
+  texts: readonly string[],
+  file: ts.SourceFile,
+  rewrite: EvalRewrite,
+): string | undefined {
+  const made = functionOfKeyword(keyword, texts, file, rewrite);
+  if (made !== "error") return made;
+  return hidesGlobal(file, "SyntaxError") ? undefined : throwsSyntaxError(rewrite);
+}
+
+/** The name of the realm's constructor of `keyword`. The global's name, where it has one, tells the realm which it holds. */
+export const functionConstructor = (keyword: FunctionKeyword, file: ts.SourceFile, rewrite: EvalRewrite): string =>
+  heldAtScriptStart(
+    rewrite,
+    KEYS[keyword],
+    keyword === "function" && !hidesGlobal(file, "Function") ? "Function" : `(${keyword}() {}).constructor`,
+  );
 
 const throwsSyntaxError = (rewrite: EvalRewrite): string =>
   `(() => { throw new ${heldAtScriptStart(rewrite, "SyntaxError", "SyntaxError")}("Invalid function text"); })()`;
@@ -56,7 +73,7 @@ const KEYS: Readonly<Record<FunctionKeyword, string>> = {
 const KEYWORDS = Object.keys(KEYS) as readonly FunctionKeyword[];
 
 /** The keyword of the functions that the constructor in `value` makes. */
-const keywordOfConstructor = (value: ts.Expression): FunctionKeyword | undefined =>
+export const keywordOfConstructor = (value: ts.Expression): FunctionKeyword | undefined =>
   keywordByFunction(value) ?? keywordByName(value);
 
 /** (#9264) By the constructor's own name, which a program gives the variable that holds it. */

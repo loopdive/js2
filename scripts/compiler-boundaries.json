@@ -2470,6 +2470,14 @@
       "nextBoundary": "Move the calls of function constructors held as values to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/function-subclasses.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9317",
+      "nextBoundary": "Move the classes that extend a function constructor to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/function-text-scope.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15372,6 +15380,14 @@
       "destination": "frontend-ts",
       "owner": "9071",
       "nextBoundary": "Move the made names of the eval rewrite to the frontend with literal eval admission."
+    },
+    {
+      "path": "src/shared/syntax-nodes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9317",
+      "nextBoundary": "Search over the parsed source: moves to the frontend with literal eval admission."
     },
     {
       "path": "src/shared/written-over-source.ts",

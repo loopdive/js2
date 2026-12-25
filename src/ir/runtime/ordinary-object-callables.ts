@@ -369,6 +369,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
   // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
   "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
+  // (#9317) The same link where the heritage's `prototype` is %Function.prototype%, which is no ordinary object.
+  "js.object.link-function-prototype": declaration("js.object.link-function-prototype", [EXTERNAL], []),
   // (#8167) The same step's link of the derived class's constructor (a source closure) to its heritage (a
   // constructor), which becomes the constructor's [[Prototype]].
   "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),

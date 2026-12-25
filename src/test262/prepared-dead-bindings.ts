@@ -6,6 +6,7 @@ import { UNRESOLVED_NAME_DIAG_CODES } from "../compiler/import-manifest.js";
 import { preparedEntrySourceGoal } from "../compiler/prepared-code-strictness.js";
 import { constantStringValue } from "../shared/literal-string-value.js";
 import { heldConstructorTexts } from "../ir/eval/function-constructor-calls.js";
+import { functionSubclassTexts } from "../ir/eval/function-subclasses.js";
 import { literalFunctionSiteTexts } from "../ir/eval/function-site-texts.js";
 import { literalEvalSite, rejectsEvalSite } from "../ir/eval/literal-eval-site.js";
 import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
@@ -115,7 +116,7 @@ function preparedLiteralEvalText(argument: ts.Expression): string | undefined {
 const PREPARED_LITERAL_TEXTS: LiteralDynamicTexts = {
   eval: preparedLiteralEvalText,
   function: literalFunctionSiteTexts,
-  heldConstructor: (site) => heldConstructorTexts(site)?.texts ?? [],
+  heldConstructor: (site) => heldConstructorTexts(site)?.texts ?? functionSubclassTexts(site),
 };
 
 /** The lane whose literal eval sites fold string additions (`programLiteralDynamicCode`): a standalone JS Script. */

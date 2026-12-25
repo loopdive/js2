@@ -140,6 +140,8 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
   readonly sourceBag?: TypeReservation;
   readonly derivedConstructor?: TypeReservation;
+  /** (#9317) Where the program links an ordinary object to %Function.prototype%. */
+  readonly functionHeirs?: true;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -272,6 +274,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "generator",
           "sourceBag",
           "derivedConstructor",
+          "functionHeirs",
           "iterator",
           "promise",
           "disposable",
@@ -881,6 +884,7 @@ function operands(
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
+    ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
         pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,

@@ -13,6 +13,7 @@ import { convertedFunctionCall } from "./converted-function-call.js";
 import { type EvalRewrite, type InlineEvalFacts, newRewrite } from "./eval-rewrite.js";
 import { functionThroughCall, mayCallHeldEval, namesHoldingEval } from "./eval-value-calls.js";
 import { functionConstructorCall } from "./function-constructor-calls.js";
+import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript } from "./further-script.js";
 import { guessedTexts } from "./guessed-texts.js";
@@ -31,6 +32,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
   const rewrite = newRewrite(facts);
   const visit = (node: ts.Node): void => {
+    if (facts.isOnlyScript && ts.isClassLike(node)) edits.push(...functionSubclassEdits(node, rewrite));
     const text = ts.isCallExpression(node) || ts.isNewExpression(node) ? writtenCall(node) : undefined;
     if (text === undefined) ts.forEachChild(node, visit);
     else edits.push(callReplacement(node as ts.CallExpression | ts.NewExpression, text));
