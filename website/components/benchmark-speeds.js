@@ -1,4 +1,4 @@
-// <benchmark-speeds series="octane|npm|small|wasmtime" view="all|near-v8|median" results="./benchmarks/results/">
+// <benchmark-speeds series="acorn|octane|npm|small|wasmtime" view="all|near-v8|median" results="./benchmarks/results/">
 //
 // Speed of compiled programs relative to V8, cold (blue) beside warm (red). All figures come from the files CI publishes
 // (benchmark-speed-data.js); a program that does not run is listed with the reason. While no program is near V8, the

@@ -41,17 +41,23 @@ export type NativeStringValueBufferRoot =
       readonly id: IrAsyncStateId;
     };
 
+/**
+ * The way from a root buffer to a nested one, its last step first. (#9290) The buffers below a step share it: a list
+ * per buffer grows with the depth of each, and a long `else if` chain nests as deep as it is long.
+ */
+export interface NativeStringValueBufferPath {
+  readonly within: NativeStringValueBufferPath | undefined;
+  readonly instructionIndex: number;
+  /** In canonical child-buffer order. */
+  readonly childBufferIndex: number;
+}
+
 export interface NativeStringValueBuffer {
   readonly ownerUnitId: IrUnitId;
   readonly view: NativeStringValueView;
   readonly root: NativeStringValueBufferRoot;
-
-  /** Nested-buffer coordinates, in canonical child-buffer order. */
-  readonly path: readonly {
-    readonly instructionIndex: number;
-    readonly childBufferIndex: number;
-  }[];
-
+  /** Undefined for the root buffer itself. */
+  readonly path: NativeStringValueBufferPath | undefined;
   readonly instructions: readonly IrInstr[];
 }
 
@@ -124,9 +130,7 @@ export interface NativeStringValueDemands {
 function fail(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", "native string/value demands: " + detail);
 }
-function absent<T>(): NativeStringValuePresence<T> {
-  return Object.freeze({ present: false });
-}
+const absent: NativeStringValuePresence<never> = Object.freeze({ present: false });
 function present<T>(value: T): NativeStringValuePresence<T> {
   return Object.freeze({ present: true, value });
 }
@@ -135,6 +139,19 @@ function dense<T>(values: readonly T[], label: string): readonly T[] {
   for (let index = 0; index < values.length; index++)
     if (!Object.hasOwn(values, index) || values[index] === undefined) fail("missing " + label + " occurrence");
   return values;
+}
+
+/** The buffers directly inside the instruction at `instructionIndex` of the buffer at `path`, each with its own path. */
+export function forEachChildBuffer(
+  instruction: IrInstr,
+  instructionIndex: number,
+  path: NativeStringValueBuffer["path"],
+  visit: (child: readonly IrInstr[], path: NativeStringValueBufferPath) => void,
+): void {
+  let childBufferIndex = 0;
+  forEachNestedBuffer(instruction, (child) =>
+    visit(child, Object.freeze({ within: path, instructionIndex, childBufferIndex: childBufferIndex++ })),
+  );
 }
 
 // Each issued program owns fresh projection wrappers, so one projection identifies both inputs.
@@ -213,16 +230,14 @@ function buildInventory(
   }
   const rows = new Map(program.allocations.metadata.map((row) => [row.id, row]));
   function evidence(instruction: IrInstrStringConst): NativeStringValueAllocationEvidence {
-    const allocation = Object.hasOwn(instruction, "alloc")
-      ? present(instruction.alloc)
-      : absent<AllocSiteId | undefined>();
+    const allocation = Object.hasOwn(instruction, "alloc") ? present(instruction.alloc) : absent;
     const id = allocation.present ? allocation.value : undefined;
     if (id === undefined)
       return Object.freeze({
         allocation,
         canonicalAllocation: null,
-        metadataRow: absent<AllocRegistryMetadataSnapshot>(),
-        encoding: absent<unknown>(),
+        metadataRow: absent,
+        encoding: absent,
       });
     if (!Number.isSafeInteger(id) || id < 0) fail("invalid live literal allocation identity");
     const site = registry.resolve(id);
@@ -232,8 +247,8 @@ function buildInventory(
     return Object.freeze({
       allocation,
       canonicalAllocation: site.id,
-      metadataRow: row ? present(row) : absent<AllocRegistryMetadataSnapshot>(),
-      encoding: encoding ? present(encoding[1]) : absent<unknown>(),
+      metadataRow: row ? present(row) : absent,
+      encoding: encoding ? present(encoding[1]) : absent,
     });
   }
   const buffers: NativeStringValueBuffer[] = [],
@@ -268,11 +283,9 @@ function buildInventory(
         literals.push(Object.freeze({ kind: "extern.regex", occurrence, part: "pattern", value: instruction.pattern }));
         literals.push(Object.freeze({ kind: "extern.regex", occurrence, part: "flags", value: instruction.flags }));
       } else if (instruction.kind === "intrinsic") intrinsics.push(Object.freeze({ occurrence, instruction }));
-      let childBufferIndex = 0;
-      forEachNestedBuffer(instruction, (child) => {
-        const coordinate = Object.freeze({ instructionIndex, childBufferIndex: childBufferIndex++ });
-        visit(ownerUnitId, view, root, Object.freeze([...path, coordinate]), child);
-      });
+      forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) =>
+        visit(ownerUnitId, view, root, childPath, child),
+      );
     }
     active.delete(instructions);
   }
@@ -282,23 +295,11 @@ function buildInventory(
       ["projection", owner.projectedFunction],
     ] as const) {
       dense(fn.blocks, "blocks").forEach((block, index) =>
-        visit(
-          owner.unitId,
-          view,
-          Object.freeze({ kind: "block", index, id: block.id }),
-          Object.freeze([]),
-          block.instrs,
-        ),
+        visit(owner.unitId, view, Object.freeze({ kind: "block", index, id: block.id }), undefined, block.instrs),
       );
       if (fn.asyncPlan)
         dense(fn.asyncPlan.states, "async-plan states").forEach((state, index) =>
-          visit(
-            owner.unitId,
-            view,
-            Object.freeze({ kind: "async-plan", index, id: state.id }),
-            Object.freeze([]),
-            state.body,
-          ),
+          visit(owner.unitId, view, Object.freeze({ kind: "async-plan", index, id: state.id }), undefined, state.body),
         );
       if (fn.asyncRuntime)
         dense(fn.asyncRuntime.states, "async-runtime states").forEach((state, index) =>
@@ -306,7 +307,7 @@ function buildInventory(
             owner.unitId,
             view,
             Object.freeze({ kind: "async-runtime", index, id: state.id }),
-            Object.freeze([]),
+            undefined,
             state.body,
           ),
         );

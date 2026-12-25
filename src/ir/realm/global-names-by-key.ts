@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8679) The built-in globals a program may reach as properties of the global object by a name it spells beside that
- * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, (#9132) or as a member of a name it
- * gives the object (`root.Map`). A member read of the object itself (`globalThis.Map`) stores none: (#9345) it is the
- * built-in unless a source writes the key (`unchangedGlobalMember`). Nor does a presence test
+ * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, or as a member of a script's `this`
+ * (`this.Map`) or (#9132) of a name the program gives the object (`root.Map`). A member read of `globalThis` stores
+ * none: (#9345) it is the built-in unless a source writes the key (`unchangedGlobalMember`). Nor does a presence test
  * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
  * The realm stores these on its global object, (#8762) and the built-ins the program writes. The set decides coverage,
@@ -24,10 +24,13 @@ import { makesRealms } from "./realm-entry.js";
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
 const topLevelThis = planTopLevelThis();
 
+/** Whether `node` is a Script's top-level `this`. */
+const isScriptThis = (node: ts.Expression): boolean => topLevelThis(skipOuterExpressions(node)) === "script";
+
 /** Whether `node` spells the global object: `globalThis`, or a Script's top-level `this`. */
 function spellsGlobalObject(node: ts.Expression): boolean {
   const object = skipOuterExpressions(node);
-  return (ts.isIdentifier(object) && object.text === "globalThis") || topLevelThis(object) === "script";
+  return (ts.isIdentifier(object) && object.text === "globalThis") || isScriptThis(object);
 }
 
 /** Whether `node` is `Function("return this")()`, the idiom that asks for the global object in any code. */
@@ -81,15 +84,15 @@ const asksItsObject = (node: ts.PropertyAccessExpression | ts.ElementAccessExpre
 };
 
 /**
- * The literal keys `node` uses with the global object: a call that takes both, a member of one of its `names`, (#9345) a
- * member the object itself is asked for, or a pattern that takes the object apart (`const { Map } = globalThis`).
+ * The literal keys `node` uses with the global object: a call that takes both, a member of a script's `this`
+ * or of one of its `names`, (#9345) a member the object itself is asked for, or a pattern that takes the object apart (`const { Map } = globalThis`).
  */
 function keysBesideGlobalObject(node: ts.Node, names: ReadonlySet<string>): readonly string[] {
   const isNamed = (object: ts.Expression) => ts.isIdentifier(object) && names.has(object.text);
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const object = skipOuterExpressions(node.expression);
-    const key =
-      isNamed(object) || (spellsGlobalObject(object) && asksItsObject(node)) ? literalFieldName(node) : undefined;
+    const isAsked = isNamed(object) || isScriptThis(object) || (spellsGlobalObject(object) && asksItsObject(node));
+    const key = isAsked ? literalFieldName(node) : undefined;
     return key === undefined ? [] : [key];
   }
   if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {

@@ -1,10 +1,11 @@
 ---
 id: 9004
 title: "A program with a missing expression compiles and only warns"
-status: ready
+status: done
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
+completed: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -56,3 +57,17 @@ expression is required: `switch`, `case`, parentheses and those of #7761. The on
 1. Every row is an error with the position of the missing expression, and no module is written.
 2. No test262 file that passes today is lost.
 3. Quality: fewer checks in `required-syntax.ts` than before.
+
+## Result (2026-12-25)
+
+- One rule in `required-syntax.ts`: a name without width, which the parser puts where the source has nothing, is an error
+  with the message `Expression expected`. It replaces the checks for `switch`, `case`, parentheses, `if`, `for`, unary
+  operators, `++`/`--`, property access, binary operators and `throw`. One exception is left: `await` as a name in a script.
+- The class field rule stood there twice (#9032 and #9035); one is left.
+- With `ir: true` a JavaScript program of one file skipped all early errors, and a TypeScript program failed without naming
+  them. Both report them now.
+- All test262 files were parsed as JavaScript and as TypeScript: the 27 files that must not parse and had no early error
+  have one now. The 77 files with an invented name or TS1109 in question gave the same verdicts on the Prepared path before and after
+  (71 pass, 6 fail; base `8f11aa5af`).
+- Left as it was: a program of several JavaScript files gets no early errors on either path, because one of them can
+  belong to a package (`enforceJsEarlyErrors` in `src/index.ts`).

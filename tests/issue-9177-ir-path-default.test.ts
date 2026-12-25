@@ -64,7 +64,6 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each<[string, CompileOptions, string]>([
-    ["wasi", { target: "wasi" }, "the target 'wasi'"],
     ["WIT", { wit: true }, "the option 'wit'"],
     ["UTF-8 storage", { utf8Storage: true }, "the option 'utf8Storage'"],
     ["the bridge", { hostBridge: "always" }, `the option 'hostBridge' with the value "always"`],
@@ -80,14 +79,18 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it.each([
-    ["the page", "export function f(): void { document.title = 'x'; }", "'document'"],
+    ["the page", "export function f(): void { globalThis.document.title = 'x'; }", "'document'"],
     [
       "a base class of the page",
       "export function f(): number { class A extends HTMLElement {} return A.length; }",
-      "'HTMLElement'",
+      "a class that extends 'HTMLElement'",
     ],
-    ["a shorthand property", "export function f(): object { return { window }; }", "'window'"],
-    ["timers", "export function f(): void { setTimeout(() => {}, 1); }", "'setTimeout'"],
+    [
+      "a member of a class of the page (#9298)",
+      "export function f(): unknown { return Notification.requestPermission(); }",
+      "'Notification.requestPermission'",
+    ],
+    ["a shorthand property", "export function f(): object { return { innerWidth }; }", "'innerWidth'"],
     [
       "a module of Node",
       `import { readFileSync } from "node:fs"; export const f = (): string => readFileSync("a", "utf8");`,
@@ -100,15 +103,14 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of globalThis",
-      "export function f(): number { return globalThis.setTimeout ? 1 : 2; }",
-      "'setTimeout'",
+      "export function f(): number { return globalThis.structuredClone ? 1 : 2; }",
+      "'structuredClone'",
     ],
     [
       "a use its `typeof` does not guard",
-      "const has = typeof queueMicrotask; export function f(): string { queueMicrotask(() => {}); return has; }",
-      "'queueMicrotask'",
+      "const has = typeof structuredClone; export function f(): string { structuredClone(1); return has; }",
+      "'structuredClone'",
     ],
-    ["performance", "export function f(): number { return performance.now(); }", "'performance'"],
     [
       "a declared function",
       "declare function h(a: number): number; export function f(): number { return h(1); }",
@@ -136,8 +138,8 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a property of a cast globalThis",
-      "export function f(): void { (globalThis as any).setTimeout(() => {}, 1); }",
-      "'setTimeout'",
+      "export function f(): void { (globalThis as any).structuredClone(1); }",
+      "'structuredClone'",
     ],
     [
       "a module of import()",
@@ -156,8 +158,8 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a class of the page the program adds to",
-      "declare global { interface Event { own: number; } } export function f(): number { return new Event('x').own; }",
-      "'Event'",
+      "declare global { interface WebSocket { own: number; } } export function f(): number { return new WebSocket('x').own; }",
+      "'WebSocket'",
     ],
     ["a global of Node", "export function f(): number { return Buffer.from('x').length; }", "'Buffer'"],
   ])("refuses a program that needs what the IR path lacks: %s", async (_name, source, lack) => {
@@ -170,8 +172,8 @@ describe("#9177 the IR path is the default", () => {
 
   it("names the place of each need, in its own file and once", async () => {
     const files = {
-      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  document.title = "x";\n}`,
-      "./later.ts": "export const later = (): void => {\n  setTimeout(() => {}, 1);\n  setTimeout(() => {}, 2);\n};",
+      "./main.ts": `import { later } from "./later";\nexport function f(): void {\n  later();\n  Buffer.from('x');\n}`,
+      "./later.ts": "export const later = (): void => {\n  structuredClone(1);\n  structuredClone(2);\n};",
     };
     const { errors } = await compileMulti(files, "./main.ts");
     expect(errors.map(({ file, line, column, severity }) => [file, line, column, severity])).toEqual([
@@ -181,22 +183,26 @@ describe("#9177 the IR path is the default", () => {
   });
 
   it("names a file above the entry's directory as the caller did", async () => {
-    const files = { "../b.ts": "export const g = (): void => close();", "./a.ts": `export { g } from "../b";` };
-    expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 30 }]);
+    const files = { "../b.ts": "export const g = (): unknown => Buffer;", "./a.ts": `export { g } from "../b";` };
+    expect((await compileMulti(files, "./a.ts")).errors).toMatchObject([{ file: "../b.ts", line: 1, column: 33 }]);
   });
 
   it("names a file on disk by its full path, for a type error too", async () => {
     const at = "/work/main.ts";
-    for (const source of ["export const f = (): void => close();", "export const f = (): number => 'x';"])
+    for (const source of ["export const f = (): unknown => Buffer;", "export const f = (): number => 'x';"])
       expect((await compile(source, { fileName: at })).errors).toMatchObject([{ file: at, line: 1 }]);
   });
 
   it("compiles the rest of such a program for who names the path", async () => {
-    const source = "export function f(): void { document.title = 'x'; } export function g(): number { return 1; }";
+    const source = "export function f(): void { Buffer.from('x'); } export function g(): number { return 1; }";
     expect((await compile(source, { ir: true })).success).toBe(true);
   });
 
   it.each([
+    [
+      "a generator of a module (#9042)",
+      "function* g() { yield 1; } export function f(): number { return g().next().value as number; }",
+    ],
     ["a local name", "export function f(document: number): number { return document; }"],
     ["a member name", "export function f(): number { const o = { document: 1, now: 2 }; return o.document + o.now; }"],
     ["a type", "export function f(a: number): number { let e: HTMLElement | undefined; return e ? 1 : a; }"],
@@ -224,9 +230,16 @@ describe("#9177 the IR path is the default", () => {
       "an own Date",
       "class Date { static now(): number { return 3; } } export function f(): number { return Date.now(); }",
     ],
+    ["timers", "export function f(): void { setTimeout(() => {}, 1); queueMicrotask(() => {}); }"],
+    ["performance", "export function f(): number { return performance.now(); }"],
     ["the console", `export function f(): void { console.log("x"); }`],
     ["newer built-ins", "export function f(): number { return new Set([1]).union(new Set([2])).size; }"],
-  ])("keeps a program on the IR path that needs nothing: %s", async (_name, source) => {
+    [
+      "the page's globals (#9298)",
+      "export function f(): string { return localStorage.getItem('k') + new URL('/a').href; }",
+    ],
+    ["the page's document (#9168)", "export function f(): void { document.title = 'x'; }"],
+  ])("keeps a program on the IR path that needs nothing it lacks: %s", async (_name, source) => {
     const result = await compile(source);
     expect(result.errors.filter(({ message }) => message.includes("IR path"))).toEqual([]);
     expect(result.success).toBe(true);
