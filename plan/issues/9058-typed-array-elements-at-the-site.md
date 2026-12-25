@@ -13,8 +13,8 @@ reasoning_effort: medium
 task_type: performance
 area: ir
 goal: performance
-depends_on: [9030, 9036]
-related: [8954, 9048, 9066]
+depends_on: [9036]
+related: [9030, 8954, 9048, 9066]
 ---
 
 # #9058: typed array elements at the site
