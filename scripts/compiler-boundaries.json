@@ -23370,6 +23370,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-host-callbacks.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-literal-prototype.ts",
       "state": "clean",
       "layer": "ir-program"

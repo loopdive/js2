@@ -11,6 +11,7 @@ import { demoteToLegacy } from "../outcomes.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { HAS_SLOT_ENTRY, SLOT_ENTRY, slotHelper } from "../program/dynamic-internal-slots.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
 import { ts } from "../../ts-api.js";
 
@@ -30,8 +31,11 @@ const detachArrayBuffer: Entry = ({ arguments: args }, builder, operand) => {
   return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 };
 
-/** (#4365) An entry of the Test262 host's agents (`dynamic-agent-waiters.ts`) on its argument, which answers a value. */
-const agentEntry =
+/**
+ * An entry on its one argument, which answers a value: (#4365) the Test262 host's agents (`dynamic-agent-waiters.ts`) and
+ * (#9327) the watcher of rejections (`dynamic-host-callbacks.ts`).
+ */
+const hostEntry =
   (name: string): Entry =>
   ({ arguments: args }, builder, operand) =>
     builder.emitCall(irRuntimeFuncRef(name), [firstOperand(args, builder, operand)], irDynamic())!;
@@ -52,7 +56,7 @@ const ENTRIES: ReadonlyMap<string, Entry> = new Map([
   [DETACH_ARRAY_BUFFER_ENTRY, detachArrayBuffer],
   [HAS_SLOT_ENTRY, internalSlot(HAS_SLOT_ENTRY)],
   [SLOT_ENTRY, internalSlot(SLOT_ENTRY)],
-  ...Object.values(AGENT_ENTRIES).map((name) => [name, agentEntry(name)] as const),
+  ...[...Object.values(AGENT_ENTRIES), TRACK_REJECTIONS_ENTRY].map((name) => [name, hostEntry(name)] as const),
 ]);
 
 /**
