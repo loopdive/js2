@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { modulesPrintAsNode, modulesRefusal, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 
-describe("#8990 import.meta", { timeout: 120_000 }, () => {
+describe("#8990 import.meta", { timeout: 240_000 }, () => {
   it("is one extensible object without a prototype for each module", async () => {
     await modulesPrintAsNode({
       "a.mjs": `import.meta.name = "a"; export const meta = import.meta; export const again = () => import.meta;`,

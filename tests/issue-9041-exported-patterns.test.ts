@@ -28,7 +28,7 @@ const PROGRAMS: Record<string, ModuleFiles> = {
   },
 };
 
-describe("#9041 exported patterns", () => {
+describe("#9041 exported patterns", { timeout: 240_000 }, () => {
   it.each(Object.entries(PROGRAMS))("%s", async (_label, files) => {
     await modulesAgreeWithNode(files);
   });

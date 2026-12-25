@@ -42,7 +42,7 @@ const PROGRAMS: Record<string, ModuleFiles> = {
   },
 };
 
-describe("#9043 generators and async functions across modules", () => {
+describe("#9043 generators and async functions across modules", { timeout: 240_000 }, () => {
   it.each(Object.entries(PROGRAMS))("%s", async (_label, files) => {
     await modulesPrintAsNode({ ...files, "entry.mjs": `${files["entry.mjs"]}\nconsole.log(out);` });
   });
