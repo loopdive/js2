@@ -97,6 +97,9 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
 
   const makerOf = (instance: AbstractObject): AbstractObject => flow.madeWith(instance, "function")!;
   const isClass = (fn: AbstractObject): boolean => fn.code?.isClass === true;
+  /** Whether structs can stand for what `maker` makes, or for the object of a literal, which has no maker. */
+  const isPlainMaker = (maker: AbstractObject | undefined): boolean =>
+    !maker || !isClass(maker) || hasPlainBody(maker, known, receivesObject);
   /** Whether a direct call can run the constructor: it is there, and the arguments are listed. */
   const runsDirectly = (node: ts.NewExpression): boolean =>
     !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
@@ -133,7 +136,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     (instance) =>
       !madeOtherwise.has(instance) &&
       !uses.has(instance) &&
-      !(isClass(makerOf(instance)) && !hasPlainBody(makerOf(instance), known, receivesObject)) &&
+      isPlainMaker(flow.madeWith(instance, "function")) &&
       !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, receivesObject)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
