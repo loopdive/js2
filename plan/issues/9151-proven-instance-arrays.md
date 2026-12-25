@@ -70,12 +70,13 @@ was shared (load 9 to 16): the medians vary by 25 % and more between series.
 | navier-stokes | 57362 / 70529 | 14850 / 16301 | 16580 / 17008 | 3187 / 3399 |
 | crypto | 65428 / 69898 | 19064 / 22274 | 19087 / 26939 | 3933 / 4005 |
 
-navier-stokes and crypto hold only arrays of numbers. Their times are those of #9115.
+The arrays that navier-stokes and crypto spend their time in hold numbers, as in #9115: their loops have the same code or
+a little less, so their differences are the noise of the box.
 
 - **Steps in deltablue**, minimum / median: 1036 / 1660 before, 396 / 650 with families and constants, 375 / 605 with tests of the
   reference itself, 330 / 438 with the elements. These are other series than the table.
-- **Checks:** every claim of the analysis is compared with a run of the program, for the five programs above and for 210
-  random programs, which answer as node does. The 805 programs of `scripts/prepared-byte-identity.mts` keep the bytes
+- **Checks:** every claim of the analysis is compared with a run of the program, for the five programs above, splay and
+  regexp, and for 210 random programs, which answer as node does. The 805 programs of `scripts/prepared-byte-identity.mts` keep the bytes
   they have with #9045 and #9115 merged. Acorn gives 23 of 23 equal syntax trees.
 
 ### Left out
