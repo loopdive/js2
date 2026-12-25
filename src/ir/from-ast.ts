@@ -198,6 +198,7 @@ import {
   enterSealedBody,
   inputsOf,
   resultTypesOf,
+  type SealedBody,
   type SealedSignature,
 } from "./classes/sealed-calls.js";
 import type { SealedSites } from "./classes/sealed-instances.js";
@@ -211,6 +212,7 @@ import {
   nullishTest,
   numberOf,
   sameReference,
+  unboxed,
   valueType,
 } from "./classes/sealed-values.js";
 import { staticMemberBindingIsUnsound } from "./classes/class-overrides.js";
@@ -1525,17 +1527,20 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
+  const sealed = options.resolver?.sealedBodiesOf?.(fn)?.shared;
   if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, initializerCode(cx));
   const bindEntry = (): void =>
     lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
       if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
     });
   if (answersFrame) lowerFrameFunction(fn, bindEntry, stmts, functionObject, options.ownFunctionObject, cx);
+  else if (sealed) lowerSealedDeclaration(fn as SealedFunction, sealed, parameterValues, cx, options);
   else {
     bindEntry();
     if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
     else lowerStatementList(stmts, cx);
   }
+  liftBodiesApart(fn, cx, options);
   checkLogicalVectorConsumption(cx);
   const expectedCountedStringAppends = [...(options.countedStringAppends?.values() ?? [])].filter(
     (plan) => plan.ownerUnitId === options.ownerUnitId,
@@ -15613,7 +15618,7 @@ function lowerClosureExpressionWithSignature(
   const { types: captureFieldTypes, values: captureArgs } = captureArguments(captures, cx);
 
   // (#9045) The body that direct calls reach has its own types and is no closure's: an entry of its own calls it.
-  const { shared: sealed, apart = [] } = cx.resolver?.sealedBodiesOf?.(expr) ?? {};
+  const sealed = cx.resolver?.sealedBodiesOf?.(expr)?.shared;
   // Lift body: the lifted function takes (__self: IrType.closure, ...sig.params) and reads captures via `closure.cap`.
   const lifted = owningRefusals(expr, () =>
     sealed
@@ -15622,12 +15627,7 @@ function lowerClosureExpressionWithSignature(
   );
   cx.lifted.push(lifted);
   recordSourceMapDerived(cx, liftedIdentity, expr);
-  for (const { identity, signature: own, sites } of apart) {
-    recordLiftedUnitProvenance(identity, cx);
-    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
-    cx.lifted.push(owningRefusals(expr, () => liftSealedBody(identity, expr as SealedFunction, own, inner, exact)));
-    recordSourceMapDerived(cx, identity, expr);
-  }
+  liftBodiesApart(expr, cx, exact);
   const entry = sealed ? liftSealedEntry(liftedTarget, signature, sealed.signature, cx, exact) : liftedTarget;
 
   const closure = cx.builder.emitClosureNew(entry, signature, captureFieldTypes, captureArgs, {
@@ -15852,6 +15852,34 @@ function liftSealedBody(
     mutatedLets,
   });
   return builder.finish();
+}
+
+/** (#9410) The unit of a declaration that direct calls reach is an entry too: its body, a function of its own, runs. */
+function lowerSealedDeclaration(
+  fn: SealedFunction,
+  { identity, signature }: SealedBody,
+  args: readonly IrValueId[],
+  cx: LowerCtx,
+  options: ExactClosureLoweringOptions,
+): void {
+  const { builder, returnType } = cx;
+  const lifted = identity as IrLiftedFunctionArtifactIdentity;
+  recordLiftedUnitProvenance(lifted, cx);
+  cx.lifted.push(liftSealedBody(lifted, fn, signature, cx, options));
+  recordSourceMapDerived(cx, lifted, fn);
+  const readThis = (): IrValueId => builder.emitDynCurrentThis(options.ambientThisStrict === true);
+  const value = callFromEntry(builder, irUnitFuncRef(lifted), signature, args, readThis);
+  builder.terminate({ kind: "return", values: returnType ? [unboxed(builder, value, returnType)] : [] });
+}
+
+/** (#9117) The bodies of `fn` that only direct calls run. */
+function liftBodiesApart(fn: ts.Node, cx: LowerCtx, exact?: ExactClosureLoweringOptions): void {
+  for (const { identity, signature, sites } of cx.resolver?.sealedBodiesOf?.(fn)?.apart ?? []) {
+    recordLiftedUnitProvenance(identity, cx);
+    const inner = { ...cx, resolver: { ...cx.resolver!, sealedSites: sites } };
+    cx.lifted.push(owningRefusals(fn, () => liftSealedBody(identity, fn as SealedFunction, signature, inner, exact)));
+    recordSourceMapDerived(cx, identity, fn);
+  }
 }
 
 /** (#9045) The code of the function object: the dynamic contract of `signature`, in front of the body. */
