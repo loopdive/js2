@@ -36,8 +36,8 @@ const process = {
   traceDeprecation: undefined,
   traceProcessWarnings: undefined,
   release: { name: "node" },
-  // js2 has no process id.
-  pid: 0,
+  // js2 has no process id: that of the first process of a system stands for it.
+  pid: 1,
   argv0: "node",
   // No other process started this one, and no option limits it.
   channel: undefined,
