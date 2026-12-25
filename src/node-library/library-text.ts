@@ -92,6 +92,8 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
     "internal/streams/duplex",
     [{ name: "internal/streams/duplexify", members: ["Duplex", "PassThrough", "Transform", "compose"] }],
   ],
+  // Each of its functions takes a signal, and listens to it.
+  ["timers/promises", [{ name: "internal/event_target", members: ["signal"] }]],
   ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
   [
     "util",

@@ -2,18 +2,13 @@
 //
 // #9511 — Node's own `fs` in a WASI command, on the files of its host.
 
-import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { shippedFiles } from "../src/node-library/library-text.js";
 import { outlineOf } from "../src/node-library/outline.js";
 import { SHIPPED_LIBRARY, WASI_LIBRARY } from "../src/node-library/shipped-library.js";
-
-const run = promisify(execFile);
+import { runOnWasiAndNode } from "./helpers/wasi-and-node.js";
 
 describe("#9511 what a program holds of Node's library", () => {
   const cut = (id: string, member: string, mentioned = "") => {
@@ -151,20 +146,9 @@ console.log("before the callbacks");
 `;
 
 it("#9511 `fs` does on WASI what it does in Node", { timeout: 1_200_000 }, async () => {
-  const folder = mkdtempSync(join(tmpdir(), "js2-node-fs-"));
-  const file = join(folder, "program.mjs");
-  writeFileSync(file, PROGRAM);
-  const root = (name: string) => mkdtempSync(join(folder, `${name}-`));
-  const [ours, nodes] = [root("wasi"), root("node")];
-  const script = fileURLToPath(new URL("helpers/run-on-wasi.ts", import.meta.url));
-  const flags = ["--no-warnings", "--stack-size=8000", "--max-old-space-size=4500", "--import", "tsx"];
-  const env = { ...process.env, JS2WASM_VALIDATE_PREPARED: "0" };
-  const [wasi, node] = await Promise.all([
-    run(process.execPath, [...flags, script, file, ours], { env }),
-    run(process.execPath, [file], { cwd: nodes }),
-  ]);
-  expect(wasi.stdout.split("\n")).toEqual(node.stdout.split("\n"));
+  const { wasi, node } = await runOnWasiAndNode(PROGRAM);
+  expect(wasi.lines).toEqual(node.lines);
   const list = (directory: string) => readdirSync(directory, { recursive: true }).sort();
-  expect(list(ours)).toEqual(list(nodes));
-  expect(readFileSync(join(ours, "a/z.txt"), "utf8")).toBe("hällo!!");
+  expect(list(wasi.root)).toEqual(list(node.root));
+  expect(readFileSync(join(wasi.root, "a/z.txt"), "utf8")).toBe("hällo!!");
 });
