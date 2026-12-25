@@ -30,6 +30,7 @@ function big(o) { return (o.big(5) ? "big" : "small") + o.big() + o.big(9); }
 function self(o) { return o.self(); }
 function all(o) { put([name0(o), name1(o), name3(o), big(o)].join()); }
 var a = new A(7), b = new B(8), c = new C(9);
+[a, b, c].forEach(function (o) { Object.keys(o); }); // a use that keeps them ordinary objects, not structs (#8948)
 for (var i = 0; i < 3; i++) { all(a); all(b); all(c); put(self(a) === a); put(self(b) === b); }
 `;
 
@@ -139,7 +140,7 @@ put(name1(p)); put(big(p)); put(log); put(self(p) === p);`;
       const source = `${CLASSES}${many.join("\n")}
 function first(o) { return o.self(); }
 function many(o) { return o.many(); }
-first(a); many(new M0());`;
+var m = new M0(); Object.keys(m); first(a); many(m);`;
       const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       const calls = (fn: string) => {
         const name = watFunctionNames(wat!).find((each) => each === fn || each.endsWith(`:${fn}`))!;

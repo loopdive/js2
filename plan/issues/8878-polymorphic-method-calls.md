@@ -110,3 +110,10 @@ bytes, self-parse 1.012 (9 processes, a copy of the base 1.020).
 
 PR 8393 gives a guarded predicate a second private entry for its truth value. A call with several candidates still gets a
 JavaScript value: only a site with one candidate takes part (`soleCall`).
+
+## On main with the structs of #8948 (2026-12-25)
+
+Main `7306562e4d` calls the methods of proven instances directly by itself, so this change is left with ordinary objects, those whose
+uses the analysis cannot follow. Octane's deltablue and raytrace now have the same bytes with and without it, richards grows by 246 bytes.
+Four ordinary objects of two classes in an array, wasm-opt O4, 60 alternating windows, ns per call, minimum / median: 20.4 / 21.2 →
+18.4 / 19.1. The test keeps its objects ordinary with `Object.keys`.
