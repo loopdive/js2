@@ -1,7 +1,7 @@
 // The performance report of a package (<name>.performance.json, scripts/package-modules/build.mts): where its examples
 // spend their time, and what the compiler could not prove there.
 
-import { element } from "./element.js";
+import { element } from "../shared/element.js";
 
 const FUNCTIONS = 15;
 const PLACES = 8;

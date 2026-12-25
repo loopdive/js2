@@ -1,10 +1,10 @@
 ---
 id: 4564
 title: "STANDALONE relational/`+` ToPrimitive: closure/Date/RegExp carriers and addition prototype close the 180-cell matrix; shared host `+` remains"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-19
-updated: 2026-08-22
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -348,3 +348,7 @@ ToString shortcut.
    carrier coverage. The working static NativeFunction fallback is retained.
 3. Symbol/`@@toPrimitive` support remains the #1900 follow-up. ES2015+ carrier
    families such as Map/Set are outside this bounded ES5 slice.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-22. The open points above are unchanged.

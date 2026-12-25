@@ -1,11 +1,11 @@
 ---
 id: 4218
 title: "Oracle backend: in-house binder + annotation propagation — make the TS5 checker droppable (JS-mode first, TS-mode second)"
-status: in-progress
+status: ready
 sprint: Backlog
 assignee: "ttraenkler/fable-remote"
 created: 2026-08-08
-updated: 2026-08-13
+updated: 2026-12-25
 # Phase-1 slice adds the `oracleBackend` option to the two option bundles
 # (CodegenOptions is a type barrel, CompileOptions' resolver is the driver) —
 # +14 / +2 LOC of option + doc comment. There is no subsystem module to put a
@@ -309,3 +309,7 @@ measured, bounded fix.
   backend avoids that architecture problem entirely. The TS7 checker becomes
   useful only after the kill order lands (residual ~1.6k queries ≈ 0.2s),
   and then only as a TS-mode validation/differential backend.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-14. The open points above are unchanged.

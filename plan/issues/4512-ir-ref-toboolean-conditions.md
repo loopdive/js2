@@ -1,7 +1,8 @@
 ---
 id: 4512
 title: "IR: ref-typed ToBoolean in condition/ternary/`!` position"
-status: in-progress
+status: done
+completed: 2026-12-25
 assignee: ttraenkler/dev-4512
 sprint: current
 priority: medium
@@ -13,7 +14,7 @@ language_feature: coercion
 goal: ir-full-coverage
 related: [4503, 4471, 2136]
 created: 2026-08-16
-updated: 2026-08-16
+updated: 2026-12-25
 loc-budget-allow:
   - src/ir/from-ast.ts
 ---
@@ -146,3 +147,7 @@ on the host lane (legacy spec-correct); IR-vs-JS is pinned on all three lanes.
   allowance needed).
 - `tsc --noEmit` — no NEW errors in touched files (the pre-existing
   `@types/node` symlink noise only; CI runs the real typecheck).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `c171454d11` (2026-08-16).

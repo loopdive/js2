@@ -92,18 +92,26 @@ export function sealedCallables(
     };
   };
 
-  return (made) => {
+  /** Whether a leading `super(…)` can be a direct call. Of a function or a built-in class it cannot, nor of their heirs. */
+  const hasCallableParent = (made: AbstractObject, fn: SealedFunction): boolean => {
+    if (!leadingSuper(fn)) return true;
+    const parent = parentOf(made);
+    return parent !== undefined && callableOf(parent) !== undefined;
+  };
+
+  const callableOf = (made: AbstractObject): SealedCallable | undefined => {
     if (found.has(made)) return found.get(made);
     found.set(made, undefined); // for a function that hands its arguments on to itself
     const { context } = made.origin;
     const fn = codeOf(made.origin.at as ts.Node);
-    if (fn && isTypable(fn, known))
+    if (fn && isTypable(fn, known) && hasCallableParent(made, fn))
       found.set(
         made,
         contexts.within(context, () => describe(fn, context)),
       );
     return found.get(made);
   };
+  return callableOf;
 }
 
 /** Whether the code of `made` has a body for direct calls whatever other functions have: it does not use its `arguments`. */
@@ -117,6 +125,14 @@ export function hasPlainBody(
   if (!fn || !isTypable(fn, known) || ownNodesOf(fn.body, isArguments).length > 0) return false;
   const canRun = (): boolean => canRunDirectly(fn, isAlwaysApart(fn, context), receivesObject);
   return known.flow.contexts.within(context, canRun);
+}
+
+/** The class of the file that another one has as its parent for good. */
+export function parentOf(maker: AbstractObject | undefined): AbstractObject | undefined {
+  const { types, open } = maker?.prototypes ?? {};
+  const [parent, ...others] = types ?? [];
+  const isClass = !open && others.length === 0 && typeof parent === "object" && parent.code?.isClass === true;
+  return isClass ? parent : undefined;
 }
 
 /** Whether a function that ends with `result` gives no value: undefined, or it always throws. */

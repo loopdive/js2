@@ -1,7 +1,7 @@
 ---
 id: 6717
 title: "Standalone user-visible Intl namespace/API gap: proof-first host-free semantics"
-status: in-progress
+status: ready
 assignee: ttraenkler/codex-6717-intl-locale-data-foundation
 requested_by: ttraenkler/codex-es2015-manifest
 sprint: current
@@ -16,7 +16,7 @@ goal: standalone-gap
 parent: 4444
 related: [4444, 6712, 5206, 5355, 6442, 2961]
 created: 2026-09-28
-updated: 2026-10-02
+updated: 2026-12-25
 es_edition: es2015
 ---
 
@@ -701,3 +701,7 @@ generic valid/invalid tags and aliases outside fixture examples; deduplication;
 and true Array results. No host Intl, private Temporal shim, hidden fallback,
 or denominator reduction is permitted. The full 74-row Intl diagnostic and
 11,778-row goal remain outstanding.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

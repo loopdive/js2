@@ -1249,6 +1249,7 @@ import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
+import { refusedOnDirectPath } from "./compiler/python-modules.js";
 import { guardOf, usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
@@ -1281,9 +1282,8 @@ async function onChosenPath(
   options: CompileOptions | undefined,
   direct: () => CompileResult | Promise<CompileResult>,
 ): Promise<CompileResult> {
-  if (!usesIrPath(options)) return withImportObject(await direct());
-  // Loaded on demand: the legacy compiler needs nothing of it.
-  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  if (!usesIrPath(options)) return withImportObject(refusedOnDirectPath(program.files) ?? (await direct()));
+  const { compileOnIrPath } = await import("./ir-option/compile.js"); // The direct path needs nothing of it.
   return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 

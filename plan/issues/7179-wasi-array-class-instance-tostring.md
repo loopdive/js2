@@ -1,10 +1,11 @@
 ---
 id: 7179
 title: "WASI: a class instance with its own toString inside an array stringifies as [object Object]"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -34,3 +35,7 @@ A plain object literal with its own `toString` already works on wasi: `[{ toStri
 2. Enable it on wasi the same way #7153 enabled the vec arm. Reserve the existing driver; do not duplicate it.
 3. Tests: add a wasi lane next to the standalone rows for class-instance ToPrimitive (`String`, `join`, template literal, `+ ""`, and a class without `toString`), compared with node.
 4. Bytes: gc native-first and standalone must stay byte-identical. State the wasi growth.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7179.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).
