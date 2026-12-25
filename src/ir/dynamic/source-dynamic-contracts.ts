@@ -281,11 +281,10 @@ function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclarat
 
 /**
  * Whether `declaration` is an async function lowered over the values its types name (`async-from-ast.ts`), not a function
- * value whose call answers a promise object: one with a written result, and every one on linear memory, which has no
- * coroutine.
+ * value whose call answers a promise object: one with a written result, on WasmGC. Linear memory has no typed async frames.
  */
 export const keepsTypedAsyncContract = (policy: SourcePolicy, declaration: ts.FunctionDeclaration): boolean =>
-  isAsyncFunction(declaration) && (policy.backend !== "wasmgc" || syntacticAnnotation(declaration) !== undefined);
+  isAsyncFunction(declaration) && policy.backend === "wasmgc" && syntacticAnnotation(declaration) !== undefined;
 
 function hasModifier(
   node: { readonly modifiers?: ts.NodeArray<ts.ModifierLike> } | undefined,

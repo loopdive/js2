@@ -108,8 +108,8 @@ export function exportsCarriers(declaration: ts.Declaration, program: CarrierExp
  * (#7829, #7833) Whether the program's export of a function declaration is its function value: under the
  * carrier-export projection, an entry declaration without a primitive signature (`primitiveSignature`), which
  * no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one keeps its
- * direct function export, (#8900) and an async function with a written result its typed contract (`keepsTypedAsyncContract`),
- * whose call answers no promise object a home could carry.
+ * direct function export, (#8900) and so does an async function with a written result, on either backend: a call from the
+ * host has the typed contract, which answers no promise object a home could carry.
  */
 export function exportsAsValue(
   checker: ts.TypeChecker,
