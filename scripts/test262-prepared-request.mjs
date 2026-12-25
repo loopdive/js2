@@ -157,13 +157,19 @@ export function validatePreparedJobResponse(message, request, source, jobId, wor
 const EMPTY_MODULE_BYTES = 8;
 const COMMENTS_AND_SPACE = /^#!.*|\/\*[^]*?\*\/|\/\/.*|\s+/g;
 /**
- * (#9215) Whether an executed program has units and a module with sections, or neither. Only a source without a statement
- * may have neither: the compiler drops an import that does not resolve without an error, and its module is empty too.
+ * (#9215) Whether an executed program has units and a module with sections, or neither. The report asks this again for
+ * each row, without the source.
  */
-const unitsMatchBinary = (emittedUnits, binaryBytes, source) =>
-  emittedUnits > 0
-    ? binaryBytes > EMPTY_MODULE_BYTES
-    : binaryBytes === EMPTY_MODULE_BYTES && source.replace(COMMENTS_AND_SPACE, "") === "";
+export function unitsMatchBinary(emittedUnits, binaryBytes) {
+  if (!Number.isSafeInteger(emittedUnits) || !Number.isSafeInteger(binaryBytes) || emittedUnits < 0) return false;
+  return emittedUnits > 0 ? binaryBytes > EMPTY_MODULE_BYTES : binaryBytes === EMPTY_MODULE_BYTES;
+}
+/**
+ * Only a source without a statement may have no units: the compiler drops an import that does not resolve without an
+ * error, and its module is empty too.
+ */
+const executionMatchesSource = (emittedUnits, binaryBytes, source) =>
+  unitsMatchBinary(emittedUnits, binaryBytes) && (emittedUnits > 0 || source.replace(COMMENTS_AND_SPACE, "") === "");
 
 /** Same fixed constructor product only. Serialized DATA reports, never a portable capability. */
 export function observePreparedExecutionJobResult(compiler, result, execution, request, source, jobId, workerPid) {
@@ -188,7 +194,7 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     !Array.isArray(emitted) ||
     emitted.length !== physical.length ||
     [original, abi].some((rows) => rows.length > 0 !== emitted.length > 0) ||
-    !unitsMatchBinary(emitted.length, observed.binaryBytes, source) ||
+    !executionMatchesSource(emitted.length, observed.binaryBytes, source) ||
     observed.success !== true ||
     !Array.isArray(observed.errors) ||
     compileResultHasErrors(observed)
@@ -229,10 +235,7 @@ export function validatePreparedExecutionJobResponse(message, request, source, j
     r.backend !== request.backend ||
     r.target !== request.target ||
     r.sourceSha256 !== hash(source) ||
-    !Number.isSafeInteger(r.binaryBytes) ||
-    !Number.isSafeInteger(r.emittedUnits) ||
-    r.emittedUnits < 0 ||
-    !unitsMatchBinary(r.emittedUnits, r.binaryBytes, source)
+    !executionMatchesSource(r.emittedUnits, r.binaryBytes, source)
   )
     fail("active execution job/profile/source reporting mismatch");
 }
