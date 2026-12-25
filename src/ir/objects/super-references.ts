@@ -103,7 +103,7 @@ function superKey(access: SuperProperty, { builder: b, operand, resolver }: Supe
   const name = operand(computed);
   const propertyKey = () => b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [name], irDynamic())!;
   // (#9190) The shared member access guards every key where the build guards keys, so not one that the source spells.
-  if (resolver?.spelledKey?.(computed) !== undefined) return { propertyKey, ...held };
+  if (resolver?.spelledKeys?.(computed).length === 1) return { propertyKey, ...held };
   return {
     propertyKey,
     get: SHARED_MEMBER_ACCESS.helperOf("get_from"),

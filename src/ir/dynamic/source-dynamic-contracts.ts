@@ -28,7 +28,7 @@
  *   result contracts and the flow rule answer from the same provenance.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { spelledKey } from "../analysis/object-flow/keys.js";
+import { spelledKeys } from "../analysis/object-flow/keys.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -534,7 +534,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * failure follows (unknown code is strict, as there).
      */
     readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
-    readonly spelledKey?: (key: ts.Expression) => string | undefined;
+    readonly spelledKeys?: (key: ts.Expression) => readonly string[];
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
@@ -722,9 +722,9 @@ function declarationReceivers(
   };
 }
 
-/** (#9190) {@link spelledKey} of an access in the program of `checker`. */
-const spelledKeyOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
-  spelledKey(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
+/** (#9190) {@link spelledKeys} of an access in the program of `checker`. */
+const spelledKeysOf = (checker: ts.TypeChecker) => (key: ts.Expression) =>
+  spelledKeys(skipOuterExpressions(key), (name) => importedSymbol(checker, identifierValueSymbol(checker, name)));
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
@@ -992,7 +992,7 @@ export function programDynamicContracts(
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
-          ...(input.guardsKeys && { spelledKey: spelledKeyOf(checker) }),
+          ...(input.guardsKeys && { spelledKeys: spelledKeysOf(checker) }),
           dynamicForInPlan: () => (objects.realmFamilies.has("proxy") ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
           topLevelThis,
         }

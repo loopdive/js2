@@ -53,7 +53,7 @@ import {
 } from "../bindings/identifier-read.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
-import { guardedKey, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
+import { guardedMemberRead, type GuardedKeyContext } from "../dynamic/guarded-keys.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
 import {
@@ -582,7 +582,7 @@ export function dynamicMemberRead(
   if (ts.isPropertyAccessExpression(access)) return namedMemberRead(cx.builder, receiver, access.name.text);
   const { argumentExpression: source } = access;
   const key = functionObjectDynamicValue(cx.lowerExpression(source), source, cx);
-  return cx.builder.emitDynMemberGet(receiver, guardedKey(source, key, cx));
+  return guardedMemberRead(receiver, source, key, cx);
 }
 
 export function lowerFunctionObjectMemberCall(

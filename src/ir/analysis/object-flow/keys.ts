@@ -6,6 +6,7 @@ import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts as api } from "../../../ts-api.js";
 import type { Type } from "./known.js";
 import { ANY, INDEX, type Key, SYMBOL } from "./objects.js";
+import { spelledMethodNames } from "./passed-names.js";
 
 /** The text of `const NAME = "text"`. */
 function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | undefined {
@@ -16,14 +17,18 @@ function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | 
   return value && api.isStringLiteralLike(value) ? value.text : undefined;
 }
 
-/** The key that the source spells with `node`: a text, or the name of a constant one, which `symbolOf` follows through imports. */
-export function spelledKey(
+/**
+ * The keys that the source spells with `node`: a text, the name of a constant one, which `symbolOf` follows through
+ * imports, or (#9324) the method names that the calls of a function pass. Else none.
+ */
+export function spelledKeys(
   node: ts.Expression,
   symbolOf: (name: ts.Identifier) => ts.Symbol | undefined,
-): string | undefined {
-  if (api.isStringLiteralLike(node)) return node.text;
+): readonly string[] {
+  if (api.isStringLiteralLike(node)) return [node.text];
   const symbol = api.isIdentifier(node) ? symbolOf(node) : undefined;
-  return symbol && textOfConstant(symbol);
+  const text = symbol && textOfConstant(symbol);
+  return text === undefined ? spelledMethodNames(node, symbolOf) : [text];
 }
 
 /** What a value of `type` spells as a key. */

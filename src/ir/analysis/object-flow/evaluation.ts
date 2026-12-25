@@ -29,7 +29,7 @@ import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
 import { Stores } from "./stores.js";
-import { keysOfType, spelledKey } from "./keys.js";
+import { keysOfType, spelledKeys } from "./keys.js";
 import { isBitOperation, isNegativeInt32, isOnlyInt32, limitOfStep, literal, toInt32 } from "./numbers.js";
 import { convertsOperands, isTruth, shortCircuitOperator } from "./operators.js";
 import type { Audit } from "./audit.js";
@@ -137,8 +137,8 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.constants.get(symbol);
     if (constant !== undefined) return [constant];
-    const text = node && spelledKey(node, (name) => importedSymbol(this.checker, this.symbolOf(name)));
-    if (text !== undefined) return [text];
+    const texts = node ? spelledKeys(node, (name) => importedSymbol(this.checker, this.symbolOf(name))) : [];
+    if (texts.length > 0) return texts;
     return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
   }
 

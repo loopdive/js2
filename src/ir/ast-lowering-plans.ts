@@ -1093,8 +1093,8 @@ export interface IrFromAstResolver
    * the dynamic carrier is not an externref.
    */
   dynamicDeleteSymbol?(site: ts.DeleteExpression): string | undefined;
-  /** (#9190) The text of a computed key that the source spells. Only a build with `guardKeys` answers. */
-  spelledKey?(key: ts.Expression): string | undefined;
+  /** (#9190) The texts that the source spells for a computed key. Only a build with `guardKeys` answers. */
+  spelledKeys?(key: ts.Expression): readonly string[];
   /**
    * (#7471) The delete boxes a raw externref receiver (a Prepared function-local object) onto the carrier, as a read
    * and a write do. Only the Prepared native lane answers, so the ordinary pipeline's delete keeps the dynamic

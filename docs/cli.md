@@ -215,6 +215,9 @@ program shares (prototype pollution). Implies `--ir`; from JavaScript: `{ guardK
   imported one, that is declared with a text: `o["constructor"]` and `o.constructor` work as
   always. A `let`, a member of an `enum` or of a namespace import (`N.K`),
   a default import and `const A = B` spell nothing.
+- In a called method `object[key]()`, `key` may also be a parameter, where every call of its function passes a
+  text: `first("toUpperCase")` for `function first(name) { return (s) => s[name](); }`. The function must
+  be a declaration that is only ever called by its name, and must not be exported.
 - An index, a Symbol, the own `length` and `name` of the program's functions, and methods of
   its own classes and prototypes work as always.
 - A store under `"prototype"` of any function, also one without a prototype, fails: a
