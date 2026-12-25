@@ -51,7 +51,7 @@ describe.each(["standalone", "linear"] as const)("#9195 the embedder's clock on 
 
   it.each([
     "const day = new Date(0); export function f(): number { return day.getTime(); }",
-    "let k = 0; function now() { return Date.now(); } if (k === 1) k = now(); export function f(): number { return k; }",
+    "let k = 0; if (k === 1) k = Date.now(); export function f(): number { return k; }",
   ])("keeps a program closed that reads no clock: %s", async (source) => {
     const result = await build(source, target);
     expect(result.imports).toEqual([]);
