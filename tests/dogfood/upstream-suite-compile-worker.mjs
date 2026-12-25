@@ -33,6 +33,13 @@ function errorText(error, instance) {
   return text;
 }
 
+/** The document of a suite that asks for a page with DOGFOOD_PAGE, as the native oracle has it. */
+async function suitePage() {
+  if (process.env.DOGFOOD_PAGE !== "1") return undefined;
+  const { createTestPage } = await import("./react-test-environment.mjs");
+  return createTestPage().window.document;
+}
+
 /**
  * (#7013) Instantiate a standalone binary with the embedder's services and run its tests
  * through the numeric boundary. A retained host import is a compile-tier
@@ -50,7 +57,7 @@ async function runStandaloneLane(result, durationMs) {
   };
   let instance;
   try {
-    instance = await instantiateStandaloneResult(result);
+    instance = await instantiateStandaloneResult(result, await suitePage());
   } catch (error) {
     if (error instanceof StandaloneHostImportError) {
       emit({
@@ -74,7 +81,7 @@ async function runStandaloneLane(result, durationMs) {
   }
   let run;
   try {
-    run = runStandaloneUpstreamTests(instance);
+    run = await runStandaloneUpstreamTests(instance);
   } catch (error) {
     emit({ compile, wasm: { fatal: renderHarnessThrownText(error, instance), count: 0, statuses: [] } });
     return;

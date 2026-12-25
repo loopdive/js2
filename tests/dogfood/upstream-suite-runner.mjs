@@ -578,9 +578,18 @@ function describe(_name, body) {
   __upstreamBeforeAll.length = beforeAllCount;
   __upstreamAfterAll.length = afterAllCount;
 }
+function __upstreamIsThenable(value) { return Boolean(value) && typeof value.then === "function"; }
+function __upstreamThen(value, next) { return __upstreamIsThenable(value) ? value.then(next) : next(); }
+/** Runs the hooks one after another and waits for those that answer a promise. */
+function __upstreamRunHooks(hooks, from) {
+  for (let index = from; index < hooks.length; index++) {
+    const result = hooks[index]();
+    if (__upstreamIsThenable(result)) return result.then(function() { return __upstreamRunHooks(hooks, index + 1); });
+  }
+}
 function __upstreamRegister(name, body) {
   const hooks = __upstreamBeforeEach.slice();
-  const afterHooks = __upstreamAfterEach.slice();
+  const afterHooks = __upstreamAfterEach.slice().reverse();
   const beforeAllHooks = __upstreamBeforeAll.slice();
   const afterAllHooks = __upstreamAfterAll.slice();
   __upstreamTests.push({
@@ -588,28 +597,20 @@ function __upstreamRegister(name, body) {
     beforeAllHooks,
     afterAllHooks,
     body: function(assertion) {
-      for (let index = 0; index < hooks.length; index++) hooks[index]();
-      let result;
-      try {
-        result = body(assertion);
-      } catch (error) {
-        for (let index = afterHooks.length - 1; index >= 0; index--) afterHooks[index]();
-        throw error;
-      }
-      if (result && typeof result.then === "function") {
+      const end = function() { return __upstreamRunHooks(afterHooks, 0); };
+      return __upstreamThen(__upstreamRunHooks(hooks, 0), function() {
+        let result;
+        try {
+          result = body(assertion);
+        } catch (error) {
+          return __upstreamThen(end(), function() { throw error; });
+        }
+        if (!__upstreamIsThenable(result)) return __upstreamThen(end(), function() { return result; });
         return result.then(
-          function(value) {
-            for (let index = afterHooks.length - 1; index >= 0; index--) afterHooks[index]();
-            return value;
-          },
-          function(error) {
-            for (let index = afterHooks.length - 1; index >= 0; index--) afterHooks[index]();
-            throw error;
-          },
+          function(value) { return __upstreamThen(end(), function() { return value; }); },
+          function(error) { return __upstreamThen(end(), function() { throw error; }); },
         );
-      }
-      for (let index = afterHooks.length - 1; index >= 0; index--) afterHooks[index]();
-      return result;
+      });
     },
   });
 }

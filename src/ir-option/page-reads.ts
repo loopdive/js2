@@ -16,6 +16,8 @@ interface PageReads {
   /** The globals each file reads. */
   readonly files: ReadonlyMap<string, ReadonlySet<string>>;
   readonly globals: ReadonlySet<string>;
+  /** The globals that the program may read as members of `globalThis`. */
+  readonly mirrored: ReadonlySet<string>;
   /** The page's declaration of a global that a program can read. */
   readonly declarationOf: (name: string) => ts.Declaration | undefined;
   /** The page's library, when the program needs a page. */
@@ -80,12 +82,21 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
 
   const warnings: PageWarning[] = [];
   const reads: { readonly file: ts.SourceFile; readonly name: ts.Identifier }[] = [];
+  /** The page's names behind a dot, and those behind `globalThis` itself. */
+  const members: ts.Identifier[] = [];
+  const ofGlobal: ts.Identifier[] = [];
+  /** The files that name `globalThis`; where one does more than read its members, another name may stand for it. */
+  const globalFiles = new Set<ts.SourceFile>();
+  let isRenamed = false;
   const visit = (file: ts.SourceFile, node: ts.Node): void => {
-    if (ts.isIdentifier(node) && symbolOf(node.text)) {
+    if (ts.isIdentifier(node) && node.text === "globalThis") {
+      globalFiles.add(file);
+      isRenamed ||= !(ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node);
+    } else if (ts.isIdentifier(node) && symbolOf(node.text)) {
       const { text: name, parent } = node;
-      if (ts.isPropertyAccessExpression(parent) && parent.expression.getText(file) === "globalThis") {
-        if (LIBRARY_GLOBALS.has(name)) return;
-        warnings.push({ at: node, message: `The IR path does not support 'globalThis.${name}' yet. Write '${name}'.` });
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node && !LIBRARY_GLOBALS.has(name)) {
+        members.push(node);
+        if (parent.expression.getText(file) === "globalThis") ofGlobal.push(node);
       } else if (valueSymbol(node, checker) === symbolOf(name)) {
         if (isAssigned(node)) {
           assigned.add(name);
@@ -102,24 +113,34 @@ export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeCheck
   for (const { file, name } of reads.filter(({ name }) => declarationOf(name.text)))
     byFile.set(file.fileName, (byFile.get(file.fileName) ?? new Set()).add(name.text));
   const globals = new Set([...byFile.values()].flatMap((names) => [...names]));
+  const readOfGlobal = (isRenamed ? members : ofGlobal).filter(({ text }) => declarationOf(text));
+  const mirrored = new Set(readOfGlobal.map(({ text }) => text));
   const used = reads.filter(({ name }) => !ts.isTypeOfExpression(name.parent));
   // What js2 has itself needs no page, but where there is one its functions take only the page's objects.
   const lacking = used.filter(({ name }) => !LIBRARY_GLOBALS.has(name.text));
-  if (globals.size === 0 || !(forPage || lacking.some(({ name }) => globals.has(name.text) && !isGuarded(name)))) {
-    const [first] = lacking;
-    if (globals.size > 0 && first) {
-      const message =
-        `The program asks for '${first.name.text}' before it uses it, so it is compiled to run without a page. ` +
-        `The option platform: "web" gives it one.`;
+  const needsPage = lacking.some(({ name }) => globals.has(name.text) && !isGuarded(name));
+  const [anyName] = [...globals, ...mirrored];
+  if (anyName === undefined || !(forPage || needsPage)) {
+    const [first] = globals.size > 0 ? lacking : [];
+    const withoutPage = `it is compiled to run without a page. The option platform: "web" gives it one.`;
+    if (first) {
+      const message = `The program asks for '${first.name.text}' before it uses it, so ${withoutPage}`;
       warnings.push({ at: first.name, message });
     }
-    return { files: byFile, globals, declarationOf, warnings };
+    const [member] = ofGlobal;
+    if (member) {
+      const message = `Reading 'globalThis.${member.text}' does not show that the program needs a page, so ${withoutPage}`;
+      warnings.push({ at: member, message });
+    }
+    return { files: byFile, globals, mirrored, declarationOf, warnings };
   }
+  for (const { fileName } of mirrored.size > 0 ? globalFiles : [])
+    if (!byFile.has(fileName)) byFile.set(fileName, new Set());
   for (const { name } of used.filter(({ name: { text } }) => !globals.has(text) && !assigned.has(text)))
     warnings.push({
       at: name,
       message: `The IR path does not support '${name.text}' yet. Write 'window.${name.text}'.`,
     });
-  const library = declarationOf([...globals][0]!)!.getSourceFile();
-  return { files: byFile, globals, declarationOf, library, warnings };
+  const library = declarationOf(anyName)!.getSourceFile();
+  return { files: byFile, globals, mirrored, declarationOf, library, warnings };
 }

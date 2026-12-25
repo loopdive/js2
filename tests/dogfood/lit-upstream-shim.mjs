@@ -1,19 +1,11 @@
-// The `assert` surface lit's own tests use, implemented in plain JS so the
-// SAME SOURCE is compiled into the Wasm module and evaluated for the native
-// oracle. Two hand-written shims would let a difference between the shims
-// masquerade as a compiler bug; one source cannot.
-//
-// The member list is not guessed — it is every `assert.*` that appears across
-// the 58 pinned upstream test files. A member outside it throws a named error,
-// which fails identically on both sides and therefore lands in
-// `harness-incompatible` rather than being scored against an approximation.
+// What lit's own tests take from the runner in the browser: mocha's `suite`, `test` and `setup`, and chai's `assert`, in
+// plain JavaScript, so the SAME SOURCE is compiled into the Wasm module and evaluated for the native oracle.
+// A member of `assert` that is missing here fails on both sides, which counts as the harness's failure.
 
-export const LIT_ASSERT_SHIM = `
-var __lastError = "";
-function __recordError(e) {
-  __lastError = e && e.message ? String(e.message) : String(e);
-  return 0;
-}
+/** Mocha's names for the registry of `UPSTREAM_TEST_SHIM`. Its `suiteTeardown` runs at the end, which no test here needs. */
+export const LIT_MOCHA_SHIM = `
+var suite = describe, setup = beforeEach, teardown = afterEach, suiteSetup = beforeAll;
+function suiteTeardown() {}
 function __objectIs(a, b) {
   if (a === b) return a !== 0 || 1 / a === 1 / b;
   return a !== a && b !== b;
@@ -123,16 +115,3 @@ var assert = {
   fail: function (m) { __fail(m || "assert.fail()"); },
 };
 `;
-
-export const LAST_ERROR_EXPORT = `export function __lit_last_error() {\n  return __lastError;\n}`;
-
-/**
- * Wraps one upstream test body in a callable function returning 1 on pass and
- * 0 on failure. The prelude is upstream's own `setup` hook; the body is
- * upstream's own, verbatim.
- */
-export function buildTestFunction(test, { exported = true } = {}) {
-  const asyncKeyword = test.isAsync ? "async " : "";
-  const keyword = exported ? `export ${asyncKeyword}function` : `${asyncKeyword}function`;
-  return `${keyword} ${test.id}() {\n  try {\n${test.prelude}\n${test.body}\n    return 1;\n  } catch (__error) {\n    return __recordError(__error);\n  }\n}`;
-}

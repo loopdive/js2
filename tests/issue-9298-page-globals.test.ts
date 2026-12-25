@@ -198,14 +198,12 @@ it("#9298 leaves a script the names it declares, and a type its name", async () 
 it("#9298 says which uses of a page's global it does not have", async () => {
   const source = `export function f(): number {
     location = "#x" as string & Location;
-    globalThis.document;
     document.body.click();
     return innerWidth;
   }`;
   const { errors } = await compile(source, { ir: true, target: "standalone" });
   expect(errors.map(({ message, line }) => `${line}: ${message}`)).toEqual([
     "2: This assignment does not reach the page. Write 'window.location' for the page's 'location'.",
-    "3: The IR path does not support 'globalThis.document' yet. Write 'document'.",
-    "5: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
+    "4: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
   ]);
 });

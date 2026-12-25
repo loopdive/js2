@@ -242,10 +242,10 @@ export class StandaloneHostImportError extends Error {
 
 /**
  * Validate and instantiate a standalone compile result with the embedder's
- * services as its only imports. Throws `StandaloneHostImportError` when the consumer or any
+ * services as its only imports, on the page of `domRoot` if there is one. Throws `StandaloneHostImportError` when the consumer or any
  * linked provider declares a host import.
  */
-export async function instantiateStandaloneResult(result) {
+export async function instantiateStandaloneResult(result, domRoot) {
   const providers = result.linkedModules ?? [];
   const linkNamespaces = new Set(providers.map((provider) => provider.namespace));
   const hostImports = [];
@@ -256,9 +256,15 @@ export async function instantiateStandaloneResult(result) {
   if (providers.length > 0) {
     // Loaded lazily: the JS-host runner imports this module without the compiler.
     const { instantiateLinkedProject } = await import("../../src/index.ts");
-    return instantiateWithServices(async (imports) => (await instantiateLinkedProject(result, imports)).instance);
+    return instantiateWithServices(
+      async (imports) => (await instantiateLinkedProject(result, imports)).instance,
+      domRoot,
+    );
   }
-  return instantiateWithServices(async (imports) => (await WebAssembly.instantiate(result.binary, imports)).instance);
+  return instantiateWithServices(
+    async (imports) => (await WebAssembly.instantiate(result.binary, imports)).instance,
+    domRoot,
+  );
 }
 
 /** Run every queued native Promise job; `false` when the queue never went quiet. */
@@ -274,13 +280,13 @@ export function drainStandaloneMicrotasks(exports) {
 }
 
 /** Runs the module's timers as they fall due until the test settles, and says why it did not. */
-function waitForTimers(instance) {
+async function waitForTimers(instance) {
   const exports = instance.exports;
   const deadline = performance.now() + TIMER_BUDGET_MS;
   let thrown = "";
   while (Number(exports.upstreamStandaloneOutcome()) === 2) {
     try {
-      const next = runNextTimer(exports, deadline);
+      const next = await runNextTimer(exports, deadline);
       if (next === "ran") continue;
       if (thrown) return thrown;
       return next === "late"
@@ -296,7 +302,7 @@ function waitForTimers(instance) {
 const renderTrap = (thrown, instance) => `trap: ${renderHarnessThrownText(thrown, instance)}${trapFrames(thrown)}`;
 
 /** Run one registered test through the numeric boundary. */
-function runStandaloneTest(instance, index, onStart) {
+async function runStandaloneTest(instance, index, onStart) {
   const exports = instance.exports;
   const name = readText(exports, TEXT_NAME, index);
   onStart?.(index, name);
@@ -306,7 +312,7 @@ function runStandaloneTest(instance, index, onStart) {
     outcome = Number(exports.upstreamStandaloneStart(index));
     if (outcome === 2) {
       const quiet = drainStandaloneMicrotasks(exports);
-      const waited = waitForTimers(instance);
+      const waited = await waitForTimers(instance);
       outcome = Number(exports.upstreamStandaloneOutcome());
       if (outcome === 2)
         error = quiet ? waited : "standalone: async test never settled (microtask queue did not go quiet)";
@@ -338,14 +344,14 @@ function assertBoundary(instance) {
  * shape the JS-host worker reports, so the suite summaries are lane-agnostic.
  * `startIndex` / `onResult` serve the isolated runner below.
  */
-export function runStandaloneUpstreamTests(instance, { startIndex = 0, onStart, onResult } = {}) {
+export async function runStandaloneUpstreamTests(instance, { startIndex = 0, onStart, onResult } = {}) {
   assertBoundary(instance);
   const count = Number(instance.exports.upstreamStandaloneCount());
   const names = [];
   const statuses = [];
   const errors = [];
   for (let index = startIndex; index < count; index++) {
-    const result = runStandaloneTest(instance, index, onStart);
+    const result = await runStandaloneTest(instance, index, onStart);
     onResult?.(result);
     names.push(result.name);
     statuses.push(result.passed);
@@ -442,7 +448,7 @@ export async function standaloneRunWorkerMain({ binary, startIndex }, post) {
     return;
   }
   post({ type: "count", count: Number(instance.exports.upstreamStandaloneCount()) });
-  runStandaloneUpstreamTests(instance, {
+  await runStandaloneUpstreamTests(instance, {
     startIndex,
     onStart: (index, name) => post({ type: "start", index, name }),
     onResult: (result) => post({ type: "result", ...result }),

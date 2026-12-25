@@ -46,6 +46,8 @@ export type Wire =
   | { readonly p: number }
   /** A function of the program. */
   | { readonly f: number }
+  /** An object of the program that listens to events. */
+  | { readonly l: number }
   /** An error: its name and message, and whether it is a `DOMException`. */
   | { readonly e: readonly [name: string, message: string, dom: boolean] }
   /** The bytes of a buffer, a character each, and the name of its class. */
@@ -57,8 +59,16 @@ export type PageRequest =
   /** The global of the page. One whose reading fails fails again at each use, as it would where the program reads it. */
   | readonly [operation: "global", name: string]
   | readonly [operation: "get", object: number, member: string]
+  | readonly [operation: "has", object: number, member: string]
+  /** Answers whether the object has the member. Without it, nothing is set. */
   | readonly [operation: "set", object: number, member: string, value: Wire]
   | readonly [operation: "call" | "new", object: number, member: string, args: readonly Wire[]]
+  /** The object's member, a class, as an object with members of its own. */
+  | readonly [operation: "class", object: number, member: string]
+  /** Registers a class of the program, which is its function `type`, as a custom element. */
+  | readonly [operation: "define", registry: number, name: string, type: number, description: Wire, options: Wire]
+  /** A new element of such a class, for the class's own constructor. */
+  | readonly [operation: "element", type: number]
   /** Whether the value is an instance of the member, a class. */
   | readonly [operation: "instance", object: number, member: string, value: Wire]
   /** The functions of the program that a promise calls once it is settled. */

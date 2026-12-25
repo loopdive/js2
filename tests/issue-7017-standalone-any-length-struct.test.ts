@@ -125,7 +125,7 @@ describe("#7017 standalone `.length` on an any user-struct receiver is the real 
     expect(result.success, JSON.stringify(result.errors?.slice(0, 3))).toBe(true);
     const instance = await instantiateStandaloneResult(result);
     (instance.exports.__module_init as (() => void) | undefined)?.(); // deferTopLevelInit
-    const run = runStandaloneUpstreamTests(instance);
+    const run = await runStandaloneUpstreamTests(instance);
     expect(run.statuses, JSON.stringify(run.errors)).toEqual([true, false, false, true]);
     expect(run.errors[1]).toContain("toEqual mismatch");
     expect(run.errors[2]).toContain("toEqual mismatch");

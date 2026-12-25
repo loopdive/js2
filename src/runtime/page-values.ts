@@ -34,3 +34,7 @@ export function bytesOf(text: string, tag: string): ArrayBuffer | Uint8Array {
 }
 
 export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
+
+/** Whether a program that sets `member` changes the page: a new entry of a map such as `dataset` does too. */
+export const hasMember = (object: Holder, member: string): boolean =>
+  member in object || tagOf(object) === "DOMStringMap" || tagOf(object) === "Storage";

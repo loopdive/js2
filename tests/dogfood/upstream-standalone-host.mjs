@@ -1,5 +1,5 @@
 // The services a module on the IR path asks of its embedder (src/shared/contracts/host-time.ts, page-abi.ts), as a suite
-// answers them: Node's clocks, a page without a document, and timers the suite waits for between the module's calls.
+// answers them: Node's clocks, the page the suite gives, and timers the suite waits for between the module's calls.
 import { performance } from "node:perf_hooks";
 
 import { PageHost } from "../../src/runtime/page-host.ts";
@@ -16,11 +16,11 @@ export const isEmbedderService = ({ module, name }) =>
 /** When the timers of a module are due, by its exports. */
 const alarms = new WeakMap();
 
-/** The instance `instantiate` makes of a module that may import these services. */
-export async function instantiateWithServices(instantiate) {
-  const alarm = { due: Infinity };
+/** The instance `instantiate` makes of a module that may import these services, on the page of `domRoot` if there is one. */
+export async function instantiateWithServices(instantiate, domRoot) {
+  const alarm = { due: Infinity, hasPage: domRoot !== undefined };
   let instance;
-  const page = new PageHost({ root: undefined, exports: () => instance?.exports, afterCall() {} });
+  const page = new PageHost({ domRoot }, () => instance?.exports);
   const env = {
     [EMBEDDER_CLOCK.name]: () => Date.now(),
     [EMBEDDER_MONOTONIC_CLOCK.name]: () => performance.now(),
@@ -32,13 +32,22 @@ export async function instantiateWithServices(instantiate) {
   return instance;
 }
 
-/** Waits for the module's next timer and runs what is due, if that is before `deadline`: "ran", "late" or "none". */
-export function runNextTimer(exports, deadline) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Waits for the module's next timer and runs what is due, if that is before `deadline`: "ran", "late" or "none". A page
+ * can call the module by itself, so where there is one, "ran" also says that the page had its turn.
+ */
+export async function runNextTimer(exports, deadline) {
   const alarm = alarms.get(exports);
+  const now = performance.now();
+  if (alarm.due > now && alarm.hasPage && now < deadline) {
+    await sleep(Math.min(alarm.due - now, 1));
+    return "ran";
+  }
   if (alarm.due === Infinity) return "none";
   if (alarm.due > deadline) return "late";
-  const rest = alarm.due - performance.now();
-  if (rest > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, rest);
+  if (alarm.due > now) await sleep(alarm.due - now);
   // A timer that throws does not keep the others from running (`wake-host.ts`).
   alarm.due = 0;
   exports[RESUME]();
