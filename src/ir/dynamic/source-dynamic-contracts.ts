@@ -51,6 +51,7 @@ import {
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
@@ -59,6 +60,7 @@ import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
+  refuseReplacedGlobal,
   unboundProgramGlobal,
   type UnboundGlobalName,
   mayReadComputedKey,
@@ -69,7 +71,7 @@ import {
   unchangedGlobalMember,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
-import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
+import { iteratesByProtocol, type LegalizationProgram, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
@@ -155,6 +157,8 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
 const REENTRANT_CONVERSION_FAMILIES = ["array", "regexp", "proxy", "json"] as const;
+const needsSharedFunctions = ({ sitesOf }: DynamicImports, { realmFamilies }: ProgramObjects): boolean =>
+  sitesOf.size > 0 || REENTRANT_CONVERSION_FAMILIES.some((family) => realmFamilies.has(family));
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -587,6 +591,7 @@ export interface DynamicSourceInput {
   /** The oracle binding resolution asks; absent: the checker's. */
   readonly oracle?: TypeOracle;
   readonly policy: SourcePolicy;
+  readonly libraryRole?: LibraryRole;
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
   readonly exportCarrierProjection?: "standalone-native";
@@ -756,7 +761,7 @@ export function programDynamicContracts(
     readonly receivesObject?: (fn: ts.Node) => boolean;
   },
 ): ProgramDynamicContracts {
-  const { checker } = input;
+  const { checker, libraryRole } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
   const exportedAsValue = remembered((fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input));
   const hostCalled = (fn: ts.FunctionDeclaration): boolean =>
@@ -797,6 +802,8 @@ export function programDynamicContracts(
     nativeDynamicLane(policy) &&
     (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || scriptReceiverWrites)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
+  const wholeRuntime = libraryRole !== undefined;
+  if (libraryRole === "library") refuseReplacedGlobal(sourceFiles);
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
   const globalNames = programGlobalNames(checker, sourceFiles);
@@ -811,6 +818,7 @@ export function programDynamicContracts(
         isScriptThis: (node) => topLevelThis(node) === "script",
         globals,
         scriptReceiverWrites,
+        sharesGlobalObject: wholeRuntime,
         scriptGoal: isScript,
         evalGlobalNames,
         libraryNames: libraryGlobals(sourceFiles),
@@ -862,12 +870,13 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       globalNames: readableGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals, globalNames),
-      inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts).numberVectors.isInPlace,
+      inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
       throwsErrors: input.unlowerableBodies?.throwsErrors,
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
+    wholeRuntime,
   });
   const { held: objects, costs } = facts;
   // (#8720) The realm's caller exists only where module-init installs it.
@@ -882,11 +891,7 @@ export function programDynamicContracts(
   const provenance = provenanceOf(objects.realmFamilies.has("bigint"));
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
-    (builtinCaller ||
-    imports.sitesOf.size > 0 ||
-    REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
-      ? sharedFunctionFallback
-      : undefined);
+    (builtinCaller || needsSharedFunctions(imports, objects) ? sharedFunctionFallback : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
     ownStartup,
     sourceGoal,
@@ -976,7 +981,8 @@ export function programDynamicContracts(
           mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () => builtinCaller,
+          // (#8635) A library's initialization has installed one that knows every built-in.
+          realmBuiltinCaller: () => builtinCaller && libraryRole !== "on-library",
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
