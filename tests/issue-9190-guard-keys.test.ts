@@ -223,6 +223,18 @@ describe("#9190 guardKeys", () => {
     expect(api.p!()).toBe("NaN");
   });
 
+  it("guards the instances that have a struct (#8948)", async () => {
+    // Only a script on its own gets structs. It throws if a key finds what the program did not store.
+    const script = `function P(a) { this.a = a; this.list = [1, 2]; }
+      P.prototype.get = function (k) { return this[k]; };
+      P.prototype.at = function (k) { return this.list[k]; };
+      const names = ["constructor", "push", "a", "0"], p = new P(3);
+      const found = [p.get(names[0]), p.at(names[1]), p.get(names[2]), p.at(names[3]), p.at(1)];
+      if (found.join() !== ",,3,1,2") throw new Error(found.join());`;
+    const result = await compile(script, { allowJs: true, fileName: "main.js", guardKeys: true });
+    await expect(WebAssembly.instantiate(result.binary as BufferSource, {})).resolves.toBeDefined();
+  });
+
   it("is never left out in silence", async () => {
     const program = "export function p(k) { return ({})[k] === undefined; }";
     // A caller in JavaScript may pass any truthy value.
