@@ -4,7 +4,6 @@
 // walks of `src/resolve.ts`, `consumer-driven-barrels.ts` and `cjs-loader-graph.ts`.
 
 import { extractRequireSpecifier } from "../cjs-rewrite.js";
-import { isPythonFile } from "../compiler/python-modules.js";
 import { ts } from "../ts-api.js";
 
 function scriptKind(filePath: string): ts.ScriptKind {
@@ -15,9 +14,7 @@ function scriptKind(filePath: string): ts.ScriptKind {
 
 /** Parse one file of a module graph, with parent links. */
 export function parseModule(filePath: string, content: string): ts.SourceFile {
-  // (#9504) A Python file imports nothing that this graph knows.
-  const script = isPythonFile(filePath) ? "" : content;
-  return ts.createSourceFile(filePath, script, ts.ScriptTarget.Latest, true, scriptKind(filePath));
+  return ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind(filePath));
 }
 
 export function bindingNames(name: ts.BindingName, out: Set<string>): void {

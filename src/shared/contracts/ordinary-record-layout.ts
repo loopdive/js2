@@ -13,13 +13,20 @@ export const FRESH_RECORD_VALUES = {
   [DISTINCT_RECORD_INITIALIZER]: [4, 5, 6],
 } as const;
 
+/** The hash of a property name: FNV-1a over its code units, stored with the sign bit, which tells it from none. */
+export const NAME_HASH = Object.freeze({
+  offset: 0x811c9dc5 | 0,
+  prime: 0x01000193,
+  computed: 0x80000000 | 0,
+} as const);
+
 /** UTF-16 FNV-1a in the stored hashed-string representation. */
 export function nativeStringLiteralHash(value: string): number {
-  let hash = 0x811c9dc5 | 0;
+  let hash: number = NAME_HASH.offset;
   for (let index = 0; index < value.length; index++) {
-    hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193);
+    hash = Math.imul(hash ^ value.charCodeAt(index), NAME_HASH.prime);
   }
-  return (hash & 0x7fffffff) | 0x80000000 | 0;
+  return hash | NAME_HASH.computed;
 }
 
 export const FRESH_RECORD_SLOT_BITS = 3;

@@ -1,9 +1,10 @@
 ---
 id: 9504
 title: "Import Python files into TypeScript, in one Wasm module"
-status: in-progress
+status: done
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -56,3 +57,30 @@ directions. An instance stays the same object: its wrapper is kept in the struct
 **Acceptance.** Both backends; numbers, strings, truth values, lists, instances, None, defaults, exceptions, output in
 order; JavaScript programs byte-identical; Python programs alone unchanged; no Python code loaded for a program without
 a `.py` file; an adversarial review.
+
+## Result
+
+Works on WasmGC and linear memory, from files in memory and from disk, with `optimize`, source maps and dynamic
+`import()`. Tests: `tests/issue-9504-python-import.test.ts` (21).
+
+**Cost of the border**, measured 2026-12-25 on Node 22 with main ed3a1692 merged in, in milliseconds, the same functions
+once in Python and once in TypeScript:
+
+| | with Python, WasmGC | TypeScript, WasmGC | with Python, linear | TypeScript, linear |
+| --- | --- | --- | --- | --- |
+| 1,000,000 calls of `add` | 13.5 | 0.5 | 25.4 | 0.5 |
+| 10 lists of 100,000 numbers | 30.2 | 11.7 | 44.4 | 11.9 |
+| 100,000 instances | 17.4 | 12.1 | 23.8 | 17.2 |
+| one call, 10,000,000 rounds of a loop | 6.9 | 6.0 | 6.9 | 5.5 |
+| module, bytes | 91,340 | 94,595 | 125,717 | 132,333 |
+
+A call over the border costs about 15 to 25 ns, because its values are checked and boxed. Inside a function Python code is
+about as fast as TypeScript. Calls with many small arguments are what to improve next.
+
+**Review.** One with fresh context found a crash for classes without `__init__`, Python text changed by `define`,
+defaults of the wrong type that failed at every call, wrong code for members named `toString`, clashing names, and
+refusals that named a file the user does not have. All are fixed, with tests. Not taken: a mark for functions whose
+result no analysis may guess, in place of the placeholders' written answers. That would touch every analysis, and the
+review found no wrong result.
+
+**Known limits** are in the README of the folder. Next: TypeScript functions and classes used from Python.

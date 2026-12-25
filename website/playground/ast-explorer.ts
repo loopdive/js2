@@ -9,19 +9,10 @@
 // that the compiler handles a real 230 KB parser graph, in the visitor's own
 // browser, on their own input.
 //
-// Two things about the compiled module are load-bearing here:
-//
-//   1. It is a JS-HOST build, so it needs an import object. The compile emitted
-//      an adapter manifest describing that import plan; we ship it as JSON and
-//      hand it to `buildCompiledAdapterImports`. (The CLI's generated
-//      `.imports.js` helper does the same thing, but its `from "js2wasm"`
-//      specifier cannot resolve from a statically-served file — and the
-//      playground already has the runtime loaded, so we call it directly.)
-//   2. `exports.parse` returns an opaque WasmGC handle. `wrapExports` is what
-//      walks that node graph back into plain JS objects; without it every AST
-//      node inspects as `{}`.
+// The module needs no imports. `exports.parse` answers an opaque handle, and `wrapExports` walks the tree behind it into
+// plain JS objects and turns the parser's SyntaxError into a JavaScript one.
 
-import { buildCompiledAdapterImports, instantiateWasm, wrapExports } from "../../src/runtime.js";
+import { wrapExports } from "../../src/runtime.js";
 
 export interface AstRange {
   start: number;
@@ -115,11 +106,6 @@ export class AstExplorer {
    */
   showsEditorSource = true;
 
-  /** Host-boundary facts captured at load; surfaced only on a parse failure. */
-  private boundary: { nativeBuiltins: boolean; setInstance: boolean; exportCount: number } | null = null;
-  /** Did a known-good one-token parse round-trip at load? See the canary in `load`. */
-  private boundaryLive = true;
-
   private pendingSource: { code: string; mapsToEditor: boolean } | null = null;
   private lastRendered: { code: string; kind: AstSourceKind; options: AcornOptions } | null = null;
 
@@ -189,71 +175,13 @@ export class AstExplorer {
 
     this.loading = (async () => {
       this.setStatus("Loading acorn.wasm …", "info");
-      const [wasmResp, manifestResp, metaResp] = await Promise.all([
-        fetchFirst("acorn.wasm"),
-        fetchFirst("acorn.manifest.json"),
-        fetchFirst("meta.json"),
-      ]);
-      const [bytes, manifest, meta] = await Promise.all([
-        wasmResp.arrayBuffer(),
-        manifestResp.json(),
-        metaResp.json() as Promise<AcornMeta>,
-      ]);
-
-      const imports = buildCompiledAdapterImports(manifest);
-      const { instance, nativeBuiltins } = await instantiateWasm(
-        bytes,
-        imports.env,
-        imports.string_constants,
-        imports.string_constants16,
-      );
-      // Exports-backed capabilities (closure wrapping, struct reads) need the
-      // instance handed back before anything is called.
-      const wired = typeof imports.setInstance === "function";
-      imports.setInstance?.(instance);
-
-      // (#5337) Keep what the host boundary was actually given. On
-      // JavaScriptCore a parse fails with `__call_fn_0 is not available` and
-      // acorn's own "ecmaVersion is required" warning — i.e. the module could
-      // read neither the options object nor its own exports — while the same
-      // build is fine under V8. These three facts separate the candidate
-      // mechanisms (which instantiation branch ran, whether the export set was
-      // published, how large it is), and they are the ones no stack trace
-      // carries. Reported only when a parse throws.
-      this.boundary = {
-        nativeBuiltins,
-        setInstance: wired,
-        exportCount: Object.keys(instance.exports).length,
-      };
-
-      const exports = wrapExports(instance, {
-        signatures: manifest.exportSignatures,
-        boundaryPolicies: manifest.exportBoundaries,
-      });
-      if (typeof exports.parse !== "function") {
-        throw new Error("compiled acorn exposes no callable `parse`");
-      }
-      this.parse = exports.parse as (src: string, opts: AcornOptions) => AstNode;
+      const [wasmResp, metaResp] = await Promise.all([fetchFirst("acorn.wasm"), fetchFirst("meta.json")]);
+      const [bytes, meta] = await Promise.all([wasmResp.arrayBuffer(), metaResp.json() as Promise<AcornMeta>]);
+      const { instance } = await WebAssembly.instantiate(bytes);
+      const { parse } = wrapExports(instance);
+      if (typeof parse !== "function") throw new Error("compiled acorn exposes no callable `parse`");
+      this.parse = parse;
       this.meta = meta;
-
-      // (#5337) Canary: prove the host boundary is live before the panel trusts
-      // it. An instance whose export set was never published parses ANYWAY, but
-      // wrongly — it cannot read the options object, so acorn falls back to its
-      // defaults and then dies deep inside on a null keyword table. Reproduced
-      // under V8 by skipping `setInstance`: acorn warns "ecmaVersion is
-      // required" and throws "Cannot read properties of null (reading
-      // 'replace')" — the exact pair reported from iOS Safari. Checking a
-      // one-token parse here turns that into a statement about the boundary
-      // instead of a confusing error about the user's source.
-      try {
-        const canary = this.parse("0", { ecmaVersion: 2022, sourceType: "module" }) as {
-          body?: { expression?: { value?: unknown } }[];
-        };
-        this.boundaryLive = canary.body?.[0]?.expression?.value === 0;
-      } catch {
-        this.boundaryLive = false;
-      }
-
       this.setStatus("", "info");
     })();
 
@@ -308,24 +236,7 @@ export class AstExplorer {
     } catch (error) {
       this.lastRendered = null;
       this.treeEl.replaceChildren();
-      const message = error instanceof Error ? error.message : String(error);
-      // A genuine SyntaxError from acorn is about the SOURCE and needs no
-      // machine details; anything else came out of the host boundary, and there
-      // the boundary facts are the whole diagnosis (#5337).
-      const isSyntax = error instanceof Error && error.name === "SyntaxError";
-      const b = this.boundary;
-      const detail =
-        isSyntax || !b
-          ? ""
-          : ` — [${b.nativeBuiltins ? "native js-string" : "js-string polyfill"}, ` +
-            `setInstance ${b.setInstance ? "ok" : "MISSING"}, ${b.exportCount} exports]`;
-      this.setStatus(
-        this.boundaryLive
-          ? `Parse error: ${message}${detail}`
-          : `The compiled parser loaded but its host boundary is not live, so it cannot read ` +
-              `parse options — the error below is a symptom, not your source. ${message}${detail}`,
-        "error",
-      );
+      this.setStatus(`Parse error: ${error instanceof Error ? error.message : String(error)}`, "error");
       this.renderHeader(null);
       return false;
     }
@@ -512,11 +423,6 @@ function renderLeaf(label: string, value: unknown, depth: number): HTMLElement {
 
   const val = document.createElement("span");
   val.className = "ast-value";
-  // Booleans cross the Wasm boundary as i32 0/1 — a known marshalling quirk of
-  // the compiled parser (the same one tests/dogfood/acorn-corpus.mjs classifies
-  // as QUIRK rather than a real divergence). Showing the raw 0/1 would read as
-  // a parser bug, so name the field's own shape instead of guessing: only the
-  // literal numbers are ambiguous, and acorn's flag fields are exactly these.
   val.textContent = value === null ? "null" : Array.isArray(value) ? `[${value.length}]` : String(value);
   row.appendChild(val);
   return row;

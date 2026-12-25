@@ -6,7 +6,7 @@ import type { PipelineInput } from "../compiler.js";
 import type { CompileResult } from "../index.js";
 import type { AbortBodies } from "../ir/control-flow/abort-bodies.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
-import { preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
+import { defersTopLevelInit, preparedBackendTarget, type resolveCompileTargetProfile } from "../target-profile.js";
 import {
   preparedBackendOptions,
   type IrProgramPresentationRequest,
@@ -18,7 +18,7 @@ import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "onSourcesLowered" | "joinSources"> & {
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "joinSources"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
   };
@@ -44,11 +44,12 @@ export function preparedPresentationRequest(
       entrySource: entryAst.sourceFile,
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
-      deferTopLevelInit: options.deferTopLevelInit === true,
+      deferTopLevelInit: defersTopLevelInit(options),
       ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
+      isCommand: targetProfile.environment === "wasi",
+      yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
       literalDynamicCodeSources,
-      onSourcesLowered: input.onSourcesLowered,
       joinSources: input.joinSources,
     },
     backendOptions,
@@ -87,6 +88,7 @@ export function preparedPipelineArtifacts(
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,
+    startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
     exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,
