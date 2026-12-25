@@ -2,12 +2,10 @@
 //
 // (#8873) Writes `src/stdlib/generated/intl-library.ts`: the library that gives a program the object Intl, as JavaScript
 // texts by the members of Intl that need them. It joins `src/stdlib/intl` with FormatJS, `third_party/formatjs`. `--check` only
-// says whether the file is current.
-import { readFileSync, writeFileSync } from "node:fs";
-import { relative } from "node:path";
+// says whether the file is current; with INTL_SIZES=1 in the environment it prints the size of each part.
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { format, resolveConfig } from "prettier";
+import { writeGenerated } from "./lib/generated-library.mjs";
 import { formatjsSources } from "../third_party/formatjs/sources.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -21,7 +19,7 @@ const FORMATJS = {
   ListFormat: ["listformat"],
   RelativeTimeFormat: ["relativetimeformat", "numberformat", "pluralrules"],
   DisplayNames: ["displaynames"],
-  DateTimeFormat: ["datetimeformat", "numberformat"],
+  DateTimeFormat: ["datetimeformat"],
   DurationFormat: ["durationformat", "numberformat", "listformat"],
   Collator: ["collator"],
 };
@@ -138,17 +136,4 @@ const constant = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0
 /** The parts of the library in the order in which they run, each with the members of Intl that need it; no name: all do. */
 export const INTL_PARTS: readonly { readonly members: string; readonly text: string }[] = ${JSON.stringify(parts)};
 `;
-const text = await format(constant, { ...(await resolveConfig(OUTPUT)), filepath: OUTPUT });
-const path = relative(ROOT, OUTPUT);
-const current = () => {
-  try {
-    return readFileSync(OUTPUT, "utf8");
-  } catch {
-    return undefined;
-  }
-};
-if (!process.argv.includes("--check")) writeFileSync(OUTPUT, text);
-else if (current() !== text) {
-  console.error(`${path} is not current: run node scripts/build-intl-library.mjs`);
-  process.exitCode = 1;
-}
+await writeGenerated([{ path: OUTPUT, text: constant }], "scripts/build-intl-library.mjs");

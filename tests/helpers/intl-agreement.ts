@@ -7,11 +7,25 @@ import { agreesWithNode, runnerOptions } from "./prepared-node-agreement.js";
 export const intlAgreesWithNode = (types: readonly string[], answers: string): Promise<void> =>
   agreesWithNode(
     `
-var types = [${types.map((name) => `Intl.${name}`).join(", ")}], parts = [typeof Intl];
+var types = [${types.map((name) => `Intl.${name}`).join(", ")}];
+var parts = [typeof Intl];
+function isConstructor(f) {
+  try { Reflect.construct(function () {}, [], f); } catch (e) { return false; }
+  return true;
+}
+function describe(object, key) {
+  var own = Object.getOwnPropertyDescriptor(object, key), f = own.get || own.value;
+  parts.push(String(key), typeof own.get, typeof own.set, own.writable, own.enumerable, own.configurable, typeof f);
+  if (typeof f === "function") parts.push(f.name, f.length, isConstructor(f), Object.hasOwn(f, "prototype"));
+}
 for (var i = 0; i < types.length; i++) {
-  var C = types[i], proto = Object.getOwnPropertyDescriptor(C, "prototype");
-  parts.push(C.name, C.length, proto.writable, proto.enumerable, proto.configurable, C.prototype.constructor === C,
-    Object.prototype.toString.call(C.prototype), Object.keys(C.prototype).length);
+  var C = types[i], P = C.prototype, keys = Reflect.ownKeys(P).map(String).sort();
+  describe(C, "prototype");
+  describe(C, "supportedLocalesOf");
+  parts.push(C.name, C.length, isConstructor(C), Object.isExtensible(C), Object.getPrototypeOf(C) === Function.prototype,
+    Object.getPrototypeOf(P) === Object.prototype, P.constructor === C, Object.prototype.toString.call(P), keys);
+  for (var j = 0; j < keys.length; j++) if (keys[j][0] !== "S") describe(P, keys[j]);
+  try { parts.push(typeof C("en")); } catch (e) { parts.push(e.name); }
 }
 ${answers}
 var out = parts.join("|");`,

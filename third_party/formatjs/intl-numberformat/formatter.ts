@@ -1,6 +1,6 @@
 // js2: number formatting on internal slots alone, for Intl.NumberFormat and for the formatters that print numbers.
 import {CreatePartsArray} from '#packages/ecma402-abstract/CreatePartsArray.js'
-import {joinNumberParts} from '#packages/ecma402-abstract/NumberFormat/FormatNumeric.js'
+import {joinParts} from '#packages/ecma402-abstract/utils.js'
 import {FormatNumericToString} from '#packages/ecma402-abstract/NumberFormat/FormatNumericToString.js'
 import {InitializeNumberFormat} from '#packages/ecma402-abstract/NumberFormat/InitializeNumberFormat.js'
 import {PartitionNumberPattern} from '#packages/ecma402-abstract/NumberFormat/PartitionNumberPattern.js'
@@ -43,7 +43,7 @@ export function createNumberFormat(locale: string, options: unknown): any {
 }
 
 export function formatNumber(slots: any, value: unknown): string {
-  return joinNumberParts(PartitionNumberPattern(slots, ToIntlMathematicalValue(value)))
+  return joinParts(PartitionNumberPattern(slots, ToIntlMathematicalValue(value)))
 }
 
 /** The parts of a number that is already a BigDecimal. */

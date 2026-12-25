@@ -82,22 +82,30 @@ English is the only language so far. Other languages, `Segmenter`, other calenda
 
 - **Programs that do not name `Intl`:** the 805 programs of `scripts/prepared-byte-identity.mts` have the same bytes as main `36e68408b1`.
 - **test262, library in node:** the 939 files of the eight constructors pass, but for 152 that need another language, another calendar,
-  Temporal or a second realm (`tests/issue-8873-intl-objects.test.ts` has the rule).
+  Temporal or a second realm (all listed in `tests/fixtures/intl402-later.json`).
 - **Against the `Intl` of node 24 (ICU 78.3):** of 398,772 offsets and names of time zones 2 differ (America/Havana, November 2026). Of 72,200
   comparisons of texts 80 differ, all with ideographs outside the main blocks (their ranks are 600 KB and left out).
 - **Compiled (WasmGC, not optimized), with the realm:**
 
 | Program | Module | gzip | Compile time | Memory |
 | --- | --- | --- | --- | --- |
-| `typeof Intl` | 459 KB | 118 KB | 12.5 s | 647 MB |
-| `NumberFormat` | 1,021 KB | 239 KB | 30.3 s | 1,106 MB |
-| `ListFormat`, `DisplayNames`, `Collator` | 1,426 KB | 323 KB | 32.2 s | 925 MB |
-| `DateTimeFormat` | 2,464 KB | 430 KB | 58.7 s | 1,088 MB |
-| all | 3,278 KB | 592 KB | 74.0 s | 1,445 MB |
+| `typeof Intl` | 458 KB | 117 KB | 14.5 s | 641 MB |
+| `NumberFormat` | 1,018 KB | 238 KB | 40.1 s | 1,052 MB |
+| `ListFormat`, `DisplayNames`, `Collator` | 1,427 KB | 324 KB | 40.0 s | 1,071 MB |
+| `DateTimeFormat` | 2,108 KB | 358 KB | 52.8 s | 1,333 MB (runs with a heap of 700 MB) |
+| all | 3,272 KB | 591 KB | 81.9 s | 1,603 MB |
 
-Two compiles at a time on four cores. **Compile time and memory are the open point**: a test worker with 1 GB cannot compile all of them at once, and
+Two compiles at a time on four cores. **Compile time and memory are the open point**: a test worker with a heap of 1 GB cannot compile all of them at once, and
 most files of `intl402` include `testIntl.js`, which names nearly all. Before CI counts that folder, the library has to be compiled once and
 stored (#9333).
+
+**Limits:** as every library, `Intl` joins only a program compiled with `allowJs`, which the option `--ir` and the command line always set; the
+internal entry without it now has no `Intl` object, where #8136 had one that could only answer its names. A name that is put together at
+run time (`globalThis["In" + "tl"]`) brings nothing.
+
+**Review** (fresh context, 15 findings): fixed are the names inherited from `Object.prototype` that hid constructors, short names of `DisplayNames`,
+lists without a generator, double parsing, copied boilerplate of the build scripts, dead exports, and weak tests. Two differences to node in
+rare formats of `DateTimeFormat` go to #9333.
 
 ## Acceptance criteria
 

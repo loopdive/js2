@@ -9,7 +9,8 @@ parts.push(["z", "ä", "a", "Z", "résumé", "resume"].sort(new Intl.Collator("e
 parts.push(new Intl.Collator("en", { sensitivity: "base" }).compare("a", "Á"));
 parts.push(new Intl.Collator("en", { numeric: true }).compare("a10", "a9"));
 parts.push(new Intl.ListFormat("en").format(["a", "b", "c"]));
-parts.push(new Intl.DisplayNames("en", { type: "region" }).of("DE"));`;
+parts.push(new Intl.DisplayNames("en", { type: "region" }).of("DE"));
+parts.push(new Intl.DisplayNames("en", { type: "region", style: "narrow" }).of("US"));`;
 
 it(
   "have the answers and the descriptors of node",

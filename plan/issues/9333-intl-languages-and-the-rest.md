@@ -44,6 +44,10 @@ And without a file of their own: `toLocaleString`, `localeCompare` and `toLocale
 4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles.
 5. **Agreement** of `Number.prototype.toLocaleString` and the others: they call the library where the program has it.
 
+6. **Two differences to node in `DateTimeFormat`**, allowed by ECMA-402 but unexpected: `formatRange` with `{ month: "long", day: "numeric" }`
+   over years shows no year, and `{ era, month, day }` adds one.
+7. **Types** for our own modules in `third_party/formatjs` (`intl-collator`, `timeZones.js`, `defineService.js`): no check reads them today.
+
 Quality: each step changes one module or adds one, and reuses the packing of `ecma402-abstract/packed.js`.
 
 ## Acceptance criteria

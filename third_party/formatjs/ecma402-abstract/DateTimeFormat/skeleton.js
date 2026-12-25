@@ -287,7 +287,7 @@ function replaceDateTimeTokens(pattern, result) {
 	}
 	return output;
 }
-export function processDateTimePattern(pattern, result = skeletonCreate(null)) {
+function processDateTimePattern(pattern, result = skeletonCreate(null)) {
 	const pattern12 = replaceDateTimeTokens(pattern, result);
 	const period = skeletonIndexOf(pattern12, "{ampm}");
 	let withoutPeriod = pattern12;
@@ -469,7 +469,7 @@ export function parseDateTimeSkeleton(skeleton, rawPattern = skeleton, rangePatt
 	} else initializeRanges();
 	return result;
 }
-export function splitFallbackRangePattern(pattern) {
+function splitFallbackRangePattern(pattern) {
 	const parts = [];
 	let start = 0;
 	for (let i = 0; i < pattern.length; i++) {

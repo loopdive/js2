@@ -37,3 +37,10 @@ export function inRanges(ranges, codePoint) {
   }
   return false
 }
+
+/** The text of a list of parts. */
+export function joinParts(parts) {
+  let result = ''
+  for (let index = 0; index < parts.length; index++) result += parts[index].value
+  return result
+}

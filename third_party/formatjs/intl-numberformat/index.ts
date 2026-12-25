@@ -7,7 +7,7 @@ import {
   unwrapLegacy,
   withoutName,
 } from '#packages/ecma402-abstract/defineService.js'
-import {joinNumberParts} from '#packages/ecma402-abstract/NumberFormat/FormatNumeric.js'
+import {joinParts} from '#packages/ecma402-abstract/utils.js'
 import {PartitionNumberRangePattern} from '#packages/ecma402-abstract/NumberFormat/PartitionNumberRangePattern.js'
 import {createSlots} from '#packages/ecma402-abstract/slots.js'
 import {ToIntlMathematicalValue} from '#packages/ecma402-abstract/ToIntlMathematicalValue.js'
@@ -67,7 +67,7 @@ definePrototype(NumberFormat, {
 
   // ECMA-402 §16.3.4 https://tc39.es/ecma402/#sec-intl.numberformat.prototype.formatrange
   formatRange(start: unknown, end: unknown) {
-    return joinNumberParts(rangeParts(this, start, end))
+    return joinParts(rangeParts(this, start, end))
   },
 
   // ECMA-402 §16.3.5 https://tc39.es/ecma402/#sec-intl.numberformat.prototype.formatrangetoparts

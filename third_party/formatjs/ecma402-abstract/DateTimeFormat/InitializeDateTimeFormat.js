@@ -6,7 +6,6 @@ import { CanonicalizeLocaleList, ResolveLocale, readLocaleMatcher } from "#packa
 import { identifyTimeZone } from "#packages/ecma402-abstract/timeZones.js";
 import { GetNumberOption } from "#packages/ecma402-abstract/GetNumberOption.js";
 import { GetOption } from "#packages/ecma402-abstract/GetOption.js";
-import { createNumberFormat, formatNumberToParts } from "#packages/intl-numberformat/formatter.js";
 import { BasicFormatMatcher } from "#packages/ecma402-abstract/DateTimeFormat/BasicFormatMatcher.js";
 import { BestFitFormatMatcher } from "#packages/ecma402-abstract/DateTimeFormat/BestFitFormatMatcher.js";
 import { DateTimeStyleFormat, DateWithTimeZoneFormat } from "#packages/ecma402-abstract/DateTimeFormat/DateTimeStyleFormat.js";
@@ -54,7 +53,7 @@ function matchRangeWidths(ranges, format, options) {
 			const part = range.patternParts[partIndex];
 			setDataProperty(adjustedParts, `${partIndex}`, {
 				...part,
-				pattern: applyExplicitTimePatternOptions(part.pattern, options, format.locale, format.numberingSystem)
+				pattern: applyExplicitTimePatternOptions(part.pattern, options, format.localeData, format.numberingSystem)
 			});
 		}
 		result[field] = {
@@ -129,23 +128,14 @@ function replaceTimePatternField(pattern, field, value) {
 	}
 	return result + temporalFormatApply(timePatternSlice, pattern, [start]);
 }
-function applyExplicitTimePatternOptions(pattern, opt, locale, numberingSystem) {
+function applyExplicitTimePatternOptions(pattern, opt, dataLocaleData, numberingSystem) {
 	if (opt.fractionalSecondDigits !== undefined && temporalFormatApply(timePatternIndexOf, pattern, ["{second}"]) >= 0 && temporalFormatApply(timePatternIndexOf, pattern, ["{fractionalSecondDigits}"]) < 0) {
 		// LDML matching skeletons: append the locale's decimal separator before S.
 		// https://unicode.org/reports/tr35/tr35-dates.html#Matching_Skeletons
 		// https://github.com/unicode-org/cldr/blob/acd6d88ae493633240e19a87a721076a8a75c310/docs/ldml/tr35-dates.md#L834
-		const parts = formatNumberToParts(createNumberFormat(locale, {
-			__proto__: null,
-			numberingSystem
-		}), 1.1);
-		let decimal;
-		for (let index = 0; index < parts.length; index++) {
-			if (parts[index].type === "decimal") {
-				decimal = parts[index].value;
-				break;
-			}
-		}
-		pattern = replaceTimePatternField(pattern, "{second}", `{second}${decimal}{fractionalSecondDigits}`);
+		const { decimal } = dataLocaleData;
+		const separator = HasOwnProperty(decimal, numberingSystem) ? decimal[numberingSystem] : decimal.latn;
+		pattern = replaceTimePatternField(pattern, "{second}", `{second}${separator}{fractionalSecondDigits}`);
 	}
 	if (opt.dayPeriod !== undefined) {
 		pattern = replaceTimePatternField(pattern, "{ampm}", "{dayPeriod}");
@@ -363,7 +353,7 @@ export function InitializeDateTimeFormat(internalSlots, store, locales, opts, { 
 		pattern = bestFormat.pattern;
 		rangePatterns = bestFormat.rangePatterns;
 	}
-	pattern = applyExplicitTimePatternOptions(pattern, opt, internalSlots.locale, internalSlots.numberingSystem);
+	pattern = applyExplicitTimePatternOptions(pattern, opt, dataLocaleData, internalSlots.numberingSystem);
 	// ECMA-402 §11.2.3.1 Table 5 ties period and precision fields to the pattern.
 	// https://tc39.es/ecma402/#sec-datetimeformat-format-record
 	if (opt.dayPeriod !== undefined && temporalFormatApply(timePatternIndexOf, pattern, ["{dayPeriod}"]) >= 0) {
@@ -463,7 +453,7 @@ export function InitializeDateTimeFormat(internalSlots, store, locales, opts, { 
 		}
 		slots.hourCycle = resolvedHourCycle;
 		const use12 = selected.hour !== undefined && uses12HourCycle;
-		slots.pattern = applyExplicitTimePatternOptions(use12 ? selected.pattern12 : selected.pattern, selectedOptions, slots.locale, slots.numberingSystem);
+		slots.pattern = applyExplicitTimePatternOptions(use12 ? selected.pattern12 : selected.pattern, selectedOptions, dataLocaleData, slots.numberingSystem);
 		if (selectedOptions.dayPeriod !== undefined && temporalFormatApply(timePatternIndexOf, slots.pattern, ["{dayPeriod}"]) >= 0) {
 			slots.dayPeriod = selectedOptions.dayPeriod;
 		}

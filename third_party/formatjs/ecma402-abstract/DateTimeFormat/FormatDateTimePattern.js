@@ -1,7 +1,7 @@
 import { arrayEvery, mathAbs, mathTrunc, arrayIndexOf, arraySome, bigIntFrom, floor, setDataProperty } from "#packages/ecma262-abstract/intrinsics.js";
 import { HasOwnProperty } from "#packages/ecma262-abstract/HasOwnProperty.js";
 import { ToString } from "#packages/ecma262-abstract/ToString.js";
-import { createNumberFormat, formatNumber } from "#packages/intl-numberformat/formatter.js";
+import { formatInteger } from "#packages/ecma402-abstract/digits.js";
 import { ToLocalTime } from "#packages/ecma402-abstract/DateTimeFormat/ToLocalTime.js";
 import { DATE_TIME_PROPS } from "#packages/ecma402-abstract/DateTimeFormat/utils.js";
 const apply = Reflect.apply;
@@ -47,7 +47,7 @@ export function getDayPeriodName(data, time, width = "short", format) {
 // LDML localized GMT formats use decimal digits and distinct short/long widths.
 // https://tc39.es/ecma402/#sec-formatdatetimepattern
 // https://unicode.org/reports/tr35/tr35-dates.html#Time_Zone_Format_Terminology
-function offsetToGmtString(gmtFormat, hourFormat, offsetInMs, style, { nf, nf2 }) {
+function offsetToGmtString(gmtFormat, hourFormat, offsetInMs, style, numberingSystem) {
 	const absoluteSeconds = mathAbs(mathTrunc(offsetInMs / 1e3));
 	const seconds = absoluteSeconds % 60;
 	const mins = floor(absoluteSeconds / 60) % 60;
@@ -65,16 +65,15 @@ function offsetToGmtString(gmtFormat, hourFormat, offsetInMs, style, { nf, nf2 }
 	while (hourEnd < pattern.length && pattern[hourEnd] === "H") hourEnd++;
 	const minuteStart = stringIndexOf(pattern, "m");
 	if (minuteStart < 0 ? style === "long" || mins !== 0 || seconds !== 0 : minuteStart < hourEnd) return undefined;
-	const formatHours = style === "long" ? nf2 : nf;
-	let offset = stringSlice(pattern, 0, hourStart) + formatHours(hours);
+	let offset = stringSlice(pattern, 0, hourStart) + formatInteger(hours, style === "long" ? 2 : 1, numberingSystem);
 	if (minuteStart < 0) {
 		offset += stringSlice(pattern, hourEnd);
 	} else {
 		let minuteEnd = minuteStart + 1;
 		while (minuteEnd < pattern.length && pattern[minuteEnd] === "m") minuteEnd++;
 		const separator = stringSlice(pattern, hourEnd, minuteStart);
-		if (style === "long" || mins || seconds) offset += separator + nf2(mins);
-		if (seconds) offset += separator + nf2(seconds);
+		if (style === "long" || mins || seconds) offset += separator + formatInteger(mins, 2, numberingSystem);
+		if (seconds) offset += separator + formatInteger(seconds, 2, numberingSystem);
 		offset += stringSlice(pattern, minuteEnd);
 	}
 	const result = insertLocaleValue(gmtFormat, offset);
@@ -88,7 +87,7 @@ function offsetToGmtString(gmtFormat, hourFormat, offsetInMs, style, { nf, nf2 }
 	return normalized;
 }
 // ECMA-402 §11.5.4, step 15.f.ix: preserve the final two code points.
-export function lastTwoCodePoints(value) {
+function lastTwoCodePoints(value) {
 	let start = value.length;
 	for (let count = 0; count < 2 && start > 0; count++) {
 		start--;
@@ -97,31 +96,6 @@ export function lastTwoCodePoints(value) {
 	let result = "";
 	for (let index = start; index < value.length; index++) result += value[index];
 	return result;
-}
-const numberFormattersCache = new WeakMap();
-const getNumberFormatters = numberFormattersCache.get.bind(numberFormattersCache);
-const setNumberFormatters = numberFormattersCache.set.bind(numberFormattersCache);
-/** A function that formats a number of at least `digits` digits (ECMA-402 §11.5.4, steps 3–11). */
-function numberFormatter({ locale, numberingSystem }, digits) {
-	const slots = createNumberFormat(locale, {
-		__proto__: null,
-		minimumIntegerDigits: digits,
-		numberingSystem,
-		useGrouping: false
-	});
-	return (value) => formatNumber(slots, value);
-}
-function createNumberFormatters(internalSlots, fractionalSecondDigits) {
-	const cached = getNumberFormatters(internalSlots);
-	if (cached && cached.fractionalSecondDigits === fractionalSecondDigits) return cached;
-	const formatters = {
-		fractionalSecondDigits,
-		nf: numberFormatter(internalSlots, undefined),
-		nf2: numberFormatter(internalSlots, 2),
-		nf3: fractionalSecondDigits === undefined ? undefined : numberFormatter(internalSlots, fractionalSecondDigits)
-	};
-	setNumberFormatters(internalSlots, formatters);
-	return formatters;
 }
 /** ECMA-402 §11.5.4. Receives already partitioned private pattern records. */
 export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseconds, isPlain, rangeFormatOptions) {
@@ -133,14 +107,12 @@ export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseco
 	const format = ownField(rangeFormatOptions, "format");
 	const dataLocaleData = internalSlots.localeData;
 	/** IMPL END */
-	// ECMA-402 §11.5.4, steps 1-11 use identical NumberFormat options for
-	// every call with this profile. Retain the existing memoized formatters.
+	// ECMA-402 §11.5.4, steps 1-11 create NumberFormats. The fields are integers
+	// without grouping, so formatInteger writes them without that object.
 	// https://tc39.es/ecma402/#sec-formatdatetimepattern
 	// Optional precision comes from own fields of the private format records.
 	const fractionalSecondDigits = ownField(format, "fractionalSecondDigits") ?? ownField(internalSlots, "fractionalSecondDigits");
-	const numberFormatters = ownField(rangeFormatOptions, "numberFormatters") ?? createNumberFormatters(internalSlots, fractionalSecondDigits);
-	if (rangeFormatOptions) setDataProperty(rangeFormatOptions, "numberFormatters", numberFormatters);
-	const { nf, nf2, nf3 } = numberFormatters;
+	const { numberingSystem } = internalSlots;
 	// ECMA-402 §11.5.4, step 12: reuse the identical endpoint conversion from
 	// PartitionDateTimeRangePattern (§11.5.8) within this call.
 	// https://tc39.es/ecma402/#sec-partitiondatetimerangepattern
@@ -185,7 +157,7 @@ export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseco
 			const v = floor(tm.millisecond / 10 ** (3 - (fractionalSecondDigits || 0)));
 			setDataProperty(result, `${result.length}`, {
 				type: "fractionalSecond",
-				value: nf3(v)
+				value: formatInteger(v, fractionalSecondDigits, numberingSystem)
 			});
 		} else if (p === "dayPeriod") {
 			setDataProperty(result, `${result.length}`, {
@@ -209,7 +181,7 @@ export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseco
 			const name = specific || generic || (names && !(tm.inDST && names[0] === names[1]) ? names[+tm.inDST] : undefined);
 			// ECMA-402 §11.5.4 step 15.e.iv falls back to [[TimeZone]].
 			// https://tc39.es/ecma402/#sec-formatdatetimepattern
-			const value = name || (offsetToGmtString(gmtFormat, hourFormat, tm.timeZoneOffset, f === "long" || f === "longGeneric" || f === "longOffset" ? "long" : "short", numberFormatters) ?? internalSlots.timeZone ?? timeZone);
+			const value = name || (offsetToGmtString(gmtFormat, hourFormat, tm.timeZoneOffset, f === "long" || f === "longGeneric" || f === "longOffset" ? "long" : "short", numberingSystem) ?? internalSlots.timeZone ?? timeZone);
 			setDataProperty(result, `${result.length}`, {
 				type: p,
 				value
@@ -239,9 +211,9 @@ export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseco
 				v = 24;
 			}
 			if (f === "numeric") {
-				fv = nf(v);
+				fv = formatInteger(v, 1, numberingSystem);
 			} else if (f === "2-digit") {
-				fv = nf2(v);
+				fv = formatInteger(v, 2, numberingSystem);
 				if (fv.length > 2) {
 					// ECMA-402 §11.5.4, steps 15.f.ix.2–4: keep the last two code points.
 					// https://tc39.es/ecma402/#sec-formatdatetimepattern
@@ -287,7 +259,7 @@ export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseco
 			// https://tc39.es/ecma402/#sec-formatdatetimepattern
 			const v = tm.relatedYear;
 			// @ts-ignore
-			const fv = nf(v);
+			const fv = formatInteger(v, 1, numberingSystem);
 			setDataProperty(result, `${result.length}`, {
 				// @ts-ignore TODO: Fix TS type
 				type: "relatedYear",
@@ -300,7 +272,7 @@ export function FormatDateTimePattern(internalSlots, patternParts, epochNanoseco
 			// https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table
 			const index = tm.yearName;
 			const name = index === undefined ? undefined : ownField(ownField(dataLocaleData, "yearNames"), index);
-			const fv = name ?? nf(tm.year <= 0 ? 1 - tm.year : tm.year);
+			const fv = name ?? formatInteger(tm.year <= 0 ? 1 - tm.year : tm.year, 1, numberingSystem);
 			setDataProperty(result, `${result.length}`, {
 				// @ts-ignore TODO: Fix TS type
 				type: "yearName",

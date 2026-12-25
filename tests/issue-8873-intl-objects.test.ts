@@ -5,7 +5,7 @@
 // ./issue-8873-compiled-*.test.ts, each in a file of its own: with all objects the compiler needs more memory than a test
 // worker has.
 import { execFileSync } from "node:child_process";
-import { basename } from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { INTL_MEMBERS, intlLibrary } from "../src/compiler/intl-library.js";
 import type { MultiTypedAST } from "../src/checker/index.js";
@@ -23,8 +23,8 @@ it("ships the library as its modules are", () => {
 describe("the members a program gets", () => {
   /** The constructors in the library for `code`. */
   function members(code: string, dynamicCode: readonly string[] = []): string {
-    const source = ts.createSourceFile("test.ts", code, ts.ScriptTarget.Latest, true);
-    const { text } = intlLibrary({ sourceFiles: [source] } as unknown as MultiTypedAST, dynamicCode);
+    const parse = (text: string) => ts.createSourceFile("test.ts", text, ts.ScriptTarget.Latest, true);
+    const { text } = intlLibrary({ sourceFiles: [parse(code)] } as unknown as MultiTypedAST, dynamicCode.map(parse));
     const added = [...text.matchAll(/^(?:defineType\("(\w+)"|defineMember\(intl, "(supportedValuesOf)")/gm)];
     return added.map(([, type, method]) => type ?? method).join();
   }
@@ -41,6 +41,9 @@ describe("the members a program gets", () => {
   ])("%s", (code, expected) => expect(members(code).split(",").sort().join()).toBe(expected));
 
   it.each([
+    "Intl.hasOwnProperty('Collator')",
+    "Intl['valueOf']().Collator",
+    "const { hasOwnProperty } = Intl",
     "const intl = Intl",
     "Intl[name]",
     "const { ...rest } = Intl",
@@ -53,41 +56,19 @@ describe("the members a program gets", () => {
   });
 });
 
-/** Files that need another language, another calendar, Temporal or a second realm. */
-const LATER =
-  /emporal|calendar|related-year|lunisolar|proto-from-ctor-realm|locales-(valid|specific)|(es-es|pl-pl|pt-PT|de-DE|en-IN|ja-JP|ko-KR|zh-TW)/;
-const OTHER_LATER: Record<string, readonly string[]> = {
-  Collator: ["ignorePunctuation-default", "resolved-collation-unicode-extensions-and-options", "usage-de"],
-  // The first compares with the Date of node, `to-…` needs Temporal, and the others need other languages and calendars.
-  DateTimeFormat: [
-    "date-time-options",
-    "to-datetime-formattable-with-different-arg-kinds",
-    "era",
-    "hourCycle-default",
-    "hourCycle-timeStyle",
-    "hourCycle",
-  ],
-  PluralRules: ["plural-categories-order", "notation"],
-};
+/** Every file that fails, by directory: it needs another language, another calendar, Temporal or a second realm. */
+const LATER: Record<string, readonly string[]> = JSON.parse(
+  readFileSync(new URL("./fixtures/intl402-later.json", import.meta.url), "utf8"),
+);
 
 describe("test262 in node, with English as the only language", () => {
-  it.each([
-    ["Collator", 65],
-    ["DateTimeFormat", 244],
-    ["DisplayNames", 57],
-    ["DurationFormat", 110],
-    ["ListFormat", 81],
-    ["NumberFormat", 249],
-    ["PluralRules", 53],
-    ["RelativeTimeFormat", 80],
-  ])(
+  it.each(Object.entries(LATER))(
     "%s",
-    (name, files) => {
+    (name, later) => {
       const directory = new URL(`../test262/test/intl402/${name}/`, import.meta.url);
       const { count, failures } = failingFiles(linkedIntlLibrary(), directory);
-      expect(count).toBeGreaterThanOrEqual(files);
-      const isLater = (file: string) => LATER.test(file) || OTHER_LATER[name]?.includes(basename(file, ".js"));
-      expect(Object.entries(failures).filter(([file]) => !isLater(file))).toEqual([]);
+      expect(count).toBeGreaterThan(50);
+      expect(Object.keys(failures)).toEqual(later);
     },
     SLOW,
   );

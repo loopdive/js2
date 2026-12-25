@@ -18,16 +18,21 @@ export interface RealmLibrarySupply {
 /** The library's name in the graph, which no file system path and no dynamic-code source has. */
 const libraryFileName = ({ name }: RealmLibrary): string => `<realm-library:${name}>.js`;
 
+/** The literal dynamic-code texts of a program, to look for the names of libraries. */
+export const parsedDynamicCode = (texts: readonly string[]): readonly ts.SourceFile[] =>
+  texts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
+
 /** The supplies whose library a source of the program or a literal dynamic-code text of it names. */
 export function demandedLibraries(
   supplies: readonly RealmLibrarySupply[],
   { checker, sourceFiles, entryFile }: MultiTypedAST,
   scriptGoal: boolean,
-  dynamicCodeTexts: readonly string[],
+  dynamicCode: readonly ts.SourceFile[],
 ): readonly RealmLibrarySupply[] {
-  const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
   return supplies.filter(({ library }) =>
-    sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
+    sourceFiles.some((source) =>
+      namesLibrary(checker, source, source === entryFile ? dynamicCode : [], scriptGoal, library),
+    ),
   );
 }
 

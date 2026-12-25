@@ -85,15 +85,19 @@ function lookupName(
   code: string,
   legacyCode?: string
 ): string | undefined {
-  const fields = names[style]
-  if (hasOwn(fields, code)) return fields[code]
-  if (legacyCode !== undefined && hasOwn(fields, legacyCode))
-    return fields[legacyCode]
-  if (style !== 'long') {
-    if (hasOwn(names.long, code)) return names.long[code]
-    if (legacyCode !== undefined && hasOwn(names.long, legacyCode))
-      return names.long[legacyCode]
+  const tables = namesByStyle(names, style)
+  for (let index = 0; index < tables.length; index++) {
+    const fields = tables[index]
+    if (hasOwn(fields, code)) return fields[code]
+    if (legacyCode !== undefined && hasOwn(fields, legacyCode))
+      return fields[legacyCode]
   }
+}
+
+/** The names of a style and of the longer ones, which stand in for a missing name. */
+function namesByStyle({narrow, short, long}: Names, style: Style) {
+  if (style === 'long') return [long]
+  return style === 'short' ? [short, long] : [narrow, short, long]
 }
 
 // UTS 35 Part 2, Locale Display Name Algorithm steps 2–4.
@@ -106,7 +110,7 @@ function matchVariantLanguage(
   let code = subtags[0]
   let consumed: number[] = []
   const prefix = code + '-'
-  const fields = style === 'long' ? [names.long] : [names[style], names.long]
+  const fields = namesByStyle(names, style)
   for (let table = 0; table < fields.length; table++) {
     const keys = ownKeys(fields[table])
     for (let k = 0; k < keys.length; k++) {

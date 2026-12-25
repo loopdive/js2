@@ -18,7 +18,7 @@ import {
   unwrapLegacy,
   withoutName,
 } from '#packages/ecma402-abstract/defineService.js'
-import {joinNumberParts as joinParts} from '#packages/ecma402-abstract/NumberFormat/FormatNumeric.js'
+import {joinParts} from '#packages/ecma402-abstract/utils.js'
 import {createSlots} from '#packages/ecma402-abstract/slots.js'
 import {locales as store} from '#packages/intl-datetimeformat/locales.js'
 

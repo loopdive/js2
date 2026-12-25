@@ -18,10 +18,11 @@ for (var i = 0; i < numbers.length; i++) {
   for (var j = 0; j < numbers[i][1].length; j++) parts.push(format(numbers[i][1][j]));
 }
 parts.push(new Intl.PluralRules("en", { type: "ordinal" }).select(22));
-parts.push(new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-1, "day"));`;
+parts.push(new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-1, "day"));
+parts.push(new Intl.DurationFormat("en", { style: "digital" }).format({ hours: 1, minutes: 2, seconds: 3 }));`;
 
 it(
   "have the answers and the descriptors of node",
-  () => intlAgreesWithNode(["NumberFormat", "PluralRules", "RelativeTimeFormat"], ANSWERS),
+  () => intlAgreesWithNode(["DurationFormat", "NumberFormat", "PluralRules", "RelativeTimeFormat"], ANSWERS),
   480_000,
 );

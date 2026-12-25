@@ -13,7 +13,7 @@ const formatRecordKeys = Object.keys;
 * @param options
 * @param format
 */
-export function bestFitFormatMatcherScore(options, format) {
+function bestFitFormatMatcherScore(options, format) {
 	let score = 0;
 	// ECMA-402 §11.5.3 matches requested components (no numbered steps).
 	// An hour-cycle preference must not add an unrequested hour field.

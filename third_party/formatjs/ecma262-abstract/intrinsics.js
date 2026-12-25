@@ -18,7 +18,6 @@ export const mathAbs = Math.abs;
 export const mathMin = Math.min;
 export const mathMax = Math.max;
 export const mathTrunc = Math.trunc;
-export const mathSign = Math.sign;
 export const numberIsInteger = Number.isInteger;
 export const numberIsFinite = Number.isFinite;
 export const numberIsSafeInteger = Number.isSafeInteger;

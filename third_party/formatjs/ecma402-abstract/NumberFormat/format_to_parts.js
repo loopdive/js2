@@ -1,5 +1,5 @@
 import { composeNumberPattern, getNumberPattern } from "#packages/ecma402-abstract/NumberFormat/number-patterns.js";
-import readDigits from "#data/digits.json";
+import { digitsOf } from "#packages/ecma402-abstract/digits.js";
 import readSymbolRanges from "#data/symbol-ranges.json";
 import { getPowerOf10 } from "#packages/ecma402-abstract/NumberFormat/decimal-cache.js";
 import { getCompactPattern } from "#packages/ecma402-abstract/NumberFormat/compact-patterns.js";
@@ -24,12 +24,6 @@ function appendPart(parts, type, value) {
 let symbolRanges;
 function isSymbol(codePoint) {
 	return codePoint !== undefined && inRanges(symbolRanges ??= readSymbolRanges(), codePoint);
-}
-let digitTexts;
-/** The ten digits of a numbering system in one text; undefined for ASCII digits and for a system without digits. */
-function digitsOf(numberingSystem) {
-	digitTexts ??= readDigits();
-	return HasOwnProperty(digitTexts, numberingSystem) ? digitTexts[numberingSystem] : undefined;
 }
 function lastCodePoint(value) {
 	let index = value.length - 1;

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8873) The library of the object Intl, `src/stdlib/intl` and `third_party/formatjs`. A program that names Intl gets it
- * with the constructors that its code can reach.
+ * with the constructors that its code can reach. As for every library, a name that is put together at run time
+ * (`globalThis["In" + "tl"]`) names nothing.
  */
 import type { MultiTypedAST } from "../checker/index.js";
 import { INTL_PARTS } from "../stdlib/generated/intl-library.js";
@@ -13,6 +14,10 @@ const INTL = "Intl";
 export const INTL_MEMBERS: readonly string[] = [
   ...new Set(INTL_PARTS.flatMap(({ members }) => members.split(" "))),
 ].filter((name) => name !== "");
+
+/** The names of single members. Any other name may give the object itself or ask it for its members (`hasOwnProperty`). */
+const OWN_MEMBERS: ReadonlySet<string> = new Set(["getCanonicalLocales", ...INTL_MEMBERS]);
+const onlyOwn = (names: readonly string[]) => (names.every((name) => OWN_MEMBERS.has(name)) ? names : INTL_MEMBERS);
 
 /** The library with `members` of Intl. */
 export function intlLibraryText(members: ReadonlySet<string>): string {
@@ -30,12 +35,12 @@ const intlValue = (node: ts.Identifier): ts.Node =>
 function membersOf(value: ts.Node): readonly string[] {
   const { parent } = value;
   if (ts.isTypeOfExpression(parent) || ts.isQualifiedName(parent)) return [];
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === value) return [parent.name.text];
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === value) return onlyOwn([parent.name.text]);
   if (ts.isElementAccessExpression(parent) && ts.isStringLiteralLike(parent.argumentExpression))
-    return [parent.argumentExpression.text];
+    return onlyOwn([parent.argumentExpression.text]);
   if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) {
     const names = parent.name.elements.map((element) => element.dotDotDotToken ?? element.propertyName ?? element.name);
-    if (names.every(ts.isIdentifier)) return names.map(({ text }) => text);
+    if (names.every(ts.isIdentifier)) return onlyOwn(names.map(({ text }) => text));
   }
   return INTL_MEMBERS;
 }
@@ -58,14 +63,13 @@ function reachedMembers(sources: readonly ts.SourceFile[]): ReadonlySet<string> 
 }
 
 /** The library for the program of `ast` and the texts of code that it runs. */
-export function intlLibrary({ sourceFiles }: MultiTypedAST, dynamicCodeTexts: readonly string[]): RealmLibrarySupply {
+export function intlLibrary({ sourceFiles }: MultiTypedAST, dynamicCode: readonly ts.SourceFile[]): RealmLibrarySupply {
   return {
     library: { name: "intl", globals: [INTL], members: [] },
     kind: "source",
     get text() {
-      const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
       const own = sourceFiles.filter((source) => !source.isDeclarationFile);
-      return `${intlLibraryText(reachedMembers([...own, ...texts]))}export {};\n`;
+      return `${intlLibraryText(reachedMembers([...own, ...dynamicCode]))}export {};\n`;
     },
   };
 }

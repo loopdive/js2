@@ -2,7 +2,7 @@ import { RangeErrorConstructor, setDataProperty } from "#packages/ecma262-abstra
 import { CollapseNumberRange } from "#packages/ecma402-abstract/NumberFormat/CollapseNumberRange.js";
 import { FormatApproximately } from "#packages/ecma402-abstract/NumberFormat/FormatApproximately.js";
 import { PartitionNumberPattern } from "#packages/ecma402-abstract/NumberFormat/PartitionNumberPattern.js";
-import { joinNumberParts } from "#packages/ecma402-abstract/NumberFormat/FormatNumeric.js";
+import { joinParts } from "#packages/ecma402-abstract/utils.js";
 function appendEndpoint(result, endpoint, source) {
 	for (let index = 0; index < endpoint.length; index++) {
 		const { type, value } = endpoint[index];
@@ -28,7 +28,7 @@ export function PartitionNumberRangePattern(internalSlots, x, y) {
 	const yResult = PartitionNumberPattern(internalSlots, y);
 	const result = [];
 	// Step 4 compares the already-partitioned text and labels approximate parts shared.
-	if (joinNumberParts(xResult) === joinNumberParts(yResult)) {
+	if (joinParts(xResult) === joinParts(yResult)) {
 		appendEndpoint(result, FormatApproximately(internalSlots, xResult, style), "shared");
 		return result;
 	}

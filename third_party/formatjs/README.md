@@ -26,6 +26,7 @@ A changed copy of the parts of [FormatJS](https://github.com/formatjs/formatjs) 
   main blocks is by code point, because their ranks alone are 600 KB.
 - The offsets of a time zone after the last change in the table follow its rule. FormatJS gives a few zones a wrong offset there.
 - A number that is given as text does not keep its trailing zeros. They are a proposal, not part of ECMA-402.
+- The fields of a date are written without `NumberFormat`: a program with dates alone has 37 % less code.
 - No use of `parseInt`, `normalize` and regular expressions built at run time.
 
 ## New data or another language

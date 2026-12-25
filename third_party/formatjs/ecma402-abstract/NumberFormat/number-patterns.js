@@ -1,6 +1,5 @@
 import { HasOwnProperty } from "#packages/ecma262-abstract/HasOwnProperty.js";
 import { ErrorConstructor, setDataProperty } from "#packages/ecma262-abstract/intrinsics.js";
-const values = (data) => Object.keys(data).map((key) => data[key]);
 const WeakMapConstructor = WeakMap;
 const MapConstructor = Map;
 const mapGet = Map.prototype.get;
@@ -192,55 +191,6 @@ function compile(pattern, compact) {
 		});
 	}
 	return plans;
-}
-/** Shared wire schema. Identical sign plans and numbering-system aliases share IDs. */
-export function compileNumberPatterns(data) {
-	const result = {
-		version: 1,
-		standard: {},
-		compact: {},
-		plans: [],
-		tokens: []
-	};
-	const ids = new Map();
-	const tokens = new Map();
-	const add = (pattern, compact = false) => {
-		const table = compact ? result.compact : result.standard;
-		if (HasOwnProperty(table, pattern)) return;
-		table[pattern] = compile(pattern, compact).map((plan) => {
-			const key = JSON.stringify(plan);
-			let id = ids.get(key);
-			if (id === undefined) {
-				id = result.plans.length;
-				ids.set(key, id);
-				result.plans.push([...plan.grouping, ...plan.parts.map((token) => {
-					const key = JSON.stringify(token);
-					let id = tokens.get(key);
-					if (id === undefined) {
-						id = result.tokens.length;
-						tokens.set(key, id);
-						result.tokens.push(token);
-					}
-					return id;
-				})]);
-			}
-			return id;
-		});
-	};
-	const compact = (patterns) => {
-		for (const rules of values(patterns || {})) for (const pattern of values(rules)) if (pattern && pattern !== "0") add(pattern, true);
-	};
-	for (const value of values(data.decimal)) {
-		add(value.standard);
-		compact(value.short);
-		compact(value.long);
-	}
-	for (const value of values(data.percent)) add(value);
-	for (const value of values(data.currency)) {
-		add(value.standard);
-		add(value.accounting);
-	}
-	return result;
 }
 // ECMA-402 §16.5.10 steps 1–9 select stored pattern data without public hooks.
 // https://tc39.es/ecma402/#sec-getnumberformatpattern

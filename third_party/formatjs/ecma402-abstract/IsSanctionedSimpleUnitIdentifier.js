@@ -51,7 +51,7 @@ export const SANCTIONED_UNITS = [
 ];
 // In CLDR, the unit name always follows the form `namespace-unit` pattern.
 // For example: `digital-bit` instead of `bit`. This function removes the namespace prefix.
-export function removeUnitNamespace(unit) {
+function removeUnitNamespace(unit) {
 	return unit.slice(unit.indexOf("-") + 1);
 }
 /**

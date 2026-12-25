@@ -5,6 +5,7 @@ import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
+  parsedDynamicCode,
   markLibrarySources,
   type RealmLibrarySupply,
   withLibrarySources,
@@ -634,7 +635,7 @@ function present(
     );
   };
   // The libraries are JavaScript.
-  const dynamicCode = codeTexts.map(({ text }) => text);
+  const dynamicCode = parsedDynamicCode(codeTexts.map(({ text }) => text));
   const supplies = options.allowJs
     ? [TIMER_LIBRARY, intlLibrary(analyzedAst, dynamicCode), ...(options.realmLibraries ?? [])]
     : [];

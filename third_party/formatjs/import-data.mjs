@@ -53,6 +53,14 @@ function durationData(locale) {
   return { nu, separator: { default: timeSeparators.default, ...separator } };
 }
 
+/** What a locale writes before the fraction of a second, by numbering system: `latn` and those that differ. */
+function decimals(locale) {
+  const { nu, symbols } = localeData("numberformat", locale).numbers;
+  const latn = (symbols.latn ?? symbols[nu[0]]).decimal;
+  const others = Object.entries(symbols).filter(([, { decimal }]) => decimal !== latn);
+  return { latn, ...Object.fromEntries(others.map(([system, { decimal }]) => [system, decimal])) };
+}
+
 const collationRoot = await import(pathToFileURL(join(generated, "cldr.collation/root.js")).href);
 const collationLocales = await table("cldr.collation/locale-data.js", "collationLocaleData");
 const collationRules = await table("cldr.collation/tailoring.js", "collationTailorings");
@@ -82,13 +90,35 @@ for (const locale of LOCALES) {
   for (const name of ["listformat", "relativetimeformat", "displaynames", "numberformat"])
     writeJSON(`${locale}/${name}.json`, localeData(name, locale));
   // A space before AM and PM, as the engines have it: programs did not expect the narrow one of CLDR.
-  const dates = JSON.stringify(shareZoneNames(localeData("datetimeformat", locale))).replaceAll("\u202f", " ");
+  const dates = JSON.stringify({
+    ...shareZoneNames(localeData("datetimeformat", locale)),
+    decimal: decimals(locale),
+  }).replaceAll("\u202f", " ");
   write(`${locale}/datetimeformat.json`, `${dates}\n`);
   writeJSON(`${locale}/durationformat.json`, durationData(locale));
   const { fn, ...plurals } = localeData("pluralrules", locale);
   writeJSON(`${locale}/pluralrules.json`, plurals);
   write(`${locale}/plural-rule.js`, `export const pluralRule = ${fn};\n`);
 }
+
+/** The long lists of Intl.supportedValuesOf: the currencies with a name, and the zones with those of a fixed offset. */
+async function writeSupportedLists() {
+  const names = localeData("displaynames", "en").types.currency.long;
+  const currencies = (await table("cldr.supported-values/currencies.js", "currencies")).filter((code) => names[code]);
+  const zones = await table("cldr.supported-values/timezones.js", "timezones");
+  const fixed = [...Array(26).keys()].map((index) => `Etc/GMT${index < 12 ? `+${index + 1}` : `-${index - 11}`}`);
+  const text = `// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8873) The long lists of Intl.supportedValuesOf: the values separated by commas. Written by
+// third_party/formatjs/import-data.mjs, do not edit.
+export const CURRENCIES =
+  "${currencies.toSorted()}";
+export const TIME_ZONES =
+  "${[...zones, ...fixed].toSorted()}";
+`;
+  writeFileSync(new URL("../../src/stdlib/intl/supported-lists.ts", import.meta.url), text);
+}
+await writeSupportedLists();
 
 const digits = await table("unicode/digit-mapping.js", "digitMapping");
 writeJSON("digits.json", Object.fromEntries(Object.entries(digits).map(([system, list]) => [system, list.join("")])));
