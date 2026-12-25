@@ -22,9 +22,10 @@ import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
  * - `fresh`: a `var` the caller gets, which nothing outside the text names, or only code after the call;
  * - `late`: a `let` at the call's statement, for a name that means nothing before it, so that a read there throws the
  *   same ReferenceError;
- * - `global`: a property the text creates on the global object.
+ * - `global`: a property the text creates on the global object;
+ * - `hidden`: such a property of a function, whose name means a catch parameter around the call (B.3.4).
  */
-export type NamePlace = "caller" | "fresh" | "late" | "global";
+export type NamePlace = "caller" | "fresh" | "late" | "global" | "hidden";
 
 /** Every name that lives outside the text. Any other one only the text can mean, in one run of it. */
 export type NamePlaces = ReadonlyMap<string, NamePlace>;
@@ -58,7 +59,8 @@ export function placeNames(
   for (const name of declared) {
     // A function is stored into the variable environment, past a binding in between that the name means at the call.
     const isHidden = !atScript && nameBoundBelow(call, name, owner);
-    if (isHidden && functionNames.has(name)) return undefined;
+    const isHiddenFunction = isHidden && functionNames.has(name);
+    if (isHiddenFunction && (!isGlobal || blockNames.includes(name))) return undefined;
     const isCallers =
       freshBefore.has(name) ||
       callerDeclares(owner, call, name) ||
@@ -66,13 +68,15 @@ export function placeNames(
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
     if (!isSeen && !isHidden && !runsAgain) continue;
-    const place = isCallers
-      ? "caller"
-      : isGlobal
-        ? !isHidden && "global"
-        : !isSeen || namedOnlyAfter(owner, call, name)
-          ? "fresh"
-          : !observesGlobalObject && isUnresolvableBefore(owner, call, name) && "late";
+    const place = isHiddenFunction
+      ? "hidden"
+      : isCallers
+        ? "caller"
+        : isGlobal
+          ? "global"
+          : !isSeen || namedOnlyAfter(owner, call, name)
+            ? "fresh"
+            : !observesGlobalObject && isUnresolvableBefore(owner, call, name) && "late";
     if (!place) return undefined;
     places.set(name, place);
   }
