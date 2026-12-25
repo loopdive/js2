@@ -161,18 +161,30 @@ describe("#9209 import() of a module that awaits", () => {
 });
 
 describe("#9209 what is known of a graph before it runs", () => {
+  /** The names of awaiting modules are capital letters, and a request behind a `-` is deferred. */
   const graphOf = (edges: Record<string, string>, ...roots: string[]) =>
-    asyncModuleGraph(roots, (name) => [...edges[name]!]);
+    asyncModuleGraph(
+      roots,
+      (name) =>
+        [...edges[name]!.matchAll(/(-?)(.)/g)].map(([, mark, module]) => ({ module: module!, deferred: !!mark })),
+      (name) => name < "a",
+    );
 
   it("waits for each request, and for all of another cycle", () => {
     const graph = graphOf({ e: "rm", r: "s", s: "r", m: "s" }, "e");
     const waits = (name: string) => graph.waitsOf(name).map(({ module, inCycle }) => module + (inCycle ? "?" : ""));
-    expect([graph.modules.join(""), graph.orderFrom("m").join("")]).toEqual(["srme", "rsm"]);
+    expect(graph.modules.join("")).toBe("srme");
     expect([waits("r"), waits("s"), waits("m").sort()]).toEqual([["s?"], ["r?"], ["r", "s"]]);
     expect([...graph.cycleOf("s")].sort()).toEqual(["r", "s"]);
   });
 
   it("does not wait for itself", () => {
     expect(graphOf({ a: "a" }, "a").waitsOf("a")).toEqual([]);
+  });
+
+  it("waits for the nearest modules below a deferred one that await (#9542)", () => {
+    const graph = graphOf({ a: "-b", b: "c-D", c: "E", D: "F", E: "", F: "" }, "a", "b");
+    expect(graph.waitsOf("a").map(({ module }) => module)).toEqual(["E", "D"]);
+    expect(graph.reachableFrom("b").join("")).toBe("bcEDF");
   });
 });

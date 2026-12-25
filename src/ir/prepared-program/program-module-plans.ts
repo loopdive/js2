@@ -32,18 +32,20 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
   };
   const graph = imports.asyncGraph;
   const startable = (module: ts.SourceFile) => ({ source: indexOf(module), evaluation: evaluationOf(module) });
+  const below = (module: ts.SourceFile) =>
+    graph!.reachableFrom(module).map((other) => ({ ...startable(other), awaits: suspendsAtAwait(other) }));
   return {
     importsOf: (source, phase) => {
       const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
       const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
       const modules = targets.map((target) => {
-        const defers = phase === "defer";
-        const evaluated = defers ? imports.evaluator! : target.module;
-        return {
-          ...names(target),
-          namespace: homeOf(defers ? imports.deferredNamespaces.get(target.module)! : target.module),
-          evaluates: graph ? { graphFrom: indexOf(evaluated) } : imports.evaluationOrder(evaluated).map(indexOf),
-        };
+        const { module } = target;
+        if (phase === "defer") {
+          const evaluates = { graphFrom: indexOf(imports.evaluator!), deferred: below(module) };
+          return { ...names(target), namespace: homeOf(imports.deferredNamespaces.get(module)!), evaluates };
+        }
+        const evaluates = graph ? { graphFrom: indexOf(module) } : imports.evaluationOrder(module).map(indexOf);
+        return { ...names(target), namespace: homeOf(module), evaluates };
       });
       return { modules, unloadable: unloadable.map(names), takeOptions };
     },
@@ -51,23 +53,20 @@ export function importCallPlan({ identity, imports, globalByDeclaration }: Sourc
       const module = sourceAt(source);
       return { initializer: initializerOf(module), namespace: homeOf(module) };
     },
-    evaluatedModule: (source) => {
-      const module = sourceAt(source);
-      return { evaluates: imports.deferred.has(module), namespace: homeOf(module) };
-    },
+    evaluatedModule: (source) => ({ graph: below(sourceAt(source)), namespace: homeOf(sourceAt(source)) }),
     asyncModule: (source) => {
       const module = sourceAt(source);
       return {
         ...startable(module),
         initializer: initializerOf(module),
-        awaits: module.statements.some(suspendsAtAwait),
+        awaits: suspendsAtAwait(module),
+        requests: graph!
+          .requestsOf(module)
+          .map((request) => (request.deferred ? { deferred: below(request.module) } : startable(request.module))),
         waits: graph!.waitsOf(module).map((wait) => ({ evaluation: evaluationOf(wait.module), inCycle: wait.inCycle })),
       };
     },
-    graphEvaluation: (source) => {
-      const module = sourceAt(source);
-      return { order: graph!.orderFrom(module).map(startable), cycle: graph!.cycleOf(module).map(evaluationOf) };
-    },
+    cycleOf: (source) => graph!.cycleOf(sourceAt(source)).map(evaluationOf),
     asyncModules: () => graph!.modules.map(startable),
   };
 }

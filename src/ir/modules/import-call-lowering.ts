@@ -33,6 +33,11 @@ import {
   liftModuleStart,
   liftModuleWatch,
   liftStartedCount,
+  liftSyncEvaluation,
+  type DeferredGraph,
+  type EvaluatedModule,
+  emitDeferredEvaluations,
+  liftModuleSearch,
 } from "./async-module-evaluation.js";
 import { emitRequestedModuleType, isText } from "./import-attributes.js";
 
@@ -68,9 +73,10 @@ export interface ModuleNames {
 export interface ImportedModule extends ModuleNames {
   /**
    * The deferred modules its evaluation runs, or (#9209) the module of the graph whose evaluation the call waits for, by
-   * their place in the inventory.
+   * their place in the inventory. (#9542) For `import.defer()` that is the evaluator, which has the namespace object and
+   * never waits, and what is below the `deferred` module.
    */
-  readonly evaluates: readonly number[] | { readonly graphFrom: number };
+  readonly evaluates: readonly number[] | { readonly graphFrom: number; readonly deferred?: DeferredGraph };
   readonly namespace: ModuleBindingGlobal;
 }
 
@@ -96,8 +102,8 @@ export interface SourceImports {
 export interface ImportCallPlan extends AsyncModulePlan {
   importsOf(source: number, phase: ImportPhase): SourceImports;
   deferredModule(source: number): DeferredModule;
-  /** The namespace object of a module, and whether the first question for it evaluates the module: not startup's. */
-  evaluatedModule(source: number): { readonly evaluates: boolean; readonly namespace: ModuleBindingGlobal };
+  /** The module an `import.evaluate()` runs. */
+  evaluatedModule(source: number): EvaluatedModule;
 }
 
 /** Lift the function a helper symbol of `dynamic-import-helper.ts` names into `host`. */
@@ -114,13 +120,15 @@ export function liftModuleHelper(
     case "evaluate":
       return liftModuleEvaluation(host, plan.deferredModule(source));
     case "namespace":
-      return liftEvaluatedNamespace(host, source, plan);
+      return liftSyncEvaluation(host, plan.evaluatedModule(source));
     case "evaluateGraph":
-      return liftGraphEvaluation(host, plan.graphEvaluation(source));
+      return liftGraphEvaluation(host, source, plan.cycleOf(source));
     case "started":
       return liftStartedCount(host, plan.asyncModules());
     case "start":
       return liftModuleStart(host, plan.asyncModule(source));
+    case "search":
+      return liftModuleSearch(host, plan.asyncModule(source));
     case "resume":
       return liftModuleResume(host, plan.asyncModule(source));
     case "watch":
@@ -193,8 +201,12 @@ function loadModule(
   for (const module of modules)
     where(module, () => {
       const { evaluates } = module;
-      if ("graphFrom" in evaluates) builder.emitGenYield(emitGraphEvaluation(builder, evaluates.graphFrom));
-      else
+      if ("graphFrom" in evaluates) {
+        const evaluation = emitGraphEvaluation(builder, evaluates.graphFrom);
+        const wait = (promise: IrValueId): void => void builder.emitGenYield(promise);
+        if (evaluates.deferred) emitDeferredEvaluations(builder, evaluates.deferred, wait);
+        else wait(evaluation);
+      } else
         for (const evaluated of evaluates)
           builder.emitCall(irRuntimeFuncRef(moduleHelper("evaluate", evaluated)), [], null);
       builder.emitEarlyReturn(builder.emitGlobalGet(module.namespace.globalRef, module.namespace.type));
@@ -202,15 +214,6 @@ function loadModule(
   for (const module of unloadable) where(module, () => answerUnloadable(builder, phase));
   emitThrowTypeErrorAlways(builder, "Cannot find module", REALM_TYPE_ERROR);
   return builder.emitDynUndefined();
-}
-
-/** (#9336) `import.evaluate()`: run the body of a module once, if startup does not, and answer its namespace object. */
-function liftEvaluatedNamespace(host: LiftedFunctionHost, source: number, plan: ImportCallPlan): IrFuncRef {
-  const { evaluates, namespace } = plan.evaluatedModule(source);
-  return liftFunction(host, "__evaluated_namespace", [], [DYNAMIC], (builder) => {
-    if (evaluates) builder.emitCall(irRuntimeFuncRef(moduleHelper("evaluate", source)), [], null);
-    return [builder.emitGlobalGet(namespace.globalRef, namespace.type)];
-  });
 }
 
 /** §16.2.1.6.1.3 Evaluate of one module without its requests: at most once, and an earlier error is thrown again. */
