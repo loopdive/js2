@@ -274,8 +274,8 @@ export interface ProgramObjects {
   /** (#9436) The source may store through a setter of %IteratorPrototype%; elsewhere such a store aborts. */
   readonly storesIntoIterators?: true;
   /**
-   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
-   * `with` statement's HasBinding reads it (§9.1.1.2.1).
+   * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, @@unscopables where a
+   * `with` statement's HasBinding reads it (§9.1.1.2.1), and (#8323) @@toPrimitive where it holds Symbols and Dates.
    */
   readonly symbolKeys?: ReadonlySet<WellKnownSymbolName>;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
