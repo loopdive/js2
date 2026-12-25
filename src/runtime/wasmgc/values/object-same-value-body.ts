@@ -15,13 +15,14 @@ interface PrimitiveEqualityResources {
   readonly unboxNumIdx: FuncHandle;
   readonly unboxBoolIdx: FuncHandle;
   /**
-   * (#7354 D1) The number rule: SameValue's by default (equal bit patterns, every NaN equal), or
-   * IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`).
+   * (#7354 D1) The number rule of the native carriers, whose families are disjoint: SameValue's (equal bit patterns,
+   * every NaN equal), or IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`). Absent: SameValue
+   * over the direct code generator's carriers, tested pair by pair.
    */
-  readonly numberEquality?: "number-equal";
+  readonly numberEquality?: "same-value" | "number-equal";
   /** The issued native Number boxing uses i31 for exact signed integers. */
   readonly i31NumberEquality?: true;
-  /** Reserved native JS object roots, including their declared subtypes. Used only by strict equality. */
+  /** Reserved native JS object roots, including their declared subtypes. Read only with `numberEquality`. */
   readonly identityCarriers?: { readonly ordinary: TypeHandle; readonly closure: TypeHandle };
   /** Only the native AnyString provider checks lengths before it needs flat storage. */
   readonly stringInputs?: "any";
@@ -128,7 +129,27 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
   const numberEqual: NeutralInstr[] = [...callValue(0, unboxNumIdx), ...callValue(1, unboxNumIdx), { op: "f64.eq" }];
   const isNull = (index: number): NeutralInstr[] => [get(index), { op: "object.is_null" }];
 
-  if (resources.numberEquality === "number-equal") {
+  // SameValue numbers: compare f64 bit patterns (NaN==NaN, +0!=-0).
+  const sameValueNumbers: NeutralInstr[] = [
+    { op: "local.get", index: 0 },
+    { op: "call", funcIdx: unboxNumIdx },
+    { op: "i64.reinterpret_f64" },
+    { op: "local.get", index: 1 },
+    { op: "call", funcIdx: unboxNumIdx },
+    { op: "i64.reinterpret_f64" },
+    { op: "i64.eq" },
+    // Every NaN payload/sign denotes the same Number value for SameValue.
+    ...[0, 1].flatMap((index): NeutralInstr[] => [
+      { op: "local.get", index },
+      { op: "call", funcIdx: unboxNumIdx },
+      { op: "local.get", index },
+      { op: "call", funcIdx: unboxNumIdx },
+      { op: "f64.ne" },
+    ]),
+    { op: "i32.and" },
+    { op: "i32.or" },
+  ];
+  if (resources.numberEquality !== undefined) {
     const answerWhen = (test: NeutralInstr[], answer: NeutralInstr[]): NeutralInstr[] => [
       ...test,
       { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }] },
@@ -165,7 +186,7 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
             refEqual(),
           )
         : []),
-      ...taggedFamily(typeofNumIdx, numberEqual),
+      ...taggedFamily(typeofNumIdx, resources.numberEquality === "number-equal" ? numberEqual : sameValueNumbers),
       ...taggedFamily(typeofBoolIdx, boolEqual),
       ...(resources.bigint === undefined ? [] : taggedFamily(resources.typeofBigIdx, bigintEqual(resources))),
       ...refIdentityArm,
@@ -182,26 +203,6 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): N
           choose(stringEqual, refIdentityArm),
         ]
       : refIdentityArm),
-  ];
-  // SameValue numbers: compare f64 bit patterns (NaN==NaN, +0!=-0).
-  const sameValueNumbers: NeutralInstr[] = [
-    { op: "local.get", index: 0 },
-    { op: "call", funcIdx: unboxNumIdx },
-    { op: "i64.reinterpret_f64" },
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: unboxNumIdx },
-    { op: "i64.reinterpret_f64" },
-    { op: "i64.eq" },
-    // Every NaN payload/sign denotes the same Number value for SameValue.
-    ...[0, 1].flatMap((index): NeutralInstr[] => [
-      { op: "local.get", index },
-      { op: "call", funcIdx: unboxNumIdx },
-      { op: "local.get", index },
-      { op: "call", funcIdx: unboxNumIdx },
-      { op: "f64.ne" },
-    ]),
-    { op: "i32.and" },
-    { op: "i32.or" },
   ];
   const pair = (test: FuncHandle, equal: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr[] => [
     ...bothTag(test),

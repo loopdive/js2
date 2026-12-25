@@ -1148,7 +1148,10 @@ export function fillNativeRealmResources(
     fillNativeObjectLookupResources(tx, k.lookup);
     fillNativeObjectStorageResources(tx, k.storage);
     if (k.wrappers) fillNativeRealmWrappers(tx, k.wrappers);
-    fillNativeObjectSameValueResources(tx, k.sameValue);
+    fillNativeObjectSameValueResources(tx, k.sameValue, {
+      ordinary: k.layouts.object,
+      closure: k.descriptorDependencies.closures.root,
+    });
     fillNativeObjectDescriptorResources(tx, k.descriptors, k.kernel.exception);
     fillNativeBuiltinFunctionResources(tx, k.kernel);
     if (k.arrays)

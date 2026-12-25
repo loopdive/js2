@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalModuleReservations,
+  TypeReservation,
+} from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -151,38 +154,11 @@ function requireCompletedDependencies(tx: PhysicalModuleReservations, d: NativeO
   requireCompletedNativeBigInt(tx, d.bigints, d.bigintPlan);
   requireCompletedNativeStringEquality(tx, d.equality, d.strings);
 }
-// SameValue is reflexive even for NaN. A failed identity check still needs the full dispatch.
-function returnIfSameReference(): NeutralInstr[] {
-  const eqHeapType = -19;
-  return [
-    ...[0, 1].flatMap((index): NeutralInstr[] => [
-      { op: "local.get", index },
-      { op: "value.to_object" },
-      { op: "local.tee", index: index + 2 },
-      { op: "object.is", type: eqHeapType },
-    ]),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: 2 },
-        { op: "object.as", type: eqHeapType },
-        { op: "local.get", index: 3 },
-        { op: "object.as", type: eqHeapType },
-        { op: "object.same" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [{ op: "i32.const", value: 1 }, { op: "return" }],
-        },
-      ],
-    },
-  ];
-}
+/** `identityCarriers`: the roots of the realm's ordinary objects and closures, which compare by identity. */
 export function fillNativeObjectSameValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeObjectSameValueReservations,
+  identityCarriers: Record<"ordinary" | "closure", TypeReservation>,
 ): void {
   const owner = requireOwner(tx, pack),
     d = owner.dependencies;
@@ -193,22 +169,25 @@ export function fillNativeObjectSameValueResources(
       { name: "aa", type: { kind: "anyref" } },
       { name: "ba", type: { kind: "anyref" } },
     ],
-    body: [
-      ...returnIfSameReference(),
-      ...buildObjectSameValueBody({
-        stringInputs: "any",
-        typeofNumIdx: d.values.functions.isNumber.handle,
-        typeofBoolIdx: d.booleans.isBoolean.handle,
-        typeofBigIdx: d.bigints.isBigInt.handle,
-        unboxNumIdx: d.values.functions.unboxNumber.handle,
-        unboxBoolIdx: d.booleans.unboxBoolean.handle,
-        // Both actual brands pass first; exact carrier equality includes all wide limbs.
-        bigint: { kind: "carrier", equalIdx: d.bigints.equal.handle },
-        anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
-        strFlattenIdx: undefined,
-        strEqualsIdx: d.equality.equals.handle,
-      }),
-    ],
+    body: buildObjectSameValueBody({
+      numberEquality: "same-value",
+      i31NumberEquality: true,
+      identityCarriers: {
+        ordinary: tx.physicalIndex(identityCarriers.ordinary),
+        closure: tx.physicalIndex(identityCarriers.closure),
+      },
+      stringInputs: "any",
+      typeofNumIdx: d.values.functions.isNumber.handle,
+      typeofBoolIdx: d.booleans.isBoolean.handle,
+      typeofBigIdx: d.bigints.isBigInt.handle,
+      unboxNumIdx: d.values.functions.unboxNumber.handle,
+      unboxBoolIdx: d.booleans.unboxBoolean.handle,
+      // Both actual brands pass first; exact carrier equality includes all wide limbs.
+      bigint: { kind: "carrier", equalIdx: d.bigints.equal.handle },
+      anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
+      strFlattenIdx: undefined,
+      strEqualsIdx: d.equality.equals.handle,
+    }),
   });
   owner.filled = true;
 }

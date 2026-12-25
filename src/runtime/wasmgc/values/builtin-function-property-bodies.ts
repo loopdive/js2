@@ -30,7 +30,7 @@ import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { DenseArrayTypes } from "./dense-array-bodies.js";
 import { exposeFilling } from "./filling-array-bodies.js";
-import { counterLoopInstrs } from "./emit-idioms.js";
+import { counterLoopInstrs, isHeldObject } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
@@ -195,14 +195,11 @@ export function abortIfUnmodelled(
 }
 /** The branch out of the block around it where the object in `local` is one of `shapes`. */
 export const branchIfShape = (
-  { sameValue }: Pick<BuiltinFunctionPropertyOperands, "sameValue">,
   local: number,
   shapes: BuiltinFunctionPropertyOperands["partialObjectShapes"],
 ): NeutralInstr[] =>
   shapes.flatMap(({ singleton }): NeutralInstr[] => [
-    get(local),
-    { op: "global.get", index: singleton },
-    call(sameValue),
+    ...isHeldObject([get(local)], [{ op: "global.get", index: singleton }]),
     { op: "br_if", depth: 0 },
   ]);
 export type StorageLookupOperands = Pick<
@@ -319,10 +316,7 @@ export const testEachKey = (
 /** Skip the trap only for a constructor's or a known shape's proven miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
   const proven = d.partialConstructors.flatMap(({ singleton, ...known }): NeutralInstr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    { op: "value.from_object" },
-    call(d.sameValue),
+    ...isHeldObject([get(0)], [{ op: "global.get", index: singleton }, { op: "value.from_object" }]),
     {
       op: "if",
       blockType: empty,
@@ -351,13 +345,11 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         : [],
     );
     return keys.length
-      ? [get(0), { op: "global.get", index: global }, call(d.sameValue), { op: "if", blockType: empty, then: keys }]
+      ? [...isHeldObject([get(0)], [{ op: "global.get", index: global }]), { op: "if", blockType: empty, then: keys }]
       : [];
   });
   const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    call(d.sameValue),
+    ...isHeldObject([get(0)], [{ op: "global.get", index: singleton }]),
     {
       op: "if",
       blockType: empty,
@@ -652,9 +644,7 @@ function requireOwnedExtensibility(d: BuiltinFunctionPropertyOperands): NeutralI
       .map(({ global }): NeutralInstr[] => [{ op: "global.get", index: global }]),
   ];
   const matches = receivers.flatMap((receiver): NeutralInstr[] => [
-    get(0),
-    ...receiver,
-    call(d.sameValue),
+    ...isHeldObject([get(0)], receiver),
     { op: "br_if", depth: 0 },
   ]);
   return abortWhereMarked(d.objectTypeIdx, bag(d), BUILTIN_IDENTITY_ONLY_FLAG, [
@@ -796,7 +786,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...stored.locals,
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(d, 0, wholeShapes)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(0, wholeShapes)) : []),
       ...(d.arrays && virtual ? exposeFilling(d.arrays, bag(d)) : []),
       ...bag(d),
       { op: "record.get", type: d.objectTypeIdx, field: 1 },

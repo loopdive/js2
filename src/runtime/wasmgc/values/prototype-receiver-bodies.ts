@@ -48,12 +48,6 @@ export type PrototypeBrandRecipe = Generator<
   PrototypeBrandResponse
 >;
 const ENTRY_VALUE = 1;
-/** (#7844) The object or null in the dynamic `value` as a reference `object.same` compares. */
-export const asEq = (value: NeutralInstr): NeutralInstr[] => [
-  value,
-  { op: "value.to_object" },
-  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
-];
 const OBJ_OFF = builtinBrandOffsetOf("Object")!;
 const ARR_OFF = builtinBrandOffsetOf("Array")!;
 const FUN_OFF = builtinBrandOffsetOf("Function")!;

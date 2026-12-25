@@ -4,6 +4,7 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   BUILTIN_REALM_INITIALIZED,
   branchOnBuiltinMetadata,
+  branchOnForgedBuiltin,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -143,8 +144,9 @@ export function buildHintedDataGet(
       { op: "i32.eqz" },
       miss,
       ...checkedKey(),
-      ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       ...readTable(),
+      // An identity-only object may have unknown keys: its live data hits count, its misses do not.
+      ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
       // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
       ...rejectStringWrapper(),
@@ -156,7 +158,7 @@ export function buildHintedDataGet(
       { op: "object.is_null" },
       miss,
       ...rejectStringWrapper(),
-      // An identity-only parent may have unknown keys. Accept only a live data hit.
+      // Here too only a live data hit counts.
       ...readTable(),
     ],
   };
@@ -172,7 +174,6 @@ export function buildHintedDataGet(
       { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.eqz" },
       miss,
-      ...rejectIdentityOnly(),
       ...(readOwn
         ? readTable()
         : [
@@ -198,7 +199,7 @@ export function buildHintedDataGet(
         miss,
         ...ready(),
         ...checkedKey(),
-        ...branchOnBuiltinMetadata(d, base),
+        ...branchOnForgedBuiltin(d, base),
         get(base),
         { op: "object.as", type: d.rootTypeIdx },
         ...bag(d.rootTypeIdx, !sourceClosurePrototypeOnly),
@@ -210,6 +211,11 @@ export function buildHintedDataGet(
         ...(d.derivedConstructorBag !== undefined
           ? [get(base), { op: "object.is", type: d.derivedConstructorBag } as const, miss]
           : []),
+        // An authentic builtin's own data counts like a source closure's; its parent is the full lookup's.
+        get(0),
+        { op: "value.to_object" },
+        set(base),
+        ...branchOnBuiltinMetadata(d, base),
         ...requireAbsent(),
         { op: "global.get", index: parent.singleton },
         ...bag(parent.typeIdx, true),

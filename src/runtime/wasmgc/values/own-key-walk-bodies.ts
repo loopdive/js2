@@ -25,6 +25,7 @@ import {
   type GlobalObjectOperands,
   type TableWalkLocals,
 } from "./global-key-bodies.js";
+import { isHeldObject } from "./emit-idioms.js";
 
 /** The kernel's own-key list and own-property read, and the vector its list is. */
 export interface OwnKeyWalkOperands extends ArgumentVectorTypes {
@@ -93,14 +94,11 @@ export interface PartialOwnKeyReceiver {
  * `receivers`.
  */
 export function abortAtPartialReceivers(
-  sameValue: FuncHandle,
   receivers: readonly PartialOwnKeyReceiver[],
   object: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return receivers.flatMap(({ receiver, abort }): NeutralInstr[] => [
-    ...object,
-    ...receiver,
-    { op: "call", funcIdx: sameValue },
+    ...isHeldObject(object, receiver),
     {
       op: "if",
       blockType: { kind: "empty" },

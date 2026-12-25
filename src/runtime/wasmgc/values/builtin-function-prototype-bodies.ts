@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isHeldObject } from "./emit-idioms.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -54,7 +55,7 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): NeutralInst
  * initial shape is known. (#8130) An object linked to an entry answers it.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): NeutralInstr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
+  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(cursor, d.partialObjectShapes)),
   ...entryLink(d, cursor, [
     ...object(d, cursor),
     { op: "record.get", type: d.objectTypeIdx, field: 0 },
@@ -131,9 +132,7 @@ export function ordinaryParent(
       op: "if",
       blockType: empty,
       then: [
-        get(cursor),
-        { op: "global.get", index: d.objectPrototype },
-        call(d.sameValue),
+        ...isHeldObject([get(cursor)], [{ op: "global.get", index: d.objectPrototype }]),
         ...object(d, cursor),
         { op: "record.get", type: d.objectTypeIdx, field: 4 },
         n(128),

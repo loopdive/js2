@@ -6,6 +6,7 @@
  * them up from the last well-known id.
  */
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../contracts/well-known-symbols.js";
+import { isHeldObject } from "./emit-idioms.js";
 import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import type { RealmWrapperKind } from "./primitive-wrapper-bodies.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
@@ -321,10 +322,7 @@ const PROGRAM_SYMBOL_BIT = 31;
  * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
  */
 export function symbolStorageIsComplete(
-  d: Pick<
-    BuiltinFunctionPropertyOperands,
-    "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
-  >,
+  d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "objectTypeIdx">,
   owner: number,
   key: number,
 ): NeutralInstr[] {
@@ -348,9 +346,7 @@ export function symbolStorageIsComplete(
         n(0),
         ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolIds }): NeutralInstr[] => [
           n([PROGRAM_SYMBOL_BIT, ...absentSymbolIds].reduce((mask, id) => mask | (1 << id), 0)),
-          get(owner),
-          { op: "global.get", index: singleton },
-          { op: "call", funcIdx: d.sameValue },
+          ...isHeldObject([get(owner)], [{ op: "global.get", index: singleton }]),
           { op: "i32.mul" },
           { op: "i32.or" },
         ]),

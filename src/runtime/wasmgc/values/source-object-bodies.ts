@@ -247,7 +247,6 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
               // (#8368) Where the realm stores every own key of an object (a function kind's prototype), a miss is known.
               then: [
                 ...branchIfShape(
-                  d,
                   cursor,
                   d.partialObjectShapes.filter(({ whole }) => whole),
                 ),
