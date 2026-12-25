@@ -10,7 +10,7 @@ import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { SUMS } from "../analysis/number-operations.js";
 import { isBehindNumberTest } from "../analysis/number-tests.js";
 import { isNumericReaderOperator } from "../analysis/operand-admissibility.js";
-import type { CallsInSight, NamedFunction } from "./calls-in-sight.js";
+import { type CallsInSight, calledFunction } from "./calls-in-sight.js";
 
 export interface MissingElementProgram {
   readonly solved: FixpointQuestions;
@@ -55,9 +55,7 @@ export function missingShown(program: MissingElementProgram): (parameter: ts.Par
   };
   const isConvertedArgument = (call: ts.CallExpression, argument: ts.Expression): boolean => {
     if (isMathCall(call)) return true;
-    const callee = ts.isIdentifier(call.expression) ? declarationOf(call.expression) : undefined;
-    if (!callee || !calls.has(callee)) return false;
-    const taker = (callee as NamedFunction).parameters[call.arguments.indexOf(argument)];
+    const taker = calledFunction(call, calls, declarationOf)?.parameters[call.arguments.indexOf(argument)];
     // Such a parameter has no call that spreads an array.
     return taker !== undefined && isNumberParameter(taker) && !showsMissing(taker);
   };

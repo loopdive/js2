@@ -127,7 +127,7 @@ describe("Test262 strict prepared entry", () => {
   });
 
   it.each([
-    ["closure", "export function make(x: number): () => number { return () => x; }"],
+    ["enum", "export enum Value { A, B }"],
     ["class", "export class Value { constructor(readonly x: number) {} }"],
   ])("keeps %s refusal separate from a frontend syntax rejection", async (_name, source) => {
     const forbidden = forbidDirectGenerators();
@@ -518,7 +518,7 @@ describe("Test262 strict prepared entry", () => {
 
   it("freezes detached located IR refusal metadata", async () => {
     const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
-    const result = await compile("export function make(x: number): () => number { return () => x; }", options());
+    const result = await compile("export enum Value { A, B }", options());
     expect(result.success).toBe(false);
     const raw = presentation.mock.results[0]!.value as ReturnType<typeof compiler.runPreparedIrPipelinePresentation>;
     const failure = requiredPreparedFailure(result);

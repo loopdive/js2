@@ -16,3 +16,14 @@ export function aliasedSymbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symb
   const symbol = checker.getSymbolAtLocation(node);
   return symbol && aliasedSymbol(checker, symbol);
 }
+
+/** The exports of `module`, also those through `export * from`, that lead to a value: each with what declares it. */
+export function exportedValues(
+  checker: ts.TypeChecker,
+  module: ts.Symbol | undefined,
+): readonly (readonly [ts.Symbol, ts.Declaration])[] {
+  return (module ? checker.getExportsOfModule(module) : []).flatMap((exported) => {
+    const declaration = aliasedSymbol(checker, exported)?.valueDeclaration;
+    return declaration ? [[exported, declaration] as const] : [];
+  });
+}
