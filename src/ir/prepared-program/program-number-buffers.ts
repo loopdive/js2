@@ -5,10 +5,8 @@
  * constant. (#9472) A buffer that is a value too has the array type of the vectors, and another constant global with the
  * vector of that array.
  */
-import {
-  resolveNativeVectorForElement,
-  type NativeVectorTypeReservations,
-} from "../../backend/wasmgc/resources/native-vectors.js";
+import type { NativeVectorLayout } from "../../backend/wasmgc/resources/native-vectors.js";
+import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type {
   GlobalReservation,
@@ -31,7 +29,7 @@ interface NumberBufferReservation {
 export function reserveNumberBuffers(
   tx: PhysicalModuleReservations,
   functions: readonly IrFunction[],
-  vectorTypes: NativeVectorTypeReservations,
+  vectorOf: (element: ValType) => NativeVectorLayout | undefined,
   /** (#8635) A program may have a buffer at the same place of a file of the same name as its library. */
   role: LibraryRole | undefined,
 ): readonly NumberBufferReservation[] {
@@ -69,7 +67,7 @@ export function reserveNumberBuffers(
       const array = arrayOf(storage);
       return { buffer, array, global: reserveConstant(id, name, array) };
     }
-    const layout = resolveNativeVectorForElement(vectorTypes, { kind: storage });
+    const layout = vectorOf({ kind: storage });
     if (!layout) throw new Error(`number buffer ${name}: the program has no vector of ${storage} elements`);
     const { arrayTypeIdx: array, vecStructTypeIdx: vector } = layout;
     return {
