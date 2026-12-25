@@ -59,7 +59,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
   const inferred = hasAnnotations ? observeTypes(fileName, erased) : written;
   const bare = observeTypes(fileName, erased, withoutTypeScriptTypes);
   const known = knownTypes(bare.source, bare.checker, (node) => typeIn(bare, node));
-  const annotations = annotationsOf(written.source);
+  const annotations = annotationsOf(fileName, text);
 
   const spotOf = (kind: Spot["kind"], node: Spot["node"], found: Known): Spot => {
     const what = withoutInt32(found);
@@ -89,7 +89,7 @@ export function viewTypes(fileName: string, text: string): TypeView {
       if (api.isIdentifier(node.name)) spots.push(spotOf(kind, node, known.declared(node)));
     } else if (isFunction(node)) {
       if (hasResult(node)) spots.push(spotOf("result", node, known.declared(node)));
-    } else if (api.isExpression(node) && written.reached(node)) {
+    } else if (api.isExpression(node) && !isFunctionName(node) && written.reached(node)) {
       spots.push(spotOf("expression", node, known.expression(node)));
     }
     api.forEachChild(node, visit);
@@ -97,6 +97,9 @@ export function viewTypes(fileName: string, text: string): TypeView {
   visit(bare.source);
   return { spots, refused: written.refused, layouts: sealedLayouts(known).all };
 }
+
+/** (#9018) An exported function's entry for the host calls it from the place of its name. */
+const isFunctionName = (node: ts.Expression): boolean => isFunction(node.parent) && node.parent.name === node;
 
 const hasResult = (fn: FunctionNode): boolean => !api.isConstructorDeclaration(fn) && !api.isSetAccessorDeclaration(fn);
 
@@ -122,14 +125,14 @@ const isNullishName = (type: string): boolean => type === "undefined" || type ==
 const annotationKey = (node: ts.Node): string =>
   isBinding(node) ? `name:${node.name.getStart()}` : `function:${node.getStart()}`;
 
-function annotationsOf(source: ts.SourceFile): Map<string, ts.TypeNode> {
+/** Read from the text: the compiler takes the annotations out of its own parse (#9018). */
+function annotationsOf(fileName: string, text: string): Map<string, ts.TypeNode> {
   const annotations = new Map<string, ts.TypeNode>();
   const visit = (node: ts.Node): void => {
     const type = api.isFunctionLike(node) || (isBinding(node) && !api.isBindingElement(node)) ? node.type : undefined;
-    // `withDeclaredNumbers` declares a parameter at an empty place.
-    if (type && type.end > type.pos) annotations.set(annotationKey(node), type);
+    if (type) annotations.set(annotationKey(node), type);
     api.forEachChild(node, visit);
   };
-  visit(source);
+  visit(api.createSourceFile(fileName, text, api.ScriptTarget.Latest, true));
   return annotations;
 }

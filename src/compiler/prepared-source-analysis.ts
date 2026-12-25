@@ -9,7 +9,8 @@ export const STANDALONE_SOURCE_ANALYSIS: AnalyzeOptions = {
   requireIsOrdinary: true,
   // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
   provenTypes,
-  fixedWidthTypes: true,
+  // (#9018) So a program with a wrong type does what its JavaScript does.
+  typesAreHints: true,
   // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
   platform: "none",
 };
