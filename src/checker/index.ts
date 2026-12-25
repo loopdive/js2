@@ -328,6 +328,13 @@ function getLibSource(name: string): string | undefined {
   return undefined;
 }
 
+/** (#9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
+export function isDomDeclaration(declaration: ts.Node): boolean {
+  const { fileName, text } = declaration.getSourceFile();
+  const dom = getLibSource("lib.dom.d.ts") ?? "";
+  return fileName.replace(/^.*\//, "") === DOM_LIB_NAME && declaration.pos >= text.length - dom.length;
+}
+
 /** Check if a file name is a known lib file */
 /**
  * Semantic diagnostics for the USER's files only — never for the bundled

@@ -262,7 +262,7 @@ export function ensureRegexSearch(ctx: CodegenContext): number {
     runFuncIdx: runIdx,
     linearSearchFuncIdx: ensureRegexSearchLinear(ctx, { ensureFrameTypes, regexI32ArrayType, emitClassMatch }),
     poisonThrow: gcFragment(poisonThrow),
-    indexedLiteralAlt: buildIndexedAnchoredLiteralAltSearch(i32Arr, strDataIdx),
+    head: buildIndexedAnchoredLiteralAltSearch(i32Arr, strDataIdx),
   });
   pushDefinedFunc(ctx, funcIdx, { name: "__regex_search", typeIdx, locals, body: neutralToGc(body), exported: false });
   return funcIdx;

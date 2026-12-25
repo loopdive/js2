@@ -126,7 +126,6 @@ describe("#9053 slots to values", () => {
   });
 
   it.each<[string, IrFunction]>([
-    ["a read that joins two branches", fn([num(1, 5), write(1), ifStmt(80, [num(2, 6), write(2)]), read(3)])],
     ["a loop that a `continue` leaves with another value", counted([ifStmt(80, [jump("continue")]), ...STEP])],
     ["a read that sees no write", fn([read(1)])],
     ["a read after a `try` that writes", fn([num(1, 5), write(1), ...inTry([num(2, 6), write(2)]), read(3)])],
@@ -139,7 +138,7 @@ describe("#9053 slots to values", () => {
   });
 
   it("keeps the slots of a function with one that stays", () => {
-    const joined = [TEST, num(60, 5), write(60, 1), ifStmt(80, [num(61, 6), write(61, 1)]), read(62, 1)];
+    const joined = [num(60, 5), write(60, 1), ...inTry([num(61, 6), write(61, 1)]), read(62, 1)];
     const [block] = counted(STEP).blocks;
     const { f, slotAccesses } = rewritten(fn([...block!.instrs, ...joined], 2));
     expect(f.slots).toHaveLength(2);

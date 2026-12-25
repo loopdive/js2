@@ -234,15 +234,12 @@ class NpmCompatChart extends HTMLElement {
     if (pkg?.refresh?.status === "stale") return null;
     const perf = pkg.perf;
     if (!perf) return null;
-    const lanes = perf.lanes ?? { jsHost: perf };
-    const jsHostDynamic = this._laneRatio(lanes.jsHost);
+    const lanes = perf.lanes ?? {};
     const standaloneStatic = this._laneRatio(lanes.standalone);
     const standaloneDynamic = this._laneRatio(lanes.standaloneDynamic);
     const linearDynamic = this._laneRatio(lanes.linearDynamic);
-    if ([jsHostDynamic, standaloneStatic, standaloneDynamic, linearDynamic].every((ratio) => ratio == null))
-      return null;
+    if ([standaloneStatic, standaloneDynamic, linearDynamic].every((ratio) => ratio == null)) return null;
     return {
-      jsHost: { ...(jsHostDynamic == null ? {} : { dynamic: jsHostDynamic }) },
       standalone: {
         ...(standaloneStatic == null ? {} : { static: standaloneStatic }),
         ...(standaloneDynamic == null ? {} : { dynamic: standaloneDynamic }),
@@ -301,16 +298,20 @@ class NpmCompatChart extends HTMLElement {
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   }
 
-  _speedChart(pkg, history, target, includePrecompiled = false) {
+  _speedChart(pkg, history, includePrecompiled = false) {
     const historyPoints = this._historyPoints(pkg, history);
     // Only a package measured on linear memory too shows that series, and then the two backends name the lines.
-    const comparesBackends =
-      target === "standalone" &&
-      (pkg.perf?.lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear));
+    const comparesBackends = pkg.perf?.lanes?.linearDynamic || historyPoints.some((point) => point.snapshot.linear);
     const definitions = [
-      ...(includePrecompiled ? [{ target, key: "static", label: "Static", color: "#4ade80" }] : []),
+      ...(includePrecompiled ? [{ target: "standalone", key: "static", label: "Static", color: "#4ade80" }] : []),
       ...(comparesBackends ? [{ target: "linear", key: "dynamic", label: "Linear memory", color: "#fbbf24" }] : []),
-      { target, key: "dynamic", label: comparesBackends ? "WasmGC" : "Dynamic", color: "#8ba4ff", filled: true },
+      {
+        target: "standalone",
+        key: "dynamic",
+        label: comparesBackends ? "WasmGC" : "Dynamic",
+        color: "#8ba4ff",
+        filled: true,
+      },
     ];
     const series = definitions.map((definition) => ({
       ...definition,
@@ -323,8 +324,7 @@ class NpmCompatChart extends HTMLElement {
     }));
     const measuredSeries = series.filter((item) => item.points.length > 0);
     if (measuredSeries.length === 0) {
-      const lanes = pkg.perf?.lanes ?? {};
-      const lane = target === "jsHost" ? lanes.jsHost : lanes.standaloneDynamic;
+      const lane = pkg.perf?.lanes?.standaloneDynamic;
       if (lane?.status && !["measured", "skipped"].includes(lane.status)) {
         const message =
           lane.status === "result-mismatch"
@@ -336,8 +336,7 @@ class NpmCompatChart extends HTMLElement {
                 : "Dynamic run could not be measured";
         return `<div class="chart-empty chart-failed">${this._esc(message)}</div>`;
       }
-      const scenario =
-        target === "jsHost" ? "JS-host dynamic" : includePrecompiled ? "standalone" : "standalone dynamic";
+      const scenario = includePrecompiled ? "standalone" : "standalone dynamic";
       return `<div class="chart-empty">No ${scenario} speed history yet</div>`;
     }
 
@@ -474,24 +473,13 @@ class NpmCompatChart extends HTMLElement {
   _bindPerfControls() {
     const dashboard = this.shadowRoot.querySelector(".chart-dashboard");
     if (!dashboard) return;
-    const bindToggle = (selector, attribute, datasetKey) => {
-      const buttons = dashboard.querySelectorAll(selector);
-      buttons.forEach((button) => {
-        button.addEventListener("click", () => {
-          const value = button.getAttribute(attribute);
-          dashboard.dataset[datasetKey] = value;
-          buttons.forEach((candidate) => {
-            candidate.setAttribute("aria-pressed", String(candidate.getAttribute(attribute) === value));
-          });
-        });
+    const buttons = dashboard.querySelectorAll("button[data-precompilation-value]");
+    buttons.forEach((button) => {
+      button.addEventListener("click", () => {
+        dashboard.dataset.precompilation = button.dataset.precompilationValue;
+        buttons.forEach((candidate) => candidate.setAttribute("aria-pressed", String(candidate === button)));
       });
-    };
-    bindToggle(".global-target-toggle button[data-target-value]", "data-target-value", "target");
-    bindToggle(
-      ".global-precompilation-toggle button[data-precompilation-value]",
-      "data-precompilation-value",
-      "precompilation",
-    );
+    });
   }
 
   _card(pkg, history) {
@@ -503,14 +491,13 @@ class NpmCompatChart extends HTMLElement {
     const issueLink = pkg.issue
       ? `<a class="issue" href="${this._issueUrl(pkg.issue)}" target="_blank" rel="noopener">#${pkg.issue}</a>`
       : "";
-    const lanes = pkg.perf?.lanes ?? (pkg.perf ? { jsHost: pkg.perf } : {});
+    const lanes = pkg.perf?.lanes ?? {};
     const speedFactor = (lane) => {
       const value = this._speedFactor(this._laneRatio(lane));
       return `<span class="speed-value ${value.cls}">speed ${value.text}</span>`;
     };
     const speed = `
       <span class="speed-factor mono">
-        <span class="speed-host">${speedFactor(lanes.jsHost)}</span>
         <span class="speed-standalone-dynamic">${speedFactor(lanes.standaloneDynamic)}</span>
         <span class="speed-standalone-static">${speedFactor(lanes.standalone)}</span>
       </span>`;
@@ -695,9 +682,8 @@ class NpmCompatChart extends HTMLElement {
             <span>Relative speed over time</span>
             ${operation ? `<span class="operation" title="${this._esc(pkg.perf.sampleOp)}">${this._esc(operation)}</span>` : ""}
           </div>
-          <div class="perf-view host-chart">${this._speedChart(pkg, history, "jsHost")}</div>
-          <div class="perf-view standalone-dynamic-chart">${this._speedChart(pkg, history, "standalone")}</div>
-          <div class="perf-view standalone-precompiled-chart">${this._speedChart(pkg, history, "standalone", true)}</div>
+          <div class="perf-view standalone-dynamic-chart">${this._speedChart(pkg, history)}</div>
+          <div class="perf-view standalone-precompiled-chart">${this._speedChart(pkg, history, true)}</div>
         </div>`;
     }
 
@@ -769,8 +755,6 @@ class NpmCompatChart extends HTMLElement {
     ];
     const compiling = pkgs.filter((p) => p.compile?.success).length;
     const validating = pkgs.filter((p) => p.validation?.validates).length;
-    // (#8054) A report with no JS-host lane comes from after that lane ended: its view shows history only.
-    const jsHostEnded = !pkgs.some((p) => (p.perf?.lanes ?? (p.perf ? { jsHost: p.perf } : {})).jsHost);
     const metric = (v, l) => `<div class="metric"><span class="value">${v}</span><span class="label">${l}</span></div>`;
     const packageGroup = (group) => {
       const count = group.packages.length;
@@ -805,7 +789,7 @@ class NpmCompatChart extends HTMLElement {
         ${metric(`${validating}/${pkgs.length}`, "validate")}
       </div>
       ${this._editionStrip(data, pkgs)}
-      <div class="chart-dashboard" data-target="standalone" data-precompilation="off">
+      <div class="chart-dashboard" data-precompilation="off">
         <div class="benchmark-toolbar">
           <div>
             <span class="toolbar-title">Performance history</span>
@@ -813,12 +797,6 @@ class NpmCompatChart extends HTMLElement {
           </div>
           <div class="toolbar-controls">
             <span class="baseline-key"><span></span>Node baseline</span>
-            <div class="toggle-group global-target-toggle" aria-label="Wasm runtime for all package charts">
-              <button type="button" data-target-value="host" aria-pressed="false"${
-                jsHostEnded ? ' title="The JS-host lane is no longer measured: history only"' : ""
-              }>JS host${jsHostEnded ? " (ended)" : ""}</button>
-              <button type="button" data-target-value="standalone" aria-pressed="true">Standalone</button>
-            </div>
             <div class="toolbar-option">
               <span class="control-label">Precompilation</span>
               <div class="toggle-group global-precompilation-toggle" aria-label="Include precompiled static-input results">
@@ -1042,9 +1020,8 @@ class NpmCompatChart extends HTMLElement {
           font-size: 10px;
           white-space: nowrap;
         }
-        .chart-dashboard[data-target="host"] .speed-host,
-        .chart-dashboard[data-target="standalone"][data-precompilation="off"] .speed-standalone-dynamic,
-        .chart-dashboard[data-target="standalone"][data-precompilation="on"] .speed-standalone-static {
+        .chart-dashboard[data-precompilation="off"] .speed-standalone-dynamic,
+        .chart-dashboard[data-precompilation="on"] .speed-standalone-static {
           display: inline;
         }
         .card-top .issue {
@@ -1159,9 +1136,8 @@ class NpmCompatChart extends HTMLElement {
           border-top: 1px dashed rgba(255, 255, 255, 0.55);
         }
         .perf-view { display: none; }
-        .chart-dashboard[data-target="host"] .host-chart,
-        .chart-dashboard[data-target="standalone"][data-precompilation="off"] .standalone-dynamic-chart,
-        .chart-dashboard[data-target="standalone"][data-precompilation="on"] .standalone-precompiled-chart {
+        .chart-dashboard[data-precompilation="off"] .standalone-dynamic-chart,
+        .chart-dashboard[data-precompilation="on"] .standalone-precompiled-chart {
           display: block;
         }
         .speed-chart {

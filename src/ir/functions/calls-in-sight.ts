@@ -52,9 +52,9 @@ export function callsInSight(
 }
 
 /** The same, looked for when first asked. */
-export function lazyCallsInSight(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): () => CallsInSight {
+export function lazyCallsInSight(...program: Parameters<typeof callsInSight>): () => CallsInSight {
   let calls: CallsInSight | undefined;
-  return () => (calls ??= callsInSight(checker, sources));
+  return () => (calls ??= callsInSight(...program));
 }
 
 /** The function `call` calls, if all of its calls are in sight. */
