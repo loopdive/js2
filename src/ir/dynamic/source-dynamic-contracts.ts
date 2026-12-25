@@ -861,7 +861,7 @@ export function programDynamicContracts(
     (startsModules || (ownStartup.length === 1 && (onlyEntryAnd(globalEvalSources) || onlyFunctionTexts)));
   const repeatedGlobals: RepeatedGlobals = ownsGlobalObject && isScript ? valuelessGlobalVars(entry, own) : new Map();
   const wholeRuntime = libraryRole !== undefined;
-  if (libraryRole === "library") refuseReplacedGlobal(sourceFiles);
+  if (libraryRole) refuseReplacedGlobal(sourceFiles, libraryRole);
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
   const globalNames = programGlobalNames(checker, sourceFiles);

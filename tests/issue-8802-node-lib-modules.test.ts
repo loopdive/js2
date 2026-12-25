@@ -14,9 +14,10 @@ import { types as nodeTypes } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
+import { checkMembers } from "../scripts/node-lib/program.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
-import { libraryText, missingParts } from "../scripts/node-lib/program.mts";
-import { primordialsText } from "../scripts/node-lib/primordials.mts";
+import { libraryFiles, libraryText, missingParts } from "../src/node-library/library-text.js";
+import { primordialsText } from "../src/node-library/primordials.js";
 import { TOP_LEVEL, variantsOf, WHOLE } from "../scripts/node-lib/variants.mts";
 
 const roots: string[] = [];
@@ -176,7 +177,7 @@ describe("#8802 generated primordials", () => {
 
   it("names what nothing defines, and the program is then not built", () => {
     expect(define(["StringPrototypeNope"]).unknown).toEqual(["StringPrototypeNope"]);
-    const lib = library({ a: "const { StringPrototypeNope } = primordials;" });
+    const lib = library({ a: "const { StringPrototypeNope } = primordials; StringPrototypeNope();" });
     expect(() => libraryText(lib, ["a"])).toThrow("no definition for the primordials StringPrototypeNope");
   });
 });
@@ -204,7 +205,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
     ["a function of a binding", "internalBinding('util').getCallSites", "internalBinding('util').getCallSites"],
     ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
-    ["a value of process", "() => process.version", "process.version"],
+    ["a value of process", "() => process.title", "process.title"],
     ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
     ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
     ["a method of process", "() => process.hrtime()", "process.hrtime"],
@@ -227,6 +228,16 @@ describe("#8802 Node's modules behind js2's loader", () => {
     const { gaps, require } = load(files, "b");
     expect(() => require("b")).toThrow("js2 does not provide internal/url.URL");
     expect(gaps).toEqual(["internal/url.URL"]);
+  });
+
+  it("takes Node's `internal/url` only for a program with `url`", () => {
+    const files = {
+      inspect: "module.exports = require('internal/url').isURL({ href: 'a:b', protocol: 'a:' });",
+      url: "module.exports = [require('internal/url').isURL(), require('inspect')];",
+      "internal/url": "module.exports.isURL = () => 'own';",
+    };
+    expect(load(files, "inspect").require("inspect")).toBe(true);
+    expect(load(files, "url").require("url")).toEqual(["own", "own"]);
   });
 
   it("holds what a module of the program loads at its first use, and starts `debuglog` as Node does", () => {
@@ -268,15 +279,37 @@ exports.emitWarning = (warning) => process.nextTick((...args) => process.emit("w
     expect(gaps).toEqual([]);
   });
 
+  it("holds the module of a lazy export where the program names that export, if js2 has what it needs", () => {
+    const files = {
+      util: `const defineLazyProperties = () => {};
+defineLazyProperties(module.exports, 'internal/encoding', ['TextDecoder', 'TextEncoder']);
+defineLazyProperties(module.exports, 'internal/blob', ['Blob']);`,
+      "internal/encoding": "() => require('string_decoder');",
+      "internal/blob": "internalBinding('blob');",
+      string_decoder: "",
+      "internal/util/comparisons": "",
+      ...WARNING_FILES,
+    };
+    const held = (...words: string[]) =>
+      libraryFiles(library(files), ["util"], (name) => words.includes(name)).map(({ id }) => id);
+    expect(held()).not.toContain("internal/encoding");
+    expect(held("TextEncoder")).toEqual(expect.arrayContaining(["internal/encoding", "string_decoder"]));
+    expect(held("Blob")).toEqual(held());
+  });
+
   it("does not build a module that would read an undefined member or option", () => {
-    expect(() => libraryText(library({ a: "const { gone } = internalBinding('util');" }), ["a"])).toThrow(
+    const check = (files: Record<string, string>) => {
+      const lib = library(files);
+      checkMembers(lib, libraryFiles(lib, ["a"]));
+    };
+    expect(() => check({ a: "const { gone } = internalBinding('util');" })).toThrow(
       "say nothing about a: internalBinding('util').gone",
     );
     const nested = "const { privateSymbols: { gone } } = internalBinding('util');";
-    expect(() => libraryText(library({ a: nested }), ["a"])).toThrow("internalBinding('util').privateSymbols.gone");
-    expect(() => libraryText(library({ a: "() => getOptionValue('--gone');" }), ["a"])).toThrow("the option --gone");
-    expect(() => libraryText(library({ a: "() => process.gone;" }), ["a"])).toThrow("a: process.gone");
-    expect(() => libraryText(library({ a: "() => process.env.ANY;" }), ["a"])).not.toThrow();
+    expect(() => check({ a: nested })).toThrow("internalBinding('util').privateSymbols.gone");
+    expect(() => check({ a: "() => getOptionValue('--gone');" })).toThrow("the option --gone");
+    expect(() => check({ a: "() => process.gone;" })).toThrow("a: process.gone");
+    expect(() => check({ a: "() => process.env.ANY;" })).not.toThrow();
   });
 });
 
@@ -321,6 +354,179 @@ describe("#8802 js2's bindings", () => {
     expect(getPromiseDetails(promise({ promiseState: 2, promiseResult: "r" }))).toEqual([2, "r"]);
   });
 
+  it("lists what an iterator of a Map or Set still holds", () => {
+    vi.stubGlobal("nodeTypes", nodeTypes);
+    const files = {
+      a: `require("internal/util/types"); module.exports = internalBinding("util").previewEntries;`,
+      "internal/util/types": "module.exports = nodeTypes;",
+    };
+    const { gaps, require } = load(files, "a");
+    const preview = require("a") as (value: unknown, isIterator?: boolean) => unknown;
+    const iterator = (iteratorCopy: unknown[], iteratorKind: number) => ({ slots: { iteratorCopy, iteratorKind } });
+    // The answers of Node 24's own binding.
+    expect(preview(iterator([[1, ["a"]]], 2), true)).toEqual([[1, ["a"]], true]);
+    expect(preview(iterator([[1, 2]], 1), true)).toEqual([[[1, 2]], false]);
+    expect(preview(iterator([1], 0))).toEqual([1]);
+    expect([preview({}, true), preview(1)]).toEqual([undefined, undefined]);
+    expect(() => preview(new WeakSet())).toThrow("previewEntries of a WeakMap or WeakSet");
+    expect(gaps).toHaveLength(1);
+  });
+
+  it("runs the callbacks of `nextTick` and the timers when Node's C++ does", async () => {
+    const log: string[] = [];
+    vi.stubGlobal("log", log);
+    const later: (() => void)[] = [];
+    vi.stubGlobal("later", later);
+    // As js2 without a host that tells the time.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.stubGlobal("__js2wasm_run_jobs", () => {});
+    const files = {
+      a: `const { tickInfo, setTickCallback } = internalBinding("task_queue");
+exports.timers = internalBinding("timers");
+exports.nextTick = (text) => { ticks.push(text); tickInfo[0] = 1; };
+const ticks = [];
+setTickCallback(() => { tickInfo[0] = 0; log.push(...ticks.splice(0)); });
+exports.end = require.endScript;
+require("internal/process/task_queues"); require("timers");`,
+      // Node's file answers when the next list is due: negative where nothing waits for it, 0 for none.
+      "internal/timers": `const due = [-20, 20, 0, 0];
+exports.immediateInfoFields = { kCount: 0, kRefCount: 1, kHasOutstanding: 2 };
+exports.getTimerCallbacks = () => ({
+  processTimers: () => (log.push("timers"), due.shift()),
+  processImmediate() {
+    log.push("immediates");
+    internalBinding("timers").immediateInfo[1] = 0;
+  },
+});`,
+      "internal/perf/utils": `exports.now = internalBinding("performance").now;`,
+      "internal/process/task_queues": `exports.setupTaskQueue = () => ({ runNextTicks: () => (log.push("queues"), later.pop()?.()) });`,
+      timers: "",
+    };
+    const { gaps, require } = load({ ...files, a: `require("internal/timers"); ${files.a}` }, "a");
+    const { timers, nextTick, end } = require("a");
+    const quiet = () => new Promise((done) => setTimeout(done, 60));
+    nextTick("script");
+    void Promise.resolve().then(() => log.push("job"));
+    end();
+    expect(log.splice(0)).toEqual(["script"]);
+    await quiet();
+    expect(log.splice(0)).toEqual(["job"]);
+    // Scheduled by a reaction: after those that are due.
+    void Promise.resolve()
+      .then(() => nextTick("late"))
+      .then(() => log.push("job"));
+    await quiet();
+    expect(log.splice(0)).toEqual(["job", "late"]);
+
+    timers.toggleTimerRef(true);
+    timers.scheduleTimer(1);
+    timers.immediateInfo[1] = 1;
+    timers.toggleImmediateRef(true);
+    await quiet();
+    expect(log.splice(0).sort()).toEqual(["immediates", "queues", "queues", "timers"]);
+    // The one that is due is not waited for until the program asks for it again, and no immediate runs meanwhile.
+    timers.toggleImmediateRef(true);
+    await quiet();
+    expect(log.splice(0)).toEqual([]);
+    // What a callback of the queues starts, after the last list was done.
+    const start = () => {
+      timers.scheduleTimer(1);
+      timers.toggleTimerRef(true);
+    };
+    later.push(start, () => {});
+    timers.toggleTimerRef(true);
+    await quiet();
+    expect(log.splice(0)).toEqual(["timers", "queues", "timers", "queues", "timers", "queues"]);
+    expect(timers.getLibuvNow()).toBe(21);
+    clock.mockRestore();
+    expect(gaps).toEqual([]);
+  });
+
+  it("keeps the ids of nested resources when Node's own stack of them is full", () => {
+    const { async_hook_fields, async_id_fields, constants, ...binding_ } = binding("async_wrap");
+    const { kExecutionAsyncId, kStackLength, kTriggerAsyncId } = constants;
+    async_hook_fields[kStackLength] = 16;
+    async_id_fields.set([7, 6], kExecutionAsyncId);
+    binding_.pushAsyncContext(9, 8);
+    expect([async_id_fields[kExecutionAsyncId], async_id_fields[kTriggerAsyncId]]).toEqual([9, 8]);
+    expect(async_hook_fields[kStackLength]).toBe(17);
+    expect([...binding("async_wrap").async_ids_stack]).toHaveLength(32);
+  });
+
+  it("names what made an object whose prototypes do not tell", () => {
+    vi.stubGlobal("nodeTypes", { isFloat16Array: () => false, ...nodeTypes });
+    const files = {
+      a: `require("internal/util/types"); module.exports = internalBinding("util").getConstructorName;`,
+      "internal/util/types": "module.exports = nodeTypes;",
+    };
+    const nameOf = load(files, "a").require("a") as (value: object) => string;
+    function argumentsObject() {
+      // biome-ignore lint/style/noArguments: the object itself is asked for
+      return arguments;
+    }
+    const named = {
+      Object: [{}, new Proxy([], {})],
+      Array: [[]],
+      Function: [() => 0, class {}],
+      Error: [new Error("e")],
+      Arguments: [argumentsObject()],
+      Generator: [(function* () {})()],
+      Map: [new Map()],
+      MapIterator: [new Map().keys()],
+      Uint8Array: [new Uint8Array(1)],
+      SharedArrayBuffer: [new SharedArrayBuffer(1)],
+      Number: [Object(1)],
+      Symbol: [Object(Symbol())],
+    };
+    for (const [name, values] of Object.entries(named))
+      for (const value of values) {
+        if (!nodeTypes.isProxy(value)) Object.setPrototypeOf(value, null);
+        expect(nameOf(value)).toBe(name);
+      }
+  });
+
+  it("encodes and decodes UTF-8 as TextEncoder and TextDecoder do", () => {
+    vi.stubGlobal("nodeTypes", nodeTypes);
+    const files = {
+      a: `internalBinding("buffer"); require("internal/errors"); require("internal/util/types");
+module.exports = internalBinding("encoding_binding");`,
+      "internal/util/types": "module.exports = nodeTypes;",
+      "internal/errors": `const code = (name) => class extends TypeError { code = name; };
+exports.codes = {
+  ERR_INVALID_ARG_TYPE: code("ERR_INVALID_ARG_TYPE"),
+  ERR_ENCODING_INVALID_ENCODED_DATA: code("ERR_ENCODING_INVALID_ENCODED_DATA"),
+};`,
+      "internal/v8/startup_snapshot": "",
+    };
+    const { decodeUTF8, encodeInto, encodeIntoResults, encodeUtf8String } = load(files, "a").require("a");
+    for (const text of ["", "aé€😀z", "\ud800x\udc00", "\ufeffb"]) {
+      const bytes = new TextEncoder().encode(text);
+      expect(encodeUtf8String(text)).toEqual(bytes);
+      for (let size = 0; size <= bytes.length + 1; size++) {
+        const [ours, node] = [new Uint8Array(size), new Uint8Array(size)];
+        const { read, written } = new TextEncoder().encodeInto(text, node);
+        encodeInto(text, ours);
+        expect([...encodeIntoResults]).toEqual([read, written]);
+        expect(ours).toEqual(node);
+        const cut = bytes.slice(0, size);
+        for (const ignoreBOM of [true, false]) {
+          expect(decodeUTF8(cut, ignoreBOM, false)).toBe(new TextDecoder("utf-8", { ignoreBOM }).decode(cut));
+          expect(decodeUTF8(cut.buffer, ignoreBOM, false)).toBe(decodeUTF8(cut, ignoreBOM, false));
+        }
+      }
+    }
+    const thrown = (input: unknown): unknown => {
+      try {
+        return decodeUTF8(input, false, true);
+      } catch (error) {
+        return (error as { code: string }).code;
+      }
+    };
+    expect(thrown(new Uint8Array([97]))).toBe("a");
+    expect(thrown(new Uint8Array([255]))).toBe("ERR_ENCODING_INVALID_ENCODED_DATA");
+    expect(thrown("a")).toBe("ERR_INVALID_ARG_TYPE");
+  });
+
   it("tells objects by their internal slots", () => {
     const types = binding("types");
     expect(types.isDate(new Date())).toBe(true);
@@ -350,6 +556,65 @@ describe("#8802 js2's bindings", () => {
     expect([type, version, release, machine]).toEqual(["Linux", "", "", "x86_64"]);
     expect([os.isBigEndian, os.getAvailableParallelism(), os.getCPUs()]).toEqual([false, 1, undefined]);
     expect(binding("credentials").getTempDir()).toBe("/tmp");
+  });
+
+  it("parses a URL as Node does, whole and by its offsets", () => {
+    const { parse, canParse, urlComponents } = binding("url");
+    const bases = [undefined, "http://u:p@h:81/a/b?q#f", "file:///C:/x/y", "foo://h/a/b", "mailto:x"];
+    // prettier-ignore
+    const inputs = [
+      "HTTP://User:p@ss@EXAMPLE.com:80/a/./b/../c d?q='x'#fr ag", "https://h:65536/", "//h2/p", "/p", "p?x", "?y", "#z", "",
+      "..\\..\\up", "file:c|/dir/..", "file://localhost/%2e%2E/x", "D:/x", "http://0x7f.1/", "http://1.2.3.4.5/", "http://256/",
+      "http://[1:0:0:4::8]/", "http://[::1.2.3.4]:8080", "http://[::1", "http://a b/", "http:///h", "foo:/.//p",
+      "foo://[::1]:0/", "\t java\nscript:alert(1) ", "http://%41.com/%zz\ud800é", "ws://h:80", "http://@/", "http://a:b@h:/",
+    ];
+    for (const base of bases)
+      for (const input of inputs) {
+        const node = URL.canParse(input, base) ? new URL(input, base) : undefined;
+        expect([input, base, canParse(input, base)]).toEqual([input, base, node !== undefined]);
+        expect([input, base, parse(input, base, false)]).toEqual([input, base, node?.href]);
+        if (node === undefined) continue;
+        const [protocolEnd, , , , port, pathStart, searchStart, hashStart] = urlComponents;
+        const end = [searchStart, hashStart].find((offset) => offset !== 0xffffffff);
+        expect(node.href.slice(0, protocolEnd)).toBe(node.protocol);
+        expect(node.href.slice(pathStart, end)).toBe(node.pathname);
+        expect(port === 0xffffffff ? "" : String(port)).toBe(node.port);
+      }
+    expect(() => parse("http://é.com", undefined, false)).toThrow("internalBinding('url').idna");
+  });
+
+  it("changes a part of a URL as Node 24's setters do", () => {
+    const { update } = binding("url");
+    // By the numbers of `updateActions` in Node's `internal/url`. The answers are Node 24.24's; other versions differ.
+    const names = ["protocol", "host", "hostname", "port", "username", "password", "pathname", "search", "hash"];
+    const cases = [
+      ["http://u:p@h:443/a?q#f", "protocol", "https", "https://u:p@h/a?q#f"],
+      ["http://h/", "protocol", "foo", "http://h/"],
+      ["http://h:81/a", "host", "h2:99x", "http://h2:99/a"],
+      ["http://h:81/a", "host", "h2/p", "http://h2:81/a"],
+      ["http://h:81/a", "host", "", "http://h:81/a"],
+      ["foo:/a", "host", "", "foo:///a"],
+      ["file://h/x", "host", "localhost", "file:///x"],
+      ["http://h:81/a", "hostname", "h2:99", "http://h:81/a"],
+      ["http://h:81/a", "port", "8a", "http://h:8/a"],
+      ["http://h:81/a", "port", "x", "http://h:81/a"],
+      ["http://h:81/a", "port", "70000", "http://h:81/a"],
+      ["http://h/", "username", "a b:", "http://a%20b%3A@h/"],
+      ["file:///x", "password", "p", "file:///x"],
+      ["http://h/a?q", "pathname", "/x/../y?z#w", "http://h/y%3Fz%23w?q"],
+      ["foo:/a", "pathname", "", "foo:/"],
+      ["mailto:x", "pathname", "y", "mailto:x"],
+      ["http://h/?q", "search", "", "http://h/"],
+      ["mailto:x", "search", "?a b", "mailto:x?a%20b"],
+      ["http://h/", "hash", "#a`", "http://h/#a%60"],
+    ];
+    for (const [href, name, value, expected] of cases)
+      expect([href, name, value, update(href, names.indexOf(name!), value) || href]).toEqual([
+        href,
+        name,
+        value,
+        expected,
+      ]);
   });
 
   it("leaves array indices out of own keys", () => {

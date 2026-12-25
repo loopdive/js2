@@ -4,6 +4,7 @@
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
@@ -168,12 +169,6 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): ProgramNe
   );
 }
 
-/** (#9042) The generators a module declares at its top: calling one throws until a module graph gives them a prototype. */
-const moduleGenerators = (file: ts.SourceFile): ProgramNeed[] =>
-  (ts.isExternalModule(file) ? file.statements.filter(ts.isFunctionDeclaration) : [])
-    .filter(({ asteriskToken }) => asteriskToken !== undefined)
-    .map((at) => ({ what: `the generator '${at.name?.text ?? "default"}' of a module`, at }));
-
 /** The needs, each once. */
 export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNeed[] {
   const own = new Set(sourceFiles);
@@ -213,8 +208,9 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNe
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
-    if (file.isDeclarationFile) continue;
-    [...missingModules(file, checker), ...moduleGenerators(file)].forEach(add);
+    // Node's library brings what it asks for.
+    if (file.isDeclarationFile || isNodeLibraryFile(file.fileName)) continue;
+    missingModules(file, checker).forEach(add);
     visit(file);
   }
   return [...needs.values()];

@@ -43,7 +43,7 @@ import { inheritsFrom } from "./prototype-chain.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyOwnsProperty } from "./proxy-key-lists.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
-import { argumentString } from "./string-operands.js";
+import { argumentNumber, argumentString } from "./string-operands.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 
