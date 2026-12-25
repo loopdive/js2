@@ -76,13 +76,23 @@ The example's module is 240 kB (72 kB gzip). On our machine a request took a
 median of 1.8 ms over local HTTP, with a new instance each time, and 7.2 ms with
 a 59 kB body. Cloudflare allows [64 MiB per Worker](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
+[`examples/edge-workloads`](../examples/edge-workloads/README.md) measures four
+typical Workers (JSON API, signed session, HTML page, redirects) against the same
+source as plain JavaScript, cold and warm.
+
+## Shopify Functions
+
+[`examples/edge-workloads`](../examples/edge-workloads/README.md#shopify-functions)
+holds two functions that run in Shopify's own runner, on Shopify's current import
+interface, within the size limit. Tried on 2026-12-25 with `function-runner`
+9.2.4; nothing was uploaded to Shopify, so whether its production network accepts
+WasmGC is not known.
+
 ## Not tried
 
 - WasmEdge, WAMR and Wasmer: no official package was available on the machine used.
 - Spin and other hosts for components: the compiler emits no components ([#639](https://js2wasm.loopdive.com/dashboard/issue.html?slug=639-full-component-model-adapter-canonical))
   and no HTTP handler ([#640](https://js2wasm.loopdive.com/dashboard/issue.html?slug=640-wasi-http-handler-unlocks-serverless)).
-- Shopify Functions: they need Shopify's own import interface
-  ([requirements](https://shopify.dev/docs/apps/build/functions/programming-languages/webassembly-for-functions), [#641](https://js2wasm.loopdive.com/dashboard/issue.html?slug=641-shopify-functions-template)).
 - Safari.
 - Whether Fastly's production network accepts WasmGC. Viceroy accepting it does
   not prove that.
