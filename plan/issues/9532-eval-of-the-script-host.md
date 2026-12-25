@@ -37,7 +37,7 @@ files fail: `language/global-code/script-decl-lex-deletion.js` and `script-decl-
 - `inlined-text.ts`: a sloppy Script in a strict program runs through `Function`, as an indirect eval's text does since
   #9143. The special case that ended the program goes.
 - `namedOnlyAfter` takes the nodes to pass over from its caller, as `findUse` does.
-- The tests of #9193 use a `$262` of the harness's shape, and one the harness's own text.
+- `tests/issue-9193-further-scripts.test.ts` uses a `$262` of the harness's shape, and one the harness's own text.
 - Quality criterion: one search for the harness's object, no second copy of `namedOnlyAfter`.
 
 ## Result
