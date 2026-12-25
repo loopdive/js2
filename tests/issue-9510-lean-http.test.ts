@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-// #9510: js2's lean `http` answers what Node's own answers. Both serve the same programs in this process; the same
-// bytes go to both.
+// #9510: js2's lean `http` answers what the `http` of Node 24.24 answers to the same bytes for the same programs. Node's
+// answers are recorded, because other versions differ in chunks and limits. To record them again, with Node 24.24:
+// RECORD_NODE=1 npm test -- tests/issue-9510-lean-http.test.ts
+import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { connect, type Server } from "node:net";
@@ -14,7 +16,7 @@ const programsOn = createRequire(import.meta.url)("./fixtures/issue-9510/program
 
 const PROGRAMS = Object.keys(programsOn(http));
 /** Those that say in `/seen` what happened after their answer, so nothing may run beside them. */
-const SEEN = ["order", "write-after-end", "body-in-part"];
+const SEEN = ["order", "write-after-end"];
 
 /** A server of `module` that runs the program its URL names. */
 function serve(module: typeof http): http.Server {
@@ -32,7 +34,7 @@ const END = Symbol("the client sends no more");
 type Part = string | typeof END;
 
 /** What comes back for `parts`, sent with a pause between them, and whether the server closed the connection. */
-function answer(port: number, parts: readonly Part[]): Promise<{ bytes: string; isClosed: boolean }> {
+function answer(port: number, parts: readonly Part[]): Promise<Answer> {
   return new Promise((resolve) => {
     const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true, noDelay: true });
     let bytes = "";
@@ -72,6 +74,7 @@ const REQUESTS: Record<string, readonly Part[]> = {
   "a body": [HTTP_BODY],
   "a body in parts": [HTTP_BODY.slice(0, 20), HTTP_BODY.slice(20, -9), HTTP_BODY.slice(-9)],
   "a body of which the program reads only a part": [sized("abcdef", "/body-in-part").slice(0, -3), "def"],
+  "an answer to a part of a body": [sized("abcdef", "/answer-to-a-part").slice(0, -3), `def${get("/")}`],
   "a head byte by byte": [...get("/")],
   "requests at once": [get("/") + get("/nowhere") + HTTP_BODY + get("/")],
   "a request during an answer": [get("/events") + get("/")],
@@ -137,30 +140,44 @@ const REQUESTS: Record<string, readonly Part[]> = {
   "an end after the request": [get("/"), END],
 };
 
-describe("#9510 js2's lean http answers as Node's", () => {
-  let servers: Server[];
-  beforeAll(async () => {
-    const node = serve(http);
-    await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
-    servers = [node, await hostLean(serve(leanHttp).listen())];
-  });
-  afterAll(() => servers.forEach((server) => server.close()));
+interface Answer {
+  readonly bytes: string;
+  readonly isClosed: boolean;
+}
+const ANSWERS = new URL("./fixtures/issue-9510/answers.json", import.meta.url);
+const isRecording = process.env.RECORD_NODE === "1";
+const answers: Record<string, Answer> = isRecording ? {} : JSON.parse(readFileSync(ANSWERS, "utf8"));
 
-  async function expectSame(parts: readonly Part[]): Promise<void> {
-    const [node, lean] = await Promise.all(servers.map((server) => answer(portOf(server), parts)));
-    expect(lean).toEqual(node);
+describe("#9510 js2's lean http answers as Node's", () => {
+  let server: Server;
+  beforeAll(async () => {
+    const own = serve(isRecording ? http : leanHttp);
+    if (isRecording) await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve));
+    server = isRecording ? own : await hostLean(own.listen());
+  });
+  afterAll(() => {
+    server.close();
+    if (!isRecording) return;
+    const sorted = Object.entries(answers).sort(([a], [b]) => (a < b ? -1 : 1));
+    writeFileSync(ANSWERS, `${JSON.stringify(Object.fromEntries(sorted), null, 2)}\n`);
+  });
+
+  async function expectSame(name: string, parts: readonly Part[]): Promise<void> {
+    const given = await answer(portOf(server), parts);
+    if (isRecording) answers[name] = given;
+    expect(given).toEqual(answers[name]);
   }
 
   describe.concurrent("whatever the client sends", () => {
-    it.each(Object.entries(REQUESTS))("%s", (_, parts) => expectSame(parts));
+    it.each(Object.entries(REQUESTS))("%s", (name, parts) => expectSame(name, parts));
   });
   describe.concurrent("whatever the program does", () => {
     it.each(PROGRAMS.filter((name) => !SEEN.includes(name) && name !== "seen"))("/%s", (name) =>
-      expectSame([sized(bytesOf("Hütte ✓ 𝄞"), `/${name}`)]),
+      expectSame(`/${name}`, [sized(bytesOf("Hütte ✓ 𝄞"), `/${name}`)]),
     );
   });
   it.each(SEEN)("/%s, and what it sees after its answer", async (name) => {
-    await expectSame([sized("abc", `/${name}`)]);
-    await expectSame([get("/seen")]);
+    await expectSame(`/${name}`, [sized("abc", `/${name}`)]);
+    await expectSame(`/${name}, seen`, [get("/seen")]);
   });
 });

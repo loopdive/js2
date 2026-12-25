@@ -248,6 +248,15 @@ module.exports = (http) => ({
     for await (const chunk of request) break;
     seen = [request.destroyed, response.destroyed];
   },
+  async "answer-to-a-part"(request, response) {
+    const events = [];
+    request.on("aborted", () => events.push("aborted"));
+    request.on("close", () => events.push("close"));
+    for await (const chunk of request) break;
+    const state = [request.destroyed, request.aborted, response.destroyed];
+    await pause(10);
+    response.end([...state, ...events].join());
+  },
   "body-with-pauses"(request, response) {
     let length = 0;
     request.on("data", (chunk) => {

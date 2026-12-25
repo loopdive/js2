@@ -101,21 +101,20 @@ IncomingMessage.prototype.setEncoding = function (encoding) {
 };
 IncomingMessage.prototype.destroy = function (error) {
   if (this.destroyed) return this;
-  this.destroyed = true;
+  giveUp(this, error);
   this.socket.destroy();
-  closeLater(this, error);
   return this;
 };
 IncomingMessage.prototype[Symbol.asyncIterator] = function () {
   return partsOf(
     () => take(this),
     (wake) => void (this.wake = wake),
-    () => void (isRead(this) || this.destroy()),
+    () => void (this.readableEnded || giveUp(this)),
   );
 };
 /**
- * The body as it comes, for `for await`; a loop that ends early gives up the request. It knows the request only through
- * functions: one that a generator kept or yielded would have no fixed fields for the compiler.
+ * The body as it comes, for `for await`; a loop that ends early gives up the request, but not its connection. It knows
+ * the request only through functions: one that a generator kept or yielded would have no fixed fields for the compiler.
  */
 async function* partsOf(take, sleep, stop) {
   try {
@@ -180,7 +179,12 @@ function abort(request) {
   });
 }
 
-function closeLater(request, error) {
+/** The program wants no more of the body. */
+function giveUp(request, error) {
+  if (request.destroyed) return;
+  request.destroyed = true;
+  request.aborted = true;
+  request.emit("aborted");
   request.errored = error ?? null;
   goOn(request);
   later(() => {
@@ -197,9 +201,10 @@ function flow(request) {
   if (!request.isFlowing || request.destroyed || !request.complete || request.readableEnded) return;
   request.readableEnded = true;
   if (request.rest !== "") request.emit("data", takeRest(request));
-  tellEnd(request);
+  later(() => tellEnd(request));
 }
 function tellEnd(request) {
+  if (request.destroyed) return;
   request.emit("end");
   request.destroyed = true;
   request.emit("close");

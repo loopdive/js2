@@ -52,8 +52,11 @@ for right and wrong requests and for what programs do with both objects.
 
 ## Result
 
-`tests/issue-9510-lean-http.test.ts` sends 65 connections' bytes and runs 42 programs
-against Node's `http` and this one in one process. All answers are the same.
+`tests/issue-9510-lean-http.test.ts` sends 67 connections' bytes and runs 42 programs.
+All answers are those of Node 24.24, which are recorded: Node 25 sends other chunks and
+allows more headers. The first version compared with Node in the same process, where
+both servers shared the variable that `/seen` answers; recording showed two differences
+it had hidden (when a request ends, and that a loop that ends early keeps the connection).
 
 A trial, which is not part of this change, compiled it with the example's server into
 one native program: PR 9300 (native programs) and PR 9319 (a collector on linear
@@ -95,7 +98,8 @@ A program that uses one of these needs Node's original:
   class of `stream`, `events` or `net`.
 
 Known difference: what one program writes in several turns of the job queue can come
-in other chunks than from Node. The body is the same.
+in other chunks than from Node. The body is the same. After a `for await` over the body
+that ends early, the request's `close` comes before the program goes on, in Node after.
 
 ## Left open
 
