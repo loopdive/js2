@@ -59,7 +59,8 @@ files and the program's; no list of what a binding or a member needs.
 | `process.argv`, `process.platform` | 0 | |
 
 Measured 2026-12-25 on 4 cores. In the npm corpus braces, fill-range, micromatch and parse-json now give Node's results.
-CORPUS
+Of its 134 packages 111 give Node's results in every call, 228 of 264 calls; no call that matched in the published run
+of 2026-12-24 (81 packages, main 251ba16bf3) is lost. The other gains come from main.
 
 Each of the 181 members of the shipped modules, alone in its cut library, answers 22 argument lists as in the whole
 library, in Node.
