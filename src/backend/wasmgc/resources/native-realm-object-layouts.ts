@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type {
   PhysicalModuleReservations,
   TypeReservation,
@@ -200,6 +201,8 @@ export function requireNativeRealmObjectLayouts(
   }
   const current = data(owner.sourceDependencies, dependencyRoles);
   if (dependencyRoles.some((role) => current[role] !== owner.dependencies[role])) fail("changed dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return pack;
   const prerequisites = dependencies(tx, owner.dependencies);
   if (
     preparedIrDataMismatch(preflightNativeResourceRecipe(owner.sourcePlan, [...prerequisites.keys()]), owner.plan) ||
@@ -276,6 +279,7 @@ export function requireCompletedNativeRealmObjectLayouts(
   if (!owners.get(pack)!.filled) fail("missing canonical initializer fill");
   for (const token of [pack.anchors.realm, pack.anchors.functionPrototype, pack.sourceInitializer])
     tx.assertCompletedReservation(token);
+  if (!preparedValidationEnabled()) return pack;
   const { locals, body } = initializer(tx, pack);
   if (
     preparedIrDataMismatch(
