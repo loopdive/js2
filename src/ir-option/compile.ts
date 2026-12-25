@@ -9,7 +9,7 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { requestedCompileTarget } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { mayImportNodeModule } from "../node-library/shipped-modules.js";
@@ -17,7 +17,7 @@ import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
-import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
+import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { otherResults } from "./result-types.js";
 
@@ -28,7 +28,14 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator", "prefer"] as const;
+const FORWARDED = [
+  "target",
+  "platform",
+  "skipSemanticDiagnostics",
+  "allocator",
+  "prefer",
+  "deferTopLevelInit",
+] as const;
 const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
 
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
@@ -40,7 +47,7 @@ function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions)
   const reasons: string[] = REFUSED.filter((key) => options[key]).map((key) => `the option '${key}'`);
   if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
-  if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
+  if (Object.entries(files).some(([name, text]) => isValueBridgeFile(name) || text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
   return reasons.map((reason) => entryRow(entry, `The IR path does not support ${reason} yet.`, "error"));
@@ -87,9 +94,6 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
       entryRow(entryFile.fileName, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
     );
 }
-
-/** A file {@link addBridge} made, which has no place in the user's source. */
-const isBridgeFile = (file: string): boolean => file.slice(file.lastIndexOf("/") + 1).startsWith(VALUE_BRIDGE_PREFIX);
 
 /** Joins the value bridge to the program and answers the new entry. */
 function addBridge(program: JavaScriptProgram, targets: readonly BridgedExport[], ast: MultiTypedAST): string {
@@ -165,8 +169,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
+      exceptionKindExport: true,
     },
-    (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
+    (place) => (isValueBridgeFile(place.file) ? {} : javaScript.locate(place)),
   );
   const compiled: CompileResult = {
     ...result,
@@ -176,6 +181,9 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       ...result.errors.map((error) => javaScript.locate(error)),
       ...unsupportedWarnings(result, program.entry),
     ],
+    // The bridge adds a statement and exports of its own.
+    hasMain: targets.some(({ exportName }) => exportName === "main"),
+    hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
   return applyOptimize(compiled, options, ast.entryFile);

@@ -12,7 +12,7 @@
 import { PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
-import { constructorOwnMisses } from "../../runtime/contracts/realm-own-misses.js";
+import { mayOwnUnmodelled } from "../../runtime/contracts/realm-own-misses.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
@@ -531,14 +531,14 @@ export const realmConstructorById = (id: string): RealmConstructor | undefined =
 
 /**
  * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` that it, or a
- * constructor it inherits from, may own without the realm holding the property (`constructorOwnMisses`): the kernel
+ * constructor it inherits from, may own without the realm holding the property (`mayOwnUnmodelled`): the kernel
  * would abort the access at run time. The one test a constant-key member access (`dynamic-member-access.ts`) and an
  * `Object` static's target (`realm-static-call.ts`) share.
  */
 export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): string | undefined {
-  return constructorOwnMisses(ctor.id, key) !== undefined
-    ? undefined
-    : `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`;
+  return mayOwnUnmodelled(ctor.id, key)
+    ? `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`
+    : undefined;
 }
 
 /**
