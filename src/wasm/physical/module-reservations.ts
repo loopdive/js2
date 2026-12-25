@@ -8,6 +8,7 @@ import {
 } from "./owned-function-data.js";
 import {
   capturePhysicalDataSnapshot,
+  dataText,
   matchesPhysicalDataSnapshot,
   type PhysicalDataSnapshot,
 } from "./data-snapshot.js";
@@ -38,9 +39,17 @@ import {
   assertPhysicalValue,
   assertStartSignature,
   claimExportName,
+  physicalFunctionType,
   physicalType,
 } from "./validate-module.js";
 import { funcTypeKey, internFunctionType, sameValTypes } from "./function-types.js";
+import {
+  HeldResources,
+  type PhysicalModulePrefix,
+  type PrefixResource,
+  prefixOf,
+  type ResourceOwner,
+} from "./module-prefix.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 
 /** The physical fields of the SAME module ultimately passed to the emitter. */
@@ -201,43 +210,6 @@ type PhysicalData =
   | Instr[]
   | LocalDef[];
 
-// Snapshots describe plain compiler-produced data, not transport authentication.
-// JSON alone erases NaN/infinities/-0 and present-undefined fields. Encode all
-// scalar kinds and own field presence explicitly, including array holes/length.
-// No Node dependency: the same snapshots work in the browser compiler.
-function dataText(data: PhysicalData): string {
-  const active = new Set<object>();
-  const numberBits = new DataView(new ArrayBuffer(8));
-  const encode = (value: object | string | number | bigint | boolean | undefined | null): string => {
-    if (value === null) return "null";
-    if (value === undefined) return "undefined";
-    switch (typeof value) {
-      case "string":
-        return `string:${JSON.stringify(value)}`;
-      case "boolean":
-        return `boolean:${value}`;
-      case "bigint":
-        return `bigint:${value}`;
-      case "number":
-        // Same Float64 store as WasmEncoder.f64: even distinct NaN payloads
-        // can change emitted bytes. Do not normalize or stringify the value.
-        numberBits.setFloat64(0, value, true);
-        return `number:${numberBits.getUint32(4, true).toString(16).padStart(8, "0")}${numberBits.getUint32(0, true).toString(16).padStart(8, "0")}`;
-      case "object": {
-        if (active.has(value)) throw new Error("cyclic physical descriptor");
-        active.add(value);
-        const tag = Array.isArray(value) ? `array:${value.length}` : value instanceof Uint8Array ? "bytes" : "object";
-        const fields = Object.entries(value).map(([key, entry]) => `${JSON.stringify(key)}:${encode(entry)}`);
-        active.delete(value);
-        return `${tag}{${fields.join(",")}}`;
-      }
-      default:
-        throw new Error("unsupported physical descriptor value");
-    }
-  };
-  return encode(data);
-}
-
 /**
  * Completion ledger around the existing module allocator. Start on empty
  * physical storage; reserve the complete ordered demand set, freeze, fill,
@@ -275,12 +247,17 @@ export class PhysicalModuleReservations {
   #importsClosed = false;
   #checkingSelfDefinition = false;
   #runtimeTypeKeys: readonly string[] | undefined;
+  readonly #held: HeldResources | undefined;
+  readonly #startValues = new Map<GlobalReservation, LoweredInstr[]>();
+  /** What the library declares, so that a program on top of it need not. */
+  readonly #heldFuncRefs: ReadonlySet<FuncHandle>;
 
   /**
    * `objects` says how the ledger stores object operations: resolved to GC instructions, or as they were written, for
    * a backend that lowers the sealed program itself. Such a ledger refuses GC and memory instructions.
+   * `prefix`: the resources of a compiled library, which this module starts with and does not build again.
    */
-  constructor(module: PhysicalModuleStorage, objects: "gc" | "neutral" = "gc") {
+  constructor(module: PhysicalModuleStorage, objects: "gc" | "neutral" = "gc", prefix?: PhysicalModulePrefix) {
     this.#module = module;
     this.#keepsNeutral = objects === "neutral";
     this.#startPresent = Object.hasOwn(module, "startFuncIdx");
@@ -324,6 +301,63 @@ export class PhysicalModuleReservations {
     ) {
       this.#fail("transaction requires empty physical storage; existing resources cannot be silently adopted");
     }
+    if (prefix) this.#held = this.#adopt(prefix);
+    this.#heldFuncRefs = new Set(module.declaredFuncRefs);
+  }
+
+  /** The library's records become the first entries of every population, so its positions, handles and indices stay. */
+  #adopt(prefix: PhysicalModulePrefix): HeldResources {
+    // A claim writes the program's names into the records, and another program starts from the same prefix.
+    for (const definition of prefix.types) this.#appendType(structuredClone(definition));
+    for (const index of prefix.internedSignatures) {
+      const { params, results } = this.#check(() => physicalFunctionType(this.#module, index));
+      this.#cache.set(funcTypeKey(params, results), index);
+    }
+    const flat = this.#flatTypes();
+    const held = new HeldResources();
+    for (const resource of prefix.resources) held.add(this.#adoptResource(resource, flat), resource.digest);
+    for (const handle of prefix.declaredFuncRefs) {
+      this.#module.declaredFuncRefs.push(handle);
+      this.#expected.declaredFuncRefs.push(handle);
+    }
+    return held;
+  }
+
+  #adoptResource(resource: PrefixResource, flat: readonly TypeDef[]): PhysicalReservation {
+    const { key } = resource;
+    switch (resource.kind) {
+      case "type":
+        return this.#register(
+          { kind: "type", key, object: flat[resource.typeIndex]!, typeIndex: resource.typeIndex },
+          resource.typeIndex,
+        );
+      case "function":
+        return this.#appendFunction(key, resource.name, resource.typeIdx);
+      case "global":
+        return this.#appendGlobal(key, resource.name, resource.type, resource.mutable);
+      case "tag":
+        return this.#appendTag(key, resource.name, resource.typeIdx);
+    }
+  }
+
+  /**
+   * The library's resource for `key`, once it is known to be the one asked for. Without a library, or for a resource
+   * of the program that the library does not have, undefined: the caller appends its own.
+   */
+  #claim<K extends "type" | "function" | "global" | "tag">(
+    kind: K,
+    key: PhysicalResourceKey,
+    descriptor: object,
+    owner: ResourceOwner,
+  ): Extract<PhysicalReservation, { kind: K }> | undefined {
+    this.#key(key);
+    const token = this.#check(() => this.#held?.claim(key, kind, descriptor, owner));
+    if (!token) return undefined;
+    // Equal but for names. The program's checks compare the ones it gave.
+    Object.assign(token.object, descriptor);
+    this.#records.set(token, this.#recordText(token));
+    if (token.kind === "type") this.#recordType(token.object);
+    return token as Extract<PhysicalReservation, { kind: K }>;
   }
 
   get state(): PhysicalModuleState {
@@ -376,6 +410,12 @@ export class PhysicalModuleReservations {
   #key(key: PhysicalResourceKey): void {
     if (!key || this.#keys.has(key)) this.#fail(`empty or duplicate resource key ${key}`);
     this.#keys.add(key);
+  }
+
+  /** A key for what a library cannot hold; a program on top of one has to do without. */
+  #unheldKey(key: PhysicalResourceKey): void {
+    this.#key(key);
+    this.#check(() => this.#held?.refuseMissing(key));
   }
 
   #register<T extends PhysicalReservation>(token: T, position: number): T {
@@ -509,21 +549,30 @@ export class PhysicalModuleReservations {
     const type = this.#module.types[recordIndex]!;
     this.#cache.set(key, index);
     this.#expected.types.push(type);
-    this.#typeRecords.set(type, { text: this.#snapshot(type), members: this.#typeMembers(type) });
+    this.#recordType(type);
     return index;
   }
 
-  reserveType(key: PhysicalResourceKey, definition: TypeDef): TypeReservation {
+  #recordType(definition: TypeDef): void {
+    this.#typeRecords.set(definition, { text: this.#snapshot(definition), members: this.#typeMembers(definition) });
+  }
+
+  #appendType(definition: TypeDef): void {
+    if (this.#typeRecords.has(definition)) this.#fail("same type object reserved twice");
+    this.#module.types.push(definition);
+    this.#expected.types.push(definition);
+    this.#recordType(definition);
+  }
+
+  reserveType(key: PhysicalResourceKey, definition: TypeDef, owner: ResourceOwner = "runtime"): TypeReservation {
     this.#require("reserving");
     // Inspect the candidate before consuming a key or publishing any type slot.
     this.#check(() => assertPhysicalFinalParents([...this.#module.types, definition]));
-    this.#key(key);
-    if (this.#typeRecords.has(definition)) this.#fail("same type object reserved twice");
+    const held = this.#claim("type", key, definition, owner);
+    if (held) return held;
     const typeIndex = this.#flatTypes().length;
-    this.#module.types.push(definition);
-    this.#expected.types.push(definition);
+    this.#appendType(definition);
     this.#flatTypes();
-    this.#typeRecords.set(definition, { text: this.#snapshot(definition), members: this.#typeMembers(definition) });
     return this.#register({ kind: "type", key, object: definition, typeIndex }, typeIndex);
   }
 
@@ -561,7 +610,7 @@ export class PhysicalModuleReservations {
   ): TypeReservation {
     this.#require("reserving");
     if (typeof key !== "string" || !key || this.#keys.has(key)) this.#fail("empty or duplicate self-type key");
-    const next = this.#flatTypes().length;
+    const next = this.#held?.typeIndex(key) ?? this.#flatTypes().length;
     let resolved: StructTypeDef;
     this.#checkingSelfDefinition = true;
     try {
@@ -642,7 +691,7 @@ export class PhysicalModuleReservations {
     definition: NonNullable<PhysicalModuleStorage["canonicalRuntimeRecGroup"]>,
   ): void {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     if (this.#canonicalGroupRegistered) this.#fail("canonical runtime rec-group already reserved");
     this.#canonicalGroupRegistered = true;
     this.#module.canonicalRuntimeRecGroup = definition;
@@ -658,7 +707,7 @@ export class PhysicalModuleReservations {
     signature: PhysicalFunctionSignature,
   ): FunctionImportReservation {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     const typeIdx = this.internFunctionType(signature.params, signature.results);
     const handle = this.#importCount("func");
     const object = this.#import(moduleName, field, { kind: "func", typeIdx });
@@ -673,16 +722,24 @@ export class PhysicalModuleReservations {
     mutable: boolean,
   ): GlobalImportReservation {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     const index = this.#importCount("global");
     const object = this.#import(moduleName, field, { kind: "global", type, mutable });
     return this.#register({ kind: "global-import", key, object }, index);
   }
 
-  reserveFunction(key: PhysicalResourceKey, name: string, signature: PhysicalFunctionSignature): FunctionReservation {
+  reserveFunction(
+    key: PhysicalResourceKey,
+    name: string,
+    signature: PhysicalFunctionSignature,
+    owner: ResourceOwner = "runtime",
+  ): FunctionReservation {
     this.#require("reserving");
-    this.#key(key);
     const typeIdx = this.internFunctionType(signature.params, signature.results);
+    return this.#claim("function", key, { name, typeIdx }, owner) ?? this.#appendFunction(key, name, typeIdx);
+  }
+
+  #appendFunction(key: PhysicalResourceKey, name: string, typeIdx: number): FunctionReservation {
     this.#importsClosed = true;
     const object: WasmFunction = { name, typeIdx, locals: [], body: [], exported: false };
     const handle = mintDefinedFunc(this.#module);
@@ -694,9 +751,18 @@ export class PhysicalModuleReservations {
     return this.#register({ kind: "function", key, object, handle }, position);
   }
 
-  reserveGlobal(key: PhysicalResourceKey, name: string, type: ValType, mutable: boolean): GlobalReservation {
+  reserveGlobal(
+    key: PhysicalResourceKey,
+    name: string,
+    type: ValType,
+    mutable: boolean,
+    owner: ResourceOwner = "runtime",
+  ): GlobalReservation {
     this.#require("reserving");
-    this.#key(key);
+    return this.#claim("global", key, { name, type, mutable }, owner) ?? this.#appendGlobal(key, name, type, mutable);
+  }
+
+  #appendGlobal(key: PhysicalResourceKey, name: string, type: ValType, mutable: boolean): GlobalReservation {
     this.#importsClosed = true;
     const object: GlobalDef = { name, type, mutable, init: [] };
     const position = this.#module.globals.length;
@@ -711,15 +777,20 @@ export class PhysicalModuleReservations {
     linkage: TagLinkage,
   ): TagReservation | TagImportReservation {
     this.#require("reserving");
-    this.#key(key);
     if (signature.results.length !== 0) this.#fail("exception tag signature must have no results");
     const typeIdx = this.internFunctionType(signature.params, signature.results);
     if (linkage.kind === "import") {
+      this.#unheldKey(key);
       const index = this.#importCount("tag");
       const object = this.#import(linkage.module, linkage.name, { kind: "tag", typeIdx });
       return this.#register({ kind: "tag-import", key, object }, index);
     }
-    const object: TagDef = { name: linkage.name, typeIdx };
+    const { name } = linkage;
+    return this.#claim("tag", key, { name, typeIdx }, "runtime") ?? this.#appendTag(key, name, typeIdx);
+  }
+
+  #appendTag(key: PhysicalResourceKey, name: string, typeIdx: number): TagReservation {
+    const object: TagDef = { name, typeIdx };
     const position = this.#module.tags.length;
     this.#module.tags.push(object);
     this.#expected.tags.push(object);
@@ -728,7 +799,7 @@ export class PhysicalModuleReservations {
 
   reserveTable(key: PhysicalResourceKey, definition: Table): TableReservation {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     this.#importsClosed = true;
     const position = this.#module.tables.length;
     this.#module.tables.push(definition);
@@ -738,7 +809,7 @@ export class PhysicalModuleReservations {
 
   reserveMemory(key: PhysicalResourceKey, definition: PhysicalModuleStorage["memories"][number]): MemoryReservation {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     this.#importsClosed = true;
     const position = this.#module.memories.length;
     this.#module.memories.push(definition);
@@ -751,7 +822,7 @@ export class PhysicalModuleReservations {
     definition: PhysicalModuleStorage["dataSegments"][number],
   ): DataReservation {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     const position = this.#module.dataSegments.length;
     this.#module.dataSegments.push(definition);
     this.#expected.dataSegments.push(definition);
@@ -760,7 +831,7 @@ export class PhysicalModuleReservations {
 
   reserveString(key: PhysicalResourceKey, value: string): StringReservation {
     this.#require("reserving");
-    this.#key(key);
+    this.#unheldKey(key);
     const position = this.#module.stringPool.length;
     this.#module.stringPool.push(value);
     this.#expected.stringPool.push(value);
@@ -863,14 +934,31 @@ export class PhysicalModuleReservations {
     return Object.freeze(indices);
   }
 
+  #isCompleted(token: FunctionReservation | GlobalReservation): boolean {
+    const filled = token.kind === "function" ? this.#filledFunctions.has(token) : this.#filledGlobals.has(token);
+    return filled || this.#held?.has(token) === true;
+  }
+
+  /** Every function of the library this module started with, whether or not the program reserved it as well. */
+  libraryFunctions(): readonly FunctionReservation[] {
+    return this.#held?.functions() ?? [];
+  }
+
+  /** The finished module as the beginning of others. */
+  prefix(): PhysicalModulePrefix {
+    if (this.#state !== "sealed") this.#fail(`prefix requested in ${this.#state}`);
+    if (this.#held) this.#fail("a library cannot be on top of a library");
+    return this.#check(() => prefixOf(this.#module, this.#tokens, this.#cache.values()));
+  }
+
   /** Authenticate producer completion without sealing unrelated reservations. */
   assertCompletedReservation(token: FunctionReservation | GlobalReservation): void {
     if (this.#state !== "filling" && this.#state !== "sealed") this.#fail(`completion requested in ${this.#state}`);
     this.#owned(token);
     if (token.kind === "function") {
-      if (!this.#filledFunctions.has(token)) this.#fail(`missing function fill ${token.key}`);
+      if (!this.#isCompleted(token)) this.#fail(`missing function fill ${token.key}`);
     } else if (token.kind === "global") {
-      if (!this.#filledGlobals.has(token)) this.#fail(`missing global fill ${token.key}`);
+      if (!this.#isCompleted(token)) this.#fail(`missing global fill ${token.key}`);
     } else this.#fail("completion requires a defined function or global");
   }
 
@@ -902,6 +990,7 @@ export class PhysicalModuleReservations {
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.storedBody(definition.body) }));
+    this.#check(() => this.#held?.assertContent(token, { locals, body }));
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
@@ -923,6 +1012,7 @@ export class PhysicalModuleReservations {
       const data = copyOwnedFunctionDefinition(definition, (body) => this.storedBody(body));
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
+      this.#held?.assertContent(token, data);
       this.#validateFunctionDefinition(token.object.name, data);
       this.#requireFunctionFill(token);
       publishOwnedFunctionDefinition(token.object, data.locals, data.body);
@@ -946,9 +1036,29 @@ export class PhysicalModuleReservations {
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
     const initializer = this.#check(() => this.storedBody(written));
+    this.#check(() => this.#held?.assertContent(token, initializer));
     this.#check(() => this.#assertBody(token.object.name, initializer));
     token.object.init = initializer;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });
+  }
+
+  /**
+   * (#8718) Fill a mutable global whose first value belongs to the program. In a library's global the value is one the
+   * program's start stores ({@link startValues}), before anything of the library runs.
+   */
+  fillProgramGlobal(token: GlobalReservation, written: LoweredInstr[]): void {
+    if (!this.#held?.has(token)) {
+      this.fillGlobal(token, written);
+      return;
+    }
+    this.#require("filling");
+    if (!token.object.mutable) this.#fail(`a program cannot store the constant ${token.key}`);
+    if (this.#startValues.has(token)) this.#fail(`duplicate global fill ${token.key}`);
+    this.#startValues.set(token, written);
+  }
+
+  startValues(): readonly { readonly token: GlobalReservation; readonly value: readonly LoweredInstr[] }[] {
+    return Array.from(this.#startValues, ([token, value]) => ({ token, value }));
   }
 
   defineElement(
@@ -1038,6 +1148,7 @@ export class PhysicalModuleReservations {
   declareFunctionReference(target: CallableReservation): void {
     this.#require("filling");
     this.#callable(target);
+    if (this.#heldFuncRefs.has(target.handle)) return;
     if (this.#module.declaredFuncRefs.includes(target.handle)) this.#fail("duplicate declarative function reference");
     this.#module.declaredFuncRefs.push(target.handle);
     this.#expected.declaredFuncRefs.push(target.handle);
@@ -1047,9 +1158,8 @@ export class PhysicalModuleReservations {
   seal(): PhysicalModuleCensus {
     this.#closePhase("filling");
     for (const token of this.#tokens) {
-      if (token.kind === "function" && !this.#filledFunctions.has(token))
-        this.#fail(`missing function fill ${token.key}`);
-      if (token.kind === "global" && !this.#filledGlobals.has(token)) this.#fail(`missing global fill ${token.key}`);
+      if ((token.kind === "function" || token.kind === "global") && !this.#isCompleted(token))
+        this.#fail(`missing ${token.kind} fill ${token.key}`);
     }
     this.#check(() => assertDeclaredFunctionReferences(this.#module));
     this.#state = "sealed";
