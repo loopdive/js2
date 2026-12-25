@@ -1,10 +1,11 @@
 ---
 id: 7105
 title: "IR module bindings: admit SCRIPT-goal top-level var scalars (test262 is all scripts)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -63,3 +64,7 @@ function cb(v) { called = called + 1; … }` on the standalone target).
   IR observed by legacy top-level code; the eval-consumer and `this.p = v`
   exclusions stay on the direct path; the module-goal case is unchanged.
 - No post-claim bucket growth (`check:ir-fallbacks`).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `3e83762d5d` (2026-10-20).

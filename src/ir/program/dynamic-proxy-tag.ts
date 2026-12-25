@@ -46,7 +46,7 @@ export function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValue
     ...tagOr(
       b,
       instr,
-      (key, r) => proxyGet(b, instr, proxy, key, proxy, ordinaryGet(key))(r),
+      (key, r) => proxyGet(b, instr, proxy, key, proxy, false, ordinaryGet(key))(r),
       (r) => [b.intrinsic(instr, "js.value.as_string", [builtin], r)],
       tag,
     ),

@@ -1,10 +1,11 @@
 ---
 id: 4705
 title: "ES2015 for-of head RHS nullish values must throw TypeError via ToObject"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -101,3 +102,7 @@ Set/Map lowering, and IteratorClose semantics.
 - No files in the excluded async, destructuring, Set/Map, IteratorClose, or
   lexical-binding families are changed or admitted by this slice.
 - No more than 180 source lines are changed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4974 (`e0464b46b2`, 2026-08-26); 7 of the 7 test262 files it names pass in the standalone baseline of 2026-12-25.

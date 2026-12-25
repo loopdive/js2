@@ -7,6 +7,7 @@ import type { FuncHandle, Instr } from "../model/instructions.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../model/instruction-walk.js";
 import type { GlobalDef, WasmFunction } from "../model/module-records.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
+import { canonicalTypes } from "./canonical-types.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 import { importCount, physicalFunctionIndex } from "./validate-module.js";
@@ -133,12 +134,21 @@ export class LiveCode {
   readonly #useGlobal: (index: number) => void;
   readonly #functions = new Set<number>();
   readonly #pending: number[] = [];
+  /** By type index, a number that types share when Wasm takes one for the other. */
+  readonly #types: readonly number[];
+  /** The functions in tables, by the number of their type. */
+  readonly #tables = new Map<number, FuncHandle[]>();
   #throws = false;
 
   /** `useGlobal` hears of the globals that this code names, each as often as it does. */
   constructor(module: PhysicalModuleStorage, useGlobal: (index: number) => void = () => {}) {
     this.#module = module;
     this.#useGlobal = useGlobal;
+    this.#types = module.elements.length ? canonicalTypes(module.types, new Map(), { id: 0 }) : [];
+    for (const handle of module.elements.flatMap(({ funcIndices }) => funcIndices)) {
+      const type = this.#types[module.functions[physicalFunctionIndex(module, handle)]!.typeIdx]!;
+      this.#tables.set(type, [...(this.#tables.get(type) ?? []), handle]);
+    }
   }
 
   /** Whether code that was looked at has a `throw`. */
@@ -157,6 +167,8 @@ export class LiveCode {
     walkInstructionDag(code, (instr) => {
       if (instr.op === "throw") this.#throws = true;
       if (instr.op === "call" || instr.op === "return_call" || instr.op === "ref.func") this.reach(instr.funcIdx);
+      if (instr.op === "call_indirect" || instr.op === "return_call_indirect")
+        for (const target of this.#tables.get(this.#types[instr.typeIdx]!) ?? []) this.reach(target);
       if (instr.op === "global.get" || instr.op === "global.set") this.#useGlobal(instr.index);
     });
   }

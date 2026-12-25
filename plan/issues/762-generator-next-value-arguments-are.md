@@ -1,9 +1,10 @@
 ---
 id: 762
 title: "- Generator .next(value) arguments are silently ignored"
-status: blocked
+status: done
+completed: 2026-12-25
 created: 2026-03-22
-updated: 2026-04-28
+updated: 2026-12-25
 priority: medium
 feasibility: easy
 goal: async-model
@@ -55,3 +56,7 @@ Both modes should support .next(value) — fix whichever mode is active.
 - `generator.next(value)` passes value as the result of the corresponding `yield` expression
 - `generator.next()` (no argument) produces `undefined` as the yield result
 - Works with yield in loops and conditionals
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/762.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

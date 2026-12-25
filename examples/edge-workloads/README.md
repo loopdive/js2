@@ -79,11 +79,11 @@ All of it is within the [limits of Workers](https://developers.cloudflare.com/wo
 | Function | Output | Module kB | Million instructions, 10 lines | 200 lines | Largest cart |
 | --- | --- | --- | --- | --- | --- |
 | volume-discount | Javy | 2.4 | 1.23 | 19.8 | 109 lines |
-| | WasmGC | 126 | 1.73 | 26.3 | 81 lines |
-| | linear memory | 179 | 2.47 | 43.4 | 49 lines, but too much memory |
+| | WasmGC | 117 | 1.51 | 22.2 | 97 lines |
+| | linear memory | 160 | 2.08 | 36.7 | 59 lines, but too much memory |
 | cart-validation | Javy | 2.4 | 0.77 | 11.7 | 187 lines |
-| | WasmGC | 154 | 1.17 | 14.8 | 144 lines |
-| | linear memory | 219 | 1.31 | 21.7 | 94 lines, but too much memory |
+| | WasmGC | 143 | 1.08 | 13.2 | 164 lines |
+| | linear memory | 195 | 1.05 | 17.8 | 116 lines, but too much memory |
 
 - "Largest cart" is what fits in 11 million instructions. A cart of 200 lines
   exceeds that in every output, also with Javy.
@@ -96,10 +96,11 @@ All of it is within the [limits of Workers](https://developers.cloudflare.com/wo
 
 [Shopify's limits](https://shopify.dev/docs/api/functions/latest): 256 kB for a
 module, 10 MiB of memory, 11 million instructions for carts of up to 200 lines.
-The largest function here takes 219 kB, so there is room for small functions, not
+The largest function here takes 195 kB, so there is room for small functions, not
 for libraries.
 
 `shopify/adapter.wat` joins a compiled program to Shopify's import interface
 (`shopify_function_v2`): it copies the input into the program, calls `run` and
-copies the answer out. Whether Shopify's production network accepts WasmGC and
+copies the answer out. A program on linear memory also gets
+`shopify/memory-texts.wat`, which reads and writes texts in the program's memory. Whether Shopify's production network accepts WasmGC and
 exceptions has not been tried; its local runner does.

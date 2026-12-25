@@ -10,6 +10,7 @@
       "**/dist/**",
       "**/vendor/**",
       "test262/**",
+      "tests/fixtures/closed-issue-repros/**",
       "tests/dogfood/.acorn/**",
       "tests/dogfood/.marked/**",
       "tests/dogfood/.acorn-test-suite/**",

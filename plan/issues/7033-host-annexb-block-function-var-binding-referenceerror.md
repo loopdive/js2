@@ -1,10 +1,11 @@
 ---
 id: 7033
 title: "JS host: Annex B block-function outer var binding reads throw ReferenceError, and a TDZ ReferenceError escapes try/catch (issue-2552/4456/2641 red since July)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-17
-updated: 2026-10-17
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -36,3 +37,7 @@ related: [2552, 4456, 2641, 7029]
 
 - [ ] the three files green
 - [ ] no test262 regression on the scoped dirs, gc and standalone
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
