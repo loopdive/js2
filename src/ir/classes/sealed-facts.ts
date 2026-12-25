@@ -12,6 +12,7 @@ import { isNullish, objectsOf, only, ownObjects } from "../analysis/object-flow/
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
+import { temporaries } from "../analysis/object-flow/temporaries.js";
 import { constantVars } from "./constant-vars.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
@@ -39,6 +40,8 @@ export interface SealedConstruction {
   readonly isSteady: boolean;
   /** Whether the constructor can return another instance of its own. */
   readonly mayReturnInstance: boolean;
+  /** (#9205) Whether nothing reaches the instance any more when the function around the `new` ends. */
+  readonly isTemporary: boolean;
 }
 
 /** What holds in some code: over all its runs, or in the body for one of the functions with this text. */
@@ -107,6 +110,8 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
 
+  const temporary = temporaries(known, layouts.ofInstance.keys());
+
   const accessAt = (node: Access): SealedAccess | undefined => {
     const { types, open } = known.expression(node.expression);
     const key = spelledKey(node);
@@ -147,6 +152,7 @@ export function sealedFacts(known: KnownTypes): SealedFacts {
       callable,
       isSteady: callable !== undefined && steadyObject(node.expression, known) === fn,
       mayReturnInstance: ownObjects(result).length > 0,
+      isTemporary: temporary.has(instance),
     };
   };
 

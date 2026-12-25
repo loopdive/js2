@@ -89,7 +89,13 @@ export interface ElementAccess {
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.
-  | { op: "record.new"; type: TypeHandle; sourceClosure?: { target: FuncHandle; method?: string } }
+  // (#9205) `isTemporary`: nothing reaches the record any more when the function that makes it ends.
+  | {
+      op: "record.new";
+      type: TypeHandle;
+      sourceClosure?: { target: FuncHandle; method?: string };
+      isTemporary?: true;
+    }
   | { op: "record.get"; type: TypeHandle; field: number }
   | { op: "record.set"; type: TypeHandle; field: number }
   // A sequence has a fixed length and elements of one type. Every access outside it traps.

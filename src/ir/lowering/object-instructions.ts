@@ -138,7 +138,7 @@ export function emitObjectInstr<S>(instr: ObjectInstr, ctx: IrBodyLoweringContex
       const record = resolver.resolveClassRecord?.(instr.shape);
       if (record) {
         for (const a of instr.args) emitValue(a, out);
-        emitter.emitAggregateNew(record, instr.args.length, out);
+        emitter.emitAggregateNew(record, instr.args.length, out, instr.isTemporary);
         return;
       }
       const cl = resolver.resolveClass?.(instr.shape);

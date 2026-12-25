@@ -447,8 +447,13 @@ export class NeutralEmitter implements BackendEmitter {
 
   // ---- (a2) struct/object family (#1584 §2a). The bytecode backend realizes
   // the same intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
-  emitAggregateNew(layout: IrObjectStructLowering, _fieldCount: number, out: LoweredInstr[]): void {
-    out.push({ op: "record.new", type: layout.typeIdx });
+  emitAggregateNew(
+    layout: IrObjectStructLowering,
+    _fieldCount: number,
+    out: LoweredInstr[],
+    isTemporary?: boolean,
+  ): void {
+    out.push({ op: "record.new", type: layout.typeIdx, ...(isTemporary && { isTemporary }) });
   }
 
   emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: LoweredInstr[]): void {

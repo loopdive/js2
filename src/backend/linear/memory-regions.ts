@@ -10,6 +10,9 @@
 // Variables of the functions that called this one were filled before the region began, and so were the operands below a
 // loop: a loop takes none, so none is pushed between two of its passes.
 //
+// (#9205) The block of a record that is no longer in use can hold a new one. The lists of these blocks are emptied when a
+// start moves up and when memory is given back, so such a block lies behind the innermost start like any other new one.
+//
 // Regions lie inside each other, and each has a small block of memory that names the one around it. A branch, a return
 // or an exception may leave one without a word. That only delays giving back: whoever ends a region first ends the ones
 // that are still open inside it, and until then writes are compared with a start that is too high, which finds more of
@@ -21,6 +24,7 @@ import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
+import type { FreeRecords } from "./free-records.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
 import { CALL_REGION } from "./static-image.js";
@@ -63,13 +67,21 @@ export class MemoryRegions {
   readonly #types: DeclaredTypes;
   readonly #allocator: BumpAllocator;
   readonly #globals: readonly Root[];
+  readonly #free: FreeRecords;
   readonly #variables = new Map<Variable, number>();
 
-  constructor(sink: ModuleSink, types: DeclaredTypes, allocator: BumpAllocator, globals: readonly Root[]) {
+  constructor(
+    sink: ModuleSink,
+    types: DeclaredTypes,
+    allocator: BumpAllocator,
+    globals: readonly Root[],
+    free: FreeRecords,
+  ) {
     this.#sink = sink;
     this.#types = types;
     this.#allocator = allocator;
     this.#globals = globals.filter(({ type }) => types.isReference(type));
+    this.#free = free;
   }
 
   #variable(name: Variable): number {
@@ -125,7 +137,7 @@ export class MemoryRegions {
   }
   #startAtTop(region: number): Instr[] {
     const { top } = this.#allocator;
-    return [...put(region, "start", [top]), top, this.#write("start")];
+    return [...put(region, "start", [top]), top, this.#write("start"), ...this.#free.clear()];
   }
 
   /** `[] -> [i32]`: the newest address among the variables. */
@@ -157,6 +169,7 @@ export class MemoryRegions {
         [...this.#tellParent(region), ...put(region, "oldest", [i32(NOTHING)]), ...this.#startAtTop(region)],
         [
           ...this.#allocator.release(start),
+          ...this.#free.clear(),
           // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
           this.#read("newestInGlobal"),
           ...start,

@@ -897,6 +897,8 @@ export interface IrInstrRefCellSet extends IrInstrBase {
 export interface IrInstrClassNew extends IrInstrBase {
   readonly kind: "class.new";
   readonly shape: IrClassShape;
+  /** (#9205) Nothing reaches the instance any more when the function that runs this ends. */
+  readonly isTemporary?: true;
   readonly target?: IrFuncRef;
   readonly args: readonly IrValueId[];
 }

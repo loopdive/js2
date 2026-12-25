@@ -13827,6 +13827,14 @@
       "nextBoundary": "Object flow over the source, before lowering (#9117); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/analysis/object-flow/temporaries.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9205",
+      "nextBoundary": "Object flow over the source, before lowering (#9205); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/object-flow/statements.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -23479,6 +23487,11 @@
     },
     {
       "path": "src/backend/linear/evaluated-startup.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/free-records.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
