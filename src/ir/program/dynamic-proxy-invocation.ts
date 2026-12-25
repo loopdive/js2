@@ -94,6 +94,21 @@ const constructTarget =
     return constructList(b.functionOperations, instr, target, list, newTarget, builtin, { readPrototype });
   };
 
+/** Construct(target, list, newTarget) by the program's shared function for it ({@link constructListFunction}). */
+const sharedConstructList =
+  (instr: IrInstr): ListConstruct =>
+  (target, list, newTarget) =>
+  (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)];
+
+/**
+ * (#9097) The [[Construct]] of the built-in that a bound callee of `new` ends at. It holds a construction per built-in
+ * the program names, so a program that names one calls the shared function at each site.
+ */
+export const constructBoundBuiltin = (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
+  b.program.objects.newTargetConstructors !== undefined && sharesConverting(b.program)
+    ? sharedConstructList(instr)
+    : constructBuiltin(b, instr, undefined, prototypeReader(b, instr));
+
 /**
  * Construct(target, list, newTarget) at `instr`, after the checks: `Reflect.construct`'s, and (#9280) a proxy's without
  * a trap, whose new.target may be a proxy. It holds a construction per built-in the program names, so the program
@@ -104,11 +119,11 @@ export const constructOverList =
   (target, list, newTarget) => {
     const known = realmConstructorOf(target, b.definitions);
     return known === undefined && sharesConverting(b.program)
-      ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
+      ? sharedConstructList(instr)(target, list, newTarget)
       : constructTarget(b, instr, known)(target, list, newTarget);
   };
 
-/** The body of the shared function a call of `CONSTRUCT_LIST_HELPER` stands for. */
+/** The body of the shared function that {@link sharedConstructList} calls. */
 export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
   return constructTarget(b, call, undefined)(target, list, newTarget)(call.result!);

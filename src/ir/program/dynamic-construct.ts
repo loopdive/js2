@@ -13,7 +13,7 @@ import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { constructBoundBuiltin, constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
@@ -46,7 +46,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
-  const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
+  const ofSource = constructSource(b, instr, candidate);
   const beyondSource = constructsBeyondSource(b, callee);
   const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
@@ -62,8 +62,15 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
 export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
   const [callee, ...args] = call.args as [IrValueId, ...IrValueId[]];
   const instr: Construct = { kind: "dyn.construct", callee, args, result: call.result, resultType: CARRIER };
-  return generalConstruct(b, instr, constructValue(b.functionOperations, instr, callee, args));
+  return generalConstruct(b, instr, constructSource(b, instr));
 }
+
+/** [[Construct]] of a source function, or of a bound one, which may end at a built-in. */
+const constructSource = (b: ObjectStaticBuilders, instr: Construct, prototypeMethod?: string): Arm =>
+  constructValue(b.functionOperations, instr, instr.callee, instr.args, {
+    ...(prototypeMethod === undefined ? {} : { prototypeMethod }),
+    boundBuiltin: constructBoundBuiltin(b, instr),
+  });
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");

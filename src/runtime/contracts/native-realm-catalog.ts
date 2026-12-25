@@ -472,6 +472,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toWellFormed",
   "matchAll",
   "replaceAll",
+  "localeCompare",
   "padStart",
   "padEnd",
   ...STRING_HTML_METHOD_NAMES,

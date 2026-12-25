@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The [[Construct]] of a realm built-in with a newTarget of its own: (#8441) SuperCall of a built-in parent (§13.3.7.1)
- * and (#8593) `Reflect.construct` (§28.1.2), as which (#9280) a proxy passes its own on (§10.5.13). Either is the
+ * and (#8593) `Reflect.construct` (§28.1.2), as which (#9280) a proxy
+ * passes its own on (§10.5.13), and (#9097) `new` of a bound built-in (§10.4.1.2). Each is the
  * construction the built-in's family writes for its own `new` (`dynamic-realm-construction.ts`), whose object takes its
  * [[Prototype]] from newTarget (GetPrototypeFromConstructor, §10.1.14).
  *
- * The two differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
+ * They differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
  * fixed, so reading it early runs no program code. `Reflect.construct` reads it off newTarget, where it may be an accessor, so each
  * family reads it at its specification's step.
  *
@@ -148,7 +149,8 @@ function iteratorConstruct(
 }
 
 /**
- * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` or (#9280) of a proxy without a trap: a
+ * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` (#9280) of a proxy without a trap or (#9097) of
+ * a bound function: a
  * TypedArray constructor, which any value may be, or one the program names; only `known` where the call spells its
  * target. RegExp is not served: it reads newTarget's `prototype` between its reads of the pattern, and its construction
  * refuses a program that names `Symbol`.
@@ -179,7 +181,7 @@ export const constructBuiltin =
     return builtinMethodChain(
       b,
       [...(mayBeTypedArray ? typedArrayTests(b, operands) : []), ...named, ...iterator],
-      (r) => b.abort(instr, "Reflect.construct of a built-in target", r),
+      (r) => b.abort(instr, "[[Construct]] of a built-in target", r),
       CARRIER,
     );
   };

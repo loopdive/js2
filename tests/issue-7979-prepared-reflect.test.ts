@@ -154,7 +154,7 @@ it(
       `function f() {}
 var r = Reflect.construct(RegExp, []);`,
       runnerOptions(),
-      "Reflect.construct of a built-in target",
+      "[[Construct]] of a built-in target",
     );
   },
   SLOW,

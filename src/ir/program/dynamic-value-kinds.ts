@@ -284,7 +284,7 @@ export interface ProgramObjects {
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
    * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
-   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target, a proxy's or (#9097) a bound function's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;

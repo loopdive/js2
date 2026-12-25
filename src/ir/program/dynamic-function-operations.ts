@@ -117,10 +117,10 @@ export function constructValue(
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
-  prototypeMethod?: string,
+  options?: ConstructOptions,
 ): Arm {
   const typeError = notConstructor(b, instr);
-  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, prototypeMethod), typeError);
+  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, options), typeError);
 }
 
 /**
@@ -156,14 +156,14 @@ function construction(
   callee: IrValueId,
   args: readonly IrValueId[],
   nonConstructor: Arm,
-  prototypeMethod?: string,
+  { prototypeMethod, boundBuiltin = refusedBuiltin(b, instr) }: ConstructOptions = {},
 ): Arm {
   return constructChain(
     b,
     instr,
     callee,
     ordinaryConstruct(b, instr, callee, callWith(args, prototypeMethod)),
-    () => boundConstruct(b, instr, args, callee, nonConstructor),
+    () => boundConstruct(b, instr, args, callee, boundBuiltin, nonConstructor),
     nonConstructor,
   );
 }
@@ -190,6 +190,19 @@ export const callWithVector =
   (vector: IrValueId): Invoke =>
   (fn, object, answer) =>
     callWithList(fn, object)(vector)(answer);
+
+interface ConstructOptions {
+  /** The direct entry of the source binding the callee is read from. */
+  readonly prototypeMethod?: string;
+  /** The [[Construct]] of the built-in that a bound callee ends at; without it a named abort. */
+  readonly boundBuiltin?: ListConstruct;
+}
+
+const refusedBuiltin =
+  (b: Builders, instr: IrInstr): ListConstruct =>
+  () =>
+  (r) =>
+    b.abort(instr, "new on a bound built-in function", r);
 
 export const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
@@ -432,14 +445,14 @@ function boundConstruct(
   instr: IrInstr,
   args: readonly IrValueId[],
   callee: IrValueId,
+  builtin: ListConstruct,
   nonConstructor: Arm,
 ): Arm {
-  const refused: ListConstruct = () => (r) => b.abort(instr, "new on a bound built-in function", r);
   return (r) => {
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, refused, { nonConstructor })(r),
+      ...constructList(b, instr, callee, site, callee, builtin, { nonConstructor })(r),
     ];
   };
 }

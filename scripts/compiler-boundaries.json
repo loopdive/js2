@@ -7692,6 +7692,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-locale-compare.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-raw.ts",
       "state": "clean",
       "layer": "ir-program"

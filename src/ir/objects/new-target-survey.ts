@@ -73,7 +73,7 @@ function extendsParameter(node: ts.Node): boolean {
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
  * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. Each built-in that the
  * program reads as a value may be (#9040) a parameter that a class extends, and (#9280) the target of a proxy or of a
- * `Reflect.construct` under another name. Any other is the run-time abort.
+ * `Reflect.construct` under another name, or (#9097) of a bound function. Any other is the run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<NamedConstructor>();
@@ -93,9 +93,9 @@ export function newTargetSurvey(byName: readonly RealmConstructor[]) {
       read.add(global);
       if (asValue && isNamedConstructor(global)) values.add(global);
     },
-    held(): Pick<ProgramObjects, "newTargetConstructors"> {
+    held(bindsFunctions: boolean): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));
-      const held = [...values].filter((ctor) => anyHeritage || (anyTarget && isServedTarget(ctor)));
+      const held = [...values].filter((ctor) => anyHeritage || ((anyTarget || bindsFunctions) && isServedTarget(ctor)));
       const newTargetConstructors = new Set([...named, ...held]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },

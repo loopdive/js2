@@ -19,6 +19,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { codePointAt, stringAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
+import { localeCompare } from "./dynamic-string-locale-compare.js";
 import { normalize } from "./dynamic-string-normalize.js";
 import { pad } from "./dynamic-string-pad.js";
 import { repeat } from "./dynamic-string-repeat.js";
@@ -35,7 +36,7 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { isUncoercible, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
-import { argumentString } from "./string-operands.js";
+import { argumentString, whereAbsent } from "./string-operands.js";
 
 /** How a method converts an argument, and what it takes where the call passes none. */
 type Argument =
@@ -148,6 +149,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   matchAll: { algorithm: stringMatchAll },
   // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
   replaceAll: { algorithm: replaceAll },
+  // §22.1.3.12 (`dynamic-string-locale-compare.ts`).
+  localeCompare: { algorithm: localeCompare },
   // (#9135) `dynamic-string-pad.ts`.
   padStart: { algorithm: pad(true), answer: "string" },
   padEnd: { algorithm: pad(false), answer: "string" },
@@ -243,18 +246,9 @@ function nativeRow(
   const [text, ref] = [b.fresh(), b.fresh()];
   const receiver: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
   if (method.defaultLocaleOnly && call.args[0] !== undefined) {
-    const absent = b.holds(call.instr, call.args[0], ["undefined"]);
-    return [
-      ...receiver,
-      ...absent.instrs,
-      b.branch(
-        absent.cond,
-        (answer) => [realmCall(method.native, [ref], answer)],
-        (answer) => b.abort(call.instr, "explicit locales require locale-specific String case mapping", answer),
-        r,
-        CARRIER,
-      ),
-    ];
+    const mapped: Arm = (answer) => [realmCall(method.native, [ref], answer)];
+    const reason = "explicit locales require locale-specific String case mapping";
+    return [...receiver, ...whereAbsent(b, call.instr, call.args[0], mapped, reason)(r)];
   }
   const row: Arm = (result) => {
     const body: IrInstr[] = [];

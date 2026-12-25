@@ -788,7 +788,7 @@ export function programObjects(
     callsStringMethods ||= namesStringMethod(node, lane.declaresMember) || walksString(node, lane.stringTyped);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
-    if (ctor !== undefined) realmFamilies.add(ctor.family);
+    if (ctor !== undefined) addFamilies(realmFamilies, ctor.family, read?.member);
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
     newTargets.note(node, ctor, use === "value");
     for (const name of COLLECTION_ITERATOR_KINDS) if (name === ctor?.name) iterableCollections.add(name);
@@ -990,7 +990,7 @@ export function programObjects(
     }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
-    ...newTargets.held(),
+    ...newTargets.held(methodNames.ofPrototypes.has("bind")),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions: functions || functionValues.length > 0,
     namesSymbol,
@@ -1281,6 +1281,12 @@ function reserveGlobalNames(
     wrappers.add(wrapper);
     if (VALUE_CONSTRUCTORS.some(({ name }) => name === wrapper)) methodValues.add(wrapper);
   }
+}
+
+/** The families a read of a constructor's `member` reaches: its `constructor` is %Function% (`Error.constructor`). */
+function addFamilies(realmFamilies: Set<RealmFamily>, family: RealmFamily, member: string | undefined): void {
+  realmFamilies.add(family);
+  if (member === "constructor") realmFamilies.add("function");
 }
 
 /**
