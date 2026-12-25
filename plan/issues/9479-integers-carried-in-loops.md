@@ -69,8 +69,8 @@ everything in registers.
    - `value-ranges.ts`: `-0`, or a product that can be `-0`, adds nothing to an integer;
    - `word-values.ts`: a variable of safe integers past int32 that a word is computed from is an i64 (`i64.sub`, `i64.mul` are new operators).
 4. `index-variables.ts`: a conversion is exact behind a test that the other way jumps away from, so it needs no saturation.
-5. Reused: `NewValues`, the rare arms of #9407, `IntegerRanges`. The label and size questions of `guarded-number-loops.ts` move to
-   `analysis/loop-copies.ts`, which both passes use.
+5. Reused: `NewValues`, the rare arms of #9407, `IntegerRanges`. What it shares with `guarded-number-loops.ts` is in
+   `analysis/loop-copies.ts`: the budget, the labels, and `LoopCopy`, which renames.
 
 - **Correct because** the copy only makes turns whose tests all hold, on the same values, and gives a turn up before it has done anything.
   Ranges, not the tests, decide what is computed as an integer; without a range a value stays an f64.
@@ -94,9 +94,29 @@ navier-stokes, 3 for the others, load 4 to 9. Another program on the same core m
   smaller because `x + -0` keeps its range (44108 to 19640 characters of text in richards). The other differences are noise.
 - V8 needs about 2.2 ms for crypto (#9454, not measured again), so the distance goes from about 3.2 to about 2 times.
 - crypto after wasm-opt: 418,588 bytes. The Acorn module (one JavaScript file) is valid.
-- Random programs: 1,280 loops over random arrays, carries, starts and steps agree with node, 400 of them built with
-  `JS2WASM_IR_CHECK_PROOFS=1`; 1,261 functions of these modules have an `i64.mul` or `i64.sub`.
+- Random programs: 1,280 loops over random arrays, carries, starts and steps agree with node; 1,261 functions of these
+  modules have an `i64.mul` or `i64.sub`. 400 of them were also built with `JS2WASM_IR_CHECK_PROOFS=1`. That
+  tests the ranges and not the i64 operations: `checkProofs` takes the place of `narrowIntegers`, so such a build computes
+  in f64 and has none. Only the ordinary builds cover the i64 operations, by their answers.
 - The tests fail if the copy begins with `-0`, or if an element is not tested.
+
+## Review (2026-12-25)
+
+An independent review of 3c08fa14aa. After the changes the modules of crypto, navier-stokes, richards, deltablue, raytrace,
+splay and Acorn, and those of 320 random loops, have the same bytes as before.
+
+| Finding | What was done |
+| --- | --- |
+| C1: the test of an answer can stand behind a store in its arm, so the loop behind the copy stores again | Fixed. `UsualTurns.testsAnswer` says which branches get that test. The pass asks it, and `canStartOver` too, behind the arm. No JavaScript program is known that reaches it; `tests/issue-9479-usual-turns.test.ts` has it in IR and fails without the fix. |
+| Found with C1: the condition of the loop is a test as well, and can stand behind a store of its own | Fixed in `canStartOver`. A program reaches it: `while (s = a[n] + h, h = (s >> 2) * 5, a[n] = s & 255, n-- > 0) {}` made its last turn twice. The case "a store in the condition" fails without the fix. |
+| Q1: two loop copiers | Both extend `LoopCopy`, which has the names of the values, the labels and the walk through nested instructions. What they do with slots, boxes and tests has nothing in common and stays apart. |
+| Q2: labels inside of the copy keep their names | Fixed: `LoopCopy` moves them (`relabelled`), with a test. The copied loop itself needs no label, as nothing jumps to it. |
+| Q3, Q4: `isWideSlot` in `solved` | A method that remembers its answers. The comment on the questions is true again. |
+| Q5: three operator tables | One, `ARITHMETIC` in `word-operations.ts`, with `isArithmetic`. The table in `operator-ranges.ts` stays: it answers for i32 too, and says that a product may be `-0`. |
+| Q6: `UsualTurns.condition` | Removed. |
+| Q7: instructions built twice | `core/statements.ts` has `NOTHING`, `leave`, `labeledBlock`, `readSlot`, `writeSlot` and `statementIf`. `branch-on-operands.ts` and `check-proofs.ts` use it too. The modules of `program/` that import the last three from their old places still can. |
+| Q8: two budgets | `CopyBudget`: 400 instructions for the copies of one function. That was the rule for number loops. The usual turns had 400 for each loop, without a limit for the function. The same bytes as above show that no program measured here reaches the new limit. |
+| Q9: work for functions without such a loop | `usualTurnsIn` looks for a loop with a rare arm first. The cast is gone. |
 
 ## Open
 

@@ -13,12 +13,10 @@
  *
  * The pass runs in front of `narrowIntegers`, which finds the ranges that the tests leave.
  */
-import { firstFreeLabel, sizeOf } from "../analysis/loop-copies.js";
+import { CopyBudget, LabelRanges, LoopCopy, type CopyLabels } from "../analysis/loop-copies.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { hasRareArm, usualArm, usualTurnsIn, type UsualTurns } from "../analysis/usual-turns.js";
-import { mapDirectUses } from "../core/instruction-fields.js";
 import {
-  asLabelId,
   flatMapArray,
   mapNestedBuffers,
   mapArray,
@@ -27,29 +25,27 @@ import {
   type IrInstrIf,
   type IrInstrIfStmt,
   type IrInstrSlotRead,
-  type IrLabelId,
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { NOTHING, labeledBlock, leave, readSlot, statementIf, writeSlot } from "../core/statements.js";
 import { NewValues } from "./new-values.js";
-
-/** Instructions that a loop may have to be copied. */
-const MAX_COPIED = 400;
-const NOTHING = { result: null, resultType: null } as const;
 
 export function separateUsualTurns(fn: IrFunction): IrFunction {
   const turnsOf = usualTurnsIn(fn);
   if (!turnsOf) return fn;
   const added = new NewValues(fn.valueCount);
   const slots = [...(fn.slots ?? [])];
-  let label = firstFreeLabel(fn);
+  const labels = new LabelRanges(fn);
+  const budget = new CopyBudget();
+  const withCopy = (loop: IrLoop): readonly IrInstr[] | undefined => {
+    const turns = budget.allows(loop) ? turnsOf(loop) : undefined;
+    if (!turns) return undefined;
+    budget.spend(loop);
+    return [...new TurnCopy(turns, loop, added, slots, labels.next()).instrs(), loop];
+  };
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    flatMapArray(buffer, (instr) => {
-      const turns = isIrLoop(instr) && sizeOf(instr) <= MAX_COPIED ? turnsOf(instr) : undefined;
-      if (!turns) return mapNestedBuffers(instr, rewrite);
-      const [loopLabel, exit] = [asLabelId(label++), asLabelId(label++)];
-      return [...new TurnCopy(turns, instr as IrLoop, added, slots, exit).instrs(loopLabel), instr];
-    });
+    flatMapArray(buffer, (instr) => (isIrLoop(instr) && withCopy(instr)) || mapNestedBuffers(instr, rewrite));
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs);
     return instrs === block.instrs ? block : { ...block, instrs };
@@ -57,9 +53,7 @@ export function separateUsualTurns(fn: IrFunction): IrFunction {
   return blocks === fn.blocks ? fn : { ...fn, blocks, slots, valueCount: added.valueCount };
 }
 
-class TurnCopy {
-  /** What each value of the loop is called in the copy. */
-  private readonly values = new Map<IrValueId, IrValueId>();
+class TurnCopy extends LoopCopy {
   /** The slot of the copy for each one that the loop keeps something in. */
   private readonly ownSlots = new Map<number, number>();
   /** What the turn has written to a slot up to this point. */
@@ -70,11 +64,13 @@ class TurnCopy {
     private readonly loop: IrLoop,
     private readonly added: NewValues,
     private readonly slots: IrSlotDef[],
-    private readonly exit: IrLabelId,
-  ) {}
+    labels: CopyLabels,
+  ) {
+    super(labels, () => added.next());
+  }
 
   /** The tests in front of the copy, and the copy behind them. */
-  instrs(loopLabel: IrLabelId): IrInstr[] {
+  instrs(): IrInstr[] {
     const { added, loop, turns } = this;
     const { site } = loop;
     const out: IrInstr[] = [];
@@ -86,19 +82,18 @@ class TurnCopy {
       this.slots.push({ ...this.slots[slotIndex]!, index: ownSlot, name: `${this.slots[slotIndex]!.name}#turn` });
       this.ownSlots.set(slotIndex, ownSlot);
       const [value, last] = [added.next(), added.next()];
-      out.push({ kind: "slot.read", slotIndex, result: value, resultType: type, site });
+      out.push({ ...readSlot(slotIndex, value, type), site });
       const own = turns.integers.has(slotIndex) ? this.testedInteger(value, tests, out) : value;
-      begins.push({ kind: "slot.write", slotIndex: ownSlot, value: own, ...NOTHING, site });
-      ends.push({ kind: "slot.read", slotIndex: ownSlot, result: last, resultType: type, site });
-      ends.push({ kind: "slot.write", slotIndex, value: last, ...NOTHING, site });
+      begins.push({ ...writeSlot(ownSlot, own), site });
+      ends.push({ ...readSlot(ownSlot, last, type), site }, { ...writeSlot(slotIndex, last), site });
     }
     const cond = tests.reduce((lhs, rhs) => added.word({ kind: "binary", op: "i32.and", lhs, rhs }, loop, out));
     const always: IrInstr[] = [];
     const condValue = added.constantWord(1, loop, always);
     const body = this.turn();
-    const copy: IrInstr = { kind: "while.loop", cond: always, condValue, body, loopLabel, ...NOTHING, site };
-    const block: IrInstr = { kind: "labeled.block", label: this.exit, body: [copy], ...NOTHING, site };
-    out.push({ kind: "if.stmt", cond, then: [...begins, block, ...ends], else: [], ...NOTHING, site });
+    const copy: IrInstr = { kind: "while.loop", cond: always, condValue, body, ...NOTHING, site };
+    const block = { ...labeledBlock(this.labels.exit, [copy]), site };
+    out.push({ ...statementIf(cond, [...begins, block, ...ends]), site });
     return out;
   }
 
@@ -120,14 +115,13 @@ class TurnCopy {
 
   /** One turn: its slots are written at the end, where no test can fail any more. */
   private turn(): IrInstr[] {
-    const { condition, body } = this.turns;
     const out: IrInstr[] = [];
-    this.copy(condition, out);
+    this.copy(this.loop.cond, out);
     this.leaveUnless(this.valueOf(this.loop.condValue), true, this.loop, out);
-    this.copy(body, out);
+    this.copy(this.turns.body, out);
     for (const [slot, slotIndex] of this.ownSlots) {
       const value = this.held.get(slot);
-      if (value !== undefined) out.push({ kind: "slot.write", slotIndex, value, ...NOTHING, site: this.loop.site });
+      if (value !== undefined) out.push({ ...writeSlot(slotIndex, value), site: this.loop.site });
     }
     return out;
   }
@@ -136,18 +130,23 @@ class TurnCopy {
     for (const instr of buffer) {
       if (hasRareArm(instr)) this.copyUsualArm(instr, out);
       else if (instr.kind === "slot.write") this.held.set(instr.slotIndex, this.valueOf(instr.value));
-      else if (instr.kind === "slot.read") this.readSlot(instr, out);
-      else out.push(this.renamed(instr, out));
+      else out.push(...this.copied(instr));
     }
   }
 
+  /** What is inside of another instruction only reads. */
+  protected copied(instr: IrInstr): IrInstr[] {
+    return instr.kind === "slot.read" ? this.slotRead(instr) : [this.renamed(instr)];
+  }
+
   /** A slot that the turn has not written is read where the loop reads it, because each test in front says more about it. */
-  private readSlot(read: IrInstrSlotRead, out: IrInstr[]): void {
+  private slotRead(read: IrInstrSlotRead): IrInstr[] {
     const { slotIndex, result } = read;
-    const held = this.held.get(slotIndex) ?? this.added.next();
+    const held = this.held.get(slotIndex);
+    if (held === undefined)
+      return [{ ...read, slotIndex: this.ownSlots.get(slotIndex) ?? slotIndex, result: this.define(read) }];
     this.values.set(result!, held);
-    if (this.held.has(slotIndex)) return;
-    out.push({ ...read, slotIndex: this.ownSlots.get(slotIndex) ?? slotIndex, result: held });
+    return [];
   }
 
   private copyUsualArm(branch: IrInstrIf | IrInstrIfStmt, out: IrInstr[]): void {
@@ -168,28 +167,7 @@ class TurnCopy {
   }
 
   private leaveUnless(cond: IrValueId, holds: boolean, { site }: IrInstr, out: IrInstr[]): void {
-    const leave: IrInstr = { kind: "br.label", label: this.exit, mode: "break", ...NOTHING, site };
-    const [then, otherwise] = holds ? [[], [leave]] : [[leave], []];
-    out.push({ kind: "if.stmt", cond, then, else: otherwise, ...NOTHING, site });
-  }
-
-  /** `instr` on the values of the copy. What is inside of it only reads. */
-  private renamed(instr: IrInstr, out: IrInstr[]): IrInstr {
-    const inside = mapNestedBuffers(instr, (buffer) =>
-      buffer.flatMap((nested) => {
-        if (nested.kind !== "slot.read") return [this.renamed(nested, out)];
-        this.readSlot(nested, out);
-        return [];
-      }),
-    );
-    const renamed = mapDirectUses(inside, (value) => this.valueOf(value));
-    if (instr.result === null) return renamed;
-    const result = this.added.next();
-    this.values.set(instr.result, result);
-    return { ...renamed, result };
-  }
-
-  private valueOf(value: IrValueId): IrValueId {
-    return this.values.get(value) ?? value;
+    const exit = [{ ...leave(this.labels.exit), site }];
+    out.push({ ...(holds ? statementIf(cond, [], exit) : statementIf(cond, exit)), site });
   }
 }

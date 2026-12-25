@@ -3,7 +3,7 @@
 import { expect, it } from "vitest";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import type { IrNumberBuffer } from "../src/ir/core/number-buffers.js";
-import { asLabelId, irVal, type IrFunction, type IrValueId } from "../src/ir/nodes.js";
+import { type IrFunction, type IrValueId, asLabelId, forEachInstrDeep, irVal } from "../src/ir/nodes.js";
 import { separateUsualTurns } from "../src/ir/passes/usual-turns.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -11,7 +11,12 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 const ids = createTestIrFunctionIdentityFactory("usual-turns");
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
-const NUMBERS: IrNumberBuffer = { id: "numbers", name: "numbers", element: "float64", length: 9 };
+const NUMBERS: IrNumberBuffer = {
+  id: "numbers",
+  name: "numbers",
+  element: "float64",
+  length: 9,
+};
 
 const f64 = (b: IrFunctionBuilder, value: number) => b.emitConst({ kind: "f64", value }, F64);
 const i32 = (b: IrFunctionBuilder, value: number) => b.emitConst({ kind: "i32", value }, I32);
@@ -54,6 +59,7 @@ function carrying({ stores, keepsElement }: Turn): IrFunction {
     const shifted = b.emitBinary("js.shr_s", sum, f64(b, 2), F64);
     b.emitSlotWrite(c, b.emitBinary("f64.mul", shifted, f64(b, 5), F64));
     b.emitSlotWrite(n, b.emitBinary("f64.sub", b.emitSlotRead(n), f64(b, 1), F64));
+    b.emitLabeledBlock({ label: asLabelId(1), body: [] });
     storeWhere("behind the last test");
     if (keepsElement) store(b, element);
   });
@@ -75,4 +81,16 @@ it.each<[string, boolean, Turn]>([
   ["a store in front of an element without a test", true, { stores: "in the usual arm", keepsElement: true }],
 ])("%s", (_name, isCopied, turn) => {
   expect(copied(carrying(turn)) !== undefined).toBe(isCopied);
+});
+
+it("gives the copy labels of its own", () => {
+  const labels: number[] = [];
+  for (const { instrs } of copied(carrying({ stores: "nowhere" }))!.blocks)
+    for (const instr of instrs)
+      forEachInstrDeep(instr, (nested) => {
+        if (nested.kind === "labeled.block") labels.push(nested.label);
+        if (nested.kind === "while.loop" && nested.loopLabel !== undefined) labels.push(nested.loopLabel);
+      });
+  expect(labels.length).toBeGreaterThan(3);
+  expect(new Set(labels).size).toBe(labels.length);
 });

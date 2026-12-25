@@ -22,16 +22,15 @@ import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "./operator-ranges.js";
-import { hidesSlotUses, type IrLoop } from "./slot-ssa.js";
+import { hidesSlotUses, isIrLoop, type IrLoop } from "./slot-ssa.js";
 import { definitionsOf } from "./value-ranges.js";
-import { irValueTypes } from "./value-types.js";
-import { WIDE_ARITHMETIC } from "./word-values.js";
+import { irValueTypes, forEachInstr } from "./value-types.js";
+import { isArithmetic } from "./word-operations.js";
 
 type IrBranch = IrInstrIf | IrInstrIfStmt;
 
 export interface UsualTurns {
-  /** The instructions of a turn, with the condition of the loop in front. */
-  readonly condition: readonly IrInstr[];
+  /** The instructions of a turn behind the condition of the loop. */
   readonly body: readonly IrInstr[];
   /** The slots that a turn writes and that something reads after it, by the type that they are read with. */
   readonly kept: ReadonlyMap<number, IrType>;
@@ -51,11 +50,21 @@ export function usualArm(branch: IrBranch) {
 export const hasRareArm = (instr: IrInstr): instr is IrBranch =>
   (instr.kind === "if" || instr.kind === "if.stmt") && instr.rare !== undefined;
 
-const isArithmetic = (instr: IrInstr): boolean => instr.kind === "binary" && WIDE_ARITHMETIC.has(instr.op);
+const bodyOf = (loop: IrLoop): readonly IrInstr[] =>
+  loop.kind === "for.loop" ? [...loop.body, ...loop.update] : loop.body;
 
-/** Answers for the loops of `fn`, or nothing where it touches slots that it does not name. */
+/** Without a rare arm the ranges of the loop itself say as much as those of a copy. */
+const hasUsualTurn = (loop: IrLoop): boolean => loop.cond.some(hasRareArm) || bodyOf(loop).some(hasRareArm);
+
+function holdsUsualTurn(fn: IrFunction): boolean {
+  let holds = false;
+  forEachInstr(fn, (instr) => (holds ||= isIrLoop(instr) && hasUsualTurn(instr)));
+  return holds;
+}
+
+/** Answers for the loops of `fn`, or nothing where none has a rare arm or `fn` touches slots that it does not name. */
 export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | undefined) | undefined {
-  if (fn.asyncPlan || hidesSlotUses(fn)) return undefined;
+  if (fn.asyncPlan || !holdsUsualTurn(fn) || hidesSlotUses(fn)) return undefined;
   const uses = usesOf(fn);
   const defs = definitionsOf(fn);
   const types = irValueTypes(fn);
@@ -85,11 +94,9 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
 
   return (loop) => {
     if ((loop.kind === "while.loop" && loop.postCond) || loop.params?.length) return undefined;
-    const body = loop.kind === "for.loop" ? [...loop.body, ...loop.update] : loop.body;
-    const turn = [...loop.cond, ...body];
-    // Without a rare arm the ranges of the loop itself say as much.
-    if (!turn.some(hasRareArm) || !canStartOver(loop.cond, body, testsAnswer, effects)) return undefined;
-    const { written, entering, reads } = slotsOfTurn(turn);
+    const body = bodyOf(loop);
+    if (!hasUsualTurn(loop) || !canStartOver(loop.cond, body, testsAnswer, effects)) return undefined;
+    const { written, entering, reads } = slotsOfTurn([...loop.cond, ...body]);
     const kept = new Map<number, IrType>();
     for (const slot of written) {
       const [read] = entering.get(slot) ?? uses.slots.get(slot)!.reads.filter((each) => !reads.has(each));
@@ -101,7 +108,7 @@ export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | un
     const carries = numbers.filter((slot) => entering.get(slot)!.some(isCarry) && !growsIn(slot));
     if (carries.length === 0) return undefined;
     const keys = numbers.filter((slot) => entering.get(slot)!.some(isKey));
-    return { condition: loop.cond, body, kept, integers: new Set([...carries, ...keys]), testsAnswer };
+    return { body, kept, integers: new Set([...carries, ...keys]), testsAnswer };
   };
 }
 

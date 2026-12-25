@@ -10,7 +10,8 @@ import { int32Range } from "../analysis/integer-range.js";
 import { mapWithRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { isWordOperator } from "../analysis/operator-ranges.js";
-import { WIDE_ARITHMETIC, WordValues } from "../analysis/word-values.js";
+import { ARITHMETIC } from "../analysis/word-operations.js";
+import { WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
   mapArray,
@@ -148,7 +149,7 @@ class IntegerNarrowing {
       return added.wide({ kind: "unary", op: "i64.extend_i32_s", rand: this.wordOf(number, user, out) }, user, out);
     const { op, lhs, rhs } = ranges.defs.get(number) as IrInstrBinary;
     const [left, right] = [this.wideOf(lhs, user, out), this.wideOf(rhs, user, out)];
-    return added.wide({ kind: "binary", op: WIDE_ARITHMETIC.get(op)!, lhs: left, rhs: right }, user, out);
+    return added.wide({ kind: "binary", op: ARITHMETIC.get(op)!.wide, lhs: left, rhs: right }, user, out);
   }
 
   /** `instr` on the words of its operands. */
