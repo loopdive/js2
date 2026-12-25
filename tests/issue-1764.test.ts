@@ -83,7 +83,7 @@ describe("#1764 — edge-serverless benchmark methodology", () => {
     }
   });
 
-  it("landing-page benchmark charts fetch fresh payloads for cold auxiliary lanes", () => {
+  it("benchmark charts fetch fresh payloads for cold auxiliary lanes", () => {
     const chart = readRepo("website/components/perf-benchmark-chart.js");
 
     expect(chart).toContain('fetch(src, { cache: "no-store" })');

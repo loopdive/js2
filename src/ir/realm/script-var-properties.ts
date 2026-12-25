@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { PROPERTY_DESCRIPTOR_FIELDS } from "../../shared/contracts/descriptor-word.js";
 import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
@@ -18,7 +19,6 @@ import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { isUpdate } from "../dynamic/number-consumers.js";
 import { globalObjectEscapesAt, globalFunctionThisBinder, KEYED_OBJECT_STATICS } from "./global-object-escape.js";
-import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
@@ -202,7 +202,7 @@ export function scriptVarProperties({
     for (const source of startup) visit(source);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
     // Script may declare the name; one in a function only there, where a read is refused (`resolvesImplicit`).
-    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some(inTopLevelActivation);
+    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some((callee) => runsAtTopOf(script, callee));
     if (scriptEval) implicit.clear();
     for (const source of sources)
       if (!startup.includes(source) && (scriptReceiverWrites || mayUseGlobalObject(source.text))) visit(source);
@@ -354,8 +354,9 @@ export function scriptVarProperties({
   };
 }
 
-/** Whether `node` is code of its source file and of no function or class in it. */
-const inTopLevelActivation = (node: ts.Node): boolean =>
+/** Whether `node` runs in the activation of `script` itself, in no function or class of it. */
+const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
+  node.getSourceFile() === script &&
   !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
 
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */

@@ -14,8 +14,10 @@ pnpm run benchmark:octane -- --only richards --tamper   # self-test: must report
 ```
 
 Output: `benchmarks/results/octane-latest.json` + `octane-<timestamp>.json`
-(both gitignored; committing a snapshot is a later slice's decision). CI does
-not run this harness; the merge queue's speed guard (`benchmarks/speed-guard/`, #9322) builds on its driver.
+(both gitignored). `pnpm run refresh:benchmarks:octane` runs the lanes `node`
+and `ir` and writes `benchmarks/results/octane.json`, the file the website shows;
+`benchmark-refresh.yml` does this on main (#9435), so do not commit it by hand.
+The merge queue's speed guard (`benchmarks/speed-guard/`, #9322) builds on its driver.
 
 ## What is fetched, and why nothing is vendored
 
@@ -74,6 +76,9 @@ for reproduction.
   JSON `methodology` field (fixed reps instead of a 1 s window, N=5, splay
   latency not measured, arithmetic mean over the two parts of crypto /
   earley-boyer).
+- **Cold** (`coldUs`, lane `ir` and its node reference): a fresh process per
+  sample, from the program in memory to the end of its first run
+  (`benchmarks/cold/`). `minUsPerRun` is the warm time.
 - **Absolute numbers are instance-specific.** The JSON records `uptime` and
   `loadavg`; read the restart-trap paragraph in
   [`../cross-engine/README.md`](../cross-engine/README.md) before comparing two
