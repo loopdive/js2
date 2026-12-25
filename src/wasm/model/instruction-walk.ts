@@ -12,6 +12,9 @@ import type { NeutralInstr } from "./neutral-instructions.js";
 /** What a body is written in. Both have the same nesting. */
 export type AnyInstr = Instr | NeutralInstr;
 
+/** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
+type VisitedArrays<I> = Pick<Set<readonly I[]>, "has" | "add"> | WeakSet<readonly I[]>;
+
 /**
  * Walk all instructions in `instrs`, calling `visitor` on each one.
  * Automatically descends into nested blocks: body, then, else, catches, catchAll.
@@ -27,26 +30,31 @@ export type AnyInstr = Instr | NeutralInstr;
 function walkInstructionArrays<I extends AnyInstr>(
   instrs: readonly I[],
   visitor: (instr: I) => void,
-  visitedArrays: WeakSet<readonly I[]> | undefined,
+  visitedArrays: VisitedArrays<I> | undefined,
 ): void {
-  const stack: { arr: readonly I[]; i: number }[] = [{ arr: instrs, i: 0 }];
+  const parents: { arr: readonly I[]; i: number }[] = [];
   const children: I[][] = [];
   const collect = (child: I[]) => void children.push(child);
   visitedArrays?.add(instrs);
-  while (stack.length > 0) {
-    const top = stack[stack.length - 1]!;
-    if (top.i >= top.arr.length) {
-      stack.pop();
-      continue;
+  let arr = instrs;
+  let i = 0;
+  for (;;) {
+    while (i < arr.length) {
+      const instr = arr[i++]!;
+      visitor(instr);
+      walkChildren(instr, collect);
+      if (!children.length) continue;
+      parents.push({ arr, i });
+      for (let child = children.pop(); child; child = children.pop()) {
+        if (visitedArrays?.has(child)) continue;
+        visitedArrays?.add(child);
+        parents.push({ arr: child, i: 0 });
+      }
+      ({ arr, i } = parents.pop()!);
     }
-    const instr = top.arr[top.i++]!;
-    visitor(instr);
-    walkChildren(instr, collect);
-    for (let child = children.pop(); child; child = children.pop()) {
-      if (visitedArrays?.has(child)) continue;
-      visitedArrays?.add(child);
-      stack.push({ arr: child, i: 0 });
-    }
+    const parent = parents.pop();
+    if (!parent) return;
+    ({ arr, i } = parent);
   }
 }
 
@@ -64,7 +72,7 @@ export function walkInstructions<I extends AnyInstr>(instrs: readonly I[], visit
 export function walkInstructionDag<I extends AnyInstr>(
   instrs: readonly I[],
   visitor: (instr: I) => void,
-  visitedArrays = new WeakSet<readonly I[]>(),
+  visitedArrays: VisitedArrays<I> = new Set<readonly I[]>(),
 ): void {
   if (visitedArrays.has(instrs)) return;
   walkInstructionArrays(instrs, visitor, visitedArrays);

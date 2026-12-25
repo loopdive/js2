@@ -274,6 +274,8 @@ export class PhysicalModuleReservations {
   #canonicalGroupRegistered = false;
   #importsClosed = false;
   #checkingSelfDefinition = false;
+  /** Read once: an audit needs the snapshots taken since the first reservation. */
+  readonly #audited = preparedValidationEnabled();
   #runtimeTypeKeys: readonly string[] | undefined;
 
   /**
@@ -344,7 +346,9 @@ export class PhysicalModuleReservations {
     }
   }
 
+  /** What the layout audit compares against. A ledger that never audits records nothing. */
   #snapshot(data: PhysicalData): string {
+    if (!this.#audited) return "";
     try {
       return dataText(data);
     } catch (error) {
@@ -353,6 +357,7 @@ export class PhysicalModuleReservations {
   }
 
   #captureFunction(data: PhysicalData): PhysicalDataSnapshot {
+    if (!this.#audited) return undefined;
     try {
       return capturePhysicalDataSnapshot(data);
     } catch (error) {
@@ -414,7 +419,7 @@ export class PhysicalModuleReservations {
    * the next of these points is reported there (#7354 Perf4).
    */
   verifyLayout(): void {
-    if (!preparedValidationEnabled()) return;
+    if (!this.#audited) return;
     for (const key of populationKeys) {
       const actual = this.#module[key];
       const expected = this.#expected[key];

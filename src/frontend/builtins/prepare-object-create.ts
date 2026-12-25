@@ -147,6 +147,7 @@ export function prepareObjectCreateProof(
   const noEscapes = () => {
     let valid = true;
     const inspect = (node: ts.Node) => {
+      if (!valid) return;
       // Dynamic constructors can also be obtained without naming Function.
       // This bounded proof excludes constructor extraction and computed keys
       // whose value is not an immediate non-constructor String/Number literal.
@@ -200,9 +201,10 @@ export function prepareObjectCreateProof(
     if (ts.isCallExpression(node) && exactCall(node)) calls.add(node);
     ts.forEachChild(node, collect);
   };
-  if (canonical() && noEscapes()) sourceFiles.forEach(collect);
-  // (#8981) Most programs have no such call: then no unit needs the snapshot, nor the walk over it as it starts.
-  if (calls.size === 0) return NO_CALLS;
+  if (canonical()) sourceFiles.forEach(collect);
+  // (#8981) Most programs have no such call: then no unit needs the proof or the snapshot, nor the walk over it as it
+  // starts.
+  if (calls.size === 0 || !noEscapes()) return NO_CALLS;
   const source = snapshotSource(sourceFiles);
   return Object.freeze({
     resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Node[]): ObjectCreateResolver {

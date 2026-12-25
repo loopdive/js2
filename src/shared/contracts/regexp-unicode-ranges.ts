@@ -111,13 +111,14 @@ const generalCategoryTables = new WeakMap<readonly string[], readonly number[]>(
 export function generalCategorySpans(categories: readonly string[]): readonly number[] {
   const prior = generalCategoryTables.get(categories);
   if (prior !== undefined) return prior;
-  const spans: Array<[number, number]> = [];
-  categories.forEach((short, index) => {
-    for (const [lo] of hostUnicodeClassRanges(`\\p{${short}}`, "u", (reason) => new RangeError(reason)))
-      spans.push([lo, index]);
-  });
-  spans.sort((a, b) => a[0] - b[0]);
-  const packed = spans.map(([lo, cat]) => (lo << 5) | cat);
+  // One pass over all categories: a scan per category costs twenty times as much.
+  const runs = new RegExp(categories.map((short) => `(\\p{${short}}+)`).join("|"), "gu");
+  const packed: number[] = [];
+  for (const [run, ...groups] of getAllCodePointsString().matchAll(runs))
+    packed.push((run.codePointAt(0)! << 5) | groups.findIndex((group) => group !== undefined));
+  // The scanned string has no lone surrogates. They are one category, unlike their neighbours U+D7FF and U+E000.
+  packed.push((0xd800 << 5) | categories.findIndex((short) => new RegExp(`\\p{${short}}`, "u").test("\ud800")));
+  packed.sort((a, b) => a - b);
   generalCategoryTables.set(categories, packed);
   return packed;
 }
