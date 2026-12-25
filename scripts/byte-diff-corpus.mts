@@ -59,6 +59,7 @@
 // Env: INPUT_ROOT (required), the tree the inputs are read from; it must hold
 // test262/test. It is not derived from <compilerRoot> because both runs must
 // read the same sources, and `--compare` has two roots. STRIDE (default 20).
+import "./lib/direct-path.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {

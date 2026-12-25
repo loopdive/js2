@@ -75,6 +75,7 @@ import {
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
+  heldWithObjectFamily,
   objectPrototypeConversion,
   isNativeStringStatic,
   isTypedArrayFamily,
@@ -361,31 +362,24 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
     : undefined;
 }
 
-/** Whether the head of the loop `node` is an array pattern that takes apart a string: a for-in's key, or an element. */
+/** Whether the head of the loop `node` assigns to an array pattern that takes apart a string: a for-in's key, or an element. */
 function headIteratesString(
   node: ts.ForInStatement | ts.ForOfStatement,
-  stringTyped: ProgramLane["stringTyped"],
+  iteratesAsString: ProgramLane["iteratesAsString"],
 ): boolean {
-  const { initializer, expression } = node;
-  const head = ts.isVariableDeclarationList(initializer) ? initializer.declarations[0]?.name : initializer;
-  if (!head || !(ts.isArrayBindingPattern(head) || ts.isArrayLiteralExpression(head))) return false;
+  if (!ts.isArrayLiteralExpression(node.initializer)) return false;
   if (ts.isForInStatement(node)) return true;
-  return ts.isArrayLiteralExpression(expression) && expression.elements.some((element) => stringTyped?.(element));
+  const { expression } = node;
+  return ts.isArrayLiteralExpression(expression) && expression.elements.some((element) => iteratesAsString?.(element));
 }
 
-/** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
-function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean {
-  // A catch binding and a for-in's key have no initializer to inspect. Any nested array pattern may receive a string.
-  if (ts.isArrayBindingPattern(node)) {
-    let owner: ts.Node = node.parent;
-    while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
-      owner = owner.parent;
-    if (ts.isVariableDeclaration(owner) && (ts.isCatchClause(owner.parent) || ts.isForInStatement(owner.parent.parent)))
-      return true;
-  }
-  if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && headIteratesString(node, stringTyped)) return true;
-  const operand = iteratedOperand(node);
-  return operand !== undefined && stringTyped?.(operand) === true;
+/** (#8129) Whether the source at `node` iterates a value that may be a string (`ProgramLane`'s `iteratesAsString`). */
+function iteratesStringAt(node: ts.Node, iteratesAsString: ProgramLane["iteratesAsString"]): boolean {
+  if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && headIteratesString(node, iteratesAsString))
+    return true;
+  // A binding pattern has the type of the value it takes apart, which a parameter, a catch or a loop does not spell.
+  const iterated = ts.isArrayBindingPattern(node) ? node : iteratedOperand(node);
+  return iterated !== undefined && iteratesAsString?.(iterated) === true;
 }
 
 const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
@@ -450,10 +444,10 @@ function takenStringMethod(node: ts.Node, stringTyped: ProgramLane["stringTyped"
   return taken && stringTyped?.(taken.value) === true ? key : undefined;
 }
 
-/** (#9090) Whether `node` reads a conversion method by its bare name, which the global object inherits. */
-const namesGlobalConversion = (node: ts.Node): boolean =>
+/** (#9090, #9244) Whether `node` reads a conversion method or `constructor` by its bare name, which the global object inherits. */
+const namesInheritedGlobal = (node: ts.Node): boolean =>
   ts.isIdentifier(node) &&
-  objectPrototypeConversion(node.text) !== undefined &&
+  heldWithObjectFamily(node.text) &&
   !ts.isImportSpecifier(node.parent) &&
   !ts.isExportSpecifier(node.parent) &&
   !isNonReferenceName(node) &&
@@ -477,6 +471,8 @@ export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  /** (#9010) Whether an iterated value, or the one a pattern takes apart, may be a string: by its type, or for want of one. */
+  readonly iteratesAsString?: (node: ts.Expression | ts.ArrayBindingPattern) => boolean;
   /**
    * (#8537) Tells the functions whose body takes the place of their call: the program creates no value for them.
    * `holdsBigInts` says whether it holds the realm's BigInt family.
@@ -681,7 +677,8 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
- * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
+ * the checker types a value as a string (a String object too), whose method an object pattern takes, `lane.iteratesAsString`
+ * (#9010) whether an iterated value may be one, which a String iterator iterates. `lane.declaresMember`:
  * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.globalNames`:
  * the built-ins a read of the global object may answer as a value: (#8551) `"all"` where the program reads it by a key it
  * does not spell (`globalThis[name]`), (#8679) otherwise those it spells beside the object. `lane.mayReadRoot`:
@@ -788,7 +785,7 @@ export function programObjects(
     }
     iterates ||= iteratesValue(node);
     functions ||= disposes(node);
-    iteratesString ||= iteratesStringAt(node, lane.stringTyped);
+    iteratesString ||= iteratesStringAt(node, lane.iteratesAsString);
     const presenceKeys = conversionPresenceTest(node);
     if (presenceKeys !== undefined) {
       realmFamilies.add("object");
@@ -840,8 +837,7 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || takesConversion(node) || namesGlobalConversion(node))
-      realmFamilies.add("object");
+    if (deletesRootConversion(node) || takesConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
