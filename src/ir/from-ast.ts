@@ -665,6 +665,7 @@ import {
   withLiteralHome,
   type SuperReferenceHost,
 } from "./objects/super-references.js";
+import { evaluateDecorator } from "./classes/class-decorators.js";
 import { emitClassValue, isMemberClosure, lowerClassDeclaration, type ClassValueHost } from "./classes/class-values.js";
 import type { ClassInitializer } from "./classes/class-initializer-units.js";
 import { emitClassInitializer, emitInitializerClosure, type InitializerCode } from "./classes/class-initializers.js";
@@ -3380,23 +3381,25 @@ function dynamicPatternHost<Leaf>(
   };
 }
 
+const strict = <Cx extends object>(cx: Cx) => ({ ...cx, functionCodeStrict: true });
+
 /**
- * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
- * heritage in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure is a function value's,
- * without a function object of its own (its trampoline's is the member's).
+ * (#8159) The class value's host in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure
+ * is a function value's, without a function object of its own (its trampoline's is the member's).
  */
 const classValueHost = (cx: LowerCtx): ClassValueHost => ({
   ...cx,
-  lowerDynamic: (e) => lowerDynamicStoreOperand(e, { ...cx, functionCodeStrict: true }),
+  lowerDynamic: (e) => lowerDynamicStoreOperand(e, strict(cx)),
+  evaluateDecorator: (e) =>
+    evaluateDecorator(e, boundReferenceHost(strict(cx)), functionObjectLoweringHost(strict(cx))),
   memberClosure: (member, signature) =>
     lowerClosureExpressionWithSignature(member, signature, undefined, cx, dynamicClosureEntry(member, cx)),
   initializerClosure: (initializer) =>
     emitInitializerClosure(cx, initializer, (body) =>
       initializerCode({
-        ...liftedBodyContext(cx, makeUnitSynthetic(body.funcName, [])),
+        ...strict(liftedBodyContext(cx, makeUnitSynthetic(body.funcName, []))),
         ...body,
         returnType: irDynamic(),
-        functionCodeStrict: true,
         mutatedLets: new Set(),
       }),
     ),
@@ -3431,16 +3434,13 @@ const initializerCode = (cx: LowerCtx): InitializerCode => ({
     );
   },
   block: (body) => {
-    const mutatedLets = hoisting.collectMutatedLetNames(body, true);
     // The unit binds what any of its elements reads from outside; a name this block binds is none of those.
     const scope = new Map(cx.scope);
     for (const name of namesBoundInBody(body.parent as ts.ClassStaticBlockDeclaration)) scope.delete(name);
-    const blockCx = { ...cx, scope, mutatedLets };
+    const blockCx = { ...cx, scope, mutatedLets: hoisting.collectMutatedLetNames(body, true) };
     const hoisted = hoistFunctionBody(body, blockCx);
-    lowerBodyStatements(
-      body.statements.filter((statement) => !hoisted.has(statement)),
-      blockCx,
-    );
+    const statements = body.statements.filter((statement) => !hoisted.has(statement));
+    lowerBodyStatements(statements, blockCx);
   },
 });
 

@@ -754,8 +754,7 @@ export function programObjects(
   let foldsObjectStatic = false;
   let readsObjectValue = readsGlobal("Object");
   let withEnvironment = false;
-  const memberNames = new Set<string>();
-  const lazyIteratorNames = new Set<string>();
+  const [memberNames, lazyIteratorNames] = [new Set<string>(), new Set<string>()];
   let namesArrayIterationKind = false;
   const iterableCollections = new Set<string>(COLLECTION_ITERATOR_KINDS.filter(readsGlobal));
   const globalConstructors = constructorsReadByName(sourceFiles, readsGlobal);
@@ -930,6 +929,8 @@ export function programObjects(
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
+  // (#9202) A list's or a parameter's constructors take the same arguments, which may be a message where one iterates.
+  iteratesString ||= [...newTargets.unnamed()].some(iteratesArgument);
   // (#8983) Reserved first, for its `next` read as a value.
   if (iteratesString) realmFamilies.add("stringIterator");
   methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);

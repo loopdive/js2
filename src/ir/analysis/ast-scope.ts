@@ -47,6 +47,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
+import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -564,9 +565,9 @@ function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
 const bindsArgumentsObject = (scope: ts.Node, child: ts.Node, name: string): scope is ArgumentsFrameOwner =>
   name === "arguments" && isArgumentsObjectScope(scope, child);
 
-/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name (§13.2.5.4). */
+/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name or decorator. */
 const isArgumentsObjectScope = (scope: ts.Node, child: ts.Node): scope is ArgumentsFrameOwner =>
-  hasArgumentsFrame(scope) && !ts.isComputedPropertyName(child);
+  hasArgumentsFrame(scope) && !isDefinitionPart(child);
 
 /**
  * The names `scope` binds itself; empty for a node that opens no scope. A function, a class static block or the file

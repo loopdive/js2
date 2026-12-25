@@ -6,6 +6,7 @@
  * `for-of` head and a catch parameter.
  */
 import { ts } from "../../ts-api.js";
+import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { hasDynamicScope, identifierValueSymbol, identifierWritesOf } from "../../shared/binding-writes.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
@@ -142,10 +143,10 @@ function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {
 
 /**
  * Whether `part` runs as a function of its own: a child of a function, a class field (§15.7.10) or a static block, but
- * not a computed key, which the code around the definition evaluates.
+ * not a computed key or a decorator, which the code around the definition evaluates.
  */
 export const runsLater = (part: ts.Node, node: ts.Node): boolean =>
-  !ts.isComputedPropertyName(part) &&
+  !isDefinitionPart(part) &&
   (ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node));
 
 /** Whether the arguments object of `fn` may write its parameters: any use of it but its length. */

@@ -59,44 +59,75 @@ function mayProxyBuiltin(proxy: ts.Node): boolean {
   return target === undefined || mayBeBuiltin(target);
 }
 
-/** (#9040) Whether `node` is a class whose heritage is a parameter of a function around it: `(Base) => class extends Base {}`. */
-function extendsParameter(node: ts.Node): boolean {
-  const callee = ts.isClassLike(node) ? classHeritage(node) : undefined;
-  if (!callee || !ts.isIdentifier(callee)) return false;
+/** (#9040) Whether the class `node` extends a parameter of a function around it: `(Base) => class extends Base {}`. */
+function namesParameter(node: ts.Node, heritage: ts.Identifier): boolean {
   const declares = (scope: ts.Node) =>
-    ts.isFunctionLike(scope) && scope.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === callee.text);
+    ts.isFunctionLike(scope) &&
+    scope.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === heritage.text);
   return ts.findAncestor(node.parent, declares) !== undefined;
+}
+
+/**
+ * The variable to which `node` gives an element of a list: `var C = list[i]`, `C = list[i]`, `for (const C of list)`. A
+ * key written out (`list["Map"]`) is a member's name.
+ */
+function listElementName(node: ts.Node): string | undefined {
+  const isElement = (value: ts.Expression | undefined): boolean =>
+    value !== undefined && ts.isElementAccessExpression(value) && memberKeyOf(value) === undefined;
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
+    return isElement(node.initializer) || ts.isForOfStatement(node.parent.parent) ? node.name.text : undefined;
+  return ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && isElement(node.right)
+    ? node.left.text
+    : undefined;
 }
 
 /**
  * (#8441, #8593) The realm constructors that make objects with another prototype. (#8976) The callee may be a binding or
  * a property that holds the built-in under its own name (Node: `const { Map } = primordials`), so its name counts where
  * the program reads that global anywhere, or (#8983) reads it off the global object `byName`. Each built-in that the
- * program reads as a value may be (#9040) a parameter that a class extends, and (#9280) the target of a proxy or of a
- * `Reflect.construct` under another name, or (#9097) of a bound function. Any other is the run-time abort.
+ * program reads as a value may be (#9040) a parameter that a class extends, (#9202) a variable of a list's elements that
+ * one extends, and (#9280) the target of a proxy or of a `Reflect.construct` under another name, or (#9097) of a bound
+ * function. A list's variable is known by its name in any scope, which can only hold more constructors. Any other is the
+ * run-time abort.
  */
 export function newTargetSurvey(byName: readonly RealmConstructor[]) {
   const targets = new Set<NamedConstructor>();
   const read = new Set(byName);
   const values = new Set(byName.filter(isNamedConstructor));
+  const listElements = new Set<string>();
+  const heritageNames = new Set<string>();
   let anyHeritage = false;
-  let anyTarget = false;
+  let anyReflected = false;
+  let anyProxied = false;
+  /** Each constructor that a parameter, a list's variable or the target of a `Reflect.construct` may hold. */
+  const unnamed = (): readonly NamedConstructor[] => {
+    const extended = anyHeritage || [...heritageNames].some((name) => listElements.has(name));
+    return [...values].filter((ctor) => extended || (anyReflected && isServedTarget(ctor)));
+  };
   return {
     /** `global` is the realm constructor that `node` reads, `asValue` whether its value goes anywhere. */
     note(node: ts.Node, global: RealmConstructor | undefined, asValue: boolean) {
       const target = newTargetConstructor(node);
       if (target !== undefined) targets.add(target);
-      anyHeritage ||= extendsParameter(node);
+      const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
+      if (heritage && ts.isIdentifier(heritage)) {
+        heritageNames.add(heritage.text);
+        anyHeritage ||= namesParameter(node, heritage);
+      }
+      const element = listElementName(node);
+      if (element !== undefined) listElements.add(element);
       const reflected = target === undefined ? reflectConstructTarget(node) : undefined;
-      anyTarget ||= (reflected && mayBeBuiltin(reflected)) || (global?.family === "proxy" && mayProxyBuiltin(node));
+      anyReflected ||= reflected !== undefined && mayBeBuiltin(reflected);
+      anyProxied ||= global?.family === "proxy" && mayProxyBuiltin(node);
       if (global === undefined) return;
       read.add(global);
       if (asValue && isNamedConstructor(global)) values.add(global);
     },
+    unnamed,
     held(bindsFunctions: boolean): Pick<ProgramObjects, "newTargetConstructors"> {
       const named = [...targets].filter((ctor) => read.has(ctor));
-      const held = [...values].filter((ctor) => anyHeritage || ((anyTarget || bindsFunctions) && isServedTarget(ctor)));
-      const newTargetConstructors = new Set([...named, ...held]);
+      const passedOn = anyProxied || bindsFunctions ? [...values].filter(isServedTarget) : [];
+      const newTargetConstructors = new Set([...named, ...unnamed(), ...passedOn]);
       return newTargetConstructors.size > 0 ? { newTargetConstructors } : {};
     },
   };

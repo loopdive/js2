@@ -2,7 +2,7 @@
 import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
 import { isAwaitUsingDeclarationList } from "../../shared/var-declaration-lists.js";
-import { isStaticCtorMethod } from "../../shared/class-syntax.js";
+import { definitionParts, isStaticCtorMethod } from "../../shared/class-syntax.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { FrameKind } from "./generator-closures.js";
@@ -113,12 +113,12 @@ export const asyncEntryCanThrow = (node: ts.Node): boolean =>
 
 /**
  * (#8722) Whether `node` suspends the code that evaluates it: at an `await`, a `for await`, or the end of an
- * `await using`'s scope. Of a function that code evaluates only a computed name.
+ * `await using`'s scope. Of a function that code evaluates only a computed name and decorators.
  */
 export const suspendsAtAwait = (node: ts.Node): boolean =>
   ts.isAwaitExpression(node) ||
   (ts.isForOfStatement(node) && node.awaitModifier !== undefined) ||
   (ts.isVariableDeclarationList(node) && isAwaitUsingDeclarationList(node)) ||
   (ts.isFunctionLike(node)
-    ? node.name !== undefined && ts.isComputedPropertyName(node.name) && suspendsAtAwait(node.name)
+    ? definitionParts(node).some(suspendsAtAwait)
     : ts.forEachChild(node, (child) => suspendsAtAwait(child) || undefined) === true);

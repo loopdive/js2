@@ -30,6 +30,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { NamedFunction } from "../functions/calls-in-sight.js";
+import { forInPlan } from "./for-in-plan.js";
 import type { SourceNumberBuffers } from "./source-number-buffers.js";
 import type { TypedArrayPlace } from "../functions/typed-array-flow.js";
 import { typedArrayType } from "../arrays/number-memory-access.js";
@@ -41,7 +42,7 @@ import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-pro
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
-import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
+import { irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -75,7 +76,6 @@ import {
   unchangedGlobalMember,
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
-import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import {
   holdsFamily,
   iteratesByProtocol,
@@ -108,7 +108,6 @@ import {
   stripParens,
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
-import { PREPARED_FOR_IN_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { scriptFunctionProperties } from "../realm/script-function-properties.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
@@ -171,24 +170,6 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
 const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "json"] as const;
-/**
- * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
- * per-visit liveness.
- */
-const FOR_IN_PLAN = Object.freeze({
-  keys: irIntrinsicFuncRef("js.object.for-in-keys"),
-  len: irIntrinsicFuncRef("js.object.key-list-length"),
-  get: irIntrinsicFuncRef("js.object.key-list-get"),
-  has: irIntrinsicFuncRef("js.object.has"),
-});
-/** (#9343) The object to walk of a receiver typed as a string, for which `programObjects` holds the String object. */
-const STRING_FOR_IN = Object.freeze({ object: irRuntimeFuncRef(PREPARED_FOR_IN_OBJECT) });
-/** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
-const PROXY_FOR_IN_PLAN = Object.freeze({
-  ...FOR_IN_PLAN,
-  keys: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-keys")),
-  has: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-visits")),
-});
 
 /** Canonical any identity excludes TypeScript's separate error-any recovery type. */
 export function checkerAny(checker: ts.TypeChecker, node: ts.Node): IrType | undefined {
@@ -261,12 +242,6 @@ function ofUntypedParameter(checker: ts.TypeChecker, pattern: ts.ArrayBindingPat
   // An optional callback has a union with `undefined` as its type, which has no signatures of its own.
   return !contextual || !checker.getNonNullableType(contextual).getCallSignatures().length;
 }
-
-/** (#7377) The contracts of a for-in over `receiver`. */
-const forInPlanOf = (checker: ts.TypeChecker, proxies: boolean) => (receiver: ts.Expression) => ({
-  ...(proxies ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
-  ...(mayBeString(checker.getTypeAtLocation(receiver)) ? STRING_FOR_IN : {}),
-});
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -595,8 +570,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
-    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
-    readonly dynamicForInPlan?: ReturnType<typeof forInPlanOf>;
+    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`forInPlan`). */
+    readonly dynamicForInPlan?: (receiver: ts.Expression) => ReturnType<typeof forInPlan>;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -1102,7 +1077,8 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     iteratesByProtocol: () => iteratesByProtocol(objects),
     heldRealmObject: (name) => heldRealmObject(objects, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
-    dynamicForInPlan: forInPlanOf(checker, objects.realmFamilies.has("proxy")),
+    dynamicForInPlan: (receiver) =>
+      forInPlan(objects.realmFamilies.has("proxy"), mayBeString(checker.getTypeAtLocation(receiver))),
   }) satisfies ProgramDynamicContracts["resolver"];
 /** The identity `name` has as an object of the realm, if the program holds its family. */
 function heldRealmObject({ realmFamilies }: ProgramObjects, name: string): ReturnType<typeof heldGlobalFunction> {
@@ -1302,6 +1278,20 @@ function destructuredValue(value: ts.Expression): boolean {
 }
 
 /**
+ * (#9161) `fn` is an unannotated decorator, or a function one answers: it is called on carriers and answers one, though
+ * the checker gives both the contract of the decorated element.
+ */
+function isDecoratorCode(fn: ts.Node): boolean {
+  if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || syntacticAnnotation(fn)) return false;
+  let value: ts.Expression = fn;
+  while (passedOn(value)) value = value.parent as ts.Expression;
+  const { parent } = value;
+  if (ts.isArrowFunction(parent)) return isDecoratorCode(parent);
+  if (ts.isReturnStatement(parent)) return isDecoratorCode(ts.findAncestor(parent, ts.isFunctionLike)!);
+  return ts.isDecorator(parent);
+}
+
+/**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
  * assignment into a binding that may hold it, an argument for a parameter whose contract is dynamic (the checker
  * types an unannotated parameter from its default), or such a parameter's default. A syntactically annotated binding, parameter or result never holds the
@@ -1319,7 +1309,8 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
-  if (destructuredValue(value)) return true;
+  // (#9161) A decorator is called on the carrier, whatever contract the checker gives it.
+  if (destructuredValue(value) || ts.isDecorator(parent)) return true;
   // (#9119) A default has a contextual type where its function has one (`Object.assign((o = {}) => …, …)`).
   // (#9237) So has the initializer of a local whose type `checker/element-locals.ts` declares.
   if (ts.isParameter(parent) || ts.isVariableDeclaration(parent)) return carries(parent.name as ts.Identifier);
@@ -1424,7 +1415,7 @@ function legalizeSourceDynamicValues(
       owners.aborted(node) ||
       (ts.isFunctionDeclaration(node) && isFunctionLocalDeclaration(node) && !lowered.has(node));
     // (#8537) The method that a callback in place answers takes a number, or converts the value to its truth.
-    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn);
+    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn) || isDecoratorCode(fn);
     refuseImplicitDynamicFlows(checker, policy, roots, provenance, runsNever, globals, converts, landsReturn);
   }
   legalizeDynamicAllocations(legalized, allocations);
