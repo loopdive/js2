@@ -375,6 +375,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.descriptor-define",
   "js.object.define-element-data",
   "js.object.reflect-array-length",
+  "js.object.descriptors-define",
 ]);
 /**
  * (#7350 condition 2) A constructor whose prototype object a realm holds member by member: whether a use creates an

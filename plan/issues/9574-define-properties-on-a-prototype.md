@@ -1,6 +1,6 @@
 ---
 id: 9574
-title: "Prepared path: Object.defineProperties on Object.prototype and Function.prototype"
+title: "Prepared path: Object.defineProperties on Object.prototype"
 status: done
 completed: 2026-12-25
 created: 2026-12-25
@@ -16,7 +16,7 @@ sprint: current
 related: [7486, 9253, 9333]
 ---
 
-# #9574 — Object.defineProperties on a prototype the realm holds in part
+# #9574 — Object.defineProperties on Object.prototype
 
 ## Problem
 
@@ -28,15 +28,24 @@ Measured on 2026-12-25 on the IR path: eleven files of `intl402` define accessor
 
 ## Implementation Plan
 
-- `own-property-guards.ts`: `wherePartialPrototype` tells whether an object is one of the prototypes the realm holds in
-  part. It shares the list of those a program may obtain with `unlessUnheldOwnKey`.
-- `dynamic-define-properties.ts`: where the target is such a prototype, the keys of the map are checked one by one with
-  `unlessUnheldOwnKey` before the realm defines the whole map. Any other target takes the realm's define at once.
-- `dynamic-object-statics.ts`: the guard without a key goes.
+The guard is older than the realm it protects against. Since the second train of built-ins (PR 9322) the realm's root holds
+every key a program can ask for by itself, so `OBJECT_PROTOTYPE_UNHELD_KEYS` is empty. Only a list of all keys can still
+be short: a program that lists nothing else gets three of the twelve names.
 
-Acceptance: the program above agrees with node, and other targets keep their single realm call.
+- `own-property-guards.ts`: `unlessUnheldOwnKey` tells an operation that lists `"every"` key from one that defines `"any"`
+  of them. The root is tested for the first alone, Function.prototype for both.
+- `builtin-prototype-keys.ts`: `OBJECT_PROTOTYPE_UNHELD_KEYS` goes, and with it the root's test in each query of one key.
+
+- `native-realm-requirements.ts`: the define of a whole map counts as an operation with computed keys. Without that a map
+  with a key the source does not spell made a new property in place of the built-in's, on any prototype.
+
+Acceptance: the program above agrees with node.
 
 ## Result
 
 `tests/issue-9574-define-properties-on-a-prototype.test.ts` agrees with node. The eleven files of `intl402` pass.
-A key the realm's prototype lacks still aborts, now only where the map names one.
+`Object.defineProperties(Function.prototype, …)` still aborts: its realm lacks `constructor`, `caller` and `arguments`.
+
+Cost: a program that calls `Object.defineProperties` holds the methods a computed key may name. A program of one such call
+grows from 56,950 to 63,422 bytes (main 4ecd464732, 2026-12-25); a program with any other computed define holds them
+already. A first version that checked each key of the map before the define cost 11.6 KB and was dropped.
