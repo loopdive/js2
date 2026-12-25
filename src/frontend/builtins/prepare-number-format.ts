@@ -2,7 +2,10 @@
 import type { IrProgramSourcePreparation } from "../../ir/prepared-program/program-source.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { RuntimeManifestBuilder } from "../../ir/runtime/manifest.js";
-import { nativeAsyncProviderMismatch } from "../../ir/runtime/native-async-callables.js";
+import {
+  nativeAsyncProviderMismatch,
+  NUMBER_TO_STRING_RUNTIME_FEATURE,
+} from "../../ir/runtime/native-async-callables.js";
 import { numberFormatRadixSupportDeclarations } from "../../ir/program/formatter-support.js";
 import {
   irNumberFormatDemandOwners,
@@ -22,9 +25,9 @@ export function prepareNumberFormatRuntimeSupport(
   if (policy.target !== "standalone") throw new Error("number-format support requires the standalone target");
   // Select the actual canonical provider before building or allocating support.
   const manifest = new RuntimeManifestBuilder(policy);
-  manifest.requestFeature("async.native.number-to-string");
+  manifest.requestFeature(NUMBER_TO_STRING_RUNTIME_FEATURE);
   manifest.freeze();
-  const provider = manifest.resolveProvider("async.native.number-to-string");
+  const provider = manifest.resolveProvider(NUMBER_TO_STRING_RUNTIME_FEATURE);
   const mismatch = nativeAsyncProviderMismatch(provider);
   if (mismatch !== undefined) throw new Error(mismatch);
   const entries = source.inventory.sources.filter((entry) => entry.kind === "entry");

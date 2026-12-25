@@ -7,6 +7,7 @@ import {
   type ContainedModule,
   type LinkResult,
 } from "../src/link/index.js";
+import { ByteReader } from "../src/link/byte-reader.js";
 import { buildTestObject } from "./link-helpers.js";
 
 const I32 = 0x7f;
@@ -118,6 +119,26 @@ describe("#9056: the check of a linked module", () => {
     });
   });
 
+  it("finds an export that is no function", () => {
+    const withGlobal = buildTestObject({
+      name: "a",
+      types: [{ params: [], results: [I32] }],
+      functions: [{ typeIdx: 0, exported: true, name: "run", body: load }],
+      memories: [{ min: 1 }],
+      globals: [{ type: I32, mutable: true, exported: true, name: "all" }],
+    });
+    const { binary: open, layout } = linked({ a: withGlobal });
+    expect(checkContainment(open, [{ ...layout[0]!, mayCall: [] }], "a")).toEqual([
+      { module: "linked module", where: 'export "all"', target: "global 0" },
+    ]);
+  });
+
+  it("refuses an index that is longer than the engine would read", () => {
+    expect(() => new ByteReader(new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x10])).u32()).toThrow("more than 32 bits");
+    expect(() => new ByteReader(new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x80, 0x00])).u32()).toThrow();
+    expect(new ByteReader(new Uint8Array([0xff, 0xff, 0xff, 0xff, 0x0f])).u32()).toBe(0xffffffff);
+  });
+
   it("finds a call that nobody allowed, and accepts it once allowed", () => {
     const [a, b] = parts(result);
     const swapped = [{ ...a!, owned: { ...a!.owned, function: b!.owned.function } }, b!];
@@ -126,5 +147,70 @@ describe("#9056: the check of a linked module", () => {
       where: "function 1",
       target: "memory 1",
     });
+  });
+});
+
+/** A module written section by section, to hold what the linker would never write. */
+const wasm = (...sections: [id: number, ...content: number[]][]) =>
+  new Uint8Array([
+    ...[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00],
+    ...sections.flatMap(([id, ...content]) => [id, content.length, ...content]),
+  ]);
+const body = (...code: number[]) => [code.length + 2, 0, ...code, 0x0b];
+const RUN = [...[..."run"].map((c) => c.charCodeAt(0))];
+const TWO_RESULTS = [0x60, 0, 1, I32, 0x60, 0, 1, I32];
+
+/** The victim has type and function 0, the attacker type and function 1, plus what `owned` says. */
+const victimAnd = (attacker: Partial<ContainedModule["owned"]>, victim: Partial<ContainedModule["owned"]> = {}) => {
+  const none = { first: 0, count: 0 };
+  const nothing = { table: none, memory: none, global: none, tag: none, element: none, data: none };
+  const part = (name: string, index: number, owned: Partial<ContainedModule["owned"]>): ContainedModule => {
+    const own = { first: index, count: 1 };
+    return { name, owned: { ...nothing, type: own, function: own, ...owned }, mayCall: [] };
+  };
+  return [part("victim", 0, victim), part("attacker", 1, attacker)];
+};
+const first = { first: 0, count: 1 };
+
+describe("#9078: the check accounts for every part of a module", () => {
+  const targets = (binary: Uint8Array, modules: ContainedModule[]) => {
+    expect(WebAssembly.validate(binary as BufferSource)).toBe(true);
+    return checkContainment(binary, modules, "attacker").map(({ where, target }) => `${where}: ${target}`);
+  };
+
+  it("finds an element segment of no module", () => {
+    const binary = wasm(
+      [1, 2, ...TWO_RESULTS],
+      [3, 2, 0, 1],
+      [4, 1, 0x70, 0, 1],
+      [7, 1, 3, ...RUN, 0, 1],
+      [9, 1, 0, 0x41, 0, 0x0b, 1, 0], // the victim's function in the attacker's table
+      [10, 2, ...body(0x41, 42), ...body(0x41, 0, 0x11, 1, 0)],
+    );
+    expect(targets(binary, victimAnd({ table: first }))).toEqual(["layout: element 0 of no module"]);
+  });
+
+  it("finds a memory of two modules", () => {
+    const binary = wasm(
+      [1, 2, ...TWO_RESULTS],
+      [3, 2, 0, 1],
+      [5, 1, 0, 1],
+      [7, 1, 3, ...RUN, 0, 1],
+      [10, 2, ...body(0x41, 42), ...body(0x41, 0, 0x28, 2, 0)],
+    );
+    expect(targets(binary, victimAnd({ memory: first }, { memory: first }))).toEqual([
+      "layout: memory 0 of two modules",
+    ]);
+  });
+
+  it("finds a start function that passes something on", () => {
+    const binary = wasm(
+      [1, 3, ...TWO_RESULTS, 0x60, 0, 0],
+      [3, 3, 0, 1, 2],
+      [7, 1, 3, ...RUN, 0, 1],
+      [8, 2],
+      [10, 3, ...body(0x41, 42), ...body(0x41, 0), ...body(0x10, 0, 0x1a)], // calls the victim and drops the result
+    );
+    expect(targets(binary, victimAnd({}))).toEqual(["start: more than the start functions of the modules"]);
   });
 });
