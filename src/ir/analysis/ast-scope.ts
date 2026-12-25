@@ -37,7 +37,6 @@ import {
   annexBDeclaringRange,
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import {
   hasDynamicScope,
   identifierWritesOf,
@@ -47,10 +46,12 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
+import { isDefinitionPart } from "../../shared/class-syntax.js";
 import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { isFunctionScopeBoundary, opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isAsyncFunction, isGeneratorFunction } from "../async/generator-selection.js";
+import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
 /** Collect every identifier a binding pattern binds, at any depth, into `names`. */
@@ -567,9 +568,9 @@ function bindingScope(identifier: ts.Identifier): ts.Node | undefined {
 const bindsArgumentsObject = (scope: ts.Node, child: ts.Node, name: string): scope is ArgumentsFrameOwner =>
   name === "arguments" && isArgumentsObjectScope(scope, child);
 
-/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name (§13.2.5.4). */
+/** Whether `child` of `scope` is code of a function with an arguments object: not a method's computed name or decorator. */
 const isArgumentsObjectScope = (scope: ts.Node, child: ts.Node): scope is ArgumentsFrameOwner =>
-  hasArgumentsFrame(scope) && !ts.isComputedPropertyName(child);
+  hasArgumentsFrame(scope) && !isDefinitionPart(child);
 
 /**
  * The names `scope` binds itself; empty for a node that opens no scope. A function, a class static block or the file
@@ -655,7 +656,7 @@ interface ArgumentsUsePlan {
   extras: ReadonlySet<number>;
   /** (#7717) Some read's key is evaluated at run time. */
   computedReads: boolean;
-  /** (#8269) A `var` declarator or a plain `=` names the binding itself (`argumentsBindingWrite`). */
+  /** (#8269) A `var` declarator, a plain `=` or a pattern names the binding itself (`argumentsBindingWrite`). */
   rebinds: boolean;
   /** (#8900) An arrow names the object. */
   inArrow: boolean;
@@ -857,9 +858,9 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
  * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
  * unparenthesized target of `=`, of an assignment pattern or of a loop head, the forms the lowering stores; `"other"`
- * for any other write: a compound or update target, a parenthesized target, a declaration in a loop head. `undefined`
- * when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of a
- * declarative binding answers `false` for (strict code rejects the form early).
+ * for any other write: a compound or update target, a parenthesized one outside a pattern, a declaration in a loop head.
+ * `undefined` when the binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of
+ * a declarative binding answers `false` for (strict code rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
   const { parent } = node;
@@ -869,7 +870,9 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
   const readsFirst = ts.isBinaryExpression(parent)
     ? parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
     : ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent);
-  return readsFirst || ts.isParenthesizedExpression(parent) ? "other" : "rebind";
+  // A parenthesized element of a pattern is its target all the same (#9215).
+  const isLoneTarget = ts.isParenthesizedExpression(parent) && !isAssignmentPatternPart(node);
+  return readsFirst || isLoneTarget ? "other" : "rebind";
 }
 
 /**

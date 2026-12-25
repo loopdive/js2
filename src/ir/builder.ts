@@ -122,6 +122,7 @@ export class IrFunctionBuilder {
   // captures them as a self-contained sequence rather than appending to the
   // current block.
   private bodyBuffer: IrInstr[] | null = null;
+  private readonly constantTexts = new Set<IrValueId>();
   // Slice 7a (#1169f): generator / async metadata. Set via `setFuncKind`
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
@@ -510,7 +511,13 @@ export class IrFunctionBuilder {
     const result = this.freshValue(resultType);
     const alloc = this.allocId("string", resultType);
     this.pushInstr({ kind: "string.const", value, result, resultType, alloc });
+    this.constantTexts.add(result);
     return result;
+  }
+
+  /** (#9190) Whether `value` is a text that this function holds, or the box of one. */
+  isConstantText(value: IrValueId): boolean {
+    return this.constantTexts.has(value);
   }
 
   emitStringConcat(
@@ -632,6 +639,7 @@ export class IrFunctionBuilder {
     const result = this.freshValue(toType);
     const alloc = this.allocId("box", toType);
     this.pushInstr({ kind: "box", value, toType, result, resultType: toType, alloc });
+    if (this.constantTexts.has(value)) this.constantTexts.add(result);
     this.noteBox(result, value);
     return result;
   }
@@ -1393,7 +1401,7 @@ export class IrFunctionBuilder {
    * `args[i]` matches `shape.constructorParams[i]`. The arity check below
    * catches mistakes early.
    */
-  emitClassNew(shape: IrClassShape, args: readonly IrValueId[]): IrValueId {
+  emitClassNew(shape: IrClassShape, args: readonly IrValueId[], isTemporary = false): IrValueId {
     if (args.length !== shape.constructorParams.length) {
       throw new Error(
         `IrFunctionBuilder: class.new arg count ${args.length} != constructor arity ${shape.constructorParams.length} (func ${this.id.name}, class ${shape.className})`,
@@ -1407,6 +1415,7 @@ export class IrFunctionBuilder {
     this.pushInstr({
       kind: "class.new",
       shape,
+      ...(isTemporary && { isTemporary }),
       ...(shape.constructorTarget ? { target: shape.constructorTarget } : {}),
       args: [...args],
       result,
@@ -2052,10 +2061,7 @@ export class IrFunctionBuilder {
     if (valueType.kind !== "closure" || !closureSignatureEquals(valueType.signature, signature)) {
       throw new Error(`IrFunctionBuilder: callable pack requires an exact closure signature (func ${this.id.name})`);
     }
-    const resultType: IrType = { kind: "callable", signature };
-    const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
-    return result;
+    return this.#callable(value, signature);
   }
 
   /**
@@ -2077,9 +2083,18 @@ export class IrFunctionBuilder {
       definition.args.length !== 3
     )
       throw new Error(`IrFunctionBuilder: callable result requires its actual ordinary Get (func ${this.id.name})`);
+    return this.#callable(value, signature);
+  }
+
+  /** (#9173) The dynamic `value` as the function of `signature` that it is known to be. */
+  emitCallableOf(value: IrValueId, signature: IrClosureSignature): IrValueId {
+    return this.#callable(this.emitCoerceToExternref(value), signature, { isKnownCallable: true });
+  }
+
+  #callable(value: IrValueId, signature: IrClosureSignature, known?: { readonly isKnownCallable: true }): IrValueId {
     const resultType: IrType = { kind: "callable", signature };
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, ...known, result, resultType });
     return result;
   }
 

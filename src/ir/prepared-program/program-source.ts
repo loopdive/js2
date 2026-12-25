@@ -4,7 +4,7 @@ import { type DynamicImports, programDynamicImports } from "../modules/dynamic-i
 import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
 import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
-import { isStaticElement } from "../../shared/class-syntax.js";
+import { classDefinitionParts, definitionParts, isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
@@ -645,30 +645,12 @@ function sourceMapDeclarationKindMatches(kind: IrUnitInventory["allUnits"][numbe
 }
 
 function sourceMapBypassesDeclaration(declaration: ts.Node, descendant: ts.Node): boolean {
-  if (
-    (ts.isMethodDeclaration(declaration) ||
-      ts.isGetAccessorDeclaration(declaration) ||
-      ts.isSetAccessorDeclaration(declaration) ||
-      ts.isPropertyDeclaration(declaration)) &&
-    ts.isComputedPropertyName(declaration.name)
-  ) {
-    const name = declaration.name;
-    return descendant !== declaration && descendant.pos >= name.pos && descendant.end <= name.end;
-  }
-  if (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)) {
-    if (
-      (declaration.heritageClauses ?? []).some((clause) => descendant.pos >= clause.pos && descendant.end <= clause.end)
-    )
-      return true;
-    return declaration.members.some(
-      (member) =>
-        member.name &&
-        ts.isComputedPropertyName(member.name) &&
-        descendant.pos >= member.name.pos &&
-        descendant.end <= member.name.end,
-    );
-  }
-  return false;
+  const parts = ts.isClassLike(declaration)
+    ? classDefinitionParts(declaration)
+    : ts.isClassElement(declaration) || ts.isMethodDeclaration(declaration) || ts.isAccessor(declaration)
+      ? definitionParts(declaration)
+      : [];
+  return parts.some((part) => descendant.pos >= part.pos && descendant.end <= part.end);
 }
 
 function sourceMapNodeDonor(
@@ -1411,7 +1393,7 @@ function prepareInitializedSources(
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
-    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input, moduleExports) : undefined;
     const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
@@ -1425,7 +1407,7 @@ function prepareInitializedSources(
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
-    const prologues = startupPrologues(dynamicContracts, startupSources, input.entrySource, inventoryOptions);
+    const prologues = startupPrologues(dynamicContracts, startupSources, input, inventoryOptions);
     if (prologues.idle.length > 0) return { kind: "idle-initializers", sources: prologues.idle };
     const moduleInitStatements = preparedModuleInitPopulations(identity, dynamicContracts.declarationValues);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.

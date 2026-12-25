@@ -32,9 +32,8 @@ it.each([
     'function read(o, k) { return o[k]; } var f = read(Object, "group" + "By");',
     "%Object%",
   ],
-  // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
-  // answers isFrozen and isSealed false before any walk.)
-  ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],
+  // The test of an integrity level needs every own key, Symbols included, and the attributes of each. (An extensible
+  // receiver answers isFrozen and isSealed false before any walk.)
   [
     "Object.isSealed of a non-extensible partial Array prototype",
     "Object.preventExtensions(Array.prototype); var f = Object.isSealed(Array.prototype);",
@@ -58,6 +57,15 @@ it.each([
   ],
   ["the same for Array", `function id(x) { return x; } var out = String(id(Array).call(undefined, 3).length);`],
   ["(#8812) a write to a static", `Object.keys = function () { return [3]; }; var out = String(Object.keys({}));`],
+  [
+    "(#9249) Object.seal of the partial realm root",
+    `Object.seal(Object.prototype); Object.prototype.valueOf = 1; var out = typeof Object.prototype.valueOf + delete Object.prototype.toString;`,
+  ],
+  [
+    "(#9249) Object.freeze of a partial Array.prototype",
+    `Object.freeze(Array.prototype); Array.prototype.map = 1; Array.prototype.own = 1;
+var out = typeof Array.prototype.map + typeof Array.prototype.own;`,
+  ],
   ["Object.freeze of Object", `Object.freeze(Object); var out = Object.isFrozen(Object) + "," + typeof Object.keys;`],
 ])("%s answers as in node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
 

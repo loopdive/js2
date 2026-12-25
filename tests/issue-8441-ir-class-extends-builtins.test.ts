@@ -2,11 +2,10 @@
 //
 // #8441 — on the standalone Prepared path `super(…)` of a class whose heritage is a realm built-in makes that
 // built-in's object, whose [[Prototype]] is new.target's `prototype` (the class's, or a further subclass's): its
-// internal slots, its own properties, the built-in's argument count rules and its species agree with node. `extends
-// Proxy` (no `prototype`) stays refused at select; #9317 has the tests of `extends Function`. Each compile takes
+// internal slots, its own properties, the built-in's argument count rules and its species agree with node. Each compile takes
 // seconds, so the sub-checks are batched.
-import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -199,10 +198,14 @@ var out = r.join();`,
 );
 
 it(
-  "extends Proxy stays refused at select",
+  "extends Function makes a function of an empty text",
   async () => {
-    const errors = await refusal("class F extends Proxy {}\nnew F();", runnerOptions());
-    expect(errors).toContain("extends the realm global `Proxy`");
+    const source = "class F extends Function {}\nvar f = new F();";
+    await agreesWithNode(
+      `${source}\nvar out = [f instanceof F, typeof f, f(), f.length].join();`,
+      true,
+      runnerOptions(),
+    );
   },
   SLOW,
 );

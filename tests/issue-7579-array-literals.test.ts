@@ -9,7 +9,7 @@
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { prints } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 300_000;
@@ -18,7 +18,6 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), undefined, freshRealmOut);
 
 /** Programs checked at module level and inside a function (several checks per program: each compile costs seconds). */
 const BOTH: readonly (readonly [string, string])[] = [
@@ -231,13 +230,7 @@ o[key] += 1; o[key]++; print(n); print(o.b);`,
   SLOW,
 );
 
-describe("#7579 — what this slice leaves out aborts or refuses", () => {
-  it.each([["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);']])(
-    "aborts %s",
-    async (_label, body) => aborts(body),
-    SLOW,
-  );
-
+describe("#7579 — what this slice left out", () => {
   // (#7693, #7350 B3c) A string's and a String object's index keys, the run-time abort here before.
   it.each([
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
@@ -253,6 +246,10 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
     ["concatenation of a literal", 'var out = [1] + "";'],
     ["loose equality with a literal", "var out = String([] == 0);"],
+    [
+      "the prototype a computed __proto__ write set",
+      'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);',
+    ],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([

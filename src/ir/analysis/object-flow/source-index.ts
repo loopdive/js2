@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The file
-// counts as the whole program.
+// (#8839) The names of a file: what is stored in them, and what code can reach them without spelling them. The files
+// that are indexed together count as the whole program.
 import type ts from "typescript";
 import { isHoistedVar } from "../../functions/function-hoisting.js";
 import { annexBDeclaringRange, enclosingVarScope } from "../../../shared/annexb-block-functions.js";
@@ -19,6 +19,7 @@ import { isTopLevelStatementDeclaration, isVarDeclarationList } from "../../../s
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, topStatementOf } from "./clock.js";
 import { isStoredBeforeRead } from "./first-store.js";
+import type { ProgramModules } from "./program-modules.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export type FunctionNode = ts.FunctionLikeDeclaration;
@@ -138,14 +139,7 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   );
 }
 
-/** Whether statements of the file import others. */
-export const importsFiles = ({ statements }: ts.SourceFile): boolean =>
-  statements.some(
-    (each) => api.isImportDeclaration(each) || (api.isExportDeclaration(each) && each.moduleSpecifier !== undefined),
-  );
-
-/** With `isAudit`, code that a text gives is reported by itself, and does not count here. */
-export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
+function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
   const isDynamic =
@@ -177,11 +171,40 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isSc
       : !isStoredByTopStatement(declaration);
   };
 
-  /** Other code gets an export once the file has run; a file that imports others may be in a cycle with them. */
-  const exportedSince = importsFiles(source) ? BEFORE_THE_FILE : AFTER_THE_FILE;
-
   const isAtTop = (declaration: ts.Declaration): boolean =>
     varScopeOf(declaration, isScript) === source || !api.findAncestor(declaration.parent, isScope);
 
-  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined, isExported, exportedSince };
+  return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined };
+}
+
+/** (#9165) The same for all files of a program. With `isAudit`, code that a text gives is reported by itself, and does not count. */
+export function indexSources(
+  entry: ts.SourceFile,
+  checker: ts.TypeChecker,
+  isScript: boolean,
+  modules: ProgramModules,
+  isAudit = false,
+) {
+  const { sources, isEntryLast } = modules;
+  const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript, isAudit)]));
+  const all = [...bySource.values()];
+  const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
+  const isOfEntry = (node: ts.Node): boolean => node.getSourceFile() === entry;
+  return {
+    nodes: all.flatMap(({ nodes }) => nodes),
+    declarations: all.flatMap(({ declarations }) => declarations),
+    stores: new Map(all.flatMap(({ stores }) => [...stores])),
+    aliased: new Set(all.flatMap(({ aliased }) => [...aliased])),
+    hasExports: all.some(({ hasExports }) => hasExports),
+    isDynamic: all.some(({ isDynamic }) => isDynamic),
+    isAtTop: (declaration: ts.Declaration): boolean => indexOf(declaration).isAtTop(declaration),
+    isGlobalProperty: (declaration: ts.Declaration): boolean => indexOf(declaration).isGlobalProperty(declaration),
+    hiddenName: (declaration: ts.Declaration): string | undefined => indexOf(declaration).hiddenName(declaration),
+    startsUndefined: (variable: ts.VariableDeclaration): boolean => indexOf(variable).startsUndefined(variable),
+    /** Code gets it that does not import it by its name. */
+    isExported: (declaration: ts.Declaration): boolean =>
+      isOfEntry(declaration) ? isExported(declaration) : modules.isHandedOut(declaration),
+    /** Other code gets an export of the entry once the program has run; one of another module before that. */
+    exportedSince: (at: ts.Node): number => (isOfEntry(at) && isEntryLast ? AFTER_THE_FILE : BEFORE_THE_FILE),
+  };
 }
