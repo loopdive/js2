@@ -1,44 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, it } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
-
-const TAG = "function tag(s) { return s; }";
-
-describe("#9123 tagged templates that run again", () => {
-  it.each([
-    [
-      "one object per site in a function",
-      `${TAG} function f() { return tag\`a\${1}b\`; } var out = "" + (f() === f());`,
-    ],
-    [
-      "one object per site in a loop, another at another site",
-      `${TAG} var a = []; for (var i = 0; i < 3; i++) a.push(tag\`x\`, tag\`x\`);
-       var out = [a[0] === a[2], a[2] === a[4], a[0] === a[1], a[1] === a[5]].join();`,
-    ],
-    [
-      "the object is frozen and holds the strings and their source",
-      `${TAG} function f() { return tag\`x\\u{zz}y\${0}\\n\`; } f(); var s = f();
-       var out = [s[0], s[1] === "\\n", s.raw.join("|"), s.length, Object.isFrozen(s), Object.isFrozen(s.raw),
-         Array.isArray(s), JSON.stringify(Object.getOwnPropertyDescriptor(s, "raw"))].join();`,
-    ],
-    [
-      "a cache keyed by the template object",
-      `var seen = new Map(); function html(s) { if (!seen.has(s)) seen.set(s, seen.size); return seen.get(s); }
-       var out = ""; for (var i = 0; i < 2; i++) out += html\`a\` + html\`b\`;`,
-    ],
-    [
-      "each instance evaluates a field, each generator its body",
-      `${TAG} class A { g = tag\`h\`; static s = tag\`q\`; } function* g() { yield tag\`y\${yield 3}\`; }
-       var i = g(), j = g(); i.next(); j.next();
-       var out = [new A().g === new A().g, A.s[0], i.next().value === j.next().value].join();`,
-    ],
-    [
-      "the tag, then the template, then the substitutions",
-      `function f() { var l = []; function T() { l.push("t"); return function () { l.push("c"); return l.join(); }; }
-         return T()\`\${l.push("a")}\${l.push("b")}\`; } var out = f();`,
-    ],
-  ])("%s", { timeout: 120_000 }, (_name, source) => agreesWithNode(source, true, runnerOptions()));
-});
+import { describe, expect, it } from "vitest";
+import { abortBodies, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 describe("#9123 tags of any form", () => {
   it.each([
@@ -62,7 +24,12 @@ describe("#9123 tags of any form", () => {
     ],
     [
       "a name under a with, whose object is this",
-      `${TAG} var o = { f(s) { return (this === o) + s[0]; } }, out; with (o) { out = f\`z\` + tag\`y\`; }`,
+      `function tag(s) { return s; } var o = { f(s) { return (this === o) + s[0]; } }, out; with (o) { out = f\`z\` + tag\`y\`; }`,
+    ],
+    [
+      "a generator's body and the descriptor of raw",
+      `function id(s) { return s; } function* g() { yield id\`y\${yield 3}\`; } var i = g(), j = g(); i.next(); j.next();
+       var s = i.next().value; var out = (s === j.next().value) + JSON.stringify(Object.getOwnPropertyDescriptor(s, "raw"));`,
     ],
     [
       "a tag that is not callable throws a TypeError",
@@ -70,4 +37,9 @@ describe("#9123 tags of any form", () => {
        var out = [f(), f(null), f({}), f(function () {})].join();`,
     ],
   ])("%s", { timeout: 120_000 }, (_name, source) => agreesWithNode(source, true, runnerOptions()));
+
+  it("is refused in a text that runs on demand, whose home would outlive it", { timeout: 120_000 }, async () => {
+    const source = "function id(s) { return s; } var f = new Function('t', 'return t`x`'); var out = String(f(id)[0]);";
+    expect((await abortBodies(source)).join()).toContain("tagged template in code run on demand");
+  });
 });

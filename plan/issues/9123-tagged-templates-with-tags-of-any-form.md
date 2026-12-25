@@ -33,13 +33,19 @@ This issue first carried a second version of the homes, written at the same time
   calls of members use. `callTemplateTag` makes the call for it and for the references below.
 - `lowering/reference-forms.ts` takes a tagged template beside a call, so tags that are private names, `super` members
   and names under a `with` need no code of their own.
-- `prepared-program/startup-prologues.ts`: a source without top-level code keeps its initializer when it has a tagged
-  template (#8855).
+- `prepared-program/startup-prologues.ts`: a startup source without top-level code keeps its initializer when it has
+  a tagged template (#8855).
 
 Code quality: one implementation of the call; no list of tag forms; `from-ast.ts` does not grow.
 
 ## Result
 
 `tests/issue-9123-tagged-templates.test.ts` compares the forms with Node. No test262 file uses them: 151 files on tagged
-templates and `deepEqual` answer as with #8955 alone. Open: template objects of texts that `eval` or `Function` runs,
-whose homes would outlive the text, and of a second realm.
+templates and `deepEqual` answer as with #8955 alone.
+
+Open, each refused and not answered wrongly:
+
+- texts that `eval` or `Function` runs, whose homes would outlive the text, and a second realm;
+- modules that only `import()` loads, which have no homes (#8955);
+- a parenthesised optional chain as the tag, `` (o?.m)`x` ``, which an early-error check refuses though it is valid.
+  When that is fixed, `lowerPreparedTemplate` must short-circuit the chain as calls do (`optional-chain.ts`).

@@ -3,7 +3,6 @@ import { ts } from "../../ts-api.js";
 import { templateTexts, type TemplateTexts } from "../../shared/template-texts.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
 import {
@@ -31,13 +30,13 @@ export function lowerPreparedTemplate(
   if (!ts.isPropertyAccessExpression(tag) && !ts.isElementAccessExpression(tag))
     return callTemplateTag(expr, boxed(tag), host.builder.emitDynUndefined(), home, host);
   const receiver = boxed(tag.expression);
-  const callee = dynamicMemberRead(tag, receiver, host);
-  return callTemplateTag(expr, callee, receiver, home, host, prototypeMethodCandidate(tag));
+  return callTemplateTag(expr, dynamicMemberRead(tag, receiver, host), receiver, home, host);
 }
 
 /**
  * The call of the function value `callee`, the tag's, with the site's template object, which (#8955) `home` holds from
- * the site's first run on, and the substitutions. The text of an `eval` or `Function` call has no homes.
+ * the site's first run on, and the substitutions. The text of an `eval` or `Function` call and a module only `import()` loads
+ * have none.
  */
 export function callTemplateTag(
   expr: ts.TaggedTemplateExpression,
@@ -45,7 +44,6 @@ export function callTemplateTag(
   receiver: IrValueId,
   home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
-  prototypeMethod?: string,
 ): IrValueId {
   if (home === undefined)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: tagged template in code run on demand (${host.funcName})`);
@@ -64,7 +62,7 @@ export function callTemplateTag(
   const values = texts.substitutions.map((source) =>
     b.emitCoerceToExternref(functionObjectDynamicValue(host.lowerExpression(source), source, host)),
   );
-  return callFunctionObject(b, callee, receiver, [object, ...values], prototypeMethod);
+  return callFunctionObject(b, callee, receiver, [object, ...values]);
 }
 
 /** The frozen array of the cooked texts, whose `raw` is the frozen array of the raw ones (§13.2.8.4 steps 5-16). */
