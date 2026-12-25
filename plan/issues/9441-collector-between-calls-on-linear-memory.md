@@ -100,7 +100,7 @@ nor larger; WasmGC output does not change; no code in functions of the program i
 ## Limits, and what comes next
 
 - Nothing is collected inside of a call. A call that never ends needs the same for the passes of a loop.
-- The heap needs room for a copy of all it holds, so nothing is collected above 2 GB. Memory takes up to three times what is
-  in use, and more while that is little; 900 MB in use work.
+- The heap needs room for a copy of all it holds, so nothing is collected above 2 GB. The addresses a program
+  takes reach about five times what is in use (1.5 GB for 300 MB), less when that is much; 900 MB in use work.
 - #9205 brings lists of free blocks: `__collect` has to empty them once both are on main.
 - An exception leaves the memory of its call to the collector, or to the next call where there is none.
