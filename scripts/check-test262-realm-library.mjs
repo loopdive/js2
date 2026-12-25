@@ -6,7 +6,7 @@
  */
 
 import { decodeLibrary, wholeIntlLibraryText } from "./compiler-bundle.mjs";
-import { wholeRealmLibraries } from "./test262-realm-libraries.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 import { compiledSupplies } from "./test262-realm-library.mjs";
 
 for (const supply of compiledSupplies(await wholeRealmLibraries(wholeIntlLibraryText()), decodeLibrary)) supply.load();

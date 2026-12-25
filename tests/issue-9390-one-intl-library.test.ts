@@ -4,7 +4,7 @@
 // place of the compiler's own.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { wholeRealmLibraries } from "../scripts/test262-realm-libraries.mjs";
+import { wholeRealmLibraries } from "../scripts/test262-whole-library.mjs";
 import { wholeIntlLibraryText } from "../src/compiler/intl-library.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";

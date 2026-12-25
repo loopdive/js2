@@ -31,7 +31,7 @@ interval patterns of each.
 
 | Part | Where |
 |---|---|
-| One library with Temporal and all of `Intl` for runs with `TEST262_REALM_LIBRARY=compiled` | `wholeRealmLibraries`, `scripts/test262-realm-libraries.mjs`. The bundler joins the two texts, because both declare the shared modules |
+| One library with Temporal and all of `Intl` for runs with `TEST262_REALM_LIBRARY=compiled` | `wholeRealmLibraries`, `scripts/test262-whole-library.mjs`. The bundler joins the two texts, because both declare the shared modules |
 | The check of a shard (#9413) asks for the same library | `scripts/check-test262-realm-library.mjs` |
 | A library that the caller brings replaces the compiler's own with the same global | `present`, `src/test262/test262-prepared-entry.ts` |
 | A format is read by a matcher as the fields of its skeleton; only the selected one gets patterns and intervals | `formatCandidate` and `completeFormat`, `third_party/formatjs/ecma402-abstract/DateTimeFormat/skeleton.js` |

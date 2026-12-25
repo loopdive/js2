@@ -9,7 +9,7 @@
  */
 
 import { compileRealmLibrary, decodeLibrary, setPreparedValidation, wholeIntlLibraryText } from "./compiler-bundle.mjs";
-import { wholeRealmLibraries } from "./test262-realm-libraries.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 import { buildRealmLibraryOnce, realmLibraryPath } from "./test262-realm-library.mjs";
 
 setPreparedValidation(false);

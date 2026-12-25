@@ -8,8 +8,9 @@ import {
   observePreparedFrontendJobResult,
 } from "./test262-prepared-request.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
-import { TEST262_REALM_LIBRARIES, wholeRealmLibraries } from "./test262-realm-libraries.mjs";
+import { TEST262_REALM_LIBRARIES } from "./test262-realm-libraries.mjs";
 import { compiledSupplies, takesCompiledLibraries } from "./test262-realm-library.mjs";
+import { wholeRealmLibraries } from "./test262-whole-library.mjs";
 /**
  * Unified test262 worker — compiles AND executes a test in one process.
  * Uses child_process.fork for full memory isolation.
