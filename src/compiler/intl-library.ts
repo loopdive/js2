@@ -30,9 +30,12 @@ const LOCALE_OF_TAG: ReadonlyMap<string, string> = new Map(
   Object.entries(INTL_LOCALES).flatMap(([locale, tags]) => tags.map((tag) => [tag.toLowerCase(), locale])),
 );
 
-/** The locale whose data a type of Intl uses for `text`, if that is a tag: the longest beginning of it that is one. */
+/**
+ * The locale whose data a type of Intl uses for `text`, if that is a tag or the beginning of one (`"de-u-nu-" + system`):
+ * the longest beginning of it that is a tag here.
+ */
 function localeOfTag(text: string): string | undefined {
-  if (!/^[a-z]{2}(-[a-z\d]{1,8})*$/i.test(text)) return undefined;
+  if (!/^[a-z]{2}(-[a-z\d]{1,8})*-?$/i.test(text)) return undefined;
   const subtags = text.toLowerCase().split("-");
   while (subtags.length > 0) {
     const locale = LOCALE_OF_TAG.get(subtags.join("-"));
@@ -77,7 +80,7 @@ function reached(sources: readonly ts.SourceFile[]): IntlNeeds {
   const addMembers = (names: readonly string[]): void => names.forEach((name) => members.add(name));
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === INTL) addMembers(membersOf(intlValue(node)));
-    else if (ts.isStringLiteralLike(node)) {
+    else if (ts.isStringLiteralLike(node) || (ts.isTemplateHead(node) && node.text.endsWith("-"))) {
       if (node.text === INTL) addMembers(INTL_MEMBERS);
       const locale = localeOfTag(node.text);
       if (locale !== undefined) locales.add(locale);

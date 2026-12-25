@@ -34,7 +34,7 @@ characters, too much for every program to carry, and 7 MB for 22 locales in the 
   another language.
 - `scripts/build-intl-library.mjs`: a part of the library that is the data of a locale carries its name.
 - `src/compiler/intl-library.ts`: a string of the program that is a tag brings the locale that the lookup of ECMA-402 finds for it (`"de-CH"`
-  brings `de`). A tag that is put together at run time brings none, as for the names of a library; the program then gets English.
+  brings `de`). A tag whose beginning is put together at run time brings none, as for the names of a library; the program then gets English.
 - The collations of a locale come with its data. Those of the emoji, zhuyin and unihan are left out.
 
 Locales: ar, ar-EG, de, en-GB, en-IN, es, fr, gv, hi, id, it, ja, ko, pl, pt, pt-PT, ru, sl, sr, th, zh, zh-Hant.

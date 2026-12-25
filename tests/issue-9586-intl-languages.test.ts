@@ -26,6 +26,7 @@ describe("the languages a program gets", () => {
     [`["de", "fr"]`, "de,fr,en"],
     [`["de-CH", "PT-pt", "zh-Hant-MO"]`, "de-CH,pt-PT,zh-Hant-MO,en"],
     [`["ja-JP-u-ca-japanese"]`, "ja-JP-u-ca-japanese,en"],
+    ['["de-u-nu-" + "latn", `fr-u-nu-${"latn"}`]', "de-u-nu-latn,fr-u-nu-latn,en"],
     [`["d" + "e"]`, "en"],
     [`["tlh", "german"]`, "en"],
   ])("%s", (tags, expected) => expect(supported(tags)).toBe(expected));
