@@ -1,7 +1,9 @@
 ---
 id: 4251
 title: "Standalone-compiled test262 harness fails 72 of its own 116 self-tests — harness fidelity"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: xl
@@ -249,3 +251,7 @@ it is deliberately not bundled with the diagnosis:
 - The `| at L<n>` line annotations in runner failure messages are a text-search
   heuristic over the wrapped source and are frequently off by one assertion.
   Do not trust them; bisect with distinct return codes instead.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4258 (`517aa2d0de`, 2026-08-09); the test262 file it names passes in the standalone baseline of 2026-12-25.

@@ -289,7 +289,7 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   `auto-enqueue.yml` enqueues every eligible PR: not draft, no `hold` label,
   mergeable, and **zero failing checks, required or not**.
 - **Labels for a PR that must not be overtaken** (docs/ci-policy.md, §3): `priority`
-  keeps other PRs with the same files out of the queue while it is open;
+  keeps PRs that conflict with it out of the queue while it is open;
   `queue-check` runs the queue's checks on a draft or held PR before it is queued.
 - **Verify the PR is eligible before you stand down**
   (`gh pr view <N> --json mergeStateStatus,isDraft,labels`): `CLEAN` → done.

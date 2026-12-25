@@ -1,9 +1,9 @@
 ---
 id: 2929
 title: "Interpreter direct eval + with + Proxy-MOP convergence"
-status: in-progress
+status: ready
 created: 2026-07-02
-updated: 2026-08-11
+updated: 2026-12-25
 priority: medium
 horizon: xl
 feasibility: hard
@@ -4024,3 +4024,7 @@ and semantic restrictions remain: four owned files only; no oracle exemption
 or bump; supplemental diagnostic inputs rather than physical Test262 originals;
 zero original conformance credit; unresolved provider stage/origin; no guard-67
 rerun or semantic PR 6435 promotion. The broader issue stays in-progress.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-04. The open points above are unchanged.

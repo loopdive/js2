@@ -1,9 +1,9 @@
 ---
 id: 3521
 title: "IR-only R2: prepare-before-emit free-function ownership"
-status: in-progress
+status: ready
 created: 2026-07-21
-updated: 2026-09-06
+updated: 2026-12-25
 priority: critical
 feasibility: hard
 reasoning_effort: max
@@ -5080,3 +5080,7 @@ outside this two-file repair.
 The signed implementation commit and issue-record update are published on the
 forward repair branch; the PR and exact final head are reported with the
 landing evidence. Full merge-group Test262 validation remains required.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-11-26. The open points above are unchanged.

@@ -1,10 +1,10 @@
 ---
 id: 5121
 title: "Array.prototype.indexOf()/lastIndexOf() with NO argument return 0, not -1 (same degraded-fallback collapse as #5095)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 # S1 landed 2026-08-28; S2 (below) stays open, so this issue is NOT done.
 # +44 lines in src/codegen/array-includes-search-value.ts, +42/-20 in
 # src/codegen/array-methods.ts (2026-08-28). The executable change is small: two
@@ -310,3 +310,7 @@ same missing-argument-default shape, in the `string-ops` lowering rather than th
 array one. Untouched by this change (all four String shapes are byte-identical
 across it) and out of scope for §23.1.3.13. Adjacent to #3763, which fixed the
 explicit-`undefined` search coercion for the same method.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-28. The open points above are unchanged.
