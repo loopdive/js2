@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8679) The built-in globals a program may reach as properties of the global object by a name it spells beside that
- * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, (#9132) or as a member of a name it
- * gives the object (`root.Map`). A member read of the object itself (`globalThis.Map`) stores none: (#9345) it is the
- * built-in unless a source writes the key (`unchangedGlobalMember`). Nor does a presence test
+ * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, or as a member of a script's `this`
+ * (`this.Map`) or (#9132) of a name the program gives the object (`root.Map`). A member read of `globalThis` stores
+ * none: (#9345) it is the built-in unless a source writes the key (`unchangedGlobalMember`). Nor does a presence test
  * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
  * The realm stores these on its global object, (#8762) and the built-ins the program writes, but (#8897) not a name the
@@ -21,10 +21,13 @@ import { literalFieldName } from "../objects/literal-field-name.js";
 // Not `readsGlobalThisObject`: whether a name is pristine depends on the names found here.
 const topLevelThis = planTopLevelThis();
 
+/** Whether `node` is a Script's top-level `this`. */
+const isScriptThis = (node: ts.Expression): boolean => topLevelThis(skipOuterExpressions(node)) === "script";
+
 /** Whether `node` spells the global object: `globalThis`, or the `this` of a Script's top level. */
 function spellsGlobalObject(node: ts.Expression): boolean {
   const object = skipOuterExpressions(node);
-  return (ts.isIdentifier(object) && object.text === "globalThis") || topLevelThis(object) === "script";
+  return (ts.isIdentifier(object) && object.text === "globalThis") || isScriptThis(object);
 }
 
 /** The keys a node spells beside the expressions `objects`, any of which may be the global object. */
@@ -58,12 +61,13 @@ const asksItsObject = (node: ts.PropertyAccessExpression | ts.ElementAccessExpre
 };
 
 /**
- * The key of a member access of (#9132) a name the program gives the object (`root.Map`), or (#9345) of the object
- * itself where the member is asked of it.
+ * The key of a member access of a script's `this` (`this.Map`), of (#9132) a name the program gives the object
+ * (`root.Map`), or (#9345) of the object itself where the member is asked of it.
  */
 export function askedMemberKey(node: ts.Node): SpelledKeys | undefined {
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
-  return spellsGlobalObject(node.expression) && !asksItsObject(node) ? undefined : memberKey(node);
+  const object = node.expression;
+  return spellsGlobalObject(object) && !isScriptThis(object) && !asksItsObject(node) ? undefined : memberKey(node);
 }
 
 /** (#9345) The keys of a pattern that takes an object apart: `const { Map } = globalThis`. */

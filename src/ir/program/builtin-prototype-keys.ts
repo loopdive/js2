@@ -800,14 +800,14 @@ export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.
 
 /**
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
- * realm holds only where the source names one (`console`).
+ * realm holds only where the source names one (`console`), nor a function of the object's own row (`GLOBAL_FUNCTION_IDS`).
  */
 export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject | HeldGlobalFunction | GlobalObjectRow> =
   new Map(
     [
       ...REALM_CONSTRUCTORS.values(),
       ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
-      ...HELD_GLOBAL_FUNCTIONS.values(),
+      ...[...HELD_GLOBAL_FUNCTIONS.values()].filter(({ name }) => !GLOBAL_FUNCTION_IDS.has(name)),
       GLOBAL_OBJECT_ROW,
     ].map((row) => [row.name, row]),
   );

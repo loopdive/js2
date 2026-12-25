@@ -27,7 +27,6 @@
 //   declares any import is recorded as a `host-import` compile failure with the
 //   import names, never instantiated with stubs.
 
-import "../../scripts/lib/direct-path.mjs";
 import { realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { dirname, relative } from "node:path";
@@ -53,10 +52,17 @@ export function assertStandaloneUpstreamLane(env = process.env) {
 /**
  * Compiler options that select the standalone lane. Spread AFTER a lane's own
  * options so a package adapter cannot silently change the deployment tier.
- * `runtimeEvalProvider: false` matches the npm-compat standalone perf lanes: a
- * zero-import module has no host eval provider to call.
+ * `ir: true` is the compiler path js2 uses by default (#9177), so the suites measure what a user gets, and
+ * `hostBridge: "off"` leaves only the numeric test boundary below as exports. `define` answers the one build-time
+ * question packages ask as their own test runners do; js2 has the option for it, as bundlers do, because a standalone
+ * module has no `process`.
  */
-export const STANDALONE_COMPILE_OVERRIDES = Object.freeze({ target: "standalone", runtimeEvalProvider: false });
+export const STANDALONE_COMPILE_OVERRIDES = Object.freeze({
+  target: "standalone",
+  ir: true,
+  hostBridge: "off",
+  define: Object.freeze({ "process.env.NODE_ENV": '"test"' }),
+});
 
 /**
  * Source for the numeric standalone test boundary.

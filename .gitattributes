@@ -9,3 +9,7 @@
 # word 00 61 73 6d, found 76 65 72 73). Track them as plain binary blobs.
 website/public/benchmarks/results/loadtime/*.wasm -filter -diff -merge binary
 benchmarks/results/loadtime/*.wasm        -filter -diff -merge binary
+
+# The playground's Acorn (400 KB compressed) is a plain blob for the same reason, and so that its test runs in a
+# checkout without LFS.
+website/public/acorn/acorn.wasm           -filter -diff -merge binary

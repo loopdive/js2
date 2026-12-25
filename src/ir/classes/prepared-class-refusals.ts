@@ -20,6 +20,7 @@ import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { rejectsLiteralEvalText } from "../eval/literal-eval-site.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
@@ -35,7 +36,6 @@ import {
   isTopLevelClass,
   runsInitializer,
 } from "../../shared/class-syntax.js";
-import { rejectsLiteralEvalText } from "../eval/literal-dynamic-code.js";
 import type { IrClassId } from "../identity.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { declaredClassReads, exportsClass, innerNameReads } from "./class-binding-reads.js";

@@ -227,10 +227,17 @@ function isLiteralJson(text: string): boolean {
   return !hasProtoKey;
 }
 
-/** A JSON file as CommonJS source. One that is not valid throws when it is loaded, as in Node. */
-export function jsonAsCommonJs(json: string): string {
+/**
+ * The loader of a JSON file. One that is not valid throws when it is loaded, as in Node. The variable has no type, so a
+ * TypeScript importer can read any member.
+ */
+export function jsonLoader(json: string): string {
   const text = json.trim();
-  return `module.exports = ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`};`;
+  return `let __cjs_value;
+export function __cjs_load() {
+  return (__cjs_value ??= ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`});
+}
+`;
 }
 
 /**
