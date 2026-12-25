@@ -91,6 +91,7 @@ import {
 } from "./program.js";
 import type { ValType } from "../types.js";
 import { planF64Leaves, type PhysicalF64Leaf } from "./program-f64-leaves.js";
+import { isVectorCallableElement } from "../runtime/vector-callables.js";
 import { deriveNativeVectorResourcePlan, type NativeVectorResourcePlan } from "../program/native-vector-resources.js";
 import { assertPreparedIrProgram } from "../program-validation.js";
 import {
@@ -941,7 +942,7 @@ function physicalSignatureConverter(
         !type.layout &&
         type.elementType.kind === "val" &&
         !type.elementType.typeRef &&
-        (type.elementType.val.kind === "f64" || type.elementType.val.kind === "externref") &&
+        isVectorCallableElement(type.elementType.val.kind) &&
         vectors.layouts.includes(type.elementType.val.kind)
       ) {
         out.push(type);

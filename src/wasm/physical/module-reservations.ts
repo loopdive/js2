@@ -942,8 +942,18 @@ export class PhysicalModuleReservations {
   }
 
   #isCompleted(token: FunctionReservation | GlobalReservation): boolean {
+    return this.#isFilled(token) || this.#held?.has(token) === true;
+  }
+
+  #isFilled(token: FunctionReservation | GlobalReservation): boolean {
     const filled = token.kind === "function" ? this.#filledFunctions.has(token) : this.#filledGlobals.has(token);
-    return filled || this.#held?.has(token) === true;
+    return filled || this.#held?.settled().has(token.object) === true;
+  }
+
+  #filledCount(kind: "function" | "global"): number {
+    let count = 0;
+    for (const token of this.#tokens) if (token.kind === kind && this.#isFilled(token)) count++;
+    return count;
   }
 
   /** Every function of the library this module started with, whether or not the program reserved it as well. */
@@ -974,7 +984,7 @@ export class PhysicalModuleReservations {
     this.#require("filling");
     this.#owned(token);
     if (token.kind !== "function") this.#fail("function fill requires a defined-function token");
-    if (this.#filledFunctions.has(token)) this.#fail(`duplicate function fill ${token.key}`);
+    if (this.#isFilled(token)) this.#fail(`duplicate function fill ${token.key}`);
   }
 
   #validateFunctionDefinition(name: string, definition: { locals: LocalDef[]; body: Instr[] }): void {
@@ -994,10 +1004,19 @@ export class PhysicalModuleReservations {
     return this.#keepsNeutral ? (written as Instr[]) : neutralToGc(written);
   }
 
+  /** Whether the library's content settles the fill. The definition stays readable for whoever asks what was filled. */
+  #settledByLibrary(token: FunctionReservation, { locals, body }: PhysicalFunctionDefinition): boolean {
+    if (!this.#held?.has(token)) return false;
+    const definition = { locals, body: this.storedBody(body) };
+    if (!this.#held.settles(token, definition)) return false;
+    Object.assign(token.object, definition);
+    return true;
+  }
+
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
+    if (this.#check(() => this.#settledByLibrary(token, definition))) return;
     const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.storedBody(definition.body) }));
-    this.#check(() => this.#held?.assertContent(token, { locals, body }));
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
@@ -1015,11 +1034,11 @@ export class PhysicalModuleReservations {
    */
   fillOwnedFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
+    if (this.#check(() => this.#settledByLibrary(token, definition))) return;
     try {
       const data = copyOwnedFunctionDefinition(definition, (body) => this.storedBody(body));
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
-      this.#held?.assertContent(token, data);
       this.#validateFunctionDefinition(token.object.name, data);
       this.#requireFunctionFill(token);
       publishOwnedFunctionDefinition(token.object, data.locals, data.body);
@@ -1040,12 +1059,13 @@ export class PhysicalModuleReservations {
     this.#require("filling");
     this.#owned(token);
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");
-    if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
+    if (this.#isFilled(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
     const initializer = this.#check(() => this.storedBody(written));
-    this.#check(() => this.#held?.assertContent(token, initializer));
-    this.#check(() => this.#assertBody(token.object.name, initializer));
+    const settled = this.#check(() => this.#held?.settles(token, initializer));
+    if (!settled) this.#check(() => this.#assertBody(token.object.name, initializer));
     token.object.init = initializer;
+    if (settled) return;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });
   }
 
@@ -1168,7 +1188,7 @@ export class PhysicalModuleReservations {
       if ((token.kind === "function" || token.kind === "global") && !this.#isCompleted(token))
         this.#fail(`missing ${token.kind} fill ${token.key}`);
     }
-    this.#check(() => assertDeclaredFunctionReferences(this.#module));
+    this.#check(() => assertDeclaredFunctionReferences(this.#module, this.#held?.settled()));
     this.#state = "sealed";
     const m = this.#module;
     return Object.freeze({
@@ -1184,8 +1204,8 @@ export class PhysicalModuleReservations {
       dataSegments: m.dataSegments.length,
       strings: m.stringPool.length,
       declaredFuncRefs: m.declaredFuncRefs.length,
-      completedFunctions: this.#filledFunctions.size,
-      completedGlobals: this.#filledGlobals.size,
+      completedFunctions: this.#filledCount("function"),
+      completedGlobals: this.#filledCount("global"),
     });
   }
 
