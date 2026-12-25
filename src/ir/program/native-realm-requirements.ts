@@ -26,7 +26,6 @@ import {
   isObjectPrototypeName,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   realmGlobalMayHold,
-  rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
 } from "./builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "./startup.js";
@@ -461,7 +460,7 @@ function pinDataMethods(uses: readonly Use[]) {
   };
 }
 /** The functions a property holds: a method's, or (#8150) an accessor's getter and setter. */
-const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
+export const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
   p.kind === "accessor"
     ? [p.get, ...(p.set === undefined ? [] : [p.set])]
     : p.value.kind === "intrinsic"
@@ -757,11 +756,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
-  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
-  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone. (#8402) Math holds
+  // every member the realm calls natively, because a key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any
+  // of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
-    const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
+    const members = familyIntrinsics([name]);
     if (name === "Math")
       return {
         members,
