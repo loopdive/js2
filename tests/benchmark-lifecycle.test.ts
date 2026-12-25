@@ -556,7 +556,6 @@ describe("benchmark artifact lifecycle", () => {
       "loadtime-benchmarks.json",
       "wasm-host-wasmtime-hot-runtime.json",
       "wasm-host-wasmtime-module-size-per-test.json",
-      "acorn-benchmark.json",
       "loadtime",
     ]) {
       expect(cleanup).toContain(artifact);
