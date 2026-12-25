@@ -92,11 +92,12 @@ function withNamespaceImports(
 const isDeferredImport = (statement: ts.Statement): statement is ts.ImportDeclaration =>
   ts.isImportDeclaration(statement) && statement.importClause?.phaseModifier === ts.SyntaxKind.DeferKeyword;
 
+/** Those of `source` that are valid: one with a default import too is left as it is, for the early errors to refuse. */
 function deferredImports(source: ts.SourceFile, { moduleOf }: ModuleExports): readonly DeferredImport[] {
   return source.statements.filter(isDeferredImport).flatMap((statement) => {
     const module = moduleOf(statement.moduleSpecifier);
-    const bindings = statement.importClause!.namedBindings;
-    return module && bindings && ts.isNamespaceImport(bindings) ? [{ statement, binding: bindings.name, module }] : [];
+    const { name, namedBindings: bindings } = statement.importClause!;
+    return module && !name && bindings && ts.isNamespaceImport(bindings) ? [{ statement, binding: bindings.name, module }] : [];
   });
 }
 

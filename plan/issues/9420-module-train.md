@@ -55,5 +55,12 @@ What the merges themselves changed, beyond a plain union of both sides:
 - **A default import of a TypeScript file** (found by the test of #8974, broken on main since #9265): a file parsed as
   a Module lost the import or export that makes it one, so the checker took `import f from "./lib.js"` of a `.ts` file
   for its namespace. `asModule` (`src/checker/parse-user-source.ts`) keeps that mark now.
+- **`import defer x, * as ns`** is a SyntaxError that the rewriting of deferred imports (#9336) hid by dropping `x`. Such a
+  declaration is left as it is now. The sample below found it.
 - **Budget grants** of the contained issues are restated above: `src/compiler.ts` and `src/index.ts` (#9220, the program that
   has run to its end while compiling) and `src/ir/runtime/manifest.ts` (#9241, one row for `Math.f16round`).
+
+## Test262
+
+267 files (module code, imports, `import()`, some of Function, Math, generators) on the IR path, standalone, against main
+e2e8a41cca: 232 pass on main, 255 here. No file is lost.
