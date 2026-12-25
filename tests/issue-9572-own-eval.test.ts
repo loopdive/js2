@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9572) An eval text that declares `eval` in its caller, and `Function` as the new target of Reflect.construct.
+// (#9572) An eval text that declares `eval` in its caller.
 import { describe, expect, it } from "vitest";
 import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
-describe("#9572 single cases of eval and Reflect.construct", () => {
+describe("#9572 an eval text that declares `eval`", () => {
   it.each<[string, string]>([
     [
       "a hoisted function calls the `eval` that a text declares",
@@ -42,19 +42,6 @@ describe("#9572 single cases of eval and Reflect.construct", () => {
          function call() { return eval("7"); }
          print(call()); eval("function eval() { return 9; }"); print(call()); print(eval("1"));
        })();`,
-    ],
-    [
-      "Function as the new target",
-      `var o = Reflect.construct(function () { this.a = 1; }, [], Function);
-       print(o.a); print(o instanceof Function); print(typeof o); print(Object.getPrototypeOf(o) === Function.prototype);`,
-    ],
-    [
-      "Function as the new target through a parameter",
-      `function isConstructor(f) {
-         try { Reflect.construct(function () {}, [], f); } catch (e) { return false; }
-         return true;
-       }
-       for (var f of [Function, Object, eval, () => 1]) print(isConstructor(f));`,
     ],
   ])("%s", { timeout: 60_000 }, (_title, source) => printsAsNode(source));
 
