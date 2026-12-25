@@ -684,7 +684,7 @@ export function legalizeDynamicValues(
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
-        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
+        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
         // (#8894) Its function is made of the program's sources, not written here (`import-call-lowering.ts`).
         if (symbol !== undefined && dynamicImportHelper(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);

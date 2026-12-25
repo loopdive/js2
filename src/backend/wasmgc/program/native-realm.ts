@@ -1306,6 +1306,7 @@ export function requireCompletedNativeRuntimeSlots(
       ? {
           constructible,
           closureLayout: intrinsicIndex("js.object.has-source-closure-layout"),
+          isOrdinary: intrinsicIndex("js.object.is-ordinary-carrier"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(
