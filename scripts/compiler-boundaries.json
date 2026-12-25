@@ -24744,6 +24744,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/call-graph.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/declared-types.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -24785,6 +24790,11 @@
     },
     {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/loop-fields.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
