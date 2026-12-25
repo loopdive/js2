@@ -48,3 +48,8 @@ changed, beyond a plain union of both sides:
 - **`programObjects`**: the realm read is a function of its own and the facts that hold are listed once.
 - **A bare write of `Function`** (#9307): three rows of `tests/issue-7487-prepared-literal-function.test.ts`, which held
   the pull request in the merge queue, expected a refusal and now agree with Node.
+- **A table of built-ins** (`{ Map: globalThis.Map, … }`, #9345): the test262 runner puts one with 21 entries in front of
+  each test (`$262.createRealm`). #9345 answers such reads also in a program with a store under a key it does not spell,
+  so many tests held all 21 built-ins with their methods: 617 KB instead of 203 KB, and two to three times the compile
+  time (65 tests of the sample: 902 s of compile time instead of 467 s). In such a program the entries of a table keep
+  main's abort; every other read of #9345 is answered. Afterwards sizes and times are main's.
