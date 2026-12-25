@@ -31,7 +31,7 @@ function moduleOwner(ops: NeutralInstr[], i: number): number | undefined {
   if (save?.op === "local.set" && save.index === base.index && source?.op === "global.get") return source.index;
 }
 
-/** One live descriptor per (private global, literal), shared across all callers. Run
+/** One live descriptor per (variable's global, literal), shared across all callers. Run
  * after compact lowering so the binder can test for lazy storage without exposing it.
  * The receiver pass already checked descriptor identity and all structural writers. */
 export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralInstr>>(
@@ -44,7 +44,6 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
   publishStorage?: (plan: ModuleFieldStorage) => void,
 ): M {
   if (mod.imports.length) return mod;
-  const external = new Set(mod.exports.flatMap((e) => (e.desc.kind === "global" ? [e.desc.index] : [])));
   const roots = new Map<number, Root>();
   const sites = new WeakMap<NeutralInstr[], Map<number, Root>>();
   const affected = new Set<number>();
@@ -66,7 +65,7 @@ export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralIn
         if (key?.op !== "global.get" || ops[i - 1]?.op !== "i32.const") continue;
         if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) continue;
         const owner = moduleOwner(ops, i - 3);
-        if (owner === undefined || external.has(owner) || !mod.globals[owner]?.mutable) continue;
+        if (owner === undefined || !mod.globals[owner]?.mutable) continue;
         let root = roots.get(owner);
         if (!root) roots.set(owner, (root = { reads: 0, keys: new Map(), start: 0 }));
         root.reads++;
