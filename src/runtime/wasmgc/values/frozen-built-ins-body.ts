@@ -131,6 +131,7 @@ export function buildBuiltInKeysDefinition(d: BuiltinFunctionPrototypeOperands &
             get(entry),
             { op: "object.non_null" },
             { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
+            { op: "value.from_object" },
           ],
         ),
       ),

@@ -54,3 +54,5 @@ What the merges themselves changed, beyond a plain union of both sides:
 - **SES and Node's modules** (#9206): SES joins the program first, then the Node modules it imports.
 - `src/ir/program/unmodelled-keys.ts` holds the key-path questions of `dynamic-member-access.ts`, which would have passed
   its size limit.
+- **The keys of a built-in** (`js.object.built-in-keys`, #9315) were appended without the conversion to a value, which a
+  complete runtime library (#8759) does not validate. No program of #9315's own tests is compiled as such a library.
