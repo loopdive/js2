@@ -17,6 +17,8 @@ import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js"
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
+import { literalFieldName } from "../objects/literal-field-name.js";
+import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
 import {
   REALM_CODE,
@@ -42,10 +44,13 @@ export function withRealmCode(fileName: string, text: string, parse: ParseSloppy
   if (!makesRealms([script])) return text;
   const bound = namesAtItsEnd(script);
   const arms = new Set<string>();
-  for (const { kind, pieces } of realmTexts(script)) {
+  const texts = realmTexts(script);
+  // The realm's `eval` runs a Script's text too, and does not see whose it is.
+  const ofScripts = new Set(texts.flatMap(({ kind, pieces }) => (kind === "evalScript" ? pieces : [])));
+  for (const { kind, pieces } of texts) {
     const arm =
       kind === "%eval%" || kind === "evalScript"
-        ? evalArm(bound, pieces, parse, kind === "%eval%")
+        ? evalArm(bound, pieces, parse, !pieces.some((piece) => ofScripts.has(piece)))
         : functionArm(bound, kind, pieces, parse);
     if (arm !== undefined) arms.add(arm);
   }
@@ -110,8 +115,9 @@ function evalArm(
     ts.isVariableStatement(statement) ? (statement.declarationList.declarations as readonly PlainVar[]) : [],
   );
   const vars = new Set(declarations.map(({ name }) => name.text));
-  // A `var` may not meet a lexical binding of the Script, and `in` would find what every object inherits.
-  if ([...vars].some((name) => bound.lexical.has(name) || name in Object.prototype)) return undefined;
+  // A `var` may not meet a lexical binding of the Script, and `in` would find what the global object inherits.
+  if ([...vars].some((name) => bound.lexical.has(name) || bound.inherited.has(name) || name in Object.prototype))
+    return undefined;
   const reads = freeNames(file).filter(({ text: name }) => vars.has(name) || bound.has(name));
   if (!reads.every(isPlainRead)) return undefined;
   const written = statements.flatMap((statement) =>
@@ -121,7 +127,11 @@ function evalArm(
           initializer ? [`globalThis.${(name as ts.Identifier).text} = (${withReads(file, initializer, reads)});`] : [],
         ),
   );
-  const hoisted = [...vars].map((name) => `if (!(${JSON.stringify(name)} in globalThis)) globalThis.${name} = void 0;`);
+  const hoisted = [...vars].map((name) => {
+    const isAbsent = `if (!(${JSON.stringify(name)} in globalThis))`;
+    // It stays absent where the global object is not extensible.
+    return `${isAbsent} { globalThis.${name} = void 0; ${isAbsent} ${STOP}; }`;
+  });
   return arm("%eval%", pieces, `{ ${[...hoisted, ...written, ...(answers ? [] : ["return void 0;"])].join(" ")} }`);
 }
 
@@ -154,19 +164,48 @@ function freeNames(file: ts.SourceFile): readonly ts.Identifier[] {
   return names;
 }
 
-/** The names a name of the function's own code may mean: the Script's and the function's. */
+/** The names a name of the function's own code may mean: the Script's, the function's and the built-ins' it stores to. */
 interface ScriptNames {
   readonly has: (name: string) => boolean;
   /** The Script's `let`, `const` and classes. */
   readonly lexical: ReadonlySet<string>;
+  /** The members it stores in a prototype. */
+  readonly inherited: ReadonlySet<string>;
 }
 
 function namesAtItsEnd(script: ts.SourceFile): ScriptNames {
   const { names, exact } = scriptGlobalDeclarations(script);
   const lexical = new Set(scriptGlobalLexicalNames(script).map(({ text }) => text));
-  const all = new Set([...names, ...lexical, REALM_CODE, "arguments", ...PARAMETERS]);
-  return { has: (name) => !exact || all.has(name), lexical };
+  const { stored, inherited } = storedMembers(script);
+  // The compiler takes a built-in's plain name for the realm's own value, which `other.Map = f` replaces.
+  const replaced = [...stored].filter(realmOwnsGlobal);
+  const all = new Set([...names, ...lexical, ...replaced, REALM_CODE, "arguments", ...PARAMETERS]);
+  return { has: (name) => !exact || all.has(name), lexical, inherited };
 }
+
+/** The literal member names that `script` writes, deletes or defines on any object, and those on a `prototype`. */
+function storedMembers(script: ts.SourceFile) {
+  const [stored, inherited] = [new Set<string>(), new Set<string>()];
+  const note = (object: ts.Expression, name: string | undefined): void => {
+    if (name === undefined) return;
+    stored.add(name);
+    if (isMember(object) && literalFieldName(object) === "prototype") inherited.add(name);
+  };
+  const visit = (node: ts.Node): void => {
+    if (isMember(node) && (isStoreTarget(node) || isDeleteOperand(node))) note(node.expression, literalFieldName(node));
+    // `Object.defineProperty(object, "name", …)` and its like in `Reflect`.
+    if (ts.isCallExpression(node)) {
+      const [object, key] = node.arguments;
+      if (object && key && ts.isStringLiteralLike(key)) note(object, key.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(script);
+  return { stored, inherited };
+}
+
+const isMember = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The text of `node`, where each of `reads` under it is the global object's property, the stop where it has none. */
 function withReads(file: ts.SourceFile, node: ts.Node, reads: readonly ts.Identifier[]): string {

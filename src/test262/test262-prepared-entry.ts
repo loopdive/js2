@@ -600,7 +600,7 @@ function present(
   const entryKey = Object.keys(elidedFiles).find(
     (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
   )!;
-  // (#8781) The texts the Script gives other realms join it at its end, where no place of its own moves.
+  // (#9218) The texts the Script gives other realms join it at its end, where no place of its own moves.
   const elidedEntry = elidedFiles[entryKey]!;
   const entryText =
     standalone && scriptGoal && options.allowJs === true ? withRealmCode(entryKey, elidedEntry, parseSloppyScript) : elidedEntry;

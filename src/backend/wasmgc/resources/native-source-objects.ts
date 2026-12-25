@@ -289,8 +289,8 @@ function heldObject(
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
 /**
- * (#9218) The intrinsics `js.object.intrinsic` answers only where the program asks for them: only one that makes realms
- * asks for an error's prototype, which many hold, and every realm has %ThrowTypeError%.
+ * (#9218) The intrinsics `js.object.intrinsic` answers only where the program asks for them. Many programs hold them and
+ * few ask, so an answer in each would be dead code.
  */
 const WHERE_ASKED: ReadonlySet<string> = new Set([
   THROW_TYPE_ERROR_ID,

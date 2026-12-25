@@ -54,11 +54,15 @@ Reused: the routing of `IrFunction.realmOfParameter`, the shared-function famili
 descriptors, passes RegExp to `Reflect.construct` or has a derived class with a constructor of its own (points 4 to 6); no test262 file that passes stops
 passing; the listed files pass; no arm is copied per constructor.
 
-## Known limits (each a named stop, no wrong answer)
+## Known limits (each a named stop, no wrong answer, but the last)
 
 - `eval` of a text that is strict, writes a name of the Script, or holds one in a function; a `var` through `evalScript`.
 - `super()` of a built-in by a newTarget of another realm whose `prototype` is no object.
+- `class M extends other.Array {}` with a `super()`.
+- A text the IR cannot lower (a tagged template, a direct `eval`) stops every text of the program: they are one function.
+  Once tagged templates are lowered, a second `eval` of the same text must make a template object of its own.
 - `Object.assign({}, other)`, `Reflect.ownKeys(other)`, `other["Ma" + "p"]`; more than 63 realms.
+- `other[key] = f` with a computed key that names a built-in: a text still reads the realm's own built-in.
 
 `$262.createRealm` tests take the real %Iterator%: the runner's stand-in is a function of the program, so an object it constructs
 for another realm's newTarget is no heir of that realm's `%Iterator.prototype%` (`scripts/test262-iterator-binding.mjs`).

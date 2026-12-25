@@ -83,7 +83,7 @@ export const REALM_BRAND = {
 const FIRST_FUNCTION_REALM = 64;
 /** The bits of a brand's number that hold the copy {@link functionRealm} names, 0 for a function of the module's realm. */
 export const FUNCTION_REALM_MASK = FIRST_FUNCTION_REALM - 1;
-/** (#8781) The [[Realm]] of a source function whose bag it brands: copy `copy`, from 1, of the module's realm. */
+/** (#9218) The [[Realm]] of a source function whose bag it brands: copy `copy`, from 1, of the module's realm. */
 export const functionRealm = (copy: number): NumberedBrand =>
   numbered(FIRST_FUNCTION_REALM + inRange(copy, 1, FUNCTION_REALM_MASK));
 

@@ -26,7 +26,7 @@ export function preparedCodeStrictness(
   return (node) => {
     for (let scope: ts.Node | undefined = node; scope; scope = scope.parent) {
       if (ts.isClassDeclaration(scope) || ts.isClassExpression(scope)) return true;
-      // (#8781) A text given to another realm is code of its own, whatever the Script it is written into.
+      // (#9218) A text given to another realm is code of its own, whatever the Script it is written into.
       if (isRealmCode(scope)) return false;
       if (ts.isSourceFile(scope))
         return (

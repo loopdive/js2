@@ -89,6 +89,8 @@ other.later = 3;
 out += ";" + [other.eval("var later; later"), delete other.had, "had" in other].join();
 var arrow = other.eval("() => this");
 out += ";" + [String(arrow), arrow() === other].join();
+other.Map = 7;
+out += ";" + [other.eval("Map"), other.eval("typeof Map")].join();
 other.strict = function () { "use strict"; return this; };
 var strict;
 out += ";" + (other.eval("strict()") === undefined);
@@ -104,6 +106,13 @@ const STOPS: Readonly<Record<string, string>> = {
   "a strict text": `other.eval("'use strict'; var leaked = 1; leaked");`,
   "a var that names its function": `other.eval("var named = function () {}; named");`,
   "a Script's var, which no delete removes": `$262.createRealm().evalScript("var kept = 1; kept");`,
+  "that var where eval is given the text too": `
+var host = $262.createRealm();
+host.global.eval("var kept = 1; kept");
+host.evalScript("var kept = 1; kept");`,
+  "a var of a global object that takes none": `Object.preventExtensions(other); other.eval("var late = 1; late");`,
+  "a var whose name the program's prototypes have": `other.Object.prototype.known = 1; other.eval("var known; known");`,
+  "a Function text that names a replaced built-in": `other.Map = 7; new other.Function("return Map");`,
   "a passed undefined no text of that count has": `var none; new other.Function("a"); new other.Function("a", none);`,
   "super() of a built-in without a prototype by another realm's new.target": `
 var C = new other.Function();

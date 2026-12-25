@@ -726,7 +726,7 @@ interface ProgramContractInput {
   readonly sharedFunctionFallback?: IrUnitId;
   readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
   readonly propertyReadBase?: IrFunctionIdentity;
-  /** (#8781) `LegalizationProgram.realmCode`. */
+  /** (#9218) `LegalizationProgram.realmCode`. */
   readonly realmCode?: IrFuncRef;
   readonly moduleExports: ModuleExports;
 }

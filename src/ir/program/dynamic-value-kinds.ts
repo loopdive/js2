@@ -462,7 +462,7 @@ export interface LegalizationProgram {
   readonly omitsFunctionSource?: boolean;
   /** (#8781) The program makes realms (`realm/realm-entry.ts`): a value may be another realm's. */
   readonly makesRealms?: boolean;
-  /** (#8781) The function of the texts it gives other realms as code (`realm/realm-code.ts`). */
+  /** (#9218) The function of the texts it gives other realms as code (`realm/realm-code-text.ts`). */
   readonly realmCode?: IrFuncRef;
 }
 

@@ -28,8 +28,8 @@ const createsRealm = (node: ts.Node): boolean =>
 
 /**
  * The realms `file` makes, where it names the entry: each `$262.createRealm(…)` call site as often as the source calls
- * the function it stands in. A call past the copies (in a loop, by a callback, past the
- * most realms a function can name) stops, `realm-copies.ts`. None elsewhere.
+ * the function it stands in, up to the most realms a function can name. A call past the copies (also in a loop or by a
+ * callback) stops, `realm-copies.ts`. None elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
