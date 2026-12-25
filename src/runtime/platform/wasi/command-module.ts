@@ -14,7 +14,12 @@ import type { FuncTypeDef, WasmExport, WasmFunction } from "../../../wasm/model/
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { MATH_RANDOM_STATE } from "../../../wasm/physical/math-random.js";
 import { HOST_EXIT, HOST_FLUSH, HOST_STATUS, STREAM } from "../../../shared/contracts/host-io.js";
-import { SYSTEM_CONTRACTS, systemContract, type SystemHostCall } from "../../../shared/contracts/system-calls.js";
+import {
+  SHARED_MEMORY_COPIES,
+  SYSTEM_CONTRACTS,
+  systemContract,
+  type SystemHostCall,
+} from "../../../shared/contracts/system-calls.js";
 import { THROWN_VALUE_EXPORTS } from "../../../shared/contracts/thrown-value-abi.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT, CLOCK_NOW } from "../../../shared/contracts/host-time.js";
 import {
@@ -29,7 +34,7 @@ import {
 import { i32Const, ifEmpty, localGet } from "../../wasmgc/values/emit-idioms.js";
 import { HOST_AREA } from "./host-area.js";
 import { agentNowBody, agentWaitBody, clockNowBody } from "./host-time.js";
-import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, systemBodies } from "./system-calls.js";
+import { SYSTEM_HOST_CALLS, SYSTEM_SIGNATURES, sharedMemoryCopies, systemBodies } from "./system-calls.js";
 import { flushBody, writeBytesBody, writeTextBody } from "./stdout-flush.js";
 import { thrownReportBody } from "./thrown-report.js";
 
@@ -212,6 +217,7 @@ class CommandModule {
       replaceBody(module, wait, agentWaitBody({ clockTimeGet, pollOneoff }, flushed));
     for (const [contract, body] of systemBodies(call, flushed))
       replaceBody(module, contractPosition(module, contract), { locals: [], body });
+    this.#connectCopies();
     // Who hands text over has printed some, so there is a flush.
     replaceBody(module, this.#hostFlush, {
       locals: [],
@@ -232,6 +238,17 @@ class CommandModule {
         { op: "unreachable" },
       ],
     });
+  }
+
+  /** (#9485) Lets arrays of bytes and the shared memory exchange their contents. */
+  #connectCopies(): void {
+    const { types, functions } = this.#module;
+    for (const [copy, name] of Object.entries(SHARED_MEMORY_COPIES) as [keyof typeof SHARED_MEMORY_COPIES, string][]) {
+      const at = contractPosition(this.#module, name);
+      if (at === undefined) continue;
+      const [data] = (types[functions[at]!.typeIdx] as FuncTypeDef).params;
+      replaceBody(this.#module, at, sharedMemoryCopies("typeIdx" in data! ? data : "linear")[copy]);
+    }
   }
 
   /** `[] -> []`: `Math.random` starts from the host's entropy; the generator's state is never zero. */

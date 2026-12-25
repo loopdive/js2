@@ -6,13 +6,13 @@ import {
   ERROR,
   WORDS,
   __js2b_load,
+  __js2b_store_bytes,
   check,
   loadBytes,
   loadWord,
   refusal,
-  storeBytes,
 } from "./memory.js";
-import { readBytes, writeBytes } from "./streams.js";
+import { readBytes, readInto, writeBytes } from "./streams.js";
 import { type Buffer, type Encoding, decode, encode, joined } from "./text-coding.js";
 
 function __js2b_fd_close(descriptor: number): number {
@@ -125,7 +125,7 @@ function locate(path: string, syscall: string): Place {
   const end = path.endsWith("/") ? "/" : "";
   const bytes = encode((parts.slice(best.parts.length).join("/") || ".") + end);
   if (bytes.length > BYTES_SIZE) throw new RangeError(`the path is too long: ${path.slice(0, 40)}...`);
-  storeBytes(BYTES, bytes, 0, bytes.length);
+  __js2b_store_bytes(bytes, 0, BYTES, bytes.length);
   return { directory: best.descriptor, length: bytes.length };
 }
 
@@ -202,10 +202,7 @@ export function readSync(
   length?: number,
   position?: number | null,
 ): number {
-  const into = rangeOf(view, offsetOrOptions, length, position);
-  const bytes = readBytes(descriptor, into.length);
-  into.set(bytes);
-  return bytes.length;
+  return readInto(descriptor, rangeOf(view, offsetOrOptions, length, position));
 }
 
 export function writeSync(

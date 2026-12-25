@@ -1,6 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9287) Reads and writes the bytes of an open file: a file, a pipe or a terminal, by its descriptor. */
-import { BYTES, BYTES_SIZE, ERROR, WORDS, check, loadBytes, loadWord, storeBytes, storeNumber } from "./memory.js";
+import {
+  BYTES,
+  BYTES_SIZE,
+  ERROR,
+  WORDS,
+  __js2b_load_bytes,
+  __js2b_store_bytes,
+  check,
+  loadBytes,
+  loadWord,
+  storeNumber,
+} from "./memory.js";
 
 function __js2b_fd_read(descriptor: number, _vectors: number, _count: number, _size: number): number {
   return descriptor;
@@ -43,9 +54,9 @@ export function waitFor(descriptor: number, kind: number, milliseconds = Infinit
   return false;
 }
 
-/** Up to `length` bytes, none at the end of the file. */
-export function readBytes(descriptor: number, length: number): Uint8Array {
-  if (length === 0) return new Uint8Array(0);
+/** Reads up to `length` bytes into the shared memory and answers how many, 0 at the end of the file. */
+function receive(descriptor: number, length: number): number {
+  if (length === 0) return 0;
   storeNumber(VECTOR, BYTES);
   storeNumber(VECTOR + 4, Math.min(length, BYTES_SIZE));
   let error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
@@ -54,15 +65,26 @@ export function readBytes(descriptor: number, length: number): Uint8Array {
     error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
   }
   check(error, "read");
-  return loadBytes(BYTES, loadWord(SIZE));
+  return loadWord(SIZE);
+}
+
+/** Up to `length` bytes, none at the end of the file. */
+export const readBytes = (descriptor: number, length: number): Uint8Array =>
+  loadBytes(BYTES, receive(descriptor, length));
+
+/** The same in the front of an array; answers how many. */
+export function readInto(descriptor: number, bytes: Uint8Array): number {
+  const count = receive(descriptor, bytes.length);
+  __js2b_load_bytes(bytes, 0, BYTES, count);
+  return count;
 }
 
 /** Writes all of the bytes, waiting where the reader of a pipe is slow. */
-export function writeBytes(descriptor: number, bytes: ArrayLike<number>): void {
+export function writeBytes(descriptor: number, bytes: Uint8Array): void {
   let from = 0;
   do {
     const length = Math.min(bytes.length - from, BYTES_SIZE);
-    storeBytes(BYTES, bytes, from, length);
+    __js2b_store_bytes(bytes, from, BYTES, length);
     storeNumber(VECTOR, BYTES);
     storeNumber(VECTOR + 4, length);
     const error = __js2b_fd_write(descriptor, VECTOR, 1, SIZE);

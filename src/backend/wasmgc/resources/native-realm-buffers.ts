@@ -64,6 +64,7 @@ import {
   buildToIndexDefinition,
   packedElementSizes,
   type Definition,
+  type CarrierOperands,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import {
@@ -392,6 +393,14 @@ const [CONVERTED_SET] = BIGINT_ARRAY_CONTRACTS;
 const elementSizesOf = ({ bigints }: NativeRealmBuffers): number =>
   packedElementSizes(realmArrayElements(bigints !== undefined));
 
+/** What an access to the slots of the realm's buffers and views needs. */
+export const realmBufferCarrier = (buffers: NativeRealmBuffers): CarrierOperands => ({
+  bufferTypeIdx: buffers.carrier.typeIndex,
+  firstSlot: buffers.firstSlot,
+  elementSizes: elementSizesOf(buffers),
+  viewByteLength: buffers.viewByteLength?.handle,
+});
+
 const typedArrayFunctions = (typed?: TypedArrayFunctions): readonly FunctionReservation[] => {
   if (!typed) return [];
   const { ownElements, numberElements, chain, ...functions } = typed;
@@ -435,10 +444,8 @@ export function fillNativeRealmBuffers(
   const operands: RealmBufferOperands = {
     objectTypeIdx: d.objectTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
-    bufferTypeIdx: buffers.carrier.typeIndex,
-    firstSlot: d.firstSlot,
+    ...realmBufferCarrier(buffers),
     bytesTypeIdx: buffers.bytes.typeIndex,
-    elementSizes: elementSizesOf(buffers),
     initializer: d.initializer,
     prototypes: {
       arrayBuffer: prototype("ArrayBuffer"),
@@ -447,7 +454,6 @@ export function fillNativeRealmBuffers(
     },
     boxNumber: d.boxNumber,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    viewByteLength: buffers.viewByteLength?.handle,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
@@ -572,9 +578,7 @@ const typedArrayAccessOperands = (
   { buffers, storage, values: { functions } }: TypedArrayAccessDependencies,
 ): TypedArrayAccessOperands => ({
   ...elementKeyOf(buffers).elementKey!,
-  firstSlot: buffers.firstSlot,
-  elementSizes: elementSizesOf(buffers),
-  viewByteLength: buffers.viewByteLength?.handle,
+  ...realmBufferCarrier(buffers),
   elementGet: typed.elementGet.handle,
   elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
   isNumber: functions.isNumber.handle,

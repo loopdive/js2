@@ -22,32 +22,52 @@ export const HOST_CALL_PARAMETERS = {
 } as const;
 export type SystemHostCall = keyof typeof HOST_CALL_PARAMETERS;
 
-/** How many numbers each function takes. Each answers one: `load` a byte of the shared memory, `store` nothing of use. */
-const ARITIES = {
+type SystemParameter = "number" | "bytes";
+
+/**
+ * What each function takes; each answers one number. `load` reads a byte of the shared memory, and `store` answers
+ * nothing of use. (#9485) `load_bytes(array, from, address, count)` fills that part of a Uint8Array from there, and
+ * `store_bytes` with the same parameters copies it there. The array has all of the part.
+ */
+const PARAMETERS = {
   ...(Object.fromEntries(
-    Object.entries(HOST_CALL_PARAMETERS).map(([name, parameters]) => [name, parameters.length]),
-  ) as Record<SystemHostCall, number>),
-  load: 1,
-  store: 2,
-} as const;
-type SystemFunction = keyof typeof ARITIES;
+    Object.entries(HOST_CALL_PARAMETERS).map(([name, parameters]) => [name, parameters.map(() => "number")]),
+  ) as Record<SystemHostCall, SystemParameter[]>),
+  load: ["number"],
+  store: ["number", "number"],
+  load_bytes: ["bytes", "number", "number", "number"],
+  store_bytes: ["bytes", "number", "number", "number"],
+} as const satisfies Record<string, readonly SystemParameter[]>;
+type SystemFunction = keyof typeof PARAMETERS;
 export type SystemContract = `js.object.system-${SystemFunction}`;
 
 export const systemContract = <Name extends SystemFunction>(name: Name) => `js.object.system-${name}` as const;
 
-const NAMES = Object.keys(ARITIES) as SystemFunction[];
+/** The parts of the two that touch the shared memory: `(data, from, address, count) -> ()`, with an array's own data. */
+export const SHARED_MEMORY_COPIES = {
+  load_bytes: "shared-memory-to-data",
+  store_bytes: "data-to-shared-memory",
+} as const;
+
+const NAMES = Object.keys(PARAMETERS) as SystemFunction[];
 
 export const SYSTEM_CONTRACTS: readonly SystemContract[] = NAMES.map(systemContract);
 
-/** `row` of each contract by its number of arguments. */
-export const perSystemContract = <Row>(
-  row: (contract: SystemContract, arity: number) => Row,
+/** `row` of each contract by the types of its parameters, of which `types` has one for each kind. */
+export const perSystemContract = <Type, Row>(
+  types: Readonly<Record<SystemParameter, Type>>,
+  row: (contract: SystemContract, parameters: Type[]) => Row,
 ): Readonly<Record<SystemContract, Row>> =>
   Object.fromEntries(
-    NAMES.map((name) => [systemContract(name), row(systemContract(name), ARITIES[name])]),
+    NAMES.map((name) => [
+      systemContract(name),
+      row(
+        systemContract(name),
+        PARAMETERS[name].map((kind) => types[kind]),
+      ),
+    ]),
   ) as unknown as Record<SystemContract, Row>;
 
-/** The contract that the IR path calls in place of a function of this name. */
-export const SYSTEM_FUNCTIONS: Readonly<Record<string, string>> = Object.fromEntries(
-  NAMES.map((name) => [`${VALUE_BRIDGE_PREFIX}${name}`, systemContract(name)]),
-);
+/** The name of the function that the IR path lowers as this contract. */
+export const systemFunction = (contract: SystemContract): string =>
+  VALUE_BRIDGE_PREFIX + contract.slice(systemContract("" as SystemFunction).length);

@@ -8,6 +8,12 @@ export function __js2b_load(address: number): number {
 export function __js2b_store(address: number, _byte: number): number {
   return address;
 }
+export function __js2b_load_bytes(_array: Uint8Array, _from: number, address: number, _count: number): number {
+  return address;
+}
+export function __js2b_store_bytes(_array: Uint8Array, _from: number, address: number, _count: number): number {
+  return address;
+}
 
 /** Where the shared memory is, and its bytes; the compiler writes the numbers. */
 declare const SHARED: number;
@@ -35,12 +41,8 @@ export function storeNumber(address: number, value: number, size = 4): void {
 
 export const loadBytes = (address: number, length: number): Uint8Array => {
   const bytes = new Uint8Array(length);
-  for (let index = 0; index < length; index++) bytes[index] = __js2b_load(address + index);
+  __js2b_load_bytes(bytes, 0, address, length);
   return bytes;
-};
-
-export const storeBytes = (address: number, bytes: ArrayLike<number>, from: number, length: number): void => {
-  for (let index = 0; index < length; index++) __js2b_store(address + index, +bytes[from + index]!);
 };
 
 export const ERROR = { again: 6, isDirectory: 31, noEntry: 44 };

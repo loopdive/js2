@@ -14,7 +14,7 @@
 import { ts } from "../../ts-api.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { ENDING_FUNCTIONS } from "../../shared/contracts/host-io.js";
-import { SYSTEM_FUNCTIONS } from "../../shared/contracts/system-calls.js";
+import { perSystemContract, systemFunction } from "../../shared/contracts/system-calls.js";
 import {
   ADDRESS_CALL,
   MAILBOX_CALLS,
@@ -36,7 +36,8 @@ interface BridgeCallHost {
 
 const F64 = irVal({ kind: "f64" });
 const I32 = irVal({ kind: "i32" });
-const TEXT = irDynamic();
+/** A string, or (#9485) an array of bytes. */
+const VALUE = irDynamic();
 
 interface RuntimeCall {
   readonly contract: string;
@@ -46,16 +47,22 @@ interface RuntimeCall {
 }
 
 /** What the program's host answers: numbers for numbers. */
-const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, ...ENDING_FUNCTIONS, ...SYSTEM_FUNCTIONS };
+const HOST_CALLS = { [EXCHANGE_CALL]: PAGE_EXCHANGE, ...ENDING_FUNCTIONS };
 
 const RUNTIME_CALLS: ReadonlyMap<string, RuntimeCall> = new Map<string, RuntimeCall>([
   ...Object.entries(HOST_CALLS).map(([name, contract]) => [name, { contract, result: F64 }] as const),
-  [TEXT_CALLS.create, { contract: "js.object.string-buffer", params: [F64], result: TEXT }],
-  [TEXT_CALLS.put, { contract: "js.object.string-buffer-put", params: [TEXT, F64, F64], result: null }],
-  [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [TEXT, I32], result: F64 }],
-  [ADDRESS_CALL, { contract: TEXT_ADDRESS, params: [TEXT], result: F64 }],
-  [MAILBOX_CALLS.receive, { contract: TEXT_FROM_MAILBOX, params: [TEXT], result: null }],
-  [MAILBOX_CALLS.send, { contract: TEXT_TO_MAILBOX, params: [TEXT], result: null }],
+  ...Object.values(
+    perSystemContract(
+      { number: F64, bytes: VALUE },
+      (contract, params) => [systemFunction(contract), { contract, params, result: F64 }] as const,
+    ),
+  ),
+  [TEXT_CALLS.create, { contract: "js.object.string-buffer", params: [F64], result: VALUE }],
+  [TEXT_CALLS.put, { contract: "js.object.string-buffer-put", params: [VALUE, F64, F64], result: null }],
+  [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [VALUE, I32], result: F64 }],
+  [ADDRESS_CALL, { contract: TEXT_ADDRESS, params: [VALUE], result: F64 }],
+  [MAILBOX_CALLS.receive, { contract: TEXT_FROM_MAILBOX, params: [VALUE], result: null }],
+  [MAILBOX_CALLS.send, { contract: TEXT_TO_MAILBOX, params: [VALUE], result: null }],
 ]);
 
 const JOB_CALLS: ReadonlyMap<string, string> = new Map([
@@ -85,7 +92,7 @@ export function lowerBridgeCall<Host extends BridgeCallHost>(
     return coerceIrToNumber(builder, value, F64, true) ?? value;
   };
   const operands = (call.params ?? args.map(() => F64)).map((type, index) => {
-    if (type === TEXT) return lower(args[index]!, host, type);
+    if (type === VALUE) return lower(args[index]!, host, type);
     const number = numberOf(args[index]!);
     return type === I32 ? builder.emitUnary("i32.trunc_sat_f64_s", number, I32) : number;
   });
