@@ -1,19 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // The storage of the trigonometric argument reduction (`rem-pio2.ts`, `kernel-rem-pio2.ts`). The dialect has neither
 // arrays nor a second result, so the reduced argument (two doubles), the working arrays and the constant tables are
-// module state behind physical Wasm leaves (`src/wasm/physical/trig-storage.ts`), which the dialect bodies call like
+// module state behind physical Wasm leaves (`src/wasm/physical/math-storage.ts`), which the dialect bodies call like
 // any sibling. Every reduction writes a slot before it reads it, and none can run inside another: a library body calls
 // no user code.
 //
 // The tables are fdlibm's; those two files carry its notice.
 import {
-  buildTrigElementGetBody,
-  buildTrigRemainderSetBody,
-  buildTrigScalarGetBody,
-  buildTrigScratchSetBody,
-  type TrigGlobalContents,
-} from "../../wasm/physical/trig-storage.js";
+  buildMathElementGetBody,
+  buildMathElementSetBody,
+  buildMathPairSetBody,
+  buildMathScalarGetBody,
+  type MathGlobal,
+} from "../../wasm/physical/math-storage.js";
 import type { MathLibraryFunction } from "./index.js";
+import { storageAccessor } from "./storage.js";
 
 /** `npio2_hw`: entry n - 1 is the high word of n*pi/2. */
 const PIO2_MULTIPLE_HIGH_WORDS: readonly number[] = [
@@ -43,59 +44,33 @@ const PIO2_PIECES: readonly number[] = [
 export const TWO_OVER_PI_OFFSET = PIO2_MULTIPLE_HIGH_WORDS.length;
 export const PIO2_PIECES_OFFSET = TWO_OVER_PI_OFFSET + TWO_OVER_PI_DIGITS.length;
 
-/** What the module's trig globals hold: the slots of the scratch array (3 + 4 * 20) and the constant table. */
-export const TRIG_STORAGE_CONTENTS: TrigGlobalContents = {
-  slots: 83,
-  table: [...PIO2_MULTIPLE_HIGH_WORDS, ...TWO_OVER_PI_DIGITS, ...PIO2_PIECES],
+const HEAD: MathGlobal = { name: "__math_trig_head", kind: "scalar" };
+const TAIL: MathGlobal = { name: "__math_trig_tail", kind: "scalar" };
+/** The working arrays: 3 + 4 * 20 slots. */
+const SCRATCH: MathGlobal = { name: "__math_trig_scratch", kind: "scratch", slots: 83 };
+const TABLE: MathGlobal = {
+  name: "__math_trig_table",
+  kind: "table",
+  values: [...PIO2_MULTIPLE_HIGH_WORDS, ...TWO_OVER_PI_DIGITS, ...PIO2_PIECES],
 };
 
 /** The head of the last reduced argument. */
-export const TRIG_REMAINDER_HEAD: MathLibraryFunction = {
-  name: "__math_trig_head",
-  arity: 0,
-  callees: [],
-  buildOver: ({ head }) => buildTrigScalarGetBody(head),
-};
+export const TRIG_REMAINDER_HEAD = storageAccessor("__math_trig_head", 0, [HEAD], buildMathScalarGetBody);
 
 /** The tail of the last reduced argument. */
-export const TRIG_REMAINDER_TAIL: MathLibraryFunction = {
-  name: "__math_trig_tail",
-  arity: 0,
-  callees: [],
-  buildOver: ({ tail }) => buildTrigScalarGetBody(tail),
-};
+export const TRIG_REMAINDER_TAIL = storageAccessor("__math_trig_tail", 0, [TAIL], buildMathScalarGetBody);
 
 /** Stores a reduced argument (head, tail); answers the head. */
-export const TRIG_REMAINDER_SET: MathLibraryFunction = {
-  name: "__math_trig_remainder_set",
-  arity: 2,
-  callees: [],
-  buildOver: buildTrigRemainderSetBody,
-};
+export const TRIG_REMAINDER_SET = storageAccessor("__math_trig_remainder_set", 2, [HEAD, TAIL], buildMathPairSetBody);
 
 /** The scratch slot `i`. */
-export const TRIG_SCRATCH_GET: MathLibraryFunction = {
-  name: "__math_scratch_get",
-  arity: 1,
-  callees: [],
-  buildOver: (storage) => buildTrigElementGetBody(storage.scratch, storage),
-};
+export const TRIG_SCRATCH_GET = storageAccessor("__math_scratch_get", 1, [SCRATCH], buildMathElementGetBody);
 
 /** Stores `v` in scratch slot `i`; answers `v`. */
-export const TRIG_SCRATCH_SET: MathLibraryFunction = {
-  name: "__math_scratch_set",
-  arity: 2,
-  callees: [],
-  buildOver: buildTrigScratchSetBody,
-};
+export const TRIG_SCRATCH_SET = storageAccessor("__math_scratch_set", 2, [SCRATCH], buildMathElementSetBody);
 
-/** Entry `i` of the constant table. */
-export const TRIG_TABLE: MathLibraryFunction = {
-  name: "__math_trig_table",
-  arity: 1,
-  callees: [],
-  buildOver: (storage) => buildTrigElementGetBody(storage.table, storage),
-};
+/** Entry `i` of the constant table of the argument reduction. */
+export const TRIG_TABLE = storageAccessor("__math_trig_table", 1, [TABLE], buildMathElementGetBody);
 
 /** In library order. */
 export const TRIG_STORAGE_FUNCTIONS: readonly MathLibraryFunction[] = [
