@@ -4,7 +4,8 @@
  * a proof otherwise shows only where the program happens to answer wrongly.
  *
  * It takes the place of `narrowIntegers`: a number computed as an i32 always is one, whatever the proof said. So a
- * checked program computes with f64 and does not test the narrowed code itself, which the ordinary build does.
+ * checked program computes with f64 and does not test the narrowed code itself, which the ordinary build does. Its
+ * counters are f64 too, so no loop is unrolled or widened (#8495).
  */
 import type { IntegerRange } from "../analysis/integer-range.js";
 import { mapWithRanges } from "../analysis/program-ranges.js";

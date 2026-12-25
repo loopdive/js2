@@ -89,7 +89,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "formatter runtime support cannot request a runtime projection outside the standalone target",
     );
   const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
-  const controls = { ...resolveIrPreparationControlsFromEnv(), prefer: input.prefer };
+  const controls = { ...resolveIrPreparationControlsFromEnv(), prefer: input.prefer, laneWidth: input.laneWidth };
   const counters = createGvnCounters();
   let inlineHeat: PreparedCallHeat | undefined;
   if (

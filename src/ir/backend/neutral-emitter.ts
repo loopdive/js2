@@ -179,6 +179,14 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "sequence.set", type: layout.arrayTypeIdx, inBounds });
   }
 
+  emitLanesGet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.get_lanes", type: layout.arrayTypeIdx });
+  }
+
+  emitLanesSet(layout: IrVecLowering, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.set_lanes", type: layout.arrayTypeIdx });
+  }
+
   emitBufferGet(array: number, packed: boolean, out: LoweredInstr[]): void {
     out.push({ op: packed ? "sequence.get_unsigned" : "sequence.get", type: array, inBounds: true });
   }

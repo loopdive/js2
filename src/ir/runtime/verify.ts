@@ -59,6 +59,7 @@ import type { ValType } from "../../wasm/model/instructions.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain } from "../core/tag-domain.js";
 import { verifyIrIntrinsicInstruction } from "./intrinsic-verification.js";
+import { binopOperandKind, binopResultKind, unopOperandKind, unopResultKind } from "./operator-kinds.js";
 import { verifyLoopParameters } from "./loop-parameter-verification.js";
 import { verifyStringBuilderSlots } from "./string-builder-verification.js";
 import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
@@ -1605,104 +1606,6 @@ function valKindOf(typeOf: ReadonlyMap<IrValueId, IrType>, v: IrValueId): ValTyp
   return av ? av.kind : null;
 }
 
-/** The Wasm scalar kind an `IrBinop` produces, or null if not a fixed scalar. */
-function binopResultKind(op: import("../core/nodes.js").IrBinop): ValType["kind"] | null {
-  // f64 arithmetic → f64; every comparison / logical / i32 op → i32.
-  switch (op) {
-    case "f64.add":
-    case "f64.sub":
-    case "f64.mul":
-    case "f64.div":
-    case "f64.copysign":
-      return "f64";
-    // js.bit* result is f64 by default but may be narrowed to i32 (Stage 3) —
-    // both are valid, so it has no single fixed result kind. Return null to
-    // skip result-kind validation for these (operand rule still applies).
-    case "js.bitand":
-    case "js.bitor":
-    case "js.bitxor":
-    case "js.shl":
-    case "js.shr_s":
-    case "js.shr_u":
-      return null;
-    // (#3758) native i32 arithmetic — genuine i32 values (not bool), but the
-    // `ValType.kind` is still "i32" like every other i32-domain binop below.
-    case "i32.add":
-    case "i32.sub":
-    case "i32.mul":
-    case "i32.div_s":
-      return "i32";
-    case "i64.add":
-    case "i64.rem_s":
-      return "i64";
-    default:
-      // All remaining binops are comparisons / i32 logical → i32 (bool).
-      return "i32";
-  }
-}
-
-/**
- * Expected operand `ValType.kind`s for an `IrBinop`, or null if the op accepts
- * mixed/!either domains (js.bit* takes i32 OR f64 per the lowerer's Stage-3
- * fast path, so we don't constrain it).
- */
-function binopOperandKind(op: import("../core/nodes.js").IrBinop): ValType["kind"] | null {
-  if (op.startsWith("f64.")) return "f64";
-  if (op.startsWith("i32.")) return "i32";
-  if (op.startsWith("i64.")) return "i64";
-  // js.bit* — operands may be i32 or f64; no single required kind.
-  return null;
-}
-
-/** The Wasm scalar kind an `IrUnop` produces, or null if not a fixed scalar. */
-function unopResultKind(op: import("../core/nodes.js").IrUnop): ValType["kind"] | null {
-  switch (op) {
-    case "f64.neg":
-    case "f64.reinterpret_i64":
-    // (#3168) boolean → f64 ToNumber for unary `+`/`-`.
-    case "f64.convert_i32_s":
-    case "f64.convert_i64_s":
-      return "f64";
-    case "i32.eqz":
-    case "ref.is_null":
-      return "i32";
-    case "i32.trunc_sat_f64_s":
-      return "i32";
-    case "i32.wrap_i64":
-      return "i32";
-    case "i64.trunc_f64_s":
-    case "i64.extend_i32_s":
-    case "i64.extend_i32_u":
-      return "i64";
-    default:
-      return op === "i64.reinterpret_f64" ? "i64" : null;
-  }
-}
-
-/** Expected operand kind for an `IrUnop`, or null if unconstrained. */
-function unopOperandKind(op: import("../core/nodes.js").IrUnop): ValType["kind"] | null {
-  switch (op) {
-    case "f64.neg":
-    case "i32.trunc_sat_f64_s":
-    case "i64.trunc_f64_s":
-      return "f64";
-    case "f64.reinterpret_i64":
-      return "i64";
-    case "i32.eqz":
-    // (#3168) the boolean-ToNumber conversion consumes the i32 0/1.
-    case "f64.convert_i32_s":
-    case "i64.extend_i32_s":
-    case "i64.extend_i32_u":
-      return "i32";
-    case "f64.convert_i64_s":
-    case "i32.wrap_i64":
-      return "i64";
-    // ref.is_null takes a ref/externref/funcref — not a fixed scalar; skip.
-    default:
-      return op === "i64.reinterpret_f64" ? "f64" : null;
-  }
-}
-
 /**
  * (#4603) The Wasm scalar kind a `const` literal materializes, or `null` when
  * the literal is reference-shaped and carries its own IrType.
@@ -2651,6 +2554,10 @@ function checkSupportRefFlow(instr: IrInstr, blockId: number, ctx: RoadmapRuleCt
   }
 }
 
+/** (#8495) Two numbers of an array side by side. */
+const areLanes = (instr: IrInstr, accessed: IrType, element: IrType): boolean =>
+  "vec" in instr && irTypeEquals(accessed, irVal({ kind: "v128" })) && irTypeEquals(element, irVal({ kind: "f64" }));
+
 /** The index is an i32, and the element read or stored has the type the array has them in. */
 function elementAccessMismatches(
   instr: IrInstrVecGet | IrInstrVecSet | IrInstrBufferGet | IrInstrBufferSet,
@@ -2668,7 +2575,13 @@ function elementAccessMismatches(
         : undefined;
   const [role, accessed] =
     "newValue" in instr ? ["value", typeOf.get(instr.newValue)] : ["result", instr.resultType ?? undefined];
-  if (elementType && accessed && !irTypeEquals(accessed, elementType) && !isUnpackedElement(accessed, elementType))
+  if (
+    elementType &&
+    accessed &&
+    !irTypeEquals(accessed, elementType) &&
+    !isUnpackedElement(accessed, elementType) &&
+    !areLanes(instr, accessed, elementType)
+  )
     mismatches.push(
       `${instr.kind} ${role} type ${describeKind(accessed)} does not match element type ${describeKind(elementType)}`,
     );

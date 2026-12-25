@@ -533,7 +533,7 @@ const compileOptions = {
   optimize,
   ...(prefer ? { prefer } : {}),
   target,
-  ...(native ? { target: "linear" as const, environment: "wasi" as const } : {}),
+  ...(native ? { target: "linear" as const, environment: "wasi" as const, laneWidth: "open" as const } : {}),
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
