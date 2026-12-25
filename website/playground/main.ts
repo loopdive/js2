@@ -12,9 +12,10 @@ import {
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import * as ts from "typescript";
 import "./ts-lib-files.js";
-import { compile, compileMulti, type CompileResult } from "../../src/index.js";
+import { compile, compileMulti, type CompileOptions, type CompileResult } from "../../src/index.js";
 import { optimizeBinaryAsync } from "../../src/optimize.js";
-import { browserDomRoot, instantiateStandalone, type StandaloneInstance } from "./standalone-embedder.js";
+import { renderBackendSwitch, selectedBackend } from "./backend-switch.js";
+import { instantiateStandalone, type StandaloneInstance } from "./standalone-embedder.js";
 import { WasmTreemap, parseWasm, parseWasmSpans, SECTION_COLORS } from "./wasm-treemap.js";
 import type { WasmData, WasmSection, WasmFunctionBody, ByteSpan } from "./wasm-treemap.js";
 import { LayoutManager, clearSavedLayout, getDefaultLayout, getMobileDefaultLayout } from "./layout.js";
@@ -2235,10 +2236,12 @@ function normalizeBenchmarkHelperImport(source: string, entryPath: string | null
   );
 }
 
-/** (#9177) The playground stays on the direct path until its examples run on the IR path: they use the page and a clock. */
-const PLAYGROUND_OPTIONS = { target: "standalone", ir: false } as const;
-
 async function buildCompileResultForEditorSource(source: string) {
+  const options: CompileOptions = {
+    ir: true,
+    target: selectedBackend().target,
+    deferTopLevelInit: true,
+  };
   const entryPath = isBenchmarkProjectPath(t262ActivePath)
     ? t262ActivePath!
     : source.includes("bench_")
@@ -2246,7 +2249,7 @@ async function buildCompileResultForEditorSource(source: string) {
       : "example.ts";
   const normalizedSource = normalizeBenchmarkHelperImport(source, entryPath);
   if (!isBenchmarkProjectPath(t262ActivePath) && !usesBenchmarkHelpers(normalizedSource)) {
-    return await compile(normalizedSource, PLAYGROUND_OPTIONS);
+    return await compile(normalizedSource, options);
   }
   return await compileMulti(
     {
@@ -2254,7 +2257,7 @@ async function buildCompileResultForEditorSource(source: string) {
       "examples/benchmarks/helpers.ts": BENCH_HELPERS_SOURCE,
     },
     entryPath,
-    PLAYGROUND_OPTIONS,
+    options,
   );
 }
 
@@ -3698,36 +3701,22 @@ function watLineForNode(name: string, fullPath: string): { start: number; end: n
 
 // ─── Compile helpers ────────────────────────────────────────────────────
 function generateModularOutput(result: CompileResult): string {
-  const dts = result.dts ?? "";
-  const helper = (result.importsHelper ?? "").trim();
-  const needsDeps = /\bcreateImports\s*\(\s*deps\s*\)/.test(helper);
+  const requires = new Set((result.capabilityRequirements ?? []).map(({ id }) => id));
+  const services = requires.has("clock") ? "{ dateNow: () => Date.now() }" : "undefined";
+  const page = requires.has("page") ? ', { domRoot: document.querySelector("#app") }' : "";
+  const imports =
+    requires.size > 0 ? `buildCompiledImports(result, ${services}${page})` : "buildCompiledImports(result)";
   // Parse "export declare function name(params): ret;" into JSDoc-annotated exports
-  const exportLines = [...dts.matchAll(/^export declare function (\w+)\(([^)]*)\):\s*(.+);$/gm)].map(
-    ([, name, params, ret]) => {
-      // Build compact JSDoc type annotation
-      const jsParams = params
-        .split(",")
-        .map((p) => p.trim())
-        .filter(Boolean)
-        .map((p) => {
-          const [pName, pType] = p.split(":").map((s) => s.trim());
-          return `${pType || "any"} ${pName}`;
-        })
-        .join(", ");
-      return `/** @type {(${jsParams}) => ${ret}} */\nexport const ${name} = _exports.${name};`;
-    },
+  const exportLines = [...(result.dts ?? "").matchAll(/^export declare function (\w+)\(([^)]*)\):\s*(.+);$/gm)].map(
+    ([, name, params, ret]) => `/** @type {(${params}) => ${ret}} */\nexport const ${name} = program.${name};`,
   );
+  const exports = exportLines.length > 0 ? exportLines.join("\n\n") : "export default program;";
 
-  const exports = exportLines.length > 0 ? exportLines.join("\n\n") : `export default instance.exports;`;
-
-  const importsCall = needsDeps ? "createImports(/* host deps */)" : "createImports()";
-
-  return `${helper || `export function createImports() {\n  return { env: {} };\n}`}
-
-import { compile } from "js2wasm";
+  return `import { compile } from "@loopdive/js2";
+import { buildCompiledImports, wrapCompiledExports } from "@loopdive/js2/runtime";
 import source from "./example.ts?raw";
 
-const result = await compile(source, { target: "standalone" });
+const result = await compile(source, { ir: true, target: "${selectedBackend().target}" });
 
 if (!result.success) {
   throw new Error(
@@ -3735,8 +3724,10 @@ if (!result.success) {
   );
 }
 
-const imports = ${importsCall};
+const imports = ${imports};
 const { instance } = await WebAssembly.instantiate(result.binary, imports);
+imports.setInstance?.(instance);
+const program = wrapCompiledExports(result, instance);
 
 ${exports}
 `;
@@ -4259,9 +4250,13 @@ async function compileOnly() {
     if (f.folder === "output") f.compiled = true;
   }
 
-  if (result.errors.length > 0) {
-    errorsPre.textContent = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`).join("\n");
+  const errorLines = result.errors.map((e) => `L${e.line}:${e.column} [${e.severity}] ${e.message}`);
+  if (!result.success && selectedBackend().target === "linear") {
+    errorLines.unshift(
+      "Linear memory can't run this program. It does not support everything yet, for example an exported async function. Try WasmGC.\n",
+    );
   }
+  errorsPre.textContent = errorLines.join("\n");
 
   timingSpan.textContent = `${compileTime.toFixed(1)}ms${result.success ? "" : " (failed)"}`;
   runBtn.disabled = false;
@@ -4285,28 +4280,21 @@ async function compileOnly() {
 
 /** Output of the running program is read from its stdout sink until the next Run. */
 let stdoutPoll: ReturnType<typeof setInterval> | null = null;
+/** What the last run printed. */
+let consoleLines: string[] = [];
 
 /**
  * Instantiate a standalone program with the playground's explicit capabilities
- * (#8059): `domRoot` stands in for `document.body`, plus the browser clock and
- * timers. The embedder refuses any other import.
+ * (#8059): `page` stands in for `document.body`, plus the browser clock. The
+ * embedder refuses any other import.
  */
 function instantiateInPlayground(
   result: CompileResult,
-  domRoot: HTMLElement,
+  page: HTMLElement,
   onStdout: (line: string) => void,
   binary: Uint8Array = result.binary,
 ): Promise<StandaloneInstance> {
-  return instantiateStandalone(
-    result,
-    {
-      dom: browserDomRoot(domRoot),
-      dateNow: () => Date.now(),
-      timers: { setTimeout, clearTimeout, setInterval, clearInterval },
-      onStdout,
-    },
-    binary,
-  );
+  return instantiateStandalone(result, { page, dateNow: () => Date.now(), onStdout }, binary);
 }
 
 async function runOnly() {
@@ -4331,34 +4319,33 @@ async function runOnly() {
     return;
   }
 
-  // Top-level code runs from the Wasm `start` section during instantiation (#907).
-  const usesDom = (result.capabilityRequirements ?? []).some(({ id }) => id === "dom");
-  const logs: string[] = [];
-  const log = (msg: string) => {
-    logs.push(msg);
-    consolePre.textContent = logs.join("\n");
+  const usesPage = (result.capabilityRequirements ?? []).some(({ id }) => id === "page");
+  const lines: string[] = [];
+  consoleLines = lines;
+  const log = (line: string): void => {
+    if (consoleLines !== lines) return; // An async main of an earlier run.
+    lines.push(line);
+    consolePre.textContent = lines.join("\n");
   };
 
   let program: StandaloneInstance | undefined;
   try {
+    // This runs the top-level code too (#907).
     program = await instantiateInPlayground(result, previewPanel as HTMLElement, log);
     const wasmExports = program.exports;
+    showOutputPanel(usesPage && typeof wasmExports.main === "function" ? "preview" : "console");
+    // Promise jobs and event handlers keep printing after main returns.
+    stdoutPoll = setInterval(program.flushStdout, 100);
+
     if (typeof wasmExports.main === "function") {
-      const returnValue = (wasmExports.main as () => unknown)();
+      const answer = await (wasmExports.main as () => unknown)();
       program.flushStdout();
-      // An async main returns an opaque Wasm promise; only primitives are shown.
-      if (returnValue !== undefined && !(returnValue instanceof Object)) log(`→ ${returnValue}`);
+      if (answer !== undefined) log(`→ ${typeof answer === "object" ? JSON.stringify(answer) : answer}`);
     } else if (hasTopLevel) {
-      program.flushStdout();
       log("Executed top-level statements during module instantiation.");
     } else {
       log("No exported main() found in Wasm module.");
     }
-    // Timer and DOM-event callbacks keep printing after main returns.
-    stdoutPoll = setInterval(program.flushStdout, 100);
-
-    if (usesDom && typeof wasmExports.main === "function") showOutputPanel("preview");
-    else showOutputPanel("console");
 
     // Auto-cycle demos if nextDemo is exported
     if (autoCycleTimer !== null) {
@@ -4370,8 +4357,8 @@ async function runOnly() {
       autoCycleTimer = setInterval(() => nd(), 8000);
     }
   } catch (e) {
-    const message = program ? program.describeError(e) : e instanceof Error ? (e.stack ?? e.message) : String(e);
-    errorsPre.textContent = `Runtime: ${message}`;
+    program?.flushStdout();
+    errorsPre.textContent = `Runtime: ${e}`;
     showOutputPanel("errors");
   }
 }
@@ -4447,7 +4434,7 @@ async function runBenchmark() {
     log("Binaryen optimization skipped.");
   }
 
-  // The Wasm side renders nothing: a detached element is its dom@1 root.
+  // The Wasm side renders nothing: a detached element is its page.
   const program = await instantiateInPlayground(lastResult, document.createElement("div"), () => {}, optResult.binary);
   const wasmExports = program.exports as Record<string, Function>;
 
@@ -4635,6 +4622,7 @@ runBtn.addEventListener("click", (event) => {
 });
 benchBtn.addEventListener("click", runBenchmark);
 downloadWasmBtn.addEventListener("click", downloadWasm);
+renderBackendSwitch(document.getElementById("backend-switch")!, () => void compileAndRun());
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "b") {
     event.preventDefault();
