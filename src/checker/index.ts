@@ -395,7 +395,10 @@ export interface AnalyzeOptions {
     checker: ts.TypeChecker,
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
+    isScript?: boolean,
   ) => readonly ProvenDeclaration[];
+  /** (#8948) True: the entry is a Script in spite of an `export`, so its `var`s are properties of the global object. */
+  scriptGoal?: boolean;
   /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
   fixedWidthTypes?: boolean;
   /**
@@ -1289,7 +1292,9 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
+  const { provenTypes, scriptGoal } = analyzeOptions ?? {};
+  const proven =
+    provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile, scriptGoal || undefined) ?? [];
   const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
