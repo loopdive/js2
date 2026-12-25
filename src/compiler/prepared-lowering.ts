@@ -30,12 +30,18 @@ function profiledBodies(profile: ColdRegionProfile, raw: WasmModule): Map<number
   return hashes;
 }
 
+/** `started`: whether the program's top-level code ran to its end just now, so that the module begins behind it. */
+export interface LoweredPreparedProgram {
+  readonly module: WasmModule;
+  readonly started: boolean;
+}
+
 export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, target }: CompileTargetProfile,
   options: PreparedProfileOptions,
   relocatableObject: boolean,
-): WasmModule {
+): LoweredPreparedProgram {
   const program = neutralProgram(mod);
   const lower = (neutral: typeof program, start?: StartModule) => {
     if (backend === "linear") return lowerToLinearMemory(neutral, start);
@@ -43,7 +49,7 @@ export function lowerPreparedProgram(
     return start ? evaluateStartup(lowered, start) : lowered;
   };
   // The passes are for a closed module; a WASI program calls its host.
-  if (target === "wasi") return lower(program);
+  if (target === "wasi") return { module: lower(program), started: false };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
@@ -63,7 +69,9 @@ export function lowerPreparedProgram(
     options.truthinessProfiling?.mode !== "map"
   )
     passed = orderProfiledFields(passed, fieldOrderProfile);
-  return finish(passed, startModule);
+  const module = finish(passed, startModule);
+  // What is left of a start that ran makes its objects, in a function of the backend's own.
+  return { module, started: passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx };
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */

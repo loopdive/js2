@@ -51,7 +51,7 @@ describe("#8881 — ToNumber of an untyped value", { timeout: 600_000 }, () => {
   it("answers as node for every pair of kinds, converting left before right", () =>
     agreesWithNode(everyPair(""), true, runnerOptions(), freshRealmOut));
 
-  it("answers as node where a Symbol keeps the conversion in place", () =>
+  it("answers as node where the program holds Symbols", () =>
     agreesWithNode(
       everyPair("", ["Symbol('s')", "({ [Symbol.toPrimitive]: function (hint) { trace += hint; return '4'; } })"]),
       true,

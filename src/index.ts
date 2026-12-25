@@ -343,6 +343,8 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  startedWhileCompiling?: boolean;
   /**
    * Per-export boundary classifications (#1700/#4399). Surfaced so
    * {@link wrapExports} can marshal typed arrays and native strings across the

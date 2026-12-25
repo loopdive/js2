@@ -82,8 +82,11 @@ const inSourceOrder = (a: UnsupportedCode, b: UnsupportedCode): number =>
 export class UnsupportedThrows extends AbortBodies {
   override readonly throwsErrors = true;
 
-  constructor(private readonly located: LocatePlace = (place) => place) {
-    super();
+  constructor(
+    private readonly located: LocatePlace = (place) => place,
+    meet?: (reason: string) => boolean,
+  ) {
+    super(meet);
   }
 
   private placeOf(node: ts.Node): Partial<SourcePlace> {
@@ -135,8 +138,9 @@ export class UnsupportedThrows extends AbortBodies {
       }),
     );
     // A function repeats a reason once per site, and the program's shared functions hold reasons of no place at all.
+    const sites = this.sites().filter((site) => !this.provisional.has(site));
     const operations = new Map(
-      this.sites().map(({ detail, place }): [string, UnsupportedCode] => [
+      sites.map(({ detail, place }): [string, UnsupportedCode] => [
         messageAt(detail, place ?? {}),
         { kind: "operation", ...place, reason: detail },
       ]),

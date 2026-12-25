@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { consoleLibrary } from "../compiler/console-library.js";
+import { ConsoleAborts, consoleLibrary } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -621,23 +621,29 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
+  const compileWith = (supplies: readonly RealmLibrarySupply[], meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     libraries = supplies;
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added),
+      presentAnalyzed({ ...request, meetAbort }, graph, ast, added),
     );
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const result = compileWith(demanded);
   // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
-  const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;
-  if (inspection === undefined) return result;
+  const inspection = options.allowJs ? consoleLibrary(analyzedAst) : undefined;
+  if (inspection === undefined) return compileWith(demanded);
+  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.target === "wasi");
+  try {
+    const result = compileWith(demanded, aborts.meet);
+    if (result.startedWhileCompiling || !aborts.met) return result;
+  } catch (error) {
+    if (!aborts.met) throw error;
+  }
   const inspecting = compileWith([...demanded, inspection]);
-  return inspecting.success ? inspecting : result;
+  return inspecting.success ? inspecting : compileWith(demanded);
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
@@ -653,6 +659,8 @@ interface PresentRequest {
   readonly importable: ReadonlySet<string>;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** Hears of the abort sites ({@link AbortBodies}). */
+  readonly meetAbort?: (reason: string) => boolean;
 }
 /** `ast` without the diagnostics that refuse valid JavaScript. */
 function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
@@ -681,7 +689,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable, meetAbort }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -718,8 +726,8 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
-  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located, meetAbort) : undefined;
+  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies(meetAbort) : undefined);
   const outcome = runPreparedIrPipelinePresentation(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).

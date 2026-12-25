@@ -24,7 +24,7 @@ import { SHARED_COLLECTION_FILL } from "./dynamic-shared-collection-fill.js";
 import { SHARED_ITERATION } from "./dynamic-shared-iteration.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, F64 } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, STRING } from "./dynamic-value-types.js";
 import type { SharedFunction } from "./shared-function-family.js";
 
 /**
@@ -77,6 +77,8 @@ export const toPrimitiveHelper = ({ receiver, hint }: ToPrimitiveVariant): strin
 
 /** Convert the program's remaining kinds after the primitive unbox test. */
 export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
+/** (#9220) Its sibling: ToString of the program's remaining kinds after a site's string test. */
+export const STRING_FALLBACK_HELPER = "__ir_to_string_slow";
 
 /**
  * (#8142) §23.1.3.36 Array.prototype.toString of an object, which OrdinaryToPrimitive of an array reaches: its join
@@ -145,6 +147,7 @@ const operatorRows = (
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [SHARED_LOOSE_EQUALITY_HELPER, { name: "__loose_equals", parameters: ["left", "right"], result: BOOLEAN }],
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
+  [STRING_FALLBACK_HELPER, { name: "__to_string_slow", parameters: VALUE, result: STRING }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [REGEXP_TO_STRING_HELPER, { name: "__regexp_to_string", parameters: VALUE }],

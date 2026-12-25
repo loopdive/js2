@@ -1303,6 +1303,7 @@ function preparedPipelineArtifacts(
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,
+    startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
     exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,
@@ -1418,8 +1419,15 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
+  let startedWhileCompiling = false;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
+    if (input.preparedStartup)
+      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
+        mod,
+        targetProfile,
+        options,
+        relocatableObject,
+      ));
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
@@ -1564,6 +1572,7 @@ function finalizePipelineModule(
     wit: witOutput,
     hasMain: mod.exports.some((e) => e.name === "main" && e.desc.kind === "func"),
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
+    startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
     exportBoundaryPolicies,
     adapterManifest,
