@@ -675,7 +675,8 @@ function liftTrampoline(
       ];
       return boxIntoCarrier(builder, run([...leading, ...args]), contract.returnType);
     };
-    if (source !== undefined) return [derivedConstruction(builder, source, newTarget!, call)];
+    if (source !== undefined)
+      return [derivedConstruction(builder, contract.leadingDerivedFrame!, source, newTarget!, call)];
     return [call(contract.leadingNewTarget ? [newTarget!] : [])];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, captureTypes);

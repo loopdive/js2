@@ -251,6 +251,7 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     [fused, "get"],
     ...(source.fieldRead === undefined ? [] : [[source.fieldRead, "get"] as const]),
     [source.set, "set"],
+    ...(source.define === undefined ? [] : [[source.define, "define"] as const]),
     ...(source.replace === undefined ? [] : [[source.replace, "replace"] as const]),
     ...slots.initializers.map(
       (i) => [i, i === source.fresh ? DISTINCT_RECORD_INITIALIZER : SHARED_RECORD_INITIALIZER] as const,

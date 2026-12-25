@@ -43,6 +43,8 @@ import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
+import { FULL_DATA_DESCRIPTOR, NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitDefineElementData } from "../objects/define-data-property.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
 import {
@@ -54,7 +56,7 @@ import {
   readsHome,
   takesClassRecord,
 } from "./class-record.js";
-import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
+import { derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
   classHeritage,
@@ -164,7 +166,7 @@ function sourceCallable(
 function closureParameters(contract: IrDirectCallSignature): IrType[] {
   return [
     ...(contract.leadingNewTarget ? [DYNAMIC] : []),
-    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
+    ...Array.from({ length: contract.leadingDerivedFrame ?? 0 }, () => DYNAMIC),
     ...(contract.leadingClassRecord ? [DYNAMIC] : []),
     ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
     ...contract.params,
@@ -325,9 +327,9 @@ type ElementHome = "ordinary" | "any";
  * DefinePropertyOrThrow(`home`, `key`, descriptor) of a class element (§10.2.8 DefineMethodProperty; §15.4.5 for an
  * accessor; (#8336) §7.3.32 DefineField): `value` as the descriptor's `field`, configurable, a data property writable,
  * and only a field enumerable. The realm's `define-data` / `define-accessor` take an ordinary object only, and a
- * static element's home is a function object, so both homes go through `descriptor-define`,
- * `Object.defineProperty`'s realm half, which takes either. On any other object the define is the whole
- * `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm
+ * static element's home is a function object, so both homes go through `define-element-data` and
+ * `descriptor-define`, `Object.defineProperty`'s realm half, which take either. On any other object the define is the
+ * whole `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm
  * (`realm-record.ts`), without a prototype: ToPropertyDescriptor reads nothing the program can add.
  */
 export function defineElement(
@@ -337,6 +339,11 @@ export function defineElement(
   { field, value, enumerable }: ElementDescriptor,
   homeKind: ElementHome = "ordinary",
 ): void {
+  if (field === "value" && homeKind === "ordinary") {
+    const word = enumerable ? FULL_DATA_DESCRIPTOR : NON_ENUMERABLE_DATA_DESCRIPTOR;
+    emitDefineElementData(b, home, key, b.emitCoerceToExternref(value), word);
+    return;
+  }
   const attributes = emitRecord(b);
   const flag = (name: string, value: boolean) =>
     setRecordSlot(
