@@ -107,7 +107,7 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
-import { appendSourceMapUrl, generateSourceMap } from "./emit/sourcemap.js";
+import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
@@ -804,6 +804,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -817,6 +818,7 @@ export async function applyOptimize(
       );
     } else {
       result.binary = optResult.binary;
+      result.sourceMap = optResult.sourceMap;
     }
   }
   if (optResult.warning) warn(optResult.warning);
@@ -1388,7 +1390,7 @@ function finalizePipelineModule(
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
       sourceMapJson = JSON.stringify(sourceMap);
-      binary = appendSourceMapUrl(emitResult.binary, options.sourceMapUrl ?? "module.wasm.map");
+      binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
     }

@@ -57,9 +57,14 @@ describe("#9177 the IR path is the default", () => {
     }
   });
 
+  it("makes a source map (#9194)", async () => {
+    const result = await compile(PROGRAM, { sourceMap: true });
+    expect(result.sourceMap).toBe((await compile(PROGRAM, { sourceMap: true, ir: true })).sourceMap);
+    expect(JSON.parse(result.sourceMap!).sourcesContent).toEqual([PROGRAM]);
+  });
+
   it.each<[string, CompileOptions, string]>([
     ["wasi", { target: "wasi" }, "the target 'wasi'"],
-    ["source maps", { sourceMap: true }, "the option 'sourceMap'"],
     ["WIT", { wit: true }, "the option 'wit'"],
     ["UTF-8 storage", { utf8Storage: true }, "the option 'utf8Storage'"],
     ["the bridge", { hostBridge: "always" }, `the option 'hostBridge' with the value "always"`],

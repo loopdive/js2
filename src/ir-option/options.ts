@@ -87,8 +87,8 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   preserveDebugNames: "read",
   omitFunctionSource: "forwarded",
   utf8Storage: refused(undefined, false),
-  sourceMap: refused(undefined, false),
-  sourceMapUrl: "no effect", // Only `sourceMap` reads it.
+  sourceMap: "forwarded",
+  sourceMapUrl: "forwarded",
   emitWat: "forwarded",
   emitWatOnlyFunctions: "forwarded",
   validate: "forwarded",
