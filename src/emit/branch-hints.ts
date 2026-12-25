@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "./encoder.js";
+import { isUncalledBody } from "./inlining-budget.js";
 import {
   Reader,
   closesBlock,
@@ -44,8 +45,9 @@ function sections(bytes: Uint8Array) {
 export function inspectWasmCode(bytes: Uint8Array, branches = true) {
   const names = functionNames(standaloneModule(bytes, branches));
   const code = decodeCode(bytes, branches, names);
-  if (code.functions.some((f) => !f.name)) throw new Error("missing function name");
-  return code;
+  const functions = code.functions.filter(({ body }) => !isUncalledBody(body));
+  if (functions.some((f) => !f.name)) throw new Error("missing function name");
+  return { ...code, functions };
 }
 
 function standaloneModule(bytes: Uint8Array, branches: boolean) {

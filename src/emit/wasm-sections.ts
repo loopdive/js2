@@ -71,3 +71,11 @@ export function withCustomSection(module: Uint8Array, name: string, payload: Uin
   });
   return enc.finish();
 }
+
+/** Writes one vector with the entries of both. */
+export function joinVectors(first: Uint8Array, second: Uint8Array, enc: WasmEncoder): void {
+  const [a, b] = [readU32(first, 0, "vector"), readU32(second, 0, "vector")];
+  enc.u32(a.value + b.value);
+  enc.bytes(first.subarray(a.next));
+  enc.bytes(second.subarray(b.next));
+}

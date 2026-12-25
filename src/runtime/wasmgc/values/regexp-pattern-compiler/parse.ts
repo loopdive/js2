@@ -40,7 +40,6 @@ import {
   K_REP,
   K_STAR,
   K_WB,
-  MAX_REPEAT,
   N_B,
   N_CHILD,
   N_NEXT,
@@ -86,7 +85,7 @@ import {
   type X,
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, kindOf, peek, peekAt, syntax, unsupported } from "./core.js";
-import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
+import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_V, RE_MAX_REPEAT } from "../../../contracts/regexp-bytecode.js";
 import { defineClassSets } from "./class-sets.js";
 import { defineNames, separate } from "./names.js";
 
@@ -227,7 +226,7 @@ function defineStructure(E: RxEnv): void {
       ...if_(eq(get(Q), c(1)), wrap(K_STAR)),
       ...if_(eq(get(Q), c(2)), wrap(K_PLUS)),
       ...if_(eq(get(Q), c(3)), wrap(K_OPT)),
-      ...if_(or(gt(sg(E, F_T0), c(MAX_REPEAT)), gt(sg(E, F_T1), c(MAX_REPEAT))), unsupported(E)),
+      ...if_(or(gt(sg(E, F_T0), c(RE_MAX_REPEAT)), gt(sg(E, F_T1), c(RE_MAX_REPEAT))), unsupported(E)),
       ...set(P, call(fn.node, ST, c(K_REP), sg(E, F_T0), sg(E, F_T1), get(GREEDY))),
       ...nset(E, get(P), N_CHILD, get(ATOM)),
       ...get(P),
