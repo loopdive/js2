@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#7172) Errors: the stack, or in brackets the name and message of one without a stack. */
 import { hasOwn, isInstance } from "./built-ins.js";
-import { classPrefix } from "./class-name.js";
+import { classPrefix } from "./class-prefix.js";
 import { shownKeys } from "./inspect.js";
 import { KINDS, standsAlone } from "./printer.js";
 
@@ -24,7 +24,7 @@ KINDS.push(({ printer, value, name, tag, shape }) => {
     return typeof said !== "string" || text.includes(said);
   };
   const keys = shownKeys(error, false).filter((key) => !says(key));
-  for (const key of ["cause", "errors"]) if (hasOwn.call(error, key) && !keys.includes(key)) keys.push(key);
+  for (const key of ["cause", "errors"]) if (hasOwn(error, key) && !keys.includes(key)) keys.push(key);
   shape.keys = keys;
   text = withClassName(text, error.name === undefined ? "Error" : String(error.name), name, tag);
   const messageEnd = typeof message === "string" ? text.indexOf(message) + message.length : 0;
