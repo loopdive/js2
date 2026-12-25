@@ -75,12 +75,13 @@ Adversarial review, 2026-12-25:
 
 ## Result
 
-Measured 2026-12-25 on f57984a02, `prepared-census --harness real`:
+Measured 2026-12-25 after the review fixes, branch merged with main fe3d4fbe9, bundles rebuilt,
+`prepared-census --harness real --jobs 1`:
 
 - family (`built-ins/global/10.2.1.1.3-4-22.js`, `-27.js`, `Object/getOwnPropertyNames/15.2.3.4-2-4.js`): 0/3 → 3/3.
-- ES5 guard (1,474 files, base main aa831868f): 1,363 → 1,364 pass, 0 lost.
-- ES2015 guard (600 files, base main aa831868f): 509 → 509 pass, 0 lost.
-- Prepared byte identity (`scripts/prepared-byte-identity.mts`, 805 programs): empty diff against f57984a02.
+- ES5 guard (1,474 files, base main aa831868f): 1,363 → 1,365 pass, 0 lost.
+- ES2015 guard (600 files, base main aa831868f): 509 → 510 pass, 0 lost.
+- Prepared byte identity (`scripts/prepared-byte-identity.mts`, 805 programs): empty diff against main fe3d4fbe9.
 
 The other non-passing ES5 files that write a built-in's name (`language/statements/function/13.0-*-s.js`,
 `statements/variable/12.2.1-*-s.js`) write `eval` or `arguments` inside `Function`/`eval` texts and wait for that lane.
