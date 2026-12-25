@@ -497,6 +497,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.try-cursor-slice-advance",
   "js.object.try-read-function-prototype-data",
   "js.object.try-read-own-data",
+  "js.object.try-write-own-data",
   "js.object.try-copy-own-data",
   "js.object.try-copy-four-own-data",
   "js.object.try-replace-data-pair",
@@ -583,7 +584,6 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.number-format-exact",
   "js.object.has-source-closure-layout",
   "js.object.is-constructor",
-  "js.object.owns-read-only",
   "js.object.string-index-of",
   "js.object.string-primitive-index",
   "js.object.try-ascii-token-region",
@@ -722,6 +722,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.private-field-write",
   "js.object.regexp-adopt-matcher",
   "js.object.bind-export",
+  "js.object.is-export",
   "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -787,6 +788,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-cursor-slice-advance",
   "native.js.object.try-read-function-prototype-data",
   "native.js.object.try-read-own-data",
+  "native.js.object.try-write-own-data",
   "native.js.object.try-copy-own-data",
   "native.js.object.try-copy-four-own-data",
   "native.js.object.try-replace-data-pair",
@@ -873,7 +875,6 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.number-format-exact",
   "native.js.object.has-source-closure-layout",
   "native.js.object.is-constructor",
-  "native.js.object.owns-read-only",
   "native.js.object.string-index-of",
   "native.js.object.string-primitive-index",
   "native.js.object.try-ascii-token-region",
@@ -1012,6 +1013,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.private-field-write",
   "native.js.object.regexp-adopt-matcher",
   "native.js.object.bind-export",
+  "native.js.object.is-export",
   "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

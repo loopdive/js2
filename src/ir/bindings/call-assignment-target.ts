@@ -5,6 +5,7 @@
  * the positions: plan/issues/8346-call-expression-assignment-targets.md.
  */
 import { ts } from "../../ts-api.js";
+import { isImportExpression } from "../../shared/import-calls.js";
 import { stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { type LaneResolver, onPreparedDynamicLane, throwRealmError } from "../functions/function-object-lowering.js";
@@ -46,7 +47,7 @@ export function webCompatCallTarget(target: ts.Expression, cx: WebCompatTargetCo
     ts.isCallExpression(call) &&
     !ts.isOptionalChain(call) &&
     call.expression.kind !== ts.SyntaxKind.SuperKeyword &&
-    call.expression.kind !== ts.SyntaxKind.ImportKeyword;
+    !isImportExpression(call);
   return production && cx.functionCodeStrict === false && onPreparedDynamicLane(cx.resolver) ? call : null;
 }
 

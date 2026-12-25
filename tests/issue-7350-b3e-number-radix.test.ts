@@ -2,9 +2,8 @@
 //
 // #7350 B3e — Number.prototype.toString(radix) on the Prepared path (src/ir/program/number-to-string-radix.ts). A
 // constant radix is read at compile time: outside 2–36 a catchable RangeError, 10 ToString, any other the native radix
-// body behind a guard that aborts by name where the body would print other digits than node (#7653). Any other radix
-// is converted and tested at run time (#7655, #8994). The RangeError constructor is reserved only where a program may
-// raise one.
+// body, whose digits are V8's (#7653). Any other radix is converted and tested at run time (#7655, #8994). The
+// RangeError constructor is reserved only where a program may raise one.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -18,7 +17,6 @@ import type { LegalizationProgram } from "../src/ir/program/dynamic-value-kinds.
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   runPrepared,
@@ -80,6 +78,18 @@ const AGREEING: readonly (readonly [string, string])[] = [
     "var out = new Number(0.5).toString(2) + new Number(-255.5).toString(2) + new Number(-255.5).toString(16) + new Number(3.552713678800501e-15).toString(2);",
   ],
   [
+    "fractions in a radix that is no power of 2 (#7653)",
+    `var out = ${["0.1", "0.5", "1 / 3", "123.456", "0.9999999999999999"].map((v) => [3, 7, 36].map((r) => `new Number(${v}).toString(${r})`).join(' + "," + ')).join(' + ";" + ')};`,
+  ],
+  [
+    "small fractions and 2^-349, 2^-449 (#7653)",
+    "var out = new Number(1e-15).toString(2) + new Number(5e-324).toString(2) + new Number(8.720301752336693e-106).toString(16) + new Number(6.879105134148699e-136).toString(32);",
+  ],
+  [
+    "integers beyond 2^53 - 1 (#7653)",
+    `var out = ${["9007199254740994", "1e21", "-1.7976931348623157e308"].map((v) => [2, 7, 16, 36].map((r) => `new Number(${v}).toString(${r})`).join(' + "," + ')).join(' + ";" + ')};`,
+  ],
+  [
     "a wrapper through a variable, with Number.prototype.toString as its own toString",
     "var w = new Number(255); w.toString = Number.prototype.toString; var v = w; var out = v.toString(16);",
   ],
@@ -116,33 +126,6 @@ var out = a + b + seen.v;`,
 
 describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () => {
   it.each(atBothLevels(AGREEING))("%s", (_name, program) => agrees(program), SLOW);
-});
-
-const ABORT = {
-  fraction: "Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)",
-  integer: "Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)",
-} as const;
-const ABORTS: readonly (readonly [string, string, string])[] = [
-  ["1e-15 in radix 2", "var out = new Number(1e-15).toString(2);", ABORT.fraction],
-  ["5e-324 in radix 2", "var out = new Number(5e-324).toString(2);", ABORT.fraction],
-  ["0.5 in radix 3", "var out = new Number(0.5).toString(3);", ABORT.fraction],
-  ["2^-349, below the radix-16 floor", "var out = new Number(8.720301752336693e-106).toString(16);", ABORT.fraction],
-  ["2^-449, below the radix-32 floor", "var out = new Number(6.879105134148699e-136).toString(32);", ABORT.fraction],
-  ["1e21 in radix 16", "var out = new Number(1e21).toString(16);", ABORT.integer],
-];
-
-describe("#7350 B3e — named run-time aborts", () => {
-  it.each(atBothLevels(ABORTS))(
-    "%s",
-    (_name, body, reason) => abortsAtRunTime(body + CALLS, runnerOptions(), reason, freshRealmOut),
-    SLOW,
-  );
-  it.each(
-    atBothLevels([
-      ["0.5 in radix 2", "var out = new Number(0.5).toString(2);"],
-      ["2^53 - 1 in radix 16", "var out = new Number(9007199254740991).toString(16);"],
-    ]),
-  )("the twin agrees: %s", (_name, body) => agrees(body), SLOW);
 });
 
 // (#8266) A typed number's method is GetV's (§7.3.3): it is read from the realm's Number.prototype, which a program

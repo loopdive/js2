@@ -63,10 +63,10 @@ These packages and calls are not those of #8815, so the figures cannot be compar
 | `new.target` in a program with `super(…)` | argparse | #8802, cause 5 |
 | a Node module or `process` is missing | js-sha256, uuid, object-hash, picocolors, fill-range, fflate | Node's modules, #8802 |
 | tagged template that is not a statement of its own | ansi-regex, strip-ansi, string-width, wrap-ansi, js-yaml | open |
-| `Number.parseInt`, `Number.parseFloat` | color-convert, color-string, ansi-styles, dot-prop | open |
+| `Number.parseInt`, `Number.parseFloat` | color-convert, color-string, ansi-styles, dot-prop | #8928 |
 | `super.member` in a class | entities, smol-toml, diff | open |
 | a call through the value of a built-in | ini, json5, date-fns | open |
 | a binding named `undefined` | is-regex, qs | open |
-| `Number.prototype.toString(36)` of a fraction | redux | open |
+| `Number.prototype.toString(36)` of a fraction | redux | #7653, with #8928 |
 | exports and default exports without a home or a plan | emoji-regex, he, eventemitter3, markdown-it, csv-parse, ramda | open |
 | one package each | the others | open |

@@ -32,7 +32,11 @@ import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-na
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DATE_CONTRACTS, DATE_TIME_METHODS, DATE_TO_STRING_METHOD } from "../../shared/contracts/date-components.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
-import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import {
+  ANNEX_B_STRING_FUNCTION_NAMES,
+  NUMBER_STRING_FUNCTION_NAMES,
+  URI_FUNCTION_NAMES,
+} from "../../shared/contracts/realm-string-functions.js";
 import { URI_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
 import {
   BUFFER_BIGINT_CONTRACTS,
@@ -109,12 +113,14 @@ import {
   type NativeRealmProperty,
   type UnheldKeys,
   intrinsicId,
+  UNHELD_ACCESS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
+  ERROR_PREPARE_STACK_TRACE,
 } from "../../runtime/contracts/realm-error-family.js";
 import { withErrorExtensions } from "../../runtime/contracts/realm-error-stack.js";
 import { unstoredOwnKeys } from "../../runtime/contracts/realm-own-misses.js";
@@ -184,6 +190,8 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
+  /** (#9105) Whether the program spells V8's hook `Error.prepareStackTrace`: the realm then runs what it sets. */
+  readonly preparesStackTrace?: true;
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
@@ -899,8 +907,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8586) The element functions, which only a keyed combinator names.
   { members: Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
   ASYNC_GENERATOR_FAMILY,
-  // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
-  { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
+  // (#8612) Annex B's global functions of a string, (#8928) parseInt and parseFloat, each alone; their contracts throw
+  // nothing.
+  {
+    members: [...ANNEX_B_STRING_FUNCTION_NAMES, ...NUMBER_STRING_FUNCTION_NAMES].map(intrinsicId),
+    contracts: new Set(),
+    base: [],
+  },
   // (#8572) The URI functions, each alone; a malformed string throws the realm's URIError.
   {
     members: URI_FUNCTION_NAMES.map(intrinsicId),
@@ -1096,8 +1109,9 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * data property is left out where its value is a row the realm does not hold, or (Math held as an identity) is no
  * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489) where the program can reach one and the
  * realm holds both its functions), and (#7354 G1) of the Error constructor those of `V8_ERROR_KEYS`, writable data
- * properties, that its row lacks ((#8804, #8927) the complete one and one whose program names a key have two). An identity-only row is omitted: an own miss in one
- * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
+ * properties, that its row lacks: (#8804, #8927) the complete row and that of a program which names a key have the two
+ * V8 holds, and (#9105) the hook is no missing key where the program spells it.
+ * An identity-only row is omitted: an own miss in one aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
  * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A read of a bound function may inherit every key of
  * `V8_ERROR_KEYS`, a held one too: the realm gives it Function.prototype, not its target's [[Prototype]] (#8133).
  */
@@ -1115,7 +1129,9 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     const keys = [
       ...[...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value),
       ...(id === ERROR_ID
-        ? [...V8_ERROR_KEYS].filter((name) => !properties.some(({ key }) => key.value === name))
+        ? [...(description.preparesStackTrace ? HELD_V8_ERROR_KEYS : V8_ERROR_KEYS)].filter(
+            (name) => !properties.some(({ key }) => key.value === name),
+          )
         : []),
     ];
     if (keys.length === 0) return [];
@@ -1182,11 +1198,12 @@ function globalObjectKeys(
   const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
-  const { stored: names = [], live: writtenNames = [], unseeded = [] } = globalNamesOf(startup) ?? {};
+  const { stored: names = [], live: writtenNames = [], unseeded = [], pinned = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
   if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeName(key) && !live.includes(key)))
     fail("a global-object property read names a global the realm holds");
+  const replaceable = live.filter((name) => !pinned.includes(name));
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
   const readsNames = whole || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
@@ -1200,16 +1217,28 @@ function globalObjectKeys(
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
     for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
-    return { declared: stored, builtins: names, live, unseeded };
+    return { declared: stored, builtins: names, live: replaceable, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
     declared,
     realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
     builtins: readsNames ? "all" : names,
-    live,
+    live: replaceable,
     unseeded,
   };
 }
+/**
+ * (#9105) Whether the program names V8's hook where the source survey sees it, which then has the reads of `stack` call it
+ * (`dynamic-error-stack.ts`). A write under a name the compiler put together (`"prepare" + "StackTrace"`) asks for an
+ * unheld key, unlike one of a spelled name.
+ */
+const spellsPrepareStackTrace = (uses: readonly Use[]): boolean => {
+  const named = uses.filter(({ constantKey }) => constantKey === ERROR_PREPARE_STACK_TRACE);
+  return (
+    named.length > 0 &&
+    !named.some(({ feature, selector }) => feature === "js.object.unheld" && selector === UNHELD_ACCESS.write)
+  );
+};
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -1254,6 +1283,7 @@ function calculate(
     ...(completeRows.length ? { completeRows } : {}),
     restrictedFunctionAccessors:
       whole || access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
+    ...(spellsPrepareStackTrace(access.uses) ? { preparesStackTrace: true as const } : {}),
     ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

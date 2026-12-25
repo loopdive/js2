@@ -1,7 +1,9 @@
 ---
 id: 7119
 title: "IR: brand-dispatch wrapper for method calls on dynamic receivers (host-free lanes)"
-status: in-review
+status: done
+completed: 2026-10-29
+pr: 6970
 sprint: current
 created: 2026-10-22
 updated: 2026-10-29

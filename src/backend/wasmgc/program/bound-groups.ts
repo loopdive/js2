@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -206,7 +207,7 @@ export function planGroups(
         cache.set(ops, out);
         for (const [i, op] of ops.entries()) {
           const site = match(complete, slots, receiver, ops, i, op);
-          if (!site || site.keys.some((k) => !cells.has(k))) {
+          if (!site || site.keys.some((k) => !cells.has(k)) || forcesMiss()) {
             out.push(rewriteChildren(op, rewrite));
             continue;
           }

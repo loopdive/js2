@@ -356,7 +356,7 @@ export function reserveNativeRealmRegExpMatch(
   if (!text) throw new Error("native RegExp matcher requires UTF-16 storage");
   // A pattern made at run time may need the linear search; a literal's program tells.
   const linearSearch = regexp.construct !== undefined || literals.programs.some(mayNeedLinearSearch);
-  const vm = reserveNativeStaticRegExpVm(tx, key, text, words, linearSearch);
+  const vm = reserveNativeStaticRegExpVm(tx, key, text, words, literals.programs, linearSearch);
   const EXT = { kind: "externref" } as const;
   const I32 = { kind: "i32" } as const;
   const matchSignature = (result: ValType) => ({ params: [EXT, EXT, { kind: "f64" } as const], results: [result] });
