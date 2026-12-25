@@ -630,8 +630,7 @@ function ordinaryObjectStatic(
     case "defineProperties": {
       // The realm defines the whole map: it stores entries alone.
       const define = defineProperties(b, instr, "defineProperties", first, second);
-      const supported = unlessStringObject(b, instr, b.program, first, undefined, define);
-      return onObject(unlessUnheldOwnKey(b, instr, b.program, first, undefined, supported));
+      return onObject(unlessStringObject(b, instr, b.program, first, undefined, define));
     }
     case "fromEntries":
       return objectFromEntries(b, instr, first)(result);

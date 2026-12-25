@@ -15,7 +15,13 @@ import { carried, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, isUncoercible, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
-import { byKernelObject, ownKeyList, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import {
+  byKernelObject,
+  ownKeyList,
+  unlessStringObject,
+  unlessUnheldOwnKey,
+  wherePartialPrototype,
+} from "./own-property-guards.js";
 import { withProxies } from "./proxy-dispatch.js";
 
 /**
@@ -68,9 +74,24 @@ export function defineProperties(
 ): Arm {
   const unchanged: Arm = (r) => [carried(object, r)];
   const indexed: Arm = (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r);
-  const ordinary =
-    (properties: IrValueId): Arm =>
-    (r) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(r)];
+  const ordinary = (properties: IrValueId): Arm => {
+    const define: Arm = (r) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(r)];
+    return name === "create"
+      ? define
+      : wherePartialPrototype(
+          b,
+          instr,
+          b.program,
+          object,
+          (r) => [...refuseUnheldKeys(properties), ...define(r)],
+          define,
+        );
+  };
+  /** The abort where the prototype `object` lacks a property of its own that `properties` names. */
+  const refuseUnheldKeys = (properties: IrValueId): IrInstr[] =>
+    forEachKey(b, instr, "defined key", ownKeyList(b, instr, b.program, properties, "js.object.own-keys"), (key) =>
+      unlessUnheldOwnKey(b, instr, b.program, object, { key, known: undefined }, unchanged)(b.fresh()),
+    );
   const byTarget = (typedArray: Arm, other: Arm): Arm =>
     name === "defineProperties" && holdsFamily(b.program, "typedArray")
       ? whereBranded(b, instr, object, REALM_BRAND.typedArray, typedArray, other)

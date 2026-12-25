@@ -105,6 +105,9 @@ const PARTIAL_PROTOTYPES = [
   },
 ] as const;
 
+const partialPrototypes = (program: LegalizationProgram) =>
+  PARTIAL_PROTOTYPES.filter(({ families }) => families.some((family) => holdsFamily(program, family)));
+
 /**
  * An own-property operation on `object` that the realm could answer "absent" for a property it lacks is the run-time
  * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property `property`
@@ -122,13 +125,12 @@ export function unlessUnheldOwnKey(
   then: Arm,
 ): Arm {
   const known = property?.known;
-  const partial = PARTIAL_PROTOTYPES.filter(
-    ({ families, unheld }) =>
-      families.some((family) => holdsFamily(program, family)) && (known === undefined || unheld.has(known)),
-  ).map(({ id, reason }) => () => {
-    const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
-    return property === undefined ? owner : whereUnheld(b, owner, object, property.key);
-  });
+  const partial = partialPrototypes(program)
+    .filter(({ unheld }) => known === undefined || unheld.has(known))
+    .map(({ id, reason }) => () => {
+      const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
+      return property === undefined ? owner : whereUnheld(b, owner, object, property.key);
+    });
   const computed = property !== undefined && known === undefined ? property.key : undefined;
   const symbols = computed === undefined ? [] : unheldSymbolKeyTests(b, instr, program, object, computed);
   const supported =
@@ -139,6 +141,24 @@ export function unlessUnheldOwnKey(
   return computed !== undefined && b.kinds.kindsOf(computed).includes("symbol")
     ? (r) => [...readSpelledValues(b, heldSpelledValues(program, b.admitted), program.objects), ...guarded(r)]
     : guarded;
+}
+
+/**
+ * (#9574) `partial` where `object` is one of {@link PARTIAL_PROTOTYPES}, else `other`. For an operation on several keys:
+ * its {@link unlessUnheldOwnKey} without a key would abort for every one of them.
+ */
+export function wherePartialPrototype(
+  b: ChainBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  object: IrValueId,
+  partial: Arm,
+  other: Arm,
+): Arm {
+  const ids = partialPrototypes(program).map(({ id }) => id);
+  return ids.length === 0
+    ? other
+    : builtinMethodChain(b, [() => identityTest(b, instr, ids, object, partial)], other, CARRIER);
 }
 
 /** (#8547) The chain of `tests` before `then`, each holding only where `object` does not store `key`. */
