@@ -184,7 +184,7 @@ describe("#8812: the proof is Node's own list of keys", () => {
     expect(mayOwnUnmodelled("%Int8Array%", "extend")).toBe(false);
     expect(mayOwnUnmodelled("%Int8Array%", "BYTES_PER_ELEMENT")).toBe(false);
     expect(mayOwnUnmodelled("%Number%", "isNaN")).toBe(false);
-    expect(mayOwnUnmodelled("%Number%", "parseFloat")).toBe(true);
+    expect(mayOwnUnmodelled("%Number%", "parseFloat")).toBe(false);
     expect(mayOwnUnmodelled("%TypeError%", "extend")).toBe(false);
     expect(mayOwnUnmodelled("%SharedArrayBuffer%", "extend")).toBe(true);
   });
