@@ -51,8 +51,13 @@ Object.defineProperty(Object.prototype, "to" + "String", saved);`,
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
-it("a program that can put the name on the global object is refused, not answered from Object.prototype", async () => {
+it("(#9254) a name a function puts on the global object is read from there", async () => {
   const shadowed = `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`;
+  await agreesWithNode(shadowed, true, runnerOptions());
+});
+
+it("a program that puts the name on an alias of the global object is refused, not answered from Object.prototype", async () => {
+  const shadowed = `var g = globalThis; g.toString = function () { return "mine"; }; var out = toString();`;
   expect(await refusal(shadowed, runnerOptions())).toContain("toString");
 });
 

@@ -47,6 +47,10 @@ Measured 2026-12-25 on the IR path, standalone, on top of #9196 and #9229 (PRs 9
 that name the global object's conversions, 34 pass. Two of the others are the files above, which wait for the `eval`
 work of #9259; the last two (`String/prototype/normalize/return-abrupt-from-this*.js`) fail on main 3c14229844 too.
 
-Four older tests expected the abort, the host's tag or the refusal, and now compare with node: 7586, 7609, 8751, 8376.
+Older tests that expected the abort, the host's tag or the refusal now compare with node: 7586, 7608, 7609, 7737, 8376,
+8751 and 9090.
+
+Limit: a write through another name of the global object (`var g = globalThis; g.toString = f; toString()`) still refuses
+by name.
 
 Tests: `tests/issue-9254-global-object-text.test.ts`.
