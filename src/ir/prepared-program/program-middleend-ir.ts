@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
-import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-call-plan.js";
+import {
+  preparedCallPlan,
+  type PreparedCallHeat,
+} from "../analysis/prepared-call-plan.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
@@ -10,6 +13,7 @@ import type { IrFunction, IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
+import { shareLoops } from "../passes/share-loops.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { type GvnCounters } from "../passes/gvn-core.js";
@@ -31,6 +35,7 @@ import {
   type PreparedIrProgramProducerInput,
 } from "./program.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program-abi.js";
+import type { IrDerivedUnitProvenance } from "../identity.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrPreparationControls } from "../program/controls.js";
 export type { IrPreparationControls } from "../program/controls.js";
@@ -45,57 +50,86 @@ export function optimizePreparedIrProgramIr(
   allocations: AllocSiteRegistry,
   controls: IrPreparationControls,
   counters: GvnCounters,
-  runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
+  runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [
+    input.policy,
+  ],
   inlineHeat?: PreparedCallHeat,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
-  const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
+  const nativeNumbers =
+    standalone &&
+    numberBoundary?.box === "native" &&
+    numberBoundary.unbox === "native";
   // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
   const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   // A number stored into a field of a record that is gone needs no box.
   const withoutLocalRecords = (fn: IrFunction): IrFunction => {
     const scalar = scalarizeRecords(fn);
-    return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
+    return scalar === fn || !nativeNumbers
+      ? scalar
+      : forwardBoxedNumbers(scalar);
   };
-  const { optimizes, jamsLoops, recursionLevels } = buildLimits(controls.prefer);
-  const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validate, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } =
-    functionPasses(
-      {
-        standalone,
-        nativeNumbers,
-        nativeBoolean,
-        gvnMode,
-        jamsLoops,
-        batch: input.policy.stringConcatMany?.batch ?? "off",
+  const { optimizes, jamsLoops, recursionLevels } = buildLimits(
+    controls.prefer,
+  );
+  const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } =
+    controls;
+  const {
+    hygiene,
+    validate,
+    validateStep,
+    withoutBoxes,
+    beforeInlining,
+    unrolled,
+    afterInlining,
+    finished,
+  } = functionPasses(
+    {
+      standalone,
+      nativeNumbers,
+      nativeBoolean,
+      gvnMode,
+      jamsLoops,
+      batch: input.policy.stringConcatMany?.batch ?? "off",
+      verifyDominanceNaive,
+      verifyIntermediateAllocations,
+      // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+      validatesSteps:
+        preparedValidationEnabled() ||
+        verifyIntermediateAllocations ||
         verifyDominanceNaive,
-        verifyIntermediateAllocations,
-        // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
-        validatesSteps: preparedValidationEnabled() || verifyIntermediateAllocations || verifyDominanceNaive,
-      },
-      { allocations, counters, finished: new Set() },
-    );
+    },
+    { allocations, counters, finished: new Set() },
+  );
   // New lists: the caller froze its own ones, but not yet what they hold.
   if (!optimizes)
     return finishOptimization(
       { ...input, derivedUnits: [...input.derivedUnits] },
-      withCheckedUnions({ ...input.ir, functions: input.ir.functions.map(validate) }),
+      withCheckedUnions({
+        ...input.ir,
+        functions: input.ir.functions.map(validate),
+      }),
       allocations,
       controls,
     );
   const hygienic = input.ir.functions.map(beforeInlining);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
-  const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
+  const hotCalls =
+    standalone && inlineHeat
+      ? preparedCallPlan(hygienic, inlineHeat)
+      : undefined;
   const inlined = {
     ...input.ir,
     ...inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
       cfg: true,
       hotCalls,
       // Preserve the call identity used for fused WasmGC property reads.
-      sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
+      sharedReadBase: input.derivedUnits.find(
+        (unit) => unit.role === "runtime-support:property-read-base",
+      )?.id,
       integerPredicates: standalone,
     }),
   };
@@ -104,7 +138,8 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
+        const whole =
+          fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
         const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
       }),
@@ -113,34 +148,67 @@ export function optimizePreparedIrProgramIr(
   );
   const derivedUnits = [...input.derivedUnits];
   const ownerOf = preparedIrProgramOwners(input);
-  const cloneOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
+  const derivedOwners = new Map<IrUnitId, PreparedIrProgramOwner>();
+  /** A function that a pass made belongs to the owner of the one it was made from. */
+  const adopt = (record: IrDerivedUnitProvenance): void => {
+    const owner =
+      derivedOwners.get(record.parentId) ?? ownerOf(record.parentId);
+    if (!owner)
+      throw new PreparedIrProgramInvariantError(
+        "invalid-prepared-data",
+        `${record.id} has no original owner`,
+      );
+    derivedOwners.set(record.id, owner);
+    derivedUnits.push({
+      ...record,
+      sourceId: owner.location.sourceId,
+      terminalOwnerId: owner.unitId,
+    });
+  };
   for (const [unitId, record] of mono.cloneUnitProvenance) {
-    if (record.id !== unitId || mono.cloneOrigins.get(unitId) !== record.parentId || !mono.cloneSignatures.has(unitId))
+    if (
+      record.id !== unitId ||
+      mono.cloneOrigins.get(unitId) !== record.parentId ||
+      !mono.cloneSignatures.has(unitId)
+    )
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `monomorphization clone ${unitId} has contradictory provenance`,
       );
-    const owner = cloneOwners.get(record.parentId) ?? ownerOf(record.parentId);
-    if (!owner)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `monomorphization clone ${unitId} has no original owner`,
-      );
-    cloneOwners.set(unitId, owner);
-    derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
+    adopt(record);
   }
   const tagged = withCheckedUnions({ ...inlined, ...mono.module });
   const planned = standalone
-    ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
+    ? specializePreparedKindTests(
+        tagged.functions,
+        input.policy.booleanBoundary?.unbox === "native",
+      )
     : tagged.functions;
   const reentryOf = reentryIn(planned);
   const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
   const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
     const leadsBack = reentryOf(fn);
-    const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
-    return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
+    const optimized = afterInlining(
+      staticArrays(unrolled(fn), leadsBack, allocations),
+    );
+    return finished(
+      unfoldRecursion(optimized, recursionLevels, leadsBack, allocations),
+    );
   });
-  return finishOptimization({ ...input, derivedUnits }, { ...tagged, functions }, allocations, controls);
+  const shared =
+    controls.sharesLoops && shareLoops(functions, controls.sharesLoops);
+  shared?.added.forEach(adopt);
+  const all = shared
+    ? shared.functions.map((fn, index) =>
+        fn === functions[index] ? fn : validate(hygiene(fn)),
+      )
+    : functions;
+  return finishOptimization(
+    { ...input, derivedUnits },
+    { ...tagged, functions: all },
+    allocations,
+    controls,
+  );
 }
 
 /** `ir`, unless it unites types that no backend can hold in one value. */
@@ -156,7 +224,10 @@ function withCheckedUnions(ir: IrModule): IrModule {
 
 /** What the backends read about the functions as they are now. */
 function finishOptimization(
-  { inventory, derivedUnits }: Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">,
+  {
+    inventory,
+    derivedUnits,
+  }: Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">,
   ir: IrModule,
   allocations: AllocSiteRegistry,
   controls: IrPreparationControls,

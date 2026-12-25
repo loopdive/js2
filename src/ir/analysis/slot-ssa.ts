@@ -35,7 +35,8 @@ import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
 type IrBranch = IrInstrIf | IrInstrIfStmt;
-export const isIrLoop = (instr: IrInstr): instr is IrLoop => instr.kind === "for.loop" || instr.kind === "while.loop";
+export const isIrLoop = (instr: IrInstr): instr is IrLoop =>
+  instr.kind === "for.loop" || instr.kind === "while.loop";
 
 /** Where a slot gets a value. */
 export type SlotValue =
@@ -71,9 +72,27 @@ export interface SlotSsa {
 }
 
 /** The definition that `def` has the value of. */
-export const unguarded = (def: SlotDef): SlotValue => (def.kind === "guarded" ? def.tested : def);
+export const unguarded = (def: SlotDef): SlotValue =>
+  def.kind === "guarded" ? def.tested : def;
 
-const testsOf = (def: SlotDef): number => (def.kind === "guarded" ? def.tests : 0);
+/** Every way to `def` writes the slot in the same pass of `loop`, for a slot that `loop` writes. */
+export function isWrittenInPass(
+  def: SlotDef,
+  loop: IrLoop,
+  seen = new Set<SlotDef>(),
+): boolean {
+  const value = unguarded(def);
+  if (value.kind !== "merge") return value.kind === "write";
+  if (seen.has(value)) return true;
+  seen.add(value);
+  return (
+    value.loop !== loop &&
+    value.inputs.every((input) => isWrittenInPass(input, loop, seen))
+  );
+}
+
+const testsOf = (def: SlotDef): number =>
+  def.kind === "guarded" ? def.tests : 0;
 
 const ENTRY: SlotDef = { kind: "entry" };
 const UNKNOWN: SlotDef = { kind: "unknown" };
@@ -89,8 +108,13 @@ interface Exits {
 type EffectsCache = Map<IrInstr, ReturnType<typeof effectsOf>>;
 
 /** Whether an instruction of `fn` touches slots that it does not name: `raw.wasm`, or a generator operation. */
-export function hidesSlotUses(fn: IrFunction, effects: EffectsCache = new Map()): boolean {
-  return fn.blocks.some(({ instrs }) => instrs.some((instr) => effectsOf(instr, effects).allSlots));
+export function hidesSlotUses(
+  fn: IrFunction,
+  effects: EffectsCache = new Map(),
+): boolean {
+  return fn.blocks.some(({ instrs }) =>
+    instrs.some((instr) => effectsOf(instr, effects).allSlots),
+  );
 }
 
 /**
@@ -99,12 +123,16 @@ export function hidesSlotUses(fn: IrFunction, effects: EffectsCache = new Map())
  * instruction that touches slots it does not name (`raw.wasm`, generator ops).
  * With the definitions of the values, it says what the branches in front of a read tested.
  */
-export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>): SlotSsa | undefined {
+export function slotSsaOf(
+  fn: IrFunction,
+  defs?: ReadonlyMap<IrValueId, IrInstr>,
+): SlotSsa | undefined {
   const effects: EffectsCache = new Map();
   if (fn.asyncPlan || hidesSlotUses(fn, effects)) return undefined;
 
   const slotCount = fn.slots?.length ?? 0;
-  const unknownState = (): SlotDef[] => new Array<SlotDef>(slotCount).fill(UNKNOWN);
+  const unknownState = (): SlotDef[] =>
+    new Array<SlotDef>(slotCount).fill(UNKNOWN);
   const reaching = new Map<IrValueId, SlotDef>();
   const exits = new Map<IrLabelId, Exits>();
   const exitsOf = (label: IrLabelId): Exits => {
@@ -123,8 +151,17 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
       const def = guarded[test.slot]!;
       const tested = unguarded(def);
       // The slot may have been written since the comparison read it.
-      const isTested = test.reads.every((read) => unguarded(reaching.get(read)!) === tested);
-      if (isTested) guarded[test.slot] = { kind: "guarded", def, test, tested, tests: testsOf(def) + 1 };
+      const isTested = test.reads.every(
+        (read) => unguarded(reaching.get(read)!) === tested,
+      );
+      if (isTested)
+        guarded[test.slot] = {
+          kind: "guarded",
+          def,
+          test,
+          tested,
+          tests: testsOf(def) + 1,
+        };
     }
     return guarded;
   };
@@ -134,7 +171,10 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
     for (const instr of buffer) {
       switch (instr.kind) {
         case "slot.read":
-          reaching.set(instr.result!, state ? state[instr.slotIndex]! : UNKNOWN);
+          reaching.set(
+            instr.result!,
+            state ? state[instr.slotIndex]! : UNKNOWN,
+          );
           break;
         case "slot.write":
           if (state) state[instr.slotIndex] = { kind: "write", write: instr };
@@ -150,12 +190,18 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
         case "if":
         case "if.stmt":
           state = join(
-            [walk(instr.then, guard(state, instr.cond, true)), walk(instr.else, guard(state, instr.cond, false))],
+            [
+              walk(instr.then, guard(state, instr.cond, true)),
+              walk(instr.else, guard(state, instr.cond, false)),
+            ],
             instr,
           );
           break;
         case "labeled.block":
-          state = join([walk(instr.body, state), ...exitsTo(instr.label, "break")]);
+          state = join([
+            walk(instr.body, state),
+            ...exitsTo(instr.label, "break"),
+          ]);
           break;
         case "while.loop":
         case "for.loop":
@@ -180,7 +226,10 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
     let afterCond: State;
     let back: State;
     if (loop.kind === "while.loop" && loop.postCond) {
-      const afterBody = join([walk(loop.body, header), ...exitsTo(loop.loopLabel, "continue")]);
+      const afterBody = join([
+        walk(loop.body, header),
+        ...exitsTo(loop.loopLabel, "continue"),
+      ]);
       afterCond = walk(loop.cond, afterBody);
       back = guard(afterCond, loop.condValue, true);
     } else {
@@ -189,27 +238,38 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
         walk(loop.body, guard(afterCond, loop.condValue, true)),
         ...exitsTo(loop.loopLabel, "continue"),
       ]);
-      back = loop.kind === "for.loop" ? walk(loop.update, afterBody) : afterBody;
+      back =
+        loop.kind === "for.loop" ? walk(loop.update, afterBody) : afterBody;
     }
     if (back) for (const [slot, inputs] of merges) inputs.push(back[slot]!);
-    const after = join([guard(afterCond, loop.condValue, false), ...exitsTo(loop.loopLabel, "break")]);
+    const after = join([
+      guard(afterCond, loop.condValue, false),
+      ...exitsTo(loop.loopLabel, "break"),
+    ]);
     return before ? after : null;
   };
 
   /** Everything `instr` writes becomes unknown; its reads and its jumps out see that frozen state. */
   const walkUnmodelled = (instr: IrInstr, before: State): State => {
     const frozen = before ? before : unknownState();
-    for (const slot of effectsOf(instr, effects).writeSlots) frozen[slot] = UNKNOWN;
+    for (const slot of effectsOf(instr, effects).writeSlots)
+      frozen[slot] = UNKNOWN;
     forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "slot.read") reaching.set(nested.result!, frozen[nested.slotIndex]!);
-      else if (nested.kind === "br.label") exitsOf(nested.label)[nested.mode].push([...frozen]);
+      if (nested.kind === "slot.read")
+        reaching.set(nested.result!, frozen[nested.slotIndex]!);
+      else if (nested.kind === "br.label")
+        exitsOf(nested.label)[nested.mode].push([...frozen]);
     });
     return before ? frozen : null;
   };
 
   /** The states at the end of the blocks that branch to a block which is still to be walked. */
-  const entries = new Map<IrBlockId, State[]>(fn.blocks.map(({ id }) => [id, []]));
-  entries.get(fn.blocks[0]!.id)!.push(new Array<SlotDef>(slotCount).fill(ENTRY));
+  const entries = new Map<IrBlockId, State[]>(
+    fn.blocks.map(({ id }) => [id, []]),
+  );
+  entries
+    .get(fn.blocks[0]!.id)!
+    .push(new Array<SlotDef>(slotCount).fill(ENTRY));
   for (const { id, instrs, terminator } of fn.blocks) {
     const after = walk(instrs, join(entries.get(id)!));
     entries.delete(id);
@@ -244,7 +304,8 @@ function join(states: readonly State[], branch?: IrBranch): State {
 
 function joinDefs(inputs: readonly SlotDef[], branch?: IrBranch): SlotDef {
   const value = unguarded(inputs[0]!);
-  if (inputs.some((input) => unguarded(input) !== value)) return { kind: "merge", branch, inputs };
+  if (inputs.some((input) => unguarded(input) !== value))
+    return { kind: "merge", branch, inputs };
   return inputs.reduce(sharedDef);
 }
 
@@ -252,7 +313,8 @@ function joinDefs(inputs: readonly SlotDef[], branch?: IrBranch): SlotDef {
 function sharedDef(one: SlotDef, other: SlotDef): SlotDef {
   let [longer, shorter] = [one, other];
   while (longer !== shorter) {
-    if (testsOf(longer) < testsOf(shorter)) [longer, shorter] = [shorter, longer];
+    if (testsOf(longer) < testsOf(shorter))
+      [longer, shorter] = [shorter, longer];
     // Two different definitions of one value are not both without a test.
     longer = (longer as SlotGuard).def;
   }

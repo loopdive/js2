@@ -1,10 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { RecordRole } from "./record-roles.js";
-import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
+import type {
+  FuncHandle,
+  TypeHandle,
+  ValType,
+  LocalDef,
+  Instr,
+} from "./instructions.js";
 import type { NeutralInstr } from "./neutral-instructions.js";
 
-export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
+export type TypeDef =
+  | FuncTypeDef
+  | StructTypeDef
+  | ArrayTypeDef
+  | RecGroupDef
+  | SubTypeDef;
 
 export interface FuncTypeDef {
   kind: "func";
@@ -145,12 +156,18 @@ export interface RealmCopySlots {
    * The dispatch of the unmodelled rows, which stops for a value of any realm: the first realm's stop. Each realm has
    * its own of the rows' stops, so a trap's innermost frame names the realm.
    */
-  readonly unmodelled?: { readonly dispatch: FuncHandle; readonly stops: readonly FuncHandle[] };
+  readonly unmodelled?: {
+    readonly dispatch: FuncHandle;
+    readonly stops: readonly FuncHandle[];
+  };
   /**
    * Functions that run in the realm of their parameter `callee`: a built-in function's [[Realm]]; their caller's, where
    * it is a proxy, whose own steps (its TypeErrors) are the running realm's; else the module's own, a source function's.
    */
-  readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
+  readonly routed: readonly {
+    readonly handle: FuncHandle;
+    readonly callee: number;
+  }[];
   /** The proxy carrier, where the realm holds proxies. */
   readonly proxies?: TypeHandle;
   /**
@@ -160,10 +177,16 @@ export interface RealmCopySlots {
    */
   readonly refusals: readonly {
     readonly handle: FuncHandle;
-    readonly receivers: readonly { readonly receiver: readonly NeutralInstr[]; readonly abort?: FuncHandle }[];
+    readonly receivers: readonly {
+      readonly receiver: readonly NeutralInstr[];
+      readonly abort?: FuncHandle;
+    }[];
   }[];
   /** The global object's key table, and a copy's: the realm's keys, none that the program's Scripts declare. */
-  readonly globalKeys?: { readonly global: number; readonly init: readonly NeutralInstr[] };
+  readonly globalKeys?: {
+    readonly global: number;
+    readonly init: readonly NeutralInstr[];
+  };
 }
 
 /** `I`: what the bodies are written in, `NeutralInstr` before the backend lowers a Prepared program. */
@@ -190,7 +213,7 @@ export type ImportDesc =
   | { kind: "func"; typeIdx: TypeHandle }
   | { kind: "table"; elementType: string; min: number; max?: number }
   | { kind: "global"; type: ValType; mutable: boolean }
-  | { kind: "memory"; min: number; max?: number }
+  | { kind: "memory"; min: number; max?: number; shared?: true }
   | { kind: "tag"; typeIdx: TypeHandle };
 
 export interface WasmExport {

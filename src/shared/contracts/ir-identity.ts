@@ -14,7 +14,9 @@ export type IrUnitId = string & { readonly [irUnitIdBrand]: "IrUnitId" };
 /** Canonical identity for one class declaration or expression. */
 export type IrClassId = string & { readonly [irClassIdBrand]: "IrClassId" };
 /** Canonical identity for one program ABI intention. */
-export type IrBindingId = string & { readonly [irBindingIdBrand]: "IrBindingId" };
+export type IrBindingId = string & {
+  readonly [irBindingIdBrand]: "IrBindingId";
+};
 
 export type IrLexicalOwnerId = IrUnitId | IrClassId;
 /** Structural function identity plus its temporary compatibility/reference label. */
@@ -57,7 +59,9 @@ export type IrSyntheticUnitRole =
   | "runtime-support:property-read-base"
   | "ir-async-state"
   | IrLiftedBodyRole
-  | "monomorphization-clone";
+  | "monomorphization-clone"
+  | "loop-launch"
+  | "loop-share";
 export interface CreateDerivedIrUnitIdInput {
   readonly parentId: IrSourceId | IrLexicalOwnerId;
   readonly role: IrSyntheticUnitRole;
@@ -66,7 +70,13 @@ export interface CreateDerivedIrUnitIdInput {
 
 export interface CreateIrBindingIdInput {
   readonly ownerId: IrSourceId | IrUnitId | IrClassId;
-  readonly domain: "callable" | "global" | "type" | "export" | "class" | "support";
+  readonly domain:
+    | "callable"
+    | "global"
+    | "type"
+    | "export"
+    | "class"
+    | "support";
   readonly role: string;
   readonly ordinal?: number;
 }

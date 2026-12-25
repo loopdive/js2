@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { BuildPreference } from "../../shared/contracts/build-preference.js";
+import type { LoopSharing } from "../passes/share-loops.js";
 import type { IrGvnMode } from "../passes/contracts/gvn.js";
 
 export interface IrPreparationControls {
@@ -13,4 +14,6 @@ export interface IrPreparationControls {
   readonly prefer?: BuildPreference;
   /** (#9356) The program checks at run time what the compiler has proven. For tests. */
   readonly checkProofs?: boolean;
+  /** (#8599) Loops with independent passes get a form that threads can run. For a host that has some. */
+  readonly sharesLoops?: LoopSharing;
 }

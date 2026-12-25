@@ -9,8 +9,14 @@ import type {
   WasmFunction,
   WasmModule,
 } from "../ir/types.js";
-import { indexPhysicalTypes, planPhysicalTypeSection } from "../wasm/physical/type-layout.js";
-import { type BranchHint, writeBranchHintSection } from "./branch-hint-section.js";
+import {
+  indexPhysicalTypes,
+  planPhysicalTypeSection,
+} from "../wasm/physical/type-layout.js";
+import {
+  type BranchHint,
+  writeBranchHintSection,
+} from "./branch-hint-section.js";
 import { WasmEncoder } from "./encoder.js";
 import { withoutSymbolIds } from "./debug-names.js";
 import {
@@ -31,7 +37,12 @@ import {
   vIdx,
   vSignature,
 } from "./index-validation.js";
-import { encodeInstr, encodeInstrArray, makeInstrArrayEmitCache, setInstrArrayEmitCache } from "./instr-encoding.js";
+import {
+  encodeInstr,
+  encodeInstrArray,
+  makeInstrArrayEmitCache,
+  setInstrArrayEmitCache,
+} from "./instr-encoding.js";
 import { OP, SECTION, TYPE } from "./opcodes.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { encodeTypeDef, encodeValType, groupLocals } from "./type-encoding.js";
@@ -71,11 +82,19 @@ export function computeRecGroups(
   types: TypeDef[],
   forcedGroups: ReadonlyArray<readonly [number, number]> = [],
 ): Array<[number, number]> {
-  return planPhysicalTypeSection(indexPhysicalTypes(types), forcedGroups).groups.map(({ start, end }) => [start, end]);
+  return planPhysicalTypeSection(
+    indexPhysicalTypes(types),
+    forcedGroups,
+  ).groups.map(({ start, end }) => [start, end]);
 }
 
 /** How many entries of a module another one carries already (#8635). */
-export type ModuleStart = Readonly<Record<"types" | "functions" | "tags" | "globals" | "declaredFuncRefs", number>>;
+export type ModuleStart = Readonly<
+  Record<
+    "types" | "functions" | "tags" | "globals" | "declaredFuncRefs",
+    number
+  >
+>;
 
 /** Emit a complete Wasm binary from an IR module, or what comes after its `start` (for `appendModule`). */
 export function emitBinary(mod: WasmModule, start?: ModuleStart): Uint8Array {
@@ -89,7 +108,10 @@ export function emitBinary(mod: WasmModule, start?: ModuleStart): Uint8Array {
  * relocatable object writer (`emitObject`) adds its linking metadata to this.
  */
 export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
-  const { binary, relocations, codeSectionIndex, layout } = emitBinaryInternal(mod, "relocatable");
+  const { binary, relocations, codeSectionIndex, layout } = emitBinaryInternal(
+    mod,
+    "relocatable",
+  );
   return { binary, relocations, codeSectionIndex, layout };
 }
 
@@ -113,14 +135,23 @@ function emitBinaryInternal(
 ): EmitResult & RelocatableEmitResult {
   const relocations: CodeRelocation[] = [];
   try {
-    setValidationCtx(readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod));
+    setValidationCtx(
+      readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod),
+    );
     // #1916/#2710 — resolve the final index layout once, at serialization: the
     // single point that sees the fully-settled index space (post late imports,
     // post DCE). All func/global references below dereference through it.
     const finalLayout = resolveLayout(mod);
-    setIndexResolution({ layout: finalLayout, relocations: encoding === "relocatable" ? relocations : null });
+    setIndexResolution({
+      layout: finalLayout,
+      relocations: encoding === "relocatable" ? relocations : null,
+    });
     setInstrArrayEmitCache(null);
-    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain", start);
+    const emitted = emitBinaryWithSourceMapUnguarded(
+      mod,
+      encoding !== "plain",
+      start,
+    );
     return { ...emitted, relocations, layout: finalLayout };
   } finally {
     setValidationCtx(null);
@@ -129,7 +160,8 @@ function emitBinaryInternal(
   }
 }
 
-type UnguardedEmitResult = EmitResult & Pick<RelocatableEmitResult, "codeSectionIndex">;
+type UnguardedEmitResult = EmitResult &
+  Pick<RelocatableEmitResult, "codeSectionIndex">;
 
 /** The module without the entries before `start`. Types stay, because the groups of a type section need all of them. */
 const entriesAfter = (mod: WasmModule, start: ModuleStart): WasmModule => ({
@@ -164,14 +196,24 @@ function emitBinaryWithSourceMapUnguarded(
   emitStartSection(mod, enc);
   emitElementSection(mod, enc);
   emitDataCountSection(mod, enc);
-  const codeSectionIndex = emitCodeSection(mod, enc, recordBodies, sourceMapEntries, start !== undefined);
+  const codeSectionIndex = emitCodeSection(
+    mod,
+    enc,
+    recordBodies,
+    sourceMapEntries,
+    start !== undefined,
+  );
   emitDataSection(mod, enc);
   emitNameSection(whole, enc);
 
   return { binary: enc.finish(), sourceMapEntries, codeSectionIndex };
 }
 
-function emitTypeSection(mod: WasmModule, enc: WasmEncoder, first: number): void {
+function emitTypeSection(
+  mod: WasmModule,
+  enc: WasmEncoder,
+  first: number,
+): void {
   if (mod.types.length <= first) return;
   // Compute rec-group boundaries: any type with a forward reference (typeIdx > self)
   // must share a rec group with the referenced types so that WasmGC validation
@@ -181,10 +223,17 @@ function emitTypeSection(mod: WasmModule, enc: WasmEncoder, first: number): void
   // placeholder — fails with "Type index N is out of bounds" because each
   // singleton type can only reference earlier types or itself. (#1293)
   const forcedGroups = mod.canonicalRuntimeRecGroup
-    ? [[mod.canonicalRuntimeRecGroup.start, mod.canonicalRuntimeRecGroup.end] as const]
+    ? [
+        [
+          mod.canonicalRuntimeRecGroup.start,
+          mod.canonicalRuntimeRecGroup.end,
+        ] as const,
+      ]
     : [];
   const table = indexPhysicalTypes(mod.types);
-  const groups = planPhysicalTypeSection(table, forcedGroups).groups.filter((group) => group.start >= first);
+  const groups = planPhysicalTypeSection(table, forcedGroups).groups.filter(
+    (group) => group.start >= first,
+  );
   enc.section(SECTION.type, (s) => {
     s.u32(groups.length);
     for (const { start, end, recursive } of groups) {
@@ -223,19 +272,22 @@ function emitFunctionSection(mod: WasmModule, enc: WasmEncoder): void {
   });
 }
 
+/** Shared memory must have a greatest size. */
+function emitLimits(
+  enc: WasmEncoder,
+  { min, max, shared }: { min: number; max?: number; shared?: true },
+): void {
+  enc.byte((max === undefined ? 0 : 0x01) | (shared ? 0x02 : 0));
+  enc.u32(min);
+  if (max !== undefined) enc.u32(max);
+}
+
 function emitTableSection(mod: WasmModule, enc: WasmEncoder): void {
   if (mod.tables.length === 0) return;
   enc.section(SECTION.table, (s) => {
     s.vector(mod.tables, (t, e) => {
       e.byte(t.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-      if (t.max !== undefined) {
-        e.byte(0x01); // has max
-        e.u32(t.min);
-        e.u32(t.max);
-      } else {
-        e.byte(0x00);
-        e.u32(t.min);
-      }
+      emitLimits(e, t);
     });
   });
 }
@@ -245,14 +297,7 @@ function emitMemorySection(mod: WasmModule, enc: WasmEncoder): void {
   enc.section(SECTION.memory, (s) => {
     s.u32(mod.memories.length);
     for (const mem of mod.memories) {
-      if (mem.max !== undefined) {
-        s.byte(0x01);
-        s.u32(mem.min);
-        s.u32(mem.max);
-      } else {
-        s.byte(0x00);
-        s.u32(mem.min);
-      }
+      emitLimits(s, mem);
     }
   });
 }
@@ -355,7 +400,9 @@ function emitElementSection(mod: WasmModule, enc: WasmEncoder): void {
       // so once ref.func'd functions flip to the stable regime the raw sort no
       // longer yields ascending FINAL indices. Resolving then sorting here keeps
       // the segment byte-identical regardless of which refs are stable handles.
-      const resolvedDeclaredRefs = mod.declaredFuncRefs.map((h) => fIdx(h)).sort((a, b) => a - b);
+      const resolvedDeclaredRefs = mod.declaredFuncRefs
+        .map((h) => fIdx(h))
+        .sort((a, b) => a - b);
       for (const resolved of resolvedDeclaredRefs) {
         if (valCtx) vIdx("function", resolved, valCtx.numFuncs);
         s.u32(resolved);
@@ -395,8 +442,12 @@ function dumpFunctionFrames(mod: WasmModule): void {
   }
   for (const [, positions] of bodyOwners) {
     if (positions.length < 2) continue;
-    const named = positions.map((p) => `${p}:${mod.functions[p]!.name}`).join(", ");
-    process.stderr.write(`[js2:emit] SHARED BODY ARRAY across ${positions.length} functions: ${named}\n`);
+    const named = positions
+      .map((p) => `${p}:${mod.functions[p]!.name}`)
+      .join(", ");
+    process.stderr.write(
+      `[js2:emit] SHARED BODY ARRAY across ${positions.length} functions: ${named}\n`,
+    );
   }
   const lines = mod.functions.map((f, position) => {
     const params = resolveParamCount(f.typeIdx);
@@ -417,9 +468,15 @@ function emitCodeSection(
   // Build code section body to determine code section payload offset
   const codeSectionBody = new WasmEncoder();
   // Collect per-function relative offset entries
-  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[] = [];
+  const funcRelativeEntries: {
+    bodyOffset: number;
+    instrOffset: number;
+    sourcePos: SourcePos | undefined;
+  }[] = [];
   const branchHints = new Map<number, readonly BranchHint[]>();
-  const imported = mod.imports.filter(({ desc }) => desc.kind === "func").length;
+  const imported = mod.imports.filter(
+    ({ desc }) => desc.kind === "func",
+  ).length;
 
   codeSectionBody.u32(mod.functions.length); // vector count
   // (#4133) How many defined functions share each name. A local-index breach
@@ -428,9 +485,11 @@ function emitCodeSection(
   // so report it AT the failure instead of leaving the reader to guess from
   // the "#2043 late-import shift" boilerplate, which is a different cause.
   const definedNameCounts = new Map<string, number>();
-  for (const f of mod.functions) definedNameCounts.set(f.name, (definedNameCounts.get(f.name) ?? 0) + 1);
+  for (const f of mod.functions)
+    definedNameCounts.set(f.name, (definedNameCounts.get(f.name) ?? 0) + 1);
 
-  if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP")) dumpFunctionFrames(mod);
+  if (typeof process !== "undefined" && readEnv("JS2WASM_EMIT_DUMP"))
+    dumpFunctionFrames(mod);
 
   for (const [functionPosition, f] of mod.functions.entries()) {
     if (valCtx) {
@@ -515,13 +574,17 @@ function emitNameSection(mod: WasmModule, enc: WasmEncoder): void {
   let funcIdx = 0;
   for (const imp of mod.imports) {
     if (imp.desc.kind === "func") {
-      nameEntries.push({ index: funcIdx, name: imp.name.replace(/_import$/, "") });
+      nameEntries.push({
+        index: funcIdx,
+        name: imp.name.replace(/_import$/, ""),
+      });
       funcIdx++;
     }
   }
   // Local functions
   for (const f of mod.functions) {
-    if (f.name) nameEntries.push({ index: funcIdx, name: withoutSymbolIds(f.name) });
+    if (f.name)
+      nameEntries.push({ index: funcIdx, name: withoutSymbolIds(f.name) });
     funcIdx++;
   }
   if (nameEntries.length > 0) {
@@ -557,7 +620,10 @@ function encodeBody(f: WasmFunction, body: WasmEncoder): void {
 }
 
 /** Encode a function body when no source map was requested. Returns the hints for its branches. */
-function encodeFunction(f: WasmFunction, enc: WasmEncoder): readonly BranchHint[] {
+function encodeFunction(
+  f: WasmFunction,
+  enc: WasmEncoder,
+): readonly BranchHint[] {
   const body = new WasmEncoder();
   setInstrArrayEmitCache(makeInstrArrayEmitCache(f.body));
   try {
@@ -577,7 +643,11 @@ function encodeFunction(f: WasmFunction, enc: WasmEncoder): readonly BranchHint[
 function encodeRecordedFunction(
   f: WasmFunction,
   enc: WasmEncoder,
-  entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[],
+  entries: {
+    bodyOffset: number;
+    instrOffset: number;
+    sourcePos: SourcePos | undefined;
+  }[],
 ): readonly BranchHint[] {
   const bodyStartInSection = enc.length;
   const body = new WasmEncoder();
@@ -604,7 +674,10 @@ function encodeRecordedFunction(
       sourcePos: entry.sourcePos,
     });
   for (const r of recording.relocations ?? [])
-    relocationSink!.push({ ...r, offset: bodyStartInSection + u32PrefixSize + r.offset });
+    relocationSink!.push({
+      ...r,
+      offset: bodyStartInSection + u32PrefixSize + r.offset,
+    });
   enc.u32(bodyBytes.length);
   enc.bytes(bodyBytes);
   return body.branchHints;
@@ -631,27 +704,14 @@ function encodeImport(imp: Import, enc: WasmEncoder): void {
       break;
     case "table":
       enc.byte(0x01);
-      enc.byte(imp.desc.elementType === "funcref" ? TYPE.funcref : TYPE.externref);
-      if (imp.desc.max !== undefined) {
-        enc.byte(0x01);
-        enc.u32(imp.desc.min);
-        enc.u32(imp.desc.max);
-      } else {
-        enc.byte(0x00);
-        enc.u32(imp.desc.min);
-      }
+      enc.byte(
+        imp.desc.elementType === "funcref" ? TYPE.funcref : TYPE.externref,
+      );
+      emitLimits(enc, imp.desc);
       break;
     case "memory":
       enc.byte(0x02); // import kind: memory
-      // limits: flags byte (0x01 = has max) then min[, max]
-      if (imp.desc.max !== undefined) {
-        enc.byte(0x01);
-        enc.u32(imp.desc.min);
-        enc.u32(imp.desc.max);
-      } else {
-        enc.byte(0x00);
-        enc.u32(imp.desc.min);
-      }
+      emitLimits(enc, imp.desc);
       break;
     case "global":
       enc.byte(0x03);
@@ -678,7 +738,12 @@ function encodeExport(exp: WasmExport, enc: WasmEncoder): void {
   // #1916/#2710 — func/global export descriptors carry handles; resolve to
   // final indices here. Table/memory/tag spaces never shift and stay raw.
   const k = exp.desc.kind;
-  const resolved = k === "func" ? fIdx(exp.desc.index) : k === "global" ? gIdx(exp.desc.index) : exp.desc.index;
+  const resolved =
+    k === "func"
+      ? fIdx(exp.desc.index)
+      : k === "global"
+        ? gIdx(exp.desc.index)
+        : exp.desc.index;
   if (valCtx) {
     if (k === "func") vIdx("function", resolved, valCtx.numFuncs);
     else if (k === "global") vIdx("global", resolved, valCtx.numGlobals);
@@ -702,7 +767,10 @@ function encodeExport(exp: WasmExport, enc: WasmEncoder): void {
 }
 
 /** Emit a sourceMappingURL custom section */
-export function emitSourceMappingURLSection(enc: WasmEncoder, url: string): void {
+export function emitSourceMappingURLSection(
+  enc: WasmEncoder,
+  url: string,
+): void {
   enc.section(SECTION.custom, (s) => {
     s.name("sourceMappingURL");
     s.name(url);

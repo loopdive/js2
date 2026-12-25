@@ -1,0 +1,351 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8599) The code in front of a loop that answers what `independent-passes.ts` leaves open: whether the passes are
+ * enough work to divide, and whether the bytes that they touch lie apart.
+ *
+ * It computes with f64, which has no overflow. A sum without negative products only ever rounds to a value on the same
+ * side of a limit up to 2^53; of any other sum, the check demands that its products are exact.
+ */
+import type {
+  IndependentPasses,
+  PassCounter,
+  Region,
+} from "../analysis/independent-passes.js";
+import type { ProductSum } from "../analysis/product-sums.js";
+import type { IrInstr, IrInstrForLoop, IrValueId } from "../core/nodes.js";
+import { NewValues } from "./new-values.js";
+
+/** Two f64 values that a number of the loop always lies between, or is. */
+interface Interval {
+  readonly least: IrValueId;
+  readonly greatest: IrValueId;
+}
+
+type Arithmetic = "f64.add" | "f64.sub" | "f64.mul" | "f64.div";
+type Comparison = "f64.le" | "f64.ge";
+
+const INT32_END = 2 ** 31;
+const MEMORY_END = 2 ** 32;
+const GREATEST_EXACT = 2 ** 52;
+
+export interface EntryAnswer {
+  /** In front of the loop. */
+  readonly code: readonly IrInstr[];
+  /** An i32 that is 1 where the passes may run in any order, and are worth dividing. */
+  readonly holds: IrValueId;
+  /** How many passes there are, as an f64. */
+  readonly passes: IrValueId;
+}
+
+export function entryCheck(
+  loop: IrInstrForLoop,
+  question: IndependentPasses,
+  leastWork: number,
+  added: NewValues,
+): EntryAnswer {
+  const work = new EntryCode(loop, added);
+  const { passes, last } = work.enterOuter(question.counter);
+  question.inner.forEach((counter) => work.enterInner(counter));
+  work.demand(
+    "f64.ge",
+    work.instructionsOf(question, passes),
+    work.constant(leastWork),
+  );
+  const apart = work.fork();
+  apart.demandApart(question, last);
+  const holds = added.word(
+    {
+      kind: "if",
+      cond: work.holds(),
+      then: apart.code,
+      thenValue: apart.holds(),
+      ...work.never(),
+    },
+    loop,
+    work.code,
+  );
+  return { code: work.code, holds, passes };
+}
+
+class EntryCode {
+  readonly code: IrInstr[] = [];
+  private readonly demands: IrValueId[] = [];
+
+  constructor(
+    private readonly loop: IrInstrForLoop,
+    private readonly added: NewValues,
+    /** The counters that have been entered, and the values from in front of the loop that have been read. */
+    private readonly intervals = new Map<IrValueId, Interval>(),
+  ) {}
+
+  /** Code that runs behind this one, where this one lets it. */
+  fork(): EntryCode {
+    return new EntryCode(this.loop, this.added, new Map(this.intervals));
+  }
+
+  constant(value: number): IrValueId {
+    return this.added.constantNumber(value, this.loop, this.code);
+  }
+
+  demand(op: Comparison, lhs: IrValueId, rhs: IrValueId): void {
+    this.demands.push(
+      this.added.word({ kind: "binary", op, lhs, rhs }, this.loop, this.code),
+    );
+  }
+
+  /** Whether all demands are met. */
+  holds(): IrValueId {
+    const both = (lhs: IrValueId, rhs: IrValueId): IrValueId =>
+      this.added.word(
+        { kind: "binary", op: "i32.and", lhs, rhs },
+        this.loop,
+        this.code,
+      );
+    return this.demands.reduce(both);
+  }
+
+  never(): { else: readonly IrInstr[]; elseValue: IrValueId } {
+    const code: IrInstr[] = [];
+    return {
+      else: code,
+      elseValue: this.added.constantWord(0, this.loop, code),
+    };
+  }
+
+  /** The outer counter ends on the value of its last pass, which `end` may be far behind. */
+  enterOuter(counter: PassCounter): { passes: IrValueId; last: IrValueId } {
+    const { first, end } = this.headOf(counter);
+    const step = this.constant(counter.step);
+    const distance = this.calculate("f64.sub", end.greatest, first.least);
+    const steps =
+      counter.step === 1 ? distance : this.calculate("f64.div", distance, step);
+    const passes = this.added.number(
+      { kind: "unary", op: "f64.ceil", rand: steps },
+      this.loop,
+      this.code,
+    );
+    const before = this.calculate("f64.sub", passes, this.constant(1));
+    const last = this.calculate(
+      "f64.add",
+      first.least,
+      this.calculate("f64.mul", before, step),
+    );
+    this.intervals.set(counter.value, { least: first.least, greatest: last });
+    return { passes, last };
+  }
+
+  enterInner(counter: PassCounter): void {
+    const { first, end } = this.headOf(counter);
+    const last = this.calculate("f64.sub", end.greatest, this.constant(1));
+    // A loop without passes touches nothing. Its interval must not end in front of its start.
+    this.intervals.set(counter.value, {
+      least: first.least,
+      greatest: this.greater(first.least, last),
+    });
+  }
+
+  /** The counter and its end stay among the integers from 0 on that an i32 holds. */
+  private headOf(counter: PassCounter): { first: Interval; end: Interval } {
+    const first = this.intervalOf(counter.first);
+    const end = this.intervalOf(counter.end);
+    this.demand("f64.ge", first.least, this.constant(0));
+    this.demand("f64.le", first.greatest, this.constant(INT32_END - 1));
+    this.demand("f64.ge", end.least, this.constant(0));
+    this.demand(
+      "f64.le",
+      end.greatest,
+      this.constant(INT32_END - counter.step),
+    );
+    return { first, end };
+  }
+
+  /** At most: a loop inside may have fewer passes than the greatest value of its end lets it. */
+  instructionsOf(
+    { counter, work }: IndependentPasses,
+    passes: IrValueId,
+  ): IrValueId {
+    const countOf = (within: PassCounter): IrValueId => {
+      if (within === counter) return passes;
+      const { least, greatest } = this.intervals.get(within.value)!;
+      const count = this.calculate(
+        "f64.add",
+        this.calculate("f64.sub", greatest, least),
+        this.constant(1),
+      );
+      return within.step === 1
+        ? count
+        : this.calculate("f64.div", count, this.constant(within.step));
+    };
+    const counts = new Map<PassCounter, IrValueId>();
+    const total = work.map(({ instructions, within }) =>
+      within.reduce((product, each) => {
+        if (!counts.has(each)) counts.set(each, countOf(each));
+        return this.calculate("f64.mul", product, counts.get(each)!);
+      }, this.constant(instructions)),
+    );
+    return total.reduce((sum, part) => this.calculate("f64.add", sum, part));
+  }
+
+  /** What one pass writes no other one touches, and all of it is memory. */
+  demandApart({ counter, regions }: IndependentPasses, last: IrValueId): void {
+    const first = this.intervals.get(counter.value)!.least;
+    const spans = regions.map((region) => {
+      const { slope, inPass } = this.extentOf(region);
+      if (region.isWritten) {
+        const size = this.calculate("f64.sub", inPass.greatest, inPass.least);
+        this.demand(
+          "f64.le",
+          size,
+          this.calculate("f64.mul", slope, this.constant(counter.step)),
+        );
+      }
+      const least = this.calculate(
+        "f64.add",
+        this.calculate("f64.mul", slope, first),
+        inPass.least,
+      );
+      const greatest = this.calculate(
+        "f64.add",
+        this.calculate("f64.mul", slope, last),
+        inPass.greatest,
+      );
+      this.demand("f64.ge", least, this.constant(0));
+      this.demand("f64.le", greatest, this.constant(MEMORY_END));
+      return { least, greatest, isWritten: region.isWritten };
+    });
+    spans.forEach((one, index) => {
+      for (const other of spans.slice(index + 1))
+        if (one.isWritten || other.isWritten) this.demandDisjoint(one, other);
+    });
+  }
+
+  private demandDisjoint(one: Interval, other: Interval): void {
+    const { added, loop, code } = this;
+    const before = added.word(
+      { kind: "binary", op: "f64.le", lhs: one.greatest, rhs: other.least },
+      loop,
+      code,
+    );
+    const behind = added.word(
+      { kind: "binary", op: "f64.le", lhs: other.greatest, rhs: one.least },
+      loop,
+      code,
+    );
+    this.demands.push(
+      added.word(
+        { kind: "binary", op: "i32.or", lhs: before, rhs: behind },
+        loop,
+        code,
+      ),
+    );
+  }
+
+  /** The bytes that a pass would touch if the outer counter were 0, and how far they move when it grows by 1. */
+  private extentOf({ slope, touched }: Region): {
+    slope: IrValueId;
+    inPass: Interval;
+  } {
+    const each = touched.map(({ start, size }): Interval => {
+      const { least, greatest } = this.intervalOf(start);
+      return {
+        least,
+        greatest: this.calculate("f64.add", greatest, this.constant(size)),
+      };
+    });
+    const inPass = each.reduce((all, { least, greatest }) => ({
+      least: this.lesser(all.least, least),
+      greatest: this.greater(all.greatest, greatest),
+    }));
+    return { slope: this.intervalOf(slope).least, inPass };
+  }
+
+  private intervalOf(sum: ProductSum): Interval {
+    const added: Interval[] = [];
+    const removed: Interval[] = [];
+    for (const { factor, values } of sum.values()) {
+      const product = values
+        .map((value) => this.valueOf(value))
+        .reduce(
+          (lhs, rhs) => this.product(lhs, rhs),
+          exactly(this.constant(Math.abs(factor))),
+        );
+      (factor > 0 ? added : removed).push(product);
+    }
+    const total = (parts: readonly Interval[]): Interval =>
+      parts.length
+        ? parts.reduce((lhs, rhs) => this.each("f64.add", lhs, rhs))
+        : exactly(this.constant(0));
+    const plus = total(added);
+    if (!removed.length) return plus;
+    this.demand("f64.le", plus.greatest, this.constant(GREATEST_EXACT));
+    const minus = total(removed);
+    return this.each("f64.sub", plus, {
+      least: minus.greatest,
+      greatest: minus.least,
+    });
+  }
+
+  /** A value from in front of the loop is demanded to be positive, so that a product grows with each of its values. */
+  private valueOf(value: IrValueId): Interval {
+    const known = this.intervals.get(value);
+    if (known) return known;
+    const number = this.added.number(
+      { kind: "unary", op: "f64.convert_i32_s", rand: value },
+      this.loop,
+      this.code,
+    );
+    this.demand("f64.ge", number, this.constant(0));
+    this.intervals.set(value, exactly(number));
+    return exactly(number);
+  }
+
+  private product(lhs: Interval, rhs: Interval): Interval {
+    return this.each("f64.mul", lhs, rhs);
+  }
+
+  private each(op: Arithmetic, lhs: Interval, rhs: Interval): Interval {
+    const least = this.calculate(op, lhs.least, rhs.least);
+    const isExact = lhs.least === lhs.greatest && rhs.least === rhs.greatest;
+    return {
+      least,
+      greatest: isExact
+        ? least
+        : this.calculate(op, lhs.greatest, rhs.greatest),
+    };
+  }
+
+  private calculate(op: Arithmetic, lhs: IrValueId, rhs: IrValueId): IrValueId {
+    return this.added.number(
+      { kind: "binary", op, lhs, rhs },
+      this.loop,
+      this.code,
+    );
+  }
+
+  private lesser(lhs: IrValueId, rhs: IrValueId): IrValueId {
+    return this.choose("f64.le", lhs, rhs);
+  }
+
+  private greater(lhs: IrValueId, rhs: IrValueId): IrValueId {
+    return this.choose("f64.ge", lhs, rhs);
+  }
+
+  private choose(op: Comparison, lhs: IrValueId, rhs: IrValueId): IrValueId {
+    if (lhs === rhs) return lhs;
+    const condition = this.added.word(
+      { kind: "binary", op, lhs, rhs },
+      this.loop,
+      this.code,
+    );
+    return this.added.number(
+      { kind: "select", condition, whenTrue: lhs, whenFalse: rhs },
+      this.loop,
+      this.code,
+    );
+  }
+}
+
+const exactly = (value: IrValueId): Interval => ({
+  least: value,
+  greatest: value,
+});

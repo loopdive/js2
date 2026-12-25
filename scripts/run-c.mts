@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Compile a C file and run it: `pnpm run c <file.c> [-D NAME=value] [--out <file.wasm>] [--native <program>]`. */
+/** Compile a C file and run it: `pnpm run c <file.c> [-D NAME=value] [--out <file.wasm>] [--native <program>] [--threads <n>]`. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { WASI } from "node:wasi";
-import { compileC } from "../src/compiler/c-program.js";
+import { compileC, THREAD_SHARING } from "../src/compiler/c-program.js";
 import { CCompileError } from "../src/frontend/c/diagnostics.js";
 import type { FindInclude } from "../src/frontend/c/preprocessor.js";
+import { startLoopThreads } from "./loop-threads.mjs";
 import { buildExecutable } from "../src/native/build-executable.js";
 
 const { values, positionals } = parseArgs({
@@ -15,11 +16,12 @@ const { values, positionals } = parseArgs({
     define: { type: "string", short: "D", multiple: true, default: [] },
     out: { type: "string" },
     native: { type: "string" },
+    threads: { type: "string" },
   },
 });
 const [file, ...args] = positionals;
 if (!file) {
-  console.error("usage: run-c.mts <file.c> [-D NAME=value] [--out <file.wasm>] [--native <program>] [-- arguments]");
+  console.error("usage: run-c.mts <file.c> [-D NAME=value] [--out <file.wasm>] [--native <program>] [--threads <n>] [-- arguments]");
   process.exit(2);
 }
 const include: FindInclude = (name, from) => {
@@ -28,14 +30,14 @@ const include: FindInclude = (name, from) => {
 };
 try {
   const defines = Object.fromEntries(values.define.map((given) => [given.split("=")[0]!, given.split("=")[1] ?? "1"]));
-  const binary = compileC({ name: file, text: readFileSync(file, "utf8") }, { include, defines });
+  const threads = Number(values.threads ?? 1);
+  const options = { include, defines, ...(threads > 1 && { sharesLoops: THREAD_SHARING }) };
+  const binary = compileC({ name: file, text: readFileSync(file, "utf8") }, options);
   if (values.out) writeFileSync(values.out, binary);
   if (values.native) buildExecutable(binary, values.native);
   if (!values.out && !values.native) {
     const wasi = new WASI({ version: "preview1", args: [file, ...args], preopens: { ".": ".", "/": "/" } });
-    const { instance } = await WebAssembly.instantiate(binary as BufferSource, {
-      wasi_snapshot_preview1: wasi.wasiImport,
-    });
+    const { instance } = await startLoopThreads(binary, { wasi_snapshot_preview1: wasi.wasiImport }, threads);
     process.exitCode = wasi.start(instance) as unknown as number;
   }
 } catch (error) {
