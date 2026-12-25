@@ -8,7 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { format, promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openCacheDirectory } from "../src/cli-cache-directory.js";
-import { HOST_IMAGE } from "../src/compiler/library-image.js";
+import { CONSOLE_IMAGE } from "../src/compiler/library-image.js";
 import { compile } from "../src/index.js";
 import { compiledLibrary, useLibraryStore } from "../src/ir-option/compiled-library-store.js";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
@@ -40,7 +40,7 @@ const isOnLibrary = ({ binary }: { binary: Uint8Array }) => binary.length > 1_00
 
 let compiled: Uint8Array;
 beforeAll(async () => {
-  compiled = await storedLibrary(HOST_IMAGE.text, "mjs");
+  compiled = await storedLibrary(CONSOLE_IMAGE.text, "mjs");
 }, 300_000);
 
 describe("a program that prints objects", { timeout: 240_000 }, () => {
@@ -78,21 +78,14 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(printedBy(whole.binary)).toBe(inNode(picked));
   });
 
-  // (#9482) The image holds what else every host has, and each is there for a program that names it.
+  // (#9482) Nothing connects a module on a library to its host, which knows the time.
   it.each([
-    [`console.log([new TextEncoder().encode("é").length]);`, "[ 2 ]\n"],
-    [`const f = new Function("return typeof TextEncoder"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
-    [`setTimeout((...a) => console.log(a), 2, 1); setTimeout(() => console.log("first"), 1);`, "first\n[ 1 ]\n"],
-  ])("takes the globals of every host from the same library: %s", async (source, printed) => {
-    const result = await build(source);
-    expect(isOnLibrary(result)).toBe(true);
-    expect(printedBy(result.binary)).toBe(printed);
-  });
-
-  it("goes on no library where the image lacks one it needs", async () => {
-    const result = await build(`console.log([new URL("http://a/b?c").search]);`);
-    expect(isOnLibrary(result)).toBe(false);
-    expect(printedBy(result.binary)).toBe("[ '?c' ]\n");
+    `console.log({ a: new Date().getFullYear() > 2000 });`,
+    `setTimeout(() => console.log([1]), 1);`,
+    `console.log([new TextEncoder().encode("a")]);`,
+  ])("asks for no library where the program may need its host or another library: %s", async (source) => {
+    useLibraryStore({ read: () => expect.unreachable("a question"), write: () => {} });
+    expect(isOnLibrary(await build(source))).toBe(false);
   });
 
   it.each([
@@ -121,7 +114,7 @@ describe("the store of compiled libraries", { timeout: 120_000 }, () => {
     const [input, cache] = [join(directory, "program.js"), join(directory, "cache")];
     writeFileSync(input, `console.log({ a: [1] });`);
     writeFileSync(join(directory, "program.wat"), "of an earlier build");
-    openCacheDirectory(cache, "libraries").write(HOST_IMAGE.text, compiled);
+    openCacheDirectory(cache, "libraries").write(CONSOLE_IMAGE.text, compiled);
     const flags = ["--ir", "-O0", "--cache-dir", cache, "-o", directory];
     const cli = join(import.meta.dirname, "../src/cli.ts");
     const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", cli, input, ...flags]);

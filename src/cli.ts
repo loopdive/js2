@@ -164,9 +164,10 @@ Options:
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
                     The exception is --ir with -O0: a program that prints
-                    objects is linked to a compiled console library, which
+                    objects and needs no clock, timer or WASI is linked to
+                    a compiled console library, which
                     the first such build makes in about a minute. Later
-                    builds take half the time. The file has about 3 MB and
+                    builds take half the time. The file has over 2 MB and
                     there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.

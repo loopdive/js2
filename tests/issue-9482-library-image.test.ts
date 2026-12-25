@@ -1,26 +1,40 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#9482) Quick builds put a program on libraries that are compiled once; what they print is in issue-9263-*. */
-import { describe, expect, it } from "vitest";
+/** (#9482) Quick builds put a program on libraries that are compiled once. */
+import { setImmediate } from "node:timers/promises";
+import { beforeAll, describe, expect, it } from "vitest";
 import { HOST_IMAGE, type LibraryImage } from "../src/compiler/library-image.js";
+import { decodeLibrary } from "../src/compiler/program-library.js";
 import { compileProgram } from "../src/run/run-program.js";
 import type { BuildPreference } from "../src/shared/contracts/build-preference.js";
 import { printedText } from "../src/shared/contracts/native-output.js";
 import { copied } from "../src/wasm/model/instruction-builders.js";
 import { dataDigest, dataText } from "../src/wasm/physical/data-snapshot.js";
+import { storedLibrary } from "./helpers/stored-library.js";
 
 describe("a build of a program that prints objects", { timeout: 120_000 }, () => {
-  async function build(text: string, prefer?: BuildPreference) {
+  let image: ReturnType<typeof decodeLibrary>;
+  beforeAll(async () => {
+    image = decodeLibrary(await storedLibrary(HOST_IMAGE.text, "mjs"));
+  }, 300_000);
+
+  const missing = (): never => {
+    throw new Error("no image");
+  };
+
+  async function build(text: string, prefer?: BuildPreference, answer: LibraryImage["load"] = missing) {
     let questions = 0;
-    const load: LibraryImage["load"] = () => {
+    const load = () => {
       questions++;
-      throw new Error("no image");
+      return answer();
     };
     const files = { entry: "a.js", linked: { "a.js": text }, importable: {}, linksModules: false };
     const images = [{ source: HOST_IMAGE, load }];
     const result = await compileProgram(files, { module: false, libraries: [], images, prefer });
     expect(result.success).toBe(true);
+    await setImmediate(); // A build holds the thread for seconds, and the test runner has to hear from it in between.
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
     (exports.__module_init as () => void)();
+    (exports.__drain_microtasks as undefined | (() => void))?.();
     return { questions, printed: printedText(exports), messages: result.errors.map(({ message }) => message) };
   }
 
@@ -29,6 +43,35 @@ describe("a build of a program that prints objects", { timeout: 120_000 }, () =>
     expect(questions).toBe(1);
     expect(printed).toBe("{ a: 1 }\n");
     expect(messages.join()).toContain("(no image)");
+  });
+
+  it.each([
+    [`console.log([new TextEncoder().encode("é").length]);`, "[ 2 ]\n"],
+    [`const f = new Function("return typeof TextEncoder"); console.log({ a: 1 }, f());`, "{ a: 1 } function\n"],
+    [`setTimeout((...a) => console.log(a), 2, 1); setTimeout(() => console.log("first"), 1);`, "first\n[ 1 ]\n"],
+  ])("prints on the image what it prints without: %s", async (text, printed) => {
+    const onImage = await build(text, "quick-build", () => image);
+    expect(onImage).toEqual({ questions: 1, printed, messages: [] });
+    expect((await build(text)).printed).toBe(printed);
+  });
+
+  it("does not go on an image whose global the program declares as a function", async () => {
+    const text = `function performance() { return 3; } console.log({ a: performance() });`;
+    const { questions, printed, messages } = await build(text, "quick-build", () => image);
+    expect(questions).toBe(0);
+    expect(printed).toBe("{ a: 3 }\n");
+    expect(messages.join()).toContain("the program declares performance");
+  });
+
+  it("tries an image that does not fit once", async () => {
+    const many = "abcdefghijklmnopq".split("").join();
+    const text = `const held = [function (${many}) { return [a] }]; setTimeout(() => console.log(held[0](1)), 1);`;
+    const { questions, printed, messages } = await build(text, "quick-build", () => image);
+    expect({ questions, printed, warnings: messages.length }).toEqual({
+      questions: 1,
+      printed: "[ 1 ]\n",
+      warnings: 1,
+    });
   });
 
   it("asks for the image in a quick build only, and only where the program needs it", async () => {

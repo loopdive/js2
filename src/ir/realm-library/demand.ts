@@ -149,7 +149,16 @@ export function libraryConflict(
     const name = declaredByProgram(library);
     if (name !== undefined) return `the program declares ${name}, a global a realm library reads`;
   }
-  const name = scriptGoal ? libraryGlobals(sources).find((global) => declaresUnshared(entry, global)) : undefined;
+  return globalConflict(entry, libraryGlobals(sources), scriptGoal);
+}
+
+/** Why `entry` cannot have libraries that define `globals`, if so. */
+export function globalConflict(
+  entry: ts.SourceFile,
+  globals: readonly string[],
+  scriptGoal: boolean,
+): string | undefined {
+  const name = scriptGoal ? globals.find((global) => declaresUnshared(entry, global)) : undefined;
   return (
     name && `the program declares ${name}, a realm library's global, in a form that has no storage in the realm yet`
   );

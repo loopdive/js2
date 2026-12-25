@@ -331,7 +331,8 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
       },
       (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
     );
-  const result = await compileOnStoredImage(ast, compileWith);
+  const usesHost = isCommand || page !== undefined || options.target === "linear";
+  const result = await compileOnStoredImage(ast, usesHost, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),

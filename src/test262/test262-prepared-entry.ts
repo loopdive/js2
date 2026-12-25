@@ -10,6 +10,7 @@ import {
   demandedLibraries,
   parsedDynamicCode,
   markLibrarySources,
+  missesCompiledGlobal,
   missesLibraryGlobal,
   type RealmLibrarySupply,
   type SourceSupply,
@@ -679,7 +680,11 @@ function presentWithTexts(
     // A library is finished Wasm, so a module on one has no text form.
     const target = compiled ? { ...request, options: { ...options, emitWat: false } } : request;
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+    const programAst = libraries.length
+      ? analyze(programFiles)
+      : compiled
+        ? withoutDiagnostics(analyzedAst, (diagnostic) => missesCompiledGlobal(compiled, diagnostic))
+        : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed(target, graph, ast, added, compiled, onSourcesLowered),
     );
@@ -693,14 +698,15 @@ function presentWithTexts(
   // (#8759) No source library joins a program on a compiled one, (#9338) which then needs that one's text.
   const beside = demanded.compiled ? demanded.asSources : demanded.sources;
   if (!options.allowJs || !beside) return compileWith(demanded);
+  let misfit: CompileError | undefined;
   // (#9482) On an image that holds `sources`, or with their texts where there is none or the program does not fit on it.
   const compileWithSources = (sources: readonly SourceSupply[], onSourcesLowered?: SitesReader): CompileResult => {
-    let misfit: CompileError | undefined;
     try {
-      const compiled = imageOf(options.libraryImages ?? [], sources, analyzedAst);
+      // What did not fit once does not fit with one library more.
+      const compiled = misfit ? undefined : imageOf(options.libraryImages ?? [], sources, analyzedAst, scriptGoal);
       const onImage = compiled && compileWith({ sources: [], compiled });
       if (onImage?.success) return onImage;
-      misfit = onImage && imageMisfit(entryFile, onImage.errors[0]?.message);
+      if (onImage) misfit = imageMisfit(entryFile, onImage.errors[0]?.message);
     } catch (error) {
       misfit = imageMisfit(entryFile, error instanceof Error ? error.message : String(error));
     }

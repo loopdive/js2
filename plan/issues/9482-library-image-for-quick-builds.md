@@ -33,8 +33,10 @@ puts such a program on a compiled console library, but only with `-O0 --cache-di
 - `test262-prepared-entry.ts` takes `libraryImages` and decides from the demand it computes anyway. A program that does
   not fit is compiled from the texts, with a warning.
 - The `js2` executable has the image in its startup snapshot and uses it with `--prefer quick-build`. The command line's
-  development builds use the same image from their cache (`on-stored-image.ts` replaces `on-compiled-console.ts`, which
-  had its own rule for when a program goes on the library).
+  development builds take the console library from their cache by the same way (`on-stored-image.ts`). They connect a
+  program to its host, which a finished library has no part in: a program that may need the clock gets no library. Before,
+  such a program that printed an object saw the year 1970, and one for WASI had no `_start`.
+- A Script that declares one of the image's globals as a function goes on no image.
 - Being on a library, and any build that shares the code:
   - bodies are compared by a digest of the data, not of a text of it (`dataDigest`; library format 3);
   - a type the library holds is not checked again against all types;

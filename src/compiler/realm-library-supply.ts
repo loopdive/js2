@@ -127,12 +127,12 @@ export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: 
 /** TypeScript's "Cannot find name", without and with the advice to change the target library. */
 const MISSING_NAMES: readonly number[] = [2304, 2584];
 
-/** (#9157) Whether `diagnostic` misses a global that a library of the program defines: its types do not tell. */
-export const missesLibraryGlobal = (
-  supplies: readonly RealmLibrarySupply[],
-  { code, file, start = 0, length = 0 }: ts.Diagnostic,
-): boolean => {
-  if (file === undefined || !MISSING_NAMES.includes(code)) return false;
-  const name = file.text.slice(start, start + length);
-  return supplies.some(({ library }) => library.globals.includes(name));
-};
+/** (#9157) Whether `diagnostic` misses one of `globals`, which a library of the program defines: its types do not tell. */
+const missesOneOf = (globals: readonly string[], { code, file, start = 0, length = 0 }: ts.Diagnostic): boolean =>
+  file !== undefined && MISSING_NAMES.includes(code) && globals.includes(file.text.slice(start, start + length));
+
+export const missesLibraryGlobal = (supplies: readonly RealmLibrarySupply[], diagnostic: ts.Diagnostic): boolean =>
+  supplies.some(({ library }) => missesOneOf(library.globals, diagnostic));
+
+export const missesCompiledGlobal = ({ globals = [] }: CompiledLibrary, diagnostic: ts.Diagnostic): boolean =>
+  missesOneOf(globals, diagnostic);
