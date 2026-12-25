@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9235 — Acorn cold and warm, the first benchmark on the homepage. */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ACORN_BENCHMARK_FILE,
   JAVASCRIPT_LANE,
   laneRows,
-  SCENARIOS,
   validateAcornBenchmark,
   WASM_LANES,
 } from "../scripts/lib/acorn-benchmark.mjs";
+import { SERIES } from "../website/components/benchmark-speed-data.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const javascript = { start: 8, first: 59, warm: 7 };
@@ -40,12 +40,12 @@ describe("#9235 Acorn benchmark", () => {
     expect(readFileSync(resolve(ROOT, "scripts/build-pages.js"), "utf8")).toContain('"acorn-benchmark.json"');
   });
 
-  it("is the first example on the homepage, with one chart per scenario", () => {
+  it("is the first example on the homepage, a row per compiled lane", () => {
     const html = readFileSync(resolve(ROOT, "website/index.html"), "utf8");
-    const groups = [...html.matchAll(/<div class="host-bench-group" id="([^"]+)"/g)].map(([, id]) => id);
-    expect(groups[0]).toBe("acorn-bench-group");
-    const group = html.slice(html.indexOf('id="acorn-bench-group"'), html.indexOf('id="wasmtime-bench-group"'));
-    expect([...group.matchAll(/src-filter="([^"]+)"/g)].map(([, scenario]) => scenario)).toEqual(SCENARIOS);
-    expect(existsSync(resolve(ROOT, "scripts/generate-acorn-benchmark.mjs"))).toBe(true);
+    expect(html.match(/<benchmark-speeds series="(\w+)"/)?.[1]).toBe("acorn");
+    const rows = SERIES.acorn.rows(document({ times: { start: 1, first: 118, warm: 14 } }));
+    expect(rows).toEqual(
+      WASM_LANES.map(({ name }) => expect.objectContaining({ program: "Acorn", build: name, warm: 0.5, cold: 0.5 })),
+    );
   });
 });

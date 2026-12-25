@@ -23,6 +23,7 @@ export const BENCHMARK_ARTIFACT_FILES = Object.freeze([
   "benchmarks/results/latest.json",
   "benchmarks/results/latest.md",
   "benchmarks/results/history.json",
+  "benchmarks/results/octane.json",
   "benchmarks/results/playground-benchmark-sidebar.json",
   "benchmarks/results/playground-benchmark-sidebar-no-jit.json",
   "benchmarks/results/size-benchmarks.json",
@@ -62,6 +63,13 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
       generator: "benchmarks/run.ts",
       artifacts: ["benchmarks/results/latest.json", "benchmarks/results/latest.md", "benchmarks/results/history.json"],
       freshness: "latest files are current-run measurements; history.json is a regenerated historical aggregate",
+    },
+    {
+      id: "octane",
+      generator: "benchmarks/octane/run.mjs and benchmarks/octane/publish.mjs",
+      artifacts: ["benchmarks/results/octane.json"],
+      freshness:
+        "current-run measurements; when the Octane sources cannot be downloaded, the last accepted file with its own generatedAt and js2Commit",
     },
     {
       id: "playground-warm",
@@ -107,6 +115,7 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
     },
   ],
   carriedForwardMeasurements: [
+    "Octane, when its sources cannot be downloaded",
     "Javy and StarlingMonkey runtime and module-size controls when their corpus, setup, dependencies, and pinned versions are unchanged",
   ],
   unsupportedArtifacts: [
@@ -292,6 +301,25 @@ function validateRuntimeRows(rows, label, keyOf, expectedMode) {
       throw new Error(`${rowLabel}.mode must be ${expectedMode}`);
     }
   });
+}
+
+/** (#9435) Every Octane program has figures or says why not. A program that ran warm says the same about cold. */
+function validateOctane(document) {
+  const label = "benchmarks/results/octane.json";
+  if (!isIsoTimestamp(document?.generatedAt)) throw new Error(`${label}.generatedAt must be an ISO 8601 UTC timestamp`);
+  validateSourceSha(document.js2Commit);
+  assertPreparedRow(document, label);
+  validateUniqueRows(
+    document.programs,
+    `${label}.programs`,
+    (row) => row.bench,
+    (row, rowLabel) => {
+      if (row.error !== undefined) return assertFailedError(row, rowLabel);
+      for (const field of ["wasmUs", "jsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
+      if (typeof row.coldError === "string") return;
+      for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
+    },
+  );
 }
 
 /** (#8054) The compile path every switched benchmark lane measures: the Prepared whole-program path. */
@@ -738,6 +766,8 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
 
   validateInternalHistory(readJson(resultPath(absoluteRoot, "history.json"), "benchmarks/results/history.json"));
 
+  validateOctane(readJson(resultPath(absoluteRoot, "octane.json"), "benchmarks/results/octane.json"));
+
   const playgroundWarmPaths = validatePlaygroundRows(
     readJson(
       resultPath(absoluteRoot, "playground-benchmark-sidebar.json"),
@@ -823,6 +853,7 @@ function artifactSetId(path) {
   ) {
     return "internal-suite";
   }
+  if (path === "benchmarks/results/octane.json") return "octane";
   if (path === "benchmarks/results/playground-benchmark-sidebar.json") return "playground-warm";
   if (path === "benchmarks/results/playground-benchmark-sidebar-no-jit.json") return "playground-no-jit";
   if (path === "benchmarks/results/wasm-host-wasmtime-hot-runtime.json") return "wasmtime-hot-runtime";

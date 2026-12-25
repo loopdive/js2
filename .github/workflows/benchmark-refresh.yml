@@ -238,6 +238,9 @@ jobs:
           BENCHMARK_SOURCE_SHA: ${{ steps.refs.outputs.candidate_sha }}
         run: |
           set -euo pipefail
+          # (#9435) Its sources come from GitHub. Without them the last published figures stay, with their own date.
+          pnpm --dir candidate run refresh:benchmarks:octane ||
+            echo "::warning::Octane was not measured; the last published figures stay."
           pnpm --dir candidate run refresh:benchmarks
           pnpm --dir candidate run refresh:benchmarks:wasmtime
           pnpm --dir candidate run refresh:benchmarks:acorn
