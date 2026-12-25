@@ -1,7 +1,9 @@
 ---
 id: 4210
 title: "standalone: Error receivers lose ALL own-property writes — the last receiver kind with no carrier bag"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: medium
 horizon: m
@@ -225,3 +227,7 @@ a read-path fix across 2–3 surfaces would leave the same contradiction with mo
 code in the way.
 
 Session-wide context: `plan/agent-context/session-2026-08-07-lead-handoff.md`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4210.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

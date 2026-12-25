@@ -1,10 +1,11 @@
 ---
 id: 7724
 title: "Specialize Prepared strict equality when an operand is a number box"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -66,3 +67,7 @@ Passed after sharing the numeric comparison emitter with loose equality and addi
 legalization-shape assertion for the guarded and direct numeric routes. The reviewer
 confirmed that the Number guard covers both physical number representations before
 unboxing and that the payload continues to dominate its use.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `7a1d8cd663` (2026-12-03).

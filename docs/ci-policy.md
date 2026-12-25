@@ -832,9 +832,10 @@ deepen the wedge. See the `project_dev_session_infra_gotchas` fix ladder.
 ### The labels `priority` and `queue-check` (#9498)
 
 **`priority`** — while an open PR carries it, `auto-enqueue` leaves every other PR
-that changes one of the same files out of the queue (`plan/` and `dashboard/`
-do not count). All other PRs keep landing, and labelled PRs go first. The log of
-the sweep names the PR waited for: `skip (waits-for-priority:#9337 (3 shared files, such as …))`.
+that conflicts with it out of the queue (#9579: a real merge conflict between the
+two heads; sharing a file is not enough). All other PRs keep landing, and labelled
+PRs go first. The log of the sweep names the PR waited for:
+`skip (waits-for-priority:#9337 (they conflict; shared: …))`.
 
 - It counts while the PR is **open**, also as a draft or on `hold`: a PR that fell out
   of the queue is overtaken exactly then. Take the label off a PR that is not

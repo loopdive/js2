@@ -1,10 +1,11 @@
 ---
 id: 7217
 title: "Twin-layout classes: getters unguarded, and a method on one twin shows on the other"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -39,3 +40,7 @@ console.log(typeof new Q().only);   // node: undefined — we: function
    `__tag` guard to getter/setter dispatch and to the per-name presence check.
 2. Coordinate with #7200 (`hasOwnProperty` / `in`), which is the same family.
 3. Tests on 3 lanes against node.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7217.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

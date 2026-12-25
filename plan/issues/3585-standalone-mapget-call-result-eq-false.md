@@ -1,10 +1,11 @@
 ---
 id: 3585
 title: "Standalone: `m.get(k) === lit` false in direct call-result position (true via a local); an any-keyed Map poisons even typed Maps module-wide"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-25
-updated: 2026-09-28
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -1368,3 +1369,7 @@ reviewed one-off records the exact three checks under the maintained Track-A
 ratchet policy. It changes no source mode behavior, baseline, test or floor.
 The genuine CI failure remains preserved; the published production tree and
 all 51 focused passing controls remain unchanged by this documentation.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3585.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `5834dde334` (2026-07-25).

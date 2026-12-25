@@ -1,10 +1,11 @@
 ---
 id: 4057
 title: "LEVER 5 — `instanceof` leaks `env::__instanceof_check` in standalone: mechanism CONFIRMED, sizing RE-MEASURED (59 sole-import records, 10 in ES5 goal scope — not ~94), and NOT an S"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-02
-updated: 2026-08-02
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: hard
@@ -197,3 +198,6 @@ neither of which should ship a conservative `false`:
 goal scope**, of which a *complete* fix flips at most 10. Do not quote ~94, and
 do not quote the 22 both-lanes assertion failures as part of this lever.
 
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25; covered by `test262/test/language/expressions/instanceof/S11.8.6_A6_T1.js`.

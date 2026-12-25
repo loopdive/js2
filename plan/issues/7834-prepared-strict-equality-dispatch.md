@@ -1,9 +1,10 @@
 ---
 id: 7834
 title: "Dispatch Prepared strict equality by operand family"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -35,3 +36,7 @@ The Prepared Standalone strict-equality provider walks paired type tests before 
 - The four in-process Acorn comparisons changed elapsed time by +0.43%, −2.82%, −1.23% and −2.75%, each relative to its faster matched control.
 - The independent-process comparisons measured 2.03% lower Acorn elapsed time across the four blocks. All four were faster, with reductions from 1.37% to 2.61%. Deno elapsed time fell 3.90%, with reductions from 3.42% to 4.85%.
 - On the current main base, all 161 tests in the four focused suites passed. An independent review approved the operand and reference semantics, the immutable history fixture, and the negative replay tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `f9fab4bf8e` (2026-12-06).

@@ -1,10 +1,11 @@
 ---
 id: 4148
 title: "Host lane: `typeof` a bare builtin identifier through a parameter answers \"object\" — 31 rows, a different mechanism from the standalone carrier brand"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-04
-updated: 2026-08-04
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -116,3 +117,7 @@ node scripts/fetch-baseline-jsonl.mjs --force
 #   signature: typeof <builtin> !== "function"   -> 43
 #   minus the 12 not-in-host-either rows listed above -> 31
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

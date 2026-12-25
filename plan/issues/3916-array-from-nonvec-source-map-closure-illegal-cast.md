@@ -1,10 +1,11 @@
 ---
 id: 3916
 title: "`Array.from(<non-vec source>).map(<compiled closure>)` traps `illegal_cast` — uncatchable, present on main"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -101,3 +102,7 @@ that PR's scope, so #3888 declares a bounded `trap-growth-allow` (#3596, the
 documented mechanism for exactly a `fail` baseline) naming that one file, and
 points at this issue. The valve is acceptable **because** the underlying bug is
 tracked here — an untracked valve would be a cover-up.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3916.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`); the work is on main with `8b0b6c0f5f` (2026-07-31); the test262 file it names passes in the standalone baseline of 2026-12-25.
