@@ -184,6 +184,7 @@ function scanner(dataTypeIdx: number) {
   });
   const peekSpace = (): NeutralInstr[] => ifMore(cIsSpace(), [i32c(0)], "i32");
   const skipSpaces = (): NeutralInstr => skipWhile(peekSpace());
+  const skipDigits = (): NeutralInstr => skipWhile(ifMore(cInRange(C_ZERO, C_NINE), [i32c(0)], "i32"));
   /** Exactly `n` decimal digits at `i` into `dest` (an i64), advancing `i`; fewer set `fail`. */
   const readDigits = (n: number, dest: number): NeutralInstr[] => [
     i64c(0n),
@@ -240,6 +241,7 @@ function scanner(dataTypeIdx: number) {
     ifNext,
     skipWhile,
     skipSpaces,
+    skipDigits,
     readDigits,
     readDigitRun,
     expectChar,
@@ -290,6 +292,30 @@ const zoneHours = (s: Scanner): NeutralInstr[] => [
   setI(L_TZSIGN),
   ...advance(1),
   ...s.readDigits(2, L_TZH),
+];
+
+/** One to three digits of a second's fraction; (#9258) more, which other languages write, are read and dropped. */
+const milliseconds = (s: Scanner): NeutralInstr[] => [
+  ...s.readDigits(1, L_MS),
+  getI(L_MS),
+  i64c(100n),
+  { op: "i64.mul" },
+  setI(L_MS),
+  ...[10n, 1n].flatMap((unit) =>
+    s.ifDigitNext([
+      getI(L_MS),
+      getI(L_C),
+      i32c(C_ZERO),
+      { op: "i32.sub" },
+      { op: "i64.extend_i32_s" },
+      i64c(unit),
+      { op: "i64.mul" },
+      { op: "i64.add" },
+      setI(L_MS),
+      ...advance(1),
+    ]),
+  ),
+  s.skipDigits(),
 ];
 
 /** The Date Time String Format's fields (§21.4.1.32). */
@@ -343,7 +369,7 @@ function isoFields(s: Scanner): NeutralInstr[] {
           ...s.readDigits(2, L_HOUR),
           ...s.expectChar(C_COLON),
           ...s.readDigits(2, L_MIN),
-          ...s.ifNext(C_COLON, [...s.readDigits(2, L_SEC), ...s.ifNext(C_DOT, s.readDigits(3, L_MS))]),
+          ...s.ifNext(C_COLON, [...s.readDigits(2, L_SEC), ...s.ifNext(C_DOT, milliseconds(s))]),
           ...s.peekIs(C_Z),
           {
             op: "if",

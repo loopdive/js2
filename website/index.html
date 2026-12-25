@@ -1,14 +1,6 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <style>
-      .t262-ir-pending .conformance-diagrams,
-      .t262-ir-pending .edition-timeline-section,
-      .t262-ir-pending .feat-tables {
-        visibility: hidden;
-      }
-    </style>
-
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="./js2logo.svg" type="image/svg+xml" />
@@ -23,12 +15,9 @@
       })();
     </script>
     <!-- Plain script (not a module), loaded after <base> so its relative src
-         resolves, and early so this hide-until-hydrated check and the inline
-         page scripts below call window.t262ViewState synchronously. -->
+         resolves, and early so the inline page scripts below call
+         window.t262ViewState synchronously. -->
     <script src="./components/t262-view-state.js"></script>
-    <script>
-      if (window.t262ViewState.read().ir) document.documentElement.classList.add("t262-ir-pending");
-    </script>
     <title>JS² — Ahead-of-time JavaScript to WebAssembly compiler</title>
     <meta
       name="description"
@@ -517,7 +506,7 @@
         line-height: 1.72;
         color: var(--fg-faint);
       }
-      #conformance-ir-provenance {
+      #conformance-provenance {
         margin: 12px 0 0;
         font-size: 13px;
         color: var(--fg-faint);
@@ -1102,6 +1091,37 @@
       .feat-toggle input {
         accent-color: var(--fg-soft);
       }
+      /* WasmGC / linear memory, filled by t262ViewState.renderBackendSwitch. */
+      .backend-switch {
+        display: flex;
+        width: fit-content;
+        gap: 4px;
+        margin: 2.5rem auto 2rem;
+        padding: 4px;
+        border: 1px solid var(--line-strong);
+        border-radius: 10px;
+        font-family: var(--mono);
+        font-size: 12px;
+        text-align: center;
+      }
+      .backend-switch a {
+        padding: 8px 16px;
+        border-radius: 7px;
+        color: var(--fg-faint);
+        text-decoration: none;
+      }
+      .backend-switch a:hover,
+      .backend-switch a[aria-current] {
+        color: var(--fg);
+      }
+      .backend-switch a[aria-current] {
+        background: var(--surface-hover);
+      }
+      .backend-switch span {
+        display: block;
+        font-size: 10px;
+        opacity: 0.7;
+      }
       .conformance-unavailable {
         min-height: 360px;
         display: grid;
@@ -1369,21 +1389,6 @@
       }
 
       /* #1327 — "View test results →" link inside expanded feat-row body. */
-      .feat-report-link {
-        margin: 12px 0 4px;
-        font-size: 12px;
-      }
-      .feat-report-link a {
-        color: var(--accent, #60a5fa);
-        text-decoration: none;
-        font-family: var(--mono);
-        opacity: 0.85;
-        transition: opacity 0.14s ease;
-      }
-      .feat-report-link a:hover {
-        opacity: 1;
-        text-decoration: underline;
-      }
 
       .feat-row:last-child {
         border-bottom: none;
@@ -1754,37 +1759,26 @@
             </a>
           </div>
         </div>
+        <nav class="backend-switch" id="backend-switch" aria-label="Memory model of the compiled program"></nav>
         <div class="conformance-diagrams">
           <div class="diagram-panel">
-            <div id="conformance-donut-slot">
-              <t262-donut
-                src="./benchmarks/results/test262-report.json"
-                style="--t262-bg: var(--bg, #060a14)"
-              ></t262-donut>
-            </div>
+            <div id="conformance-donut-slot"></div>
             <!-- #106 — Slider lets readers expand the pass-rate to include
                  ~5k TC39 proposal tests on top of the ~43k current-standard
                  baseline. Off by default so the headline number reflects
                  shipped ECMAScript only. -->
-            <!-- Standalone (pure Wasm, no JS host imports) is the only lane:
-                 the JS-host lane was retired on 2026-10-12 (#6979 S7-e) and
-                 its toggle removed. The trend graph still draws its frozen
-                 history as a subdued background series. -->
             <div class="feat-filter conformance-scope-toggle">
               <label class="feat-toggle">
                 <input type="checkbox" id="strict-only-toggle" />
                 <span>Strict mode</span>
               </label>
             </div>
-            <p id="conformance-ir-status" role="status" hidden></p>
-            <p id="conformance-ir-provenance" role="status" hidden></p>
+            <p id="conformance-provenance" role="status" hidden></p>
           </div>
           <div class="diagram-panel">
             <h3 class="diagram-title">ECMAScript Conformance Pass Rate Over Time</h3>
             <!-- Shared with the conformance report page — see
-                 components/t262-conformance-trend.js. Standalone is the
-                 interactive line; the retired JS-host lane is a frozen,
-                 subdued background series. -->
+                 components/t262-conformance-trend.js. -->
             <t262-conformance-trend
               id="conformance-history-chart"
               class="conformance-trend"
@@ -1795,15 +1789,7 @@
           </div>
         </div>
         <div class="edition-timeline-section">
-          <!-- src is swapped to the standalone edition buckets when the "JS
-               host" toggle is off, matching the report page. The host file is
-               the safe initial value: it is always published, and the swap
-               happens during hydration (which also falls back to it if the
-               standalone buckets are unavailable). -->
-          <t262-edition-timeline
-            id="conformance-edition-timeline"
-            src="./benchmarks/results/test262-editions.json"
-          ></t262-edition-timeline>
+          <t262-edition-timeline id="conformance-edition-timeline" value="overall"></t262-edition-timeline>
         </div>
 
         <details class="feat-tables-disclosure">
@@ -1827,7 +1813,7 @@
             and the files with no marker are unclassified residue rather than "the ES3 tests". ES2016+ membership syncs
             from TC39's finished-proposals record on every build.
           </p>
-          <div class="feat-tables" id="feat-tables">
+          <div class="feat-tables host-off" id="feat-tables">
             <div class="feat-panel">
               <div class="feat-section expanded">
                 <div class="feat-edition">ES3 / Core</div>
@@ -4235,95 +4221,21 @@ export function run() {
     <script type="module" src="./components/t262-conformance-trend.js"></script>
 
     <script>
-      const IR_SELECTED = window.t262ViewState.read().ir;
-      // The JS-host conformance lane was retired on 2026-10-12 (#6979 S7-e):
-      // its toggle is gone and every view on this page reads the standalone
-      // lane. The frozen host snapshot stays published; only the trend graph
-      // draws it, as a background series.
-      const HOST_LANE_SELECTED = false;
-      window.t262ViewState.applyIrStatus(
-        "./benchmarks/results",
-        "standalone",
-        document.getElementById("conformance-ir-status"),
-      );
-      const showIrProvenance = (measured, mode, report) => {
-        const node = document.getElementById("conformance-ir-provenance");
-        if (!IR_SELECTED) {
-          node.hidden = mode !== "host";
-          if (mode === "host") node.textContent = window.t262ViewState.historicalHostLabel(report);
-          return;
-        }
-        node.hidden = false;
-        if (!measured) {
-          node.textContent = `IR requested · ${mode} · unmeasured`;
-          return;
-        }
-        // The report page carries the full provenance; a visitor here needs the date and the commit.
-        node.textContent = report
-          ? `Measured ${String(report.timestamp).slice(0, 10)} at commit ${String(report.baseline_sha).slice(0, 9)}.`
-          : "";
+      // Every figure below belongs to the selected backend (#9212). Until its
+      // measurement arrives a feature row says "not measured", not the static
+      // badge an author once gave it.
+      window.t262ViewState.renderBackendSwitch(document.getElementById("backend-switch"), "#goals");
+      const BACKEND = window.t262ViewState.BACKENDS[window.t262ViewState.read().backend];
+      const markRowUnmeasured = (row) => {
+        const badge = row.querySelector(".feat-badge");
+        if (!badge) return;
+        badge.className = "feat-badge nodata";
+        badge.textContent = "–";
+        badge.title = `Not measured yet for ${BACKEND.label}.`;
+        row.dataset.noT262Data = "";
       };
-      if (IR_SELECTED) {
-        const view = window.t262ViewState.read();
-        window.__conformanceEditionScope = view.edition || "overall";
-        const reportLink = document.getElementById("conformance-report-link");
-        reportLink.href = window.t262ViewState.linkTo("./benchmarks/report.html", view);
-        document.querySelectorAll(".feat-row .feat-badge").forEach((badge) => {
-          badge.className = "feat-badge nodata";
-          badge.textContent = "–";
-          badge.dataset.glyph = "–";
-          badge.title = "IR feature data is unmeasured.";
-        });
-        const showUnmeasured = () => {
-          const message = document.createElement("div");
-          message.className = "conformance-unavailable";
-          message.setAttribute("role", "status");
-          message.textContent = "IR conformance is unmeasured. No completed IR measurement is available.";
-          document.getElementById("conformance-donut-slot").replaceChildren(message);
-          // The headline stat is optional markup, as it is for the regular view's hydration.
-          const rate = document.getElementById("compat-pass-rate");
-          if (rate) rate.textContent = "Unmeasured";
-          const rateLabel = document.getElementById("compat-pass-rate-label");
-          if (rateLabel) rateLabel.textContent = message.textContent;
-          window.__conformanceHeadlineHydrated = true;
-          const mode = "standalone";
-          showIrProvenance(false, mode);
-          document
-            .getElementById("conformance-edition-timeline")
-            .setAttribute(
-              "src",
-              mode === "host"
-                ? "./benchmarks/results/test262-editions.json"
-                : "./benchmarks/results/test262-standalone-editions.json",
-            );
-          window.t262ViewState.write({ mode });
-        };
-        showUnmeasured();
-        document.documentElement.classList.remove("t262-ir-pending");
-      }
-      // #3071 — Prefer the same-origin deployed copy of the JS-host test262
-      // report over raw.githubusercontent.com, which rate-limits (HTTP 429)
-      // under normal visitor traffic and intermittently broke the conformance
-      // donut. `./benchmarks/results/test262-report.json` is deployed to the
-      // Pages site with an identical schema; the raw baseline URL stays as a
-      // resilience fallback for the case where the same-origin file is missing
-      // from a build. URLs stay relative so they resolve against the dynamic
-      // <base href> (loopdive.github.io/js2wasm vs js2wasm.loopdive.com vs local).
-      const JSHOST_TEST262_REPORT_URLS = [
-        "./benchmarks/results/test262-report.json",
-        "https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test262-current.json",
-      ];
-      const fetchTest262ReportJson = async (urls = JSHOST_TEST262_REPORT_URLS) => {
-        let lastErr;
-        for (const url of urls) {
-          try {
-            return await window.t262ViewState.fetchData(url);
-          } catch (err) {
-            lastErr = err;
-          }
-        }
-        throw lastErr ?? new Error("no test262 report URL available");
-      };
+      document.querySelectorAll(".feat-row").forEach(markRowUnmeasured);
+      const EDITIONS_URL = "./benchmarks/results/test262-standalone-editions.json";
 
       (function hydrateFaqAccordions() {
         const items = document.querySelectorAll(".approach-faq details");
@@ -4832,75 +4744,13 @@ export function run() {
       (function () {
         const strictToggle = document.getElementById("strict-only-toggle");
         const tables = document.querySelector(".feat-tables");
-        if (tables) {
-          const hostRows = Array.from(document.querySelectorAll(".feat-row")).filter((row) =>
-            row.querySelector(".feat-host"),
-          );
-          // Cache each host row's badge class/glyph so it can be restored. Exposed as a re-cache hook (#2665) because the live
-          // test262 badge hydration runs *after* this IIFE and may have
-          // rewritten the badge class/glyph from the static markup; the host
-          // toggle must cache the *derived* state, not the stale static one.
-          const cacheHostBadges = () => {
-            hostRows.forEach((row) => {
-              const badge = row.querySelector(".feat-badge");
-              if (!(badge instanceof HTMLElement)) return;
-              badge.dataset.origClass = Array.from(badge.classList)
-                .filter((name) => name !== "feat-badge")
-                .join(" ");
-              badge.dataset.origText = (badge.dataset.glyph ?? badge.textContent ?? "").trim();
-            });
-          };
-          cacheHostBadges();
-          window.__recacheHostBadges = cacheHostBadges;
-          const sync = () => {
-            if (strictToggle) tables.classList.toggle("strict-only", strictToggle.checked);
-            tables.classList.toggle("host-off", !HOST_LANE_SELECTED);
-            const hostEnabled = HOST_LANE_SELECTED;
-            // (#4362) Re-apply the per-row counts for the selected lane FIRST.
-            // Order is load-bearing: this rewrites every badge from the lane's
-            // dataset, so it must run BEFORE the host-only override below —
-            // otherwise it would immediately undo the `×` those rows need.
-            if (typeof window.__applyFeatureBadges === "function") {
-              window.__applyFeatureBadges(hostEnabled);
-            }
-            hostRows.forEach((row) => {
-              if (IR_SELECTED) return;
-              const badge = row.querySelector(".feat-badge");
-              if (!(badge instanceof HTMLElement)) return;
-              const origClass = badge.dataset.origClass || "";
-              const origText = badge.dataset.origText || "";
-              badge.className = "feat-badge";
-              // Set only the leading glyph text node so an injected
-              // `.feat-badge-pct` child survives (assigning `textContent`
-              // would delete it, dropping the row's percentage on every
-              // toggle).
-              const setGlyph = (text) => {
-                const first = badge.firstChild;
-                if (first && first.nodeType === Node.TEXT_NODE) first.textContent = text;
-                else badge.insertBefore(document.createTextNode(text), badge.firstChild);
-              };
-              if (hostEnabled) {
-                if (origClass) badge.classList.add(...origClass.split(/\s+/).filter(Boolean));
-                setGlyph(origText);
-              } else {
-                badge.classList.add("none");
-                setGlyph("×");
-                // A host-only row is unsupported in standalone: its pass-rate
-                // chip/percentage describe the JS-host lane and would read as
-                // if the `×` row still scored.
-                badge.querySelector(".feat-badge-pct")?.remove();
-              }
-            });
-            if (typeof window.updateEditionPassBars === "function") {
-              window.updateEditionPassBars();
-            }
-            if (typeof window.updateConformanceDonut === "function") {
-              window.updateConformanceDonut();
-            }
-          };
-          sync();
-          strictToggle?.addEventListener("change", sync);
-        }
+        if (!tables || !strictToggle) return;
+        const sync = () => {
+          tables.classList.toggle("strict-only", strictToggle.checked);
+          window.updateConformanceDonut?.();
+        };
+        sync();
+        strictToggle.addEventListener("change", sync);
       })();
 
       // Toggle details on row click
@@ -4913,15 +4763,10 @@ export function run() {
 
       // Conformance diagrams are now rendered by <t262-donut> and <t262-edition-bars> web components.
 
-      // Primary trend graph (next to the donut) — scope- and lane-aware.
-      // The chart, its two-lane point building and its legend now live in the
-      // shared <t262-conformance-trend> component (components/
-      // t262-conformance-trend.js), which the conformance report page renders
-      // too; this page only tells it which scope and lane are selected.
+      // The trend graph next to the donut is the shared <t262-conformance-trend>
+      // component; this page only tells it which scope is selected.
       const updateConformanceHistoryChart = (scope) => {
-        const chart = document.getElementById("conformance-history-chart");
-        if (!chart) return;
-        chart.setAttribute("scope", scope || "overall");
+        document.getElementById("conformance-history-chart")?.setAttribute("scope", scope || "overall");
       };
 
       const PROPOSAL_LABEL = "Proposals";
@@ -4943,50 +4788,28 @@ export function run() {
           ? date.getUTCFullYear()
           : date.getUTCFullYear() - 1;
       };
-      // (#4362) Keyed by lane; since the JS-host lane's retirement (#6979
-      // S7-e) the page only ever asks for the standalone buckets. Each lane
-      // memoises separately (one fetch per lane).
       const loadEditionBuckets = (() => {
-        const pendingByLane = new Map();
-        return async (hostEnabled = true) => {
-          const lane = hostEnabled ? "host" : "standalone";
-          let pending = pendingByLane.get(lane);
-          if (!pending) {
-            pending = (async () => {
-              const url = hostEnabled
-                ? "./benchmarks/results/test262-editions.json"
-                : "./benchmarks/results/test262-standalone-editions.json";
-              const editions = await window.t262ViewState.fetchData(url, "editions");
-              if (!Array.isArray(editions) || editions.length === 0) {
-                throw new Error("edition data unavailable");
-              }
-
-              const editionList = editions
-                .filter((edition) => isEditionScope(String(edition?.edition || "")))
-                .map((edition) => ({
-                  ...edition,
-                  rawEdition: String(edition.edition || ""),
-                  normalizedEdition: normalizeEditionLabel(String(edition.edition || "")),
-                }));
-              const proposalBucket =
-                editions.find((edition) => String(edition?.edition || "") === PROPOSAL_LABEL) ?? null;
+        let pending;
+        return () => {
+          pending ??= (async () => {
+            const editions = await window.t262ViewState.fetchData(EDITIONS_URL, "editions");
+            if (!Array.isArray(editions) || editions.length === 0) throw new Error("edition data unavailable");
+            const named = (matches) => editions.find((edition) => matches(String(edition?.edition || ""))) ?? null;
+            const editionList = editions
+              .filter((edition) => isEditionScope(String(edition?.edition || "")))
+              .map((edition) => ({ ...edition, normalizedEdition: normalizeEditionLabel(String(edition.edition)) }));
+            return {
+              editionList,
+              editionMap: new Map(editionList.map((edition) => [edition.normalizedEdition, edition])),
+              proposalBucket: named((label) => label === PROPOSAL_LABEL),
               // The static landing-page section is labelled ES3 / Core, but
               // the current classifier deliberately keeps its old-test
               // residue off the edition timeline as "Unclassified (legacy)".
               // Keep the headline population visible on that section without
               // presenting the metadata residue as a measured timeline stop.
-              const legacyBucket =
-                editions.find((edition) => isLegacyEditionBucket(String(edition?.edition || ""))) ?? null;
-
-              return {
-                editionList,
-                editionMap: new Map(editionList.map((edition) => [edition.normalizedEdition, edition])),
-                proposalBucket,
-                legacyBucket,
-              };
-            })();
-            pendingByLane.set(lane, pending);
-          }
+              legacyBucket: named(isLegacyEditionBucket),
+            };
+          })();
           return pending;
         };
       })();
@@ -4995,581 +4818,112 @@ export function run() {
         const donutSlot = document.getElementById("conformance-donut-slot");
         const editionTimeline = document.getElementById("conformance-edition-timeline");
         const strictToggle = document.getElementById("strict-only-toggle");
-        const rateEl = document.getElementById("compat-pass-rate");
-        const rateLabelEl = document.getElementById("compat-pass-rate-label");
-        if (!donutSlot || !(editionTimeline instanceof HTMLElement)) return;
+        const provenance = document.getElementById("conformance-provenance");
+        const reportLink = document.getElementById("conformance-report-link");
+        const { t262ViewState } = window;
 
-        // Snapshot ?mode=/?edition= BEFORE anything writes back to the URL —
-        // the first scope render replaces the query string with the CURRENT
-        // knobs, which would erase the incoming link's state a moment before
-        // we got round to reading it.
-        const initialViewState = window.t262ViewState?.read?.() ?? { mode: null, edition: null };
+        // Snapshot ?edition= before the first scope render writes the slider's
+        // own position back to the URL.
+        const incomingEdition = t262ViewState.read().edition;
+        const linkReport = () => (reportLink.href = t262ViewState.linkTo("./benchmarks/report.html"));
+        linkReport();
 
-        // #3071 — same-origin first to avoid raw.githubusercontent 429s; the
-        // raw baseline URL stays as a resilience fallback.
-        const STANDALONE_TEST262_REPORT_URLS = [
-          "./benchmarks/results/test262-standalone-report.json",
-          "https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test262-standalone-current.json",
-        ];
-        const donutStyle = "--t262-bg: var(--bg, #060a14)";
-        // The IR view has no other lane to fall back on: a missing artifact is unmeasured.
-        const UNAVAILABLE_LABEL = IR_SELECTED ? "Unmeasured" : "Unavailable";
-        const renderDonut = (summary, captionMain = "ECMAScript", captionSub = "conformance") => {
-          const pass = Number(summary?.pass ?? 0);
-          const fail = Number(summary?.fail ?? 0);
-          const ce = Number(summary?.ce ?? 0);
-          const skip = Number(summary?.skip ?? 0);
-          const total = Number(summary?.total ?? pass + fail + ce + skip);
-          let donut = donutSlot.querySelector("t262-donut");
-          if (!(donut instanceof HTMLElement)) {
-            donut = document.createElement("t262-donut");
-            donutSlot.replaceChildren(donut);
-          }
-          donut.setAttribute("pass", String(pass));
-          donut.setAttribute("fail", String(fail));
-          donut.setAttribute("ce", String(ce));
-          donut.setAttribute("skip", String(skip));
-          donut.setAttribute("total", String(total));
-          donut.setAttribute("caption-main", captionMain);
-          donut.setAttribute("caption-sub", IR_SELECTED ? `IR ${captionSub}` : captionSub);
-          donut.setAttribute("style", donutStyle);
-          updateHeadlineStat(
-            { pass, fail, ce, skip, total, ir_only_pass: summary?.ir_only_pass, ir_measured: summary?.ir_measured },
-            captionMain,
-            IR_SELECTED ? `IR ${captionSub}` : captionSub,
-          );
-          showIrProvenance(true, "standalone");
-        };
-        const renderUnavailable = (captionMain, captionSub, detail) => {
+        const showUnmeasured = (caption, detail) => {
           donutSlot.innerHTML = `
             <div class="conformance-unavailable" role="status" aria-live="polite">
               <div>
-                <div class="conformance-unavailable-value">${UNAVAILABLE_LABEL}</div>
-                <div class="conformance-unavailable-title">${captionMain}</div>
-                <div class="conformance-unavailable-title">${captionSub}</div>
+                <div class="conformance-unavailable-value">Not measured yet</div>
+                <div class="conformance-unavailable-title">${caption}</div>
                 <div class="conformance-unavailable-copy">${detail}</div>
               </div>
             </div>
           `;
-          updateHeadlineUnavailable(captionMain, IR_SELECTED ? `IR ${captionSub}` : captionSub, detail);
-          showIrProvenance(false, "standalone");
         };
-        const normalizeSummary = (summary, fallback = {}) => {
-          const pass = Number(summary?.pass ?? fallback.pass ?? 0);
-          const skip = Number(summary?.skip ?? fallback.skip ?? 0);
-          const ce =
-            Number(summary?.ce ?? 0) ||
-            Number(summary?.compile_error ?? 0) + Number(summary?.compile_timeout ?? 0) ||
-            Number(fallback.ce ?? 0);
-          const explicitFail = Number(summary?.fail ?? fallback.fail);
-          const total = Number(
-            summary?.total ?? fallback.total ?? pass + (Number.isFinite(explicitFail) ? explicitFail : 0) + ce + skip,
-          );
-          const fail = Number.isFinite(explicitFail) ? explicitFail : Math.max(0, total - pass - ce - skip);
-          return { pass, fail, ce, skip, total };
-        };
-        const updateHeadlineStat = (summary, captionMain, captionSub) => {
-          if (!rateEl || !rateLabelEl) return;
-          const pass = Number(summary?.pass ?? 0);
-          const total = Number(summary?.total ?? 0);
-          if (!Number.isFinite(pass) || !Number.isFinite(total) || total <= 0) return;
-          const pct = ((pass / total) * 100).toFixed(1);
-          window.__conformanceHeadlineHydrated = true;
-          rateEl.textContent = `${pct}%`;
-          rateLabelEl.textContent = `${captionMain} ${captionSub}: ${pass.toLocaleString()} / ${total.toLocaleString()} test262 tests passing`;
-          // Separate percentage for passes that took no legacy (direct AST)
-          // body at all — the honest IR-path number on the hybrid route.
-          const irOnly = Number(summary?.ir_only_pass);
-          const irMeasured = Number(summary?.ir_measured);
-          if (Number.isFinite(irOnly) && Number.isFinite(irMeasured) && irMeasured > 0) {
-            const irPct = ((irOnly / total) * 100).toFixed(1);
-            rateLabelEl.textContent += ` · IR path (no legacy fallback): ${irOnly.toLocaleString()} (${irPct}%)`;
-          }
-        };
-        const updateHeadlineUnavailable = (captionMain, captionSub, detail) => {
-          if (!rateEl || !rateLabelEl) return;
-          window.__conformanceHeadlineHydrated = true;
-          rateEl.textContent = UNAVAILABLE_LABEL;
-          rateLabelEl.textContent = `${captionMain} ${captionSub}: ${detail}`;
-        };
-        const hasUsableSummary = (summary) => {
-          const pass = Number(summary?.pass ?? 0);
-          const total = Number(summary?.total ?? 0);
-          return Number.isFinite(pass) && Number.isFinite(total) && total > 0;
-        };
-        const summaryHasStaleResults = (summary) => {
-          const stale = Number(summary?.stale ?? 0);
-          return Number.isFinite(stale) && stale > 0;
-        };
-        const statusRatio = (filtered, base, key) => {
-          const baseValue = Number(base?.[key] ?? 0);
-          if (baseValue <= 0) return 1;
-          return Math.max(0, Math.min(1, Number(filtered?.[key] ?? 0) / baseValue));
-        };
-        const applySummaryRatios = (summary, ratios) => {
-          const pass = Math.round(summary.pass * ratios.pass);
-          const fail = Math.round(summary.fail * ratios.fail);
-          const ce = Math.round(summary.ce * ratios.ce);
-          const skip = Math.round(summary.skip * ratios.skip);
-          return { pass, fail, ce, skip, total: pass + fail + ce + skip };
-        };
-        const fetchJson = async (url) => {
-          return window.t262ViewState.fetchData(url);
-        };
-        // (#2636) Per-edition standalone buckets, mirroring the JS-host
-        // `test262-editions.json` mechanism. Built by generate-editions.ts over
-        // the standalone-lane baseline JSONL and published to the same public
-        // dir. Memoised; resolves to a Map keyed by normalized edition label
-        // ("ES2015", "ES3 / Core", …) → { pass, fail, ce, skip, total }.
-        // Returns an empty Map (never throws) when the file is absent so the
-        // donut degrades to the pre-#2636 "Unavailable" state instead of erroring.
-        const loadStandaloneEditionBuckets = (() => {
-          let pending;
-          return async () => {
-            if (!pending) {
-              pending = (async () => {
-                try {
-                  const rows = await window.t262ViewState.fetchData(
-                    "./benchmarks/results/test262-standalone-editions.json",
-                    "editions",
-                  );
-                  if (!Array.isArray(rows)) return new Map();
-                  const map = new Map();
-                  for (const row of rows) {
-                    const label = normalizeEditionLabel(String(row?.edition || ""));
-                    if (label) map.set(label, row);
-                  }
-                  return map;
-                } catch {
-                  return new Map();
-                }
-              })();
-            }
-            return pending;
-          };
-        })();
-        const standalonePayloadFromHostReport = (report) => {
-          if (report?.standalone?.summary || report?.standalone?.official_summary) {
-            return report.standalone;
-          }
-          if (report?.standalone_summary || report?.standalone_full_summary || report?.standalone_strict_summary) {
-            return {
-              summary: report.standalone_summary,
-              official_summary: report.standalone_summary,
-              full_summary: report.standalone_full_summary,
-              strict_summary: report.standalone_strict_summary,
-              edition_summaries: report.standalone_edition_summaries,
-            };
-          }
-          return null;
-        };
-        // Standalone honesty (host-free): a "leaky pass" passed only because the
-        // compiled Wasm still reached for a JS-host import, so it is NOT a true
-        // standalone pass. Rewrite every summary-shaped node so `pass` counts
-        // host_free_pass, pushing leaky passes into fail. Keeps the standalone
-        // donut/headline consistent with the honest host-free number (matches
-        // the per-edition slider, already generated with --host-free).
-        const applyStandaloneHostFree = (node) => {
-          if (Array.isArray(node)) {
-            node.forEach(applyStandaloneHostFree);
-            return;
-          }
-          if (!node || typeof node !== "object") return;
-          if (typeof node.host_free_pass === "number" && typeof node.total === "number") {
-            const hf = node.host_free_pass;
-            const ce = Number(node.ce) || Number(node.compile_error || 0) + Number(node.compile_timeout || 0);
-            const skip = Number(node.skip) || 0;
-            node.pass = hf;
-            node.fail = Math.max(0, node.total - hf - ce - skip);
-          }
-          for (const key of Object.keys(node)) applyStandaloneHostFree(node[key]);
-        };
-        const loadStandaloneReport = async (hostReport) => {
-          const embedded = IR_SELECTED ? null : standalonePayloadFromHostReport(hostReport);
-          if (embedded && hasUsableSummary(embedded.summary ?? embedded.official_summary)) {
-            applyStandaloneHostFree(embedded);
-            return { report: embedded, source: "test262-current.json" };
-          }
-          for (const url of STANDALONE_TEST262_REPORT_URLS) {
-            try {
-              const report = await fetchJson(url);
-              if (hasUsableSummary(report?.summary ?? report?.official_summary)) {
-                applyStandaloneHostFree(report);
-                return { report, source: url };
-              }
-            } catch {
-              // Try the next configured source.
-            }
-          }
-          return null;
-        };
-        const getNamedSummary = (report, names) => {
-          for (const name of names) {
-            if (hasUsableSummary(report?.[name])) return report[name];
-          }
-          return null;
-        };
-        const getStandaloneEditionSummary = (report, scope, strictOnly) => {
-          const editionMaps = [
-            strictOnly ? report?.strict_edition_summaries : null,
-            strictOnly ? report?.standalone_strict_edition_summaries : null,
-            report?.edition_summaries,
-            report?.standalone_edition_summaries,
-          ].filter(Boolean);
-          for (const map of editionMaps) {
-            const candidate = map?.[scope] ?? map?.[normalizeEditionLabel(scope)];
-            if (hasUsableSummary(candidate)) return candidate;
-          }
+        showUnmeasured(BACKEND.label, "Loading the latest measurement…");
 
-          const editionRows = [
-            strictOnly ? report?.strict_editions : null,
-            strictOnly ? report?.standalone_strict_editions : null,
-            report?.editions,
-            report?.standalone_editions,
-          ].filter(Array.isArray);
-          for (const rows of editionRows) {
-            const candidate = rows.find((row) => {
-              const label = String(row?.edition ?? row?.rawEdition ?? row?.label ?? "");
-              return label === scope || normalizeEditionLabel(label) === normalizeEditionLabel(scope);
-            });
-            if (hasUsableSummary(candidate)) return candidate;
-          }
-          return null;
+        const normalizeSummary = (summary) => {
+          const count = (key) => Number(summary[key] ?? 0);
+          const ce = count("ce") || count("compile_error") + count("compile_timeout");
+          return { pass: count("pass"), fail: count("fail"), ce, skip: count("skip"), total: count("total") };
         };
-        // (#3458) Sum the standalone per-edition buckets for every edition up
-        // through (and including) the selected scope, in the shared
-        // featureEditionRank order — the same accumulation the js-host
-        // <t262-edition-bars> widget performs (cumulativeScopes in
-        // t262-charts.js). This keeps the standalone and js-host TOTALS
-        // identical at every edition scope; returning a single-edition bucket
-        // made them disagree (e.g. ES2015 standalone showed the ~15.4k
-        // ES2015-only bucket instead of the ~28.7k cumulative total). Strict-
-        // mode scaling is applied to the SUM, mirroring the single-bucket path
-        // it replaces.
-        const getStandaloneCumulativeEditionSummary = (standaloneData, scope, strictOnly) => {
-          if (!(standaloneData?.editionBuckets instanceof Map)) return null;
-          const selectedRank = featureEditionRank.get(normalizeEditionLabel(scope));
-          if (typeof selectedRank !== "number") return null;
-          const running = { pass: 0, fail: 0, ce: 0, skip: 0, total: 0 };
-          let matched = false;
-          for (const [label, bucket] of standaloneData.editionBuckets) {
-            const rank = featureEditionRank.get(label);
-            // Only real editions (rank < 98 excludes Legacy/Deprecated +
-            // Proposals) at or below the selected scope contribute.
-            if (typeof rank !== "number" || rank >= 98 || rank > selectedRank) continue;
-            if (!hasUsableSummary(bucket)) continue;
-            const s = normalizeSummary(bucket);
-            running.pass += s.pass;
-            running.fail += s.fail;
-            running.ce += s.ce;
-            running.skip += s.skip;
-            running.total += s.total;
-            matched = true;
+        const renderDonut = (summary, caption) => {
+          let donut = donutSlot.querySelector("t262-donut");
+          if (!donut) {
+            donut = document.createElement("t262-donut");
+            donut.setAttribute("style", "--t262-bg: var(--bg, #060a14)");
+            donutSlot.replaceChildren(donut);
           }
-          if (!matched) return null;
-          return strictOnly && standaloneData.strictRatios
-            ? applySummaryRatios(running, standaloneData.strictRatios)
-            : running;
-        };
-        const getStandaloneSummary = (standaloneData, scope, strictOnly) => {
-          if (!standaloneData?.report) {
-            return {
-              summary: null,
-              reason: "No standalone test262 baseline has been published for this build.",
-            };
-          }
-          const report = standaloneData.report;
-          let summary = null;
-          if (scope === "overall") {
-            summary = strictOnly
-              ? getNamedSummary(report, ["strict_summary", "standalone_strict_summary"])
-              : getNamedSummary(report, ["summary", "official_summary", "standalone_summary"]);
-          } else if (scope === "overall+proposal") {
-            summary = strictOnly
-              ? getNamedSummary(report, ["strict_full_summary", "standalone_strict_full_summary"])
-              : getNamedSummary(report, ["full_summary", "standalone_full_summary"]);
-          } else {
-            // (#3458) An edition scope must be CUMULATIVE (all editions up
-            // through the selection), matching the js-host <t262-edition-bars>
-            // widget. Build it from the dedicated standalone editions file
-            // (built by generate-editions.ts over the standalone-lane baseline
-            // JSONL) — the authoritative per-edition source. Strict-mode data
-            // isn't computed per-edition, so the cumulative sum is scaled by
-            // the standalone strict/overall ratio inside the helper, the same
-            // approach the JS-host path uses for its strict edition donuts.
-            summary = getStandaloneCumulativeEditionSummary(standaloneData, scope, strictOnly);
-            // (#2636) Fallback for the degraded case where the standalone
-            // editions file is absent: the report only ever carries headline/
-            // scope summaries (never per-edition breakdowns), so this returns
-            // a single-edition slice at best — used only to avoid a bare
-            // "Unavailable" when no cumulative data exists.
-            if (!hasUsableSummary(summary)) {
-              summary = getStandaloneEditionSummary(report, scope, strictOnly);
-            }
-          }
-
-          if (!hasUsableSummary(summary)) {
-            return {
-              summary: null,
-              reason: IR_SELECTED
-                ? `IR test262 data is unmeasured for ${strictOnly ? "strict " : ""}${scope} scope.`
-                : `Standalone test262 data is not available for ${strictOnly ? "strict " : ""}${scope} scope yet.`,
-            };
-          }
-          if (summaryHasStaleResults(summary)) {
-            return {
-              summary: null,
-              reason: `Standalone test262 data is stale for ${strictOnly ? "strict " : ""}${scope} scope.`,
-            };
-          }
-          return { summary: normalizeSummary(summary), reason: "", source: standaloneData.source };
+          for (const [name, value] of Object.entries(summary)) donut.setAttribute(name, String(value));
+          donut.setAttribute("caption-main", caption);
+          donut.setAttribute("caption-sub", `${strictToggle.checked ? "strict mode, " : ""}${BACKEND.label}`);
         };
 
+        // The slider reports missing edition data by itself. It loads after the
+        // listener below is in place, so that no scope is missed.
+        const loadTimeline = () => editionTimeline.setAttribute("src", EDITIONS_URL);
+
+        let report;
         try {
-          // #3071 — same-origin first, raw.githubusercontent fallback.
-          const report = await fetchTest262ReportJson().catch((error) => {
-            if (!IR_SELECTED) throw error;
-            return null;
-          });
-          const overallSummary = report?.summary;
-          if (!overallSummary && !IR_SELECTED) throw new Error("overall summary unavailable");
-
-          const overall = normalizeSummary(overallSummary);
-          const fullSummary = report?.full_summary ?? overallSummary;
-          const withProposal = normalizeSummary(fullSummary, overall);
-          const strictSummary = report?.strict_summary ? normalizeSummary(report.strict_summary, overall) : null;
-          const strictRatios = strictSummary
-            ? {
-                pass: statusRatio(strictSummary, overall, "pass"),
-                fail: statusRatio(strictSummary, overall, "fail"),
-                ce: statusRatio(strictSummary, overall, "ce"),
-                skip: statusRatio(strictSummary, overall, "skip"),
-              }
-            : null;
-          const proposalDiffers =
-            withProposal.pass !== overall.pass ||
-            withProposal.fail !== overall.fail ||
-            withProposal.ce !== overall.ce ||
-            withProposal.skip !== overall.skip ||
-            withProposal.total !== overall.total;
-          const standaloneData = await loadStandaloneReport(report);
-          if (standaloneData) {
-            // (#2636) Attach per-edition standalone buckets + a standalone
-            // strict/overall ratio so getStandaloneSummary can render a donut
-            // for any selected edition, in either strict or non-strict mode.
-            standaloneData.editionBuckets = await loadStandaloneEditionBuckets();
-            const saOverall = standaloneData.report?.summary ?? standaloneData.report?.official_summary;
-            const saStrict = standaloneData.report?.strict_summary ?? standaloneData.report?.standalone_strict_summary;
-            if (saOverall && saStrict) {
-              const saO = normalizeSummary(saOverall);
-              const saS = normalizeSummary(saStrict, saO);
-              standaloneData.strictRatios = {
-                pass: statusRatio(saS, saO, "pass"),
-                fail: statusRatio(saS, saO, "fail"),
-                ce: statusRatio(saS, saO, "ce"),
-                skip: statusRatio(saS, saO, "skip"),
-              };
-            }
-          }
-
-          let lastDetail = null;
-          const conformanceOptions = () => {
-            const strictOnly = strictToggle ? strictToggle.checked : false;
-            const hostEnabled = HOST_LANE_SELECTED;
-            return {
-              strictOnly,
-              hostEnabled,
-              captionSub:
-                strictOnly && !hostEnabled
-                  ? "strict standalone conformance"
-                  : strictOnly
-                    ? "strict conformance"
-                    : hostEnabled
-                      ? "conformance"
-                      : "standalone conformance",
-            };
-          };
-          const applyConformanceOptions = (summary, { exactStrictSummary = null } = {}) => {
-            const options = conformanceOptions();
-            let next = normalizeSummary(summary);
-            if (options.strictOnly) {
-              next = exactStrictSummary
-                ? normalizeSummary(exactStrictSummary)
-                : strictRatios
-                  ? applySummaryRatios(next, strictRatios)
-                  : next;
-            }
-            return { summary: next, options };
-          };
-          const renderSelectedConformance = (scope, hostSummary, captionMain, { exactStrictSummary = null } = {}) => {
-            const options = conformanceOptions();
-            if (!options.hostEnabled) {
-              const standalone = getStandaloneSummary(standaloneData, scope, options.strictOnly);
-              if (!standalone.summary) {
-                renderUnavailable(captionMain, options.captionSub, standalone.reason);
-                return;
-              }
-              renderDonut(standalone.summary, captionMain, options.captionSub);
-              showIrProvenance(true, "standalone", standaloneData.report);
-              return;
-            }
-            if (IR_SELECTED && !hasUsableSummary(report?.summary)) {
-              renderUnavailable(
-                captionMain,
-                "IR conformance",
-                "IR results for this lane are unmeasured or unavailable.",
-              );
-              return;
-            }
-            const { summary } = applyConformanceOptions(hostSummary, { exactStrictSummary });
-            renderDonut(summary, captionMain, options.captionSub);
-            showIrProvenance(true, "host", report);
-          };
-          const applyScopeFromDetail = (detail) => {
-            if (!detail) return;
-            lastDetail = detail;
-            if (Number.isFinite(detail.publishedLimitRank)) {
-              window.__conformancePublishedLimitRank = detail.publishedLimitRank;
-            }
-
-            const currentScope = detail.scope || "overall";
-            window.__conformanceEditionScope = currentScope;
-            const hostEnabled = HOST_LANE_SELECTED;
-            updateConformanceHistoryChart(currentScope);
-            // Keep ?mode=/?edition= in step with the two knobs so the view can
-            // be linked to. Shared with the report page — components/
-            // t262-view-state.js.
-            const viewState = { mode: hostEnabled ? "host" : "standalone", edition: currentScope };
-            window.t262ViewState?.write(viewState);
-            // Carry the same view over to the report page, which reads the
-            // identical params — following the link keeps the lane and edition
-            // the reader is currently looking at.
-            const reportLink = document.getElementById("conformance-report-link");
-            if (reportLink)
-              reportLink.setAttribute("href", window.t262ViewState.linkTo("./benchmarks/report.html", viewState));
-            if (currentScope === "overall") {
-              renderSelectedConformance("overall", overall, "ECMAScript", { exactStrictSummary: strictSummary });
-              applyFeatureEditionScope("overall");
-              return;
-            }
-            if (currentScope === "overall+proposal") {
-              renderSelectedConformance("overall+proposal", withProposal, "ECMAScript + proposals");
-              applyFeatureEditionScope("overall+proposal");
-              return;
-            }
-
-            const scope = detail.scopeMap instanceof Map ? detail.scopeMap.get(currentScope) : null;
-            if (!scope) return;
-            renderSelectedConformance(currentScope, scope.summary, scope.captionMain);
-            applyFeatureEditionScope(currentScope);
-          };
-          window.updateConformanceDonut = () => {
-            if (lastDetail) applyScopeFromDetail(lastDetail);
-          };
-
-          // The edition slider is built from the SELECTED lane's edition
-          // buckets, the same as the report page — otherwise the standalone
-          // view (now the default) would derive its stops, published-edition
-          // limit and cumulative scope sums from js-host data. Falls back to
-          // the host file if the standalone buckets aren't published, so a
-          // missing artifact degrades to the previous behaviour instead of an
-          // "Unavailable" slider.
-          const EDITION_TIMELINE_SRC = {
-            host: "./benchmarks/results/test262-editions.json",
-            standalone: "./benchmarks/results/test262-standalone-editions.json",
-          };
-          let standaloneEditionsAvailable = null;
-          // Token guard: the standalone branch awaits an availability probe, so
-          // a call started earlier can resolve AFTER a later one and clobber
-          // its result — which is exactly what happens on a `?mode=host` load,
-          // where the default-lane sync is already in flight when the URL state
-          // flips the toggle. Only the newest call may write the attribute.
-          let editionSrcToken = 0;
-          const syncEditionTimelineSrc = async () => {
-            const token = ++editionSrcToken;
-            const hostEnabled = HOST_LANE_SELECTED;
-            if (IR_SELECTED) {
-              editionTimeline.setAttribute(
-                "src",
-                hostEnabled ? EDITION_TIMELINE_SRC.host : EDITION_TIMELINE_SRC.standalone,
-              );
-              return;
-            }
-            let src = EDITION_TIMELINE_SRC.host;
-            if (!hostEnabled) {
-              if (standaloneEditionsAvailable === null) {
-                try {
-                  const resp = await fetch(EDITION_TIMELINE_SRC.standalone);
-                  standaloneEditionsAvailable = resp.ok;
-                } catch {
-                  standaloneEditionsAvailable = false;
-                }
-              }
-              if (standaloneEditionsAvailable) src = EDITION_TIMELINE_SRC.standalone;
-            }
-            if (token !== editionSrcToken) return;
-            if (editionTimeline.getAttribute("src") !== src) editionTimeline.setAttribute("src", src);
-          };
-
-          strictToggle?.addEventListener("change", window.updateConformanceDonut);
-
-          // (?mode=/?edition=) Apply the incoming URL state once, as soon as
-          // the timeline has published its own scopes. Driven off the first
-          // detail we see rather than `edition-ready`, because this hydration
-          // is async and that event has usually already fired by now.
-          //
-          // The edition is VALIDATED against the timeline's scope map rather
-          // than trusted: an unknown value would otherwise leave the slider on
-          // a selection the donut, feature rows and trend chart all ignore.
-          let urlStateApplied = false;
-          const applyUrlStateOnce = (detail) => {
-            if (urlStateApplied) return;
-            urlStateApplied = true;
-            // `?mode=` is no longer honoured here: the JS-host lane is
-            // retired (#6979 S7-e), so only the edition is restored.
-            const { edition } = initialViewState;
-            if (!edition) return;
-            const scopeMap = detail?.scopeMap;
-            const isKnownScope =
-              edition === "overall" ||
-              edition === "overall+proposal" ||
-              (scopeMap instanceof Map && scopeMap.has(edition));
-            if (edition && isKnownScope && edition !== detail?.scope) editionTimeline.value = edition;
-          };
-
-          editionTimeline.addEventListener("edition-change", (event) => {
-            applyScopeFromDetail(event.detail);
-            applyUrlStateOnce(event.detail);
-          });
-
-          if (report?.timestamp) {
-            editionTimeline.setAttribute("reference-timestamp", report.timestamp);
-          } else {
-            editionTimeline.removeAttribute("reference-timestamp");
-          }
-          if (proposalDiffers) {
-            editionTimeline.setAttribute("show-proposals", "");
-          } else {
-            editionTimeline.removeAttribute("show-proposals");
-          }
-          // Point the slider at the default lane's buckets before the first
-          // scope is published, so the standalone default doesn't render a
-          // js-host slider for one frame.
-          syncEditionTimelineSrc();
-          editionTimeline.setAttribute("value", "overall");
-          // The IR view has no other lane's buckets to build a slider from, so
-          // without them the timeline publishes no scope. The measured overall
-          // figure must not wait on it; the slider itself reports the editions
-          // as unmeasured.
-          if (IR_SELECTED && standaloneData?.report && !standaloneData.editionBuckets?.size)
-            applyScopeFromDetail({ scope: "overall" });
-
-          // #106 toggle removed (2026-05-24): the "Include TC39 proposals" scope
-          // is now implicit via the edition-timeline slider (overall+proposal).
-          // The donut / feature rows stay on current-standard ("overall") by default.
+          report = await t262ViewState.fetchData("./benchmarks/results/test262-standalone-report.json");
         } catch {
-          window.__conformanceEditionScope = IR_SELECTED ? initialViewState.edition || "overall" : "overall";
+          showUnmeasured(BACKEND.label, "Its Test262 results appear here after the first complete run.");
+          loadTimeline();
+          return;
         }
+        // The report page carries the full provenance; a visitor here needs the date and the commit.
+        provenance.textContent = `Measured ${String(report.timestamp).slice(0, 10)} at commit ${String(report.baseline_sha).slice(0, 9)}.`;
+        provenance.hidden = false;
+
+        const overall = normalizeSummary(report.summary);
+        const strict = normalizeSummary(report.strict_summary);
+        const withProposals = normalizeSummary(report.full_summary);
+        // The run measures strict mode for the whole corpus only; an edition's
+        // strict figure is scaled by the ratio of the two.
+        const strictShare = (summary) => {
+          const scaled = Object.fromEntries(
+            ["pass", "fail", "ce", "skip"].map((key) => [
+              key,
+              Math.round(summary[key] * (overall[key] > 0 ? Math.min(1, strict[key] / overall[key]) : 1)),
+            ]),
+          );
+          return { ...scaled, total: scaled.pass + scaled.fail + scaled.ce + scaled.skip };
+        };
+
+        const summaryAt = ({ scope, scopeMap }) => {
+          if (scope === "overall") return [strictToggle.checked ? strict : overall, "ECMAScript"];
+          const [summary, caption] =
+            scope === "overall+proposal"
+              ? [withProposals, "ECMAScript + proposals"]
+              : [normalizeSummary(scopeMap.get(scope).summary), scopeMap.get(scope).captionMain];
+          return [strictToggle.checked ? strictShare(summary) : summary, caption];
+        };
+        let selection = { scope: "overall" };
+        window.updateConformanceDonut = () => renderDonut(...summaryAt(selection));
+        window.updateConformanceDonut();
+
+        let incomingApplied = false;
+        editionTimeline.addEventListener("edition-change", ({ detail }) => {
+          selection = { ...detail, scope: detail.scope || "overall" };
+          if (Number.isFinite(detail.publishedLimitRank)) {
+            window.__conformancePublishedLimitRank = detail.publishedLimitRank;
+          }
+          window.__conformanceEditionScope = selection.scope;
+          updateConformanceHistoryChart(selection.scope);
+          window.updateConformanceDonut();
+          applyFeatureEditionScope(selection.scope);
+          t262ViewState.write({ edition: selection.scope });
+          linkReport();
+          // Apply the edition of an incoming link once, as soon as the timeline
+          // publishes its own scopes. It is validated against them: an unknown
+          // value would leave the slider on a selection nothing else honours.
+          if (incomingApplied) return;
+          incomingApplied = true;
+          const known = incomingEdition === "overall+proposal" || detail.scopeMap?.has(incomingEdition);
+          if (known && incomingEdition !== detail.scope) editionTimeline.value = incomingEdition;
+        });
+        editionTimeline.toggleAttribute("show-proposals", withProposals.total !== overall.total);
+        if (report.timestamp) editionTimeline.setAttribute("reference-timestamp", report.timestamp);
+        loadTimeline();
       })();
 
       const featureEditionRank = new Map([
@@ -5686,21 +5040,6 @@ export function run() {
       });
 
       (function hydrateEditionPassBars() {
-        const strictToggle = document.getElementById("strict-only-toggle");
-
-        const scoreRow = (row, hostEnabled) => {
-          const badge = row.querySelector(".feat-badge");
-          const usesHost = !!row.querySelector(".feat-host");
-          if (!badge) return 0;
-          if (usesHost && !hostEnabled) return 0;
-          if (badge.classList.contains("full")) return 1;
-          // `nodata` = a headline-only feature whose ⚠ was neutralized (no
-          // isolated test262 metric); score it like the `partial` it was so
-          // the edition passbar aggregate is unchanged by the cosmetic re-skin.
-          if (badge.classList.contains("partial") || badge.classList.contains("nodata")) return 0.5;
-          return 0;
-        };
-
         const ensureEditionLabel = (section) => {
           const el = section.querySelector(".feat-edition");
           if (!(el instanceof HTMLElement)) return null;
@@ -5731,34 +5070,6 @@ export function run() {
             header.appendChild(bar);
           }
           return bar;
-        };
-
-        const renderHeuristicEditionPassBars = () => {
-          const strictOnly = strictToggle ? strictToggle.checked : false;
-          const hostEnabled = HOST_LANE_SELECTED;
-
-          document.querySelectorAll(".feat-section").forEach((section) => {
-            const header = ensureEditionLabel(section)?.el;
-            if (!header) return;
-            const bar = ensureEditionPassBar(header);
-
-            const rows = Array.from(section.querySelectorAll(".feat-row")).filter((row) => {
-              if (strictOnly && row.hasAttribute("data-sloppy")) return false;
-              return true;
-            });
-
-            const total = rows.length;
-            const score = rows.reduce((sum, row) => sum + scoreRow(row, hostEnabled), 0);
-            const pct = total > 0 ? Math.round((score / total) * 100) : 0;
-            const fill = bar.querySelector(".feat-edition-passbar-fill");
-            const text = bar.querySelector(".feat-edition-passbar-text");
-            // This fallback scores the ROWS' badges, not an edition bucket, so
-            // the "no edition population" marking a previous successful render
-            // may have left on the ≤ES3 / Core bar does not apply to it.
-            bar.removeAttribute("data-not-an-edition");
-            if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-            if (text) text.textContent = `${pct}%`;
-          });
         };
 
         const ensureGeneratedEditionSection = (panel, label) => {
@@ -5847,11 +5158,8 @@ export function run() {
         };
 
         const updateEditionPassBars = async () => {
-          // (#4362) The per-edition bars show the standalone lane (the JS-host
-          // lane is retired, #6979 S7-e).
-          const hostEnabled = HOST_LANE_SELECTED;
           try {
-            const { editionList, editionMap, proposalBucket, legacyBucket } = await loadEditionBuckets(hostEnabled);
+            const { editionList, editionMap, proposalBucket, legacyBucket } = await loadEditionBuckets();
             const panel = document.querySelector(".feat-panel");
             if (panel instanceof HTMLElement) {
               editionList.forEach((edition) => {
@@ -5924,13 +5232,11 @@ export function run() {
               bar.title = isLegacyResidue ? residueTitle : title;
             });
           } catch {
-            if (IR_SELECTED) document.querySelectorAll(".feat-edition-passbar").forEach((bar) => bar.remove());
-            else renderHeuristicEditionPassBars();
+            // Not measured yet: the sections stay without a bar.
           }
         };
 
         updateEditionPassBars();
-        window.updateEditionPassBars = updateEditionPassBars;
       })();
 
       // #1201 — hydrate feature rows with live test262 pass counts.
@@ -5969,11 +5275,9 @@ export function run() {
       //   totalCount == 0      → NO test262 data measurable for this
       //                          feature (TC39 proposal not in the
       //                          baseline, Annex B with no shard, or an
-      //                          unmapped category). The static badge is
-      //                          left untouched and the row is tagged
-      //                          `data-no-t262-data` so a missing mapping
-      //                          is visible rather than a misleading
-      //                          auto-status. See the audit in #2665.
+      //                          unmapped category). The row stays marked
+      //                          `data-no-t262-data`, so a missing mapping is
+      //                          visible. See the audit in #2665.
       (async function hydrateFeatureBadges() {
         const decodeEntities = (s) => {
           // The DOM already decodes textContent, but normalise whitespace
@@ -5981,27 +5285,18 @@ export function run() {
           return (s || "").replace(/\s+/g, " ").trim();
         };
 
-        const fetchFeaturesFrom = async (file) => {
-          for (const base of IR_SELECTED ? ["./benchmarks/results/ir/"] : ["./", "/", "../"]) {
-            try {
-              const url = `${base}${file}`;
-              const resp = IR_SELECTED ? null : await fetch(url);
-              if (resp && !resp.ok) continue;
-              const payload = IR_SELECTED ? await window.t262ViewState.fetchData(url) : await resp.json();
-              if (Array.isArray(payload?.features) && payload.features.length > 0) return payload.features;
-            } catch {
-              /* try next path */
-            }
+        // Written by generate-editions.ts next to the measurement. A backend
+        // without the file keeps its rows unmeasured: no other lane's counts
+        // may stand in for it (#4362).
+        const fetchFeatures = async () => {
+          try {
+            const url = "./benchmarks/results/feature-examples-standalone.json";
+            const { features } = await window.t262ViewState.fetchData(url);
+            return Array.isArray(features) ? features : [];
+          } catch {
+            return [];
           }
-          return null;
         };
-        const fetchFeatures = () => fetchFeaturesFrom("feature-examples.json");
-        // (#4362) Host-free twin, written by generate-editions.ts's
-        // `--feature-examples-out` on the standalone lane. Absent on an older
-        // deploy (or a local build that never ran the standalone pass). Missing
-        // standalone measurements must stay unavailable: the retired host
-        // catalog cannot supply counts for the selected standalone lane.
-        const fetchStandaloneFeatures = () => fetchFeaturesFrom("feature-examples-standalone.json");
 
         const toneFor = (ratio) => {
           if (ratio >= 0.9) return "pass";
@@ -6015,298 +5310,136 @@ export function run() {
           fail: { cls: "none", glyph: "✗" },
         };
 
-        const [features, standaloneFeatures] = await Promise.all([
-          IR_SELECTED ? fetchFeatures() : null,
-          fetchStandaloneFeatures(),
-        ]);
-        if (IR_SELECTED && !features && !standaloneFeatures) return;
-        const indexByName = (list) => {
-          const map = new Map();
-          for (const f of list ?? []) {
-            if (typeof f?.name === "string") map.set(decodeEntities(f.name), f);
-          }
-          return map;
-        };
-        const hostByName = indexByName(features || []);
-        const standaloneByName = standaloneFeatures ? indexByName(standaloneFeatures) : null;
-
-        // (#4362) Applying the counts is now a re-runnable function keyed by
-        // lane, not a one-shot pass; the page applies the standalone lane
-        // (the JS-host lane and its toggle are retired, #6979 S7-e).
-        const applyFeatureBadges = (hostEnabled = true) => {
-          const byName = !hostEnabled ? standaloneByName || new Map() : hostByName;
-          const standaloneUnavailable = !IR_SELECTED && !hostEnabled && standaloneByName === null;
-          let unavailable = document.getElementById("feature-data-unavailable");
-          if (standaloneUnavailable && !unavailable) {
-            unavailable = document.createElement("p");
-            unavailable.id = "feature-data-unavailable";
-            unavailable.className = "feat-tables-note";
-            unavailable.setAttribute("role", "status");
-            unavailable.textContent = "Standalone feature measurements are unavailable.";
-            document.getElementById("feat-tables")?.before(unavailable);
-          } else if (!standaloneUnavailable) {
-            unavailable?.remove();
-          }
-          applyRows(byName, standaloneUnavailable);
-          // Re-cache AFTER the rewrite so the host toggle restores this lane's
-          // derived badge, not the previous lane's.
-          if (typeof window.__recacheHostBadges === "function") window.__recacheHostBadges();
-        };
-
-        function applyRows(byName, standaloneUnavailable) {
-          const rows = document.querySelectorAll(".feat-row");
-          for (const row of rows) {
-            const nameEl = row.querySelector(".feat-name");
-            if (!nameEl) continue;
-            // (#4362) Cache the row's ORIGINAL name on first pass. A later pass
-            // must not re-read `nameEl.textContent`, because the first pass
-            // appends the "N / M" chip INTO this element — so on re-apply the
-            // text would read "eval() 294 / 357" and match nothing, silently
-            // leaving every row frozen on the lane it first hydrated with.
-            if (row.dataset.featName === undefined) row.dataset.featName = decodeEntities(nameEl.textContent);
-            const name = row.dataset.featName;
-            const feature = byName.get(name);
-            if (!feature) {
-              if (IR_SELECTED || standaloneUnavailable) {
-                const badge = row.querySelector(".feat-badge");
-                if (badge) {
-                  badge.className = "feat-badge nodata";
-                  badge.textContent = "–";
-                  badge.dataset.glyph = "–";
-                  badge.title = IR_SELECTED
-                    ? "IR feature data for this lane is unmeasured."
-                    : "Standalone feature measurements are unavailable.";
-                }
-                nameEl.querySelector(".feat-row-counts")?.remove();
-                row.querySelector(".feat-edition-spread")?.remove();
-                if (standaloneUnavailable) row.querySelector(".feat-report-link")?.remove();
-                row.dataset.noT262Data = "";
-              }
-              continue;
-            }
-
-            const paths = Array.isArray(feature.testCategories) ? feature.testCategories.filter(Boolean) : [];
-            const pass = Number(feature.passCount ?? 0);
-            const total = Number(feature.totalCount ?? 0);
-            const badge = row.querySelector(".feat-badge");
-
-            if (total <= 0) {
-              // No measurable test262 data — flag the row so the gap is visible
-              // (and auditable) rather than a misleading auto-derived status.
-              row.dataset.noT262Data = "";
-              if (badge && paths.length === 0) row.dataset.noT262Category = "";
-              // A `partial` (⚠) badge with no measurable data reads as a broken
-              // or still-loading warning (the yellow sign with no percentage).
-              // Downgrade it to a neutral "not individually measured" mark.
-              // Author-set ✓ (full) and ✗ (none) badges are unambiguous and stay.
-              if (badge instanceof HTMLElement && badge.classList.contains("partial")) {
-                badge.classList.remove("partial");
-                badge.classList.add("nodata");
-                badge.dataset.glyph = "–";
-                const firstChild = badge.firstChild;
-                if (firstChild && firstChild.nodeType === Node.TEXT_NODE) {
-                  firstChild.textContent = "–";
-                } else {
-                  badge.insertBefore(document.createTextNode("–"), badge.firstChild);
-                }
-                badge.title = "No isolated test262 subset scores this feature individually.";
-              }
-              row.querySelector(".feat-edition-spread")?.remove();
-              // (#4362) Drop any chip/percentage left by the other lane — a row
-              // that is unmeasured here must not keep showing the other lane's
-              // "N / M".
-              nameEl.querySelector(".feat-row-counts")?.remove();
-              badge?.querySelector(".feat-badge-pct")?.remove();
-            } else {
-              delete row.dataset.noT262Data;
-              badge?.classList.remove("nodata");
-              const ratio = pass / total;
-              const tone = toneFor(ratio);
-              const { cls, glyph } = BADGE[tone];
-
-              // Derive the badge state from the live pass rate.
-              if (badge instanceof HTMLElement) {
-                badge.classList.remove("full", "partial", "none");
-                badge.classList.add(cls);
-                // Preserve any already-injected `.feat-badge-pct` child by
-                // setting only the leading text node (the glyph). Track the
-                // glyph in a dataset field so the host toggle restores it.
-                badge.dataset.glyph = glyph;
-                const firstChild = badge.firstChild;
-                if (firstChild && firstChild.nodeType === Node.TEXT_NODE) {
-                  firstChild.textContent = glyph;
-                } else {
-                  badge.insertBefore(document.createTextNode(glyph), badge.firstChild);
-                }
-                badge.title = `Live test262 pass rate: ${pass}/${total} (${Math.round(ratio * 100)}%)`;
-              }
-
-              // Pass-count chip next to the feature name (within the grid cell).
-              // (#4362) Create-or-UPDATE: this used to bail whenever the chip
-              // already existed, which is correct for a one-shot hydration and
-              // wrong for a re-appliable one — the toggle would swap the badge
-              // while the chip kept the other lane's numbers.
-              let span = nameEl.querySelector(".feat-row-counts");
-              if (!span) {
-                span = document.createElement("span");
-                span.className = "feat-row-counts feature-test-count";
-                nameEl.appendChild(span);
-              }
-              span.textContent = `${pass} / ${total}`;
-              span.dataset.tone = tone;
-
-              // Edition spread. The row sits under the section its
-              // FEATURE belongs to, but it is scored by the tests its paths
-              // match, and those carry their own edition markers — the six
-              // `language/expressions/comma` tests are five ES5 (Sputnik files
-              // whose `es5id` names the ES5.1 section defining the operator)
-              // plus one ES2015 (`tco-final.js`, tail-call). Without this the
-              // row reads "ES3 / Core … 5 / 6" and blames ES3 for an ES2015
-              // failure. Rendered only when the spread reaches outside the
-              // row's own section — otherwise it says nothing new.
-              const sectionLabel = row.closest(".feat-section")?.querySelector(".feat-edition")?.textContent?.trim();
-              const spread = Array.isArray(feature.editionSpread) ? feature.editionSpread : [];
-              const straysOutside = spread.some((s) => s.edition !== sectionLabel);
-              let spreadEl = row.querySelector(".feat-edition-spread");
-              if (spread.length > 0 && straysOutside) {
-                if (!spreadEl) {
-                  spreadEl = document.createElement("div");
-                  spreadEl.className = "feat-edition-spread";
-                  row.appendChild(spreadEl);
-                }
-                spreadEl.textContent = `by edition: ${spread
-                  .map((s) => `${s.edition} ${s.pass}/${s.total}`)
-                  .join(" · ")}`;
-                spreadEl.title =
-                  `This row is placed under "${sectionLabel ?? "its section"}" because that is when the feature ` +
-                  `entered the language. Its ${total} test262 test(s) carry their own edition markers, shown here — ` +
-                  `so the row's rate is not a statement about ${sectionLabel ?? "that edition"}.`;
-              } else if (spreadEl) {
-                spreadEl.remove();
-              }
-
-              // Explicit `NN%` under the badge glyph when below 95% — gives an
-              // at-a-glance "not everything passes yet" signal even on green rows.
-              // Removed again when the other lane is at/above the threshold, so a
-              // stale percentage can't outlive the dataset that produced it.
-              if (badge) {
-                let pctEl = badge.querySelector(".feat-badge-pct");
-                if (ratio < 0.95) {
-                  const pct = Math.round(ratio * 100);
-                  if (!pctEl) {
-                    pctEl = document.createElement("span");
-                    pctEl.className = "feat-badge-pct";
-                    badge.appendChild(pctEl);
-                  }
-                  pctEl.dataset.tone = tone;
-                  pctEl.textContent = `${pct}%`;
-                  pctEl.title = `Live test262 pass rate for ${name}: ${pass}/${total} (${pct}%)`;
-                } else if (pctEl) {
-                  pctEl.remove();
-                }
-              }
-            }
-
-            // #1327 / #1583 — deep-link into the per-feature report and the
-            // test262 source for every mapped feature (regardless of total).
-            const details = row.querySelector("details");
-            if (details && paths.length > 0) {
-              // Measurement details have no IR dataset contract yet.
-              if (IR_SELECTED) {
-                details.querySelector(".feat-report-link")?.remove();
-              } else {
-                let linkWrap = details.querySelector(".feat-report-link");
-                if (!linkWrap) {
-                  linkWrap = document.createElement("div");
-                  linkWrap.className = "feat-report-link";
-                  const a = document.createElement("a");
-                  a.href = `./benchmarks/feature-report.html?feature=${encodeURIComponent(paths[0])}`;
-                  a.rel = "noopener";
-                  linkWrap.appendChild(a);
-                  details.appendChild(linkWrap);
-                }
-                // (#4362) Refresh the count in the link label on every apply, so it
-                // agrees with the chip rather than keeping the first lane's numbers.
-                const reportLink = linkWrap.querySelector("a");
-                if (reportLink) {
-                  reportLink.textContent = total > 0 ? `View test results (${pass}/${total}) →` : "View test results →";
-                }
-              }
-              if (!details.querySelector(".feat-test262-paths")) {
-                // Compact rendering. Rows map to as many as 35 test262 paths
-                // (Operators), and printing each in full — every one repeating
-                // `language/expressions/` — turned this block into the tallest
-                // thing in an expanded row. Factor the shared directory out
-                // into the label and show only what differs; the full path
-                // stays in each link's `title` and in its href.
-                const commonDir = (list) => {
-                  if (list.length < 2) return "";
-                  const segs = list.map((p) => p.split("/"));
-                  const first = segs[0];
-                  let n = 0;
-                  while (n < first.length - 1 && segs.every((s) => s.length > n + 1 && s[n] === first[n])) n++;
-                  return n > 0 ? first.slice(0, n).join("/") + "/" : "";
-                };
-                const prefix = commonDir(paths);
-                const wrap = document.createElement("div");
-                wrap.className = "feat-test262-paths";
-                const label = document.createElement("span");
-                label.className = "feat-test262-paths-label";
-                label.textContent = prefix ? `test262 ${prefix}` : "test262";
-                wrap.appendChild(label);
-
-                const VISIBLE = 6;
-                const links = paths.map((p) => {
-                  const a = document.createElement("a");
-                  a.href = `https://github.com/tc39/test262/tree/main/test/${p}`;
-                  a.target = "_blank";
-                  a.rel = "noopener";
-                  a.textContent = prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p;
-                  a.title = p;
-                  return a;
-                });
-                links.forEach((a, i) => {
-                  if (i >= VISIBLE) a.hidden = true;
-                  wrap.appendChild(a);
-                });
-                // Keep the long tail one click away rather than always-on.
-                if (links.length > VISIBLE) {
-                  const more = document.createElement("button");
-                  more.type = "button";
-                  more.className = "feat-test262-paths-more";
-                  const hidden = links.length - VISIBLE;
-                  more.textContent = `+${hidden}`;
-                  more.title = `Show ${hidden} more test262 path${hidden === 1 ? "" : "s"}`;
-                  more.addEventListener("click", (event) => {
-                    // The row itself toggles <details> on click — this button
-                    // must not collapse the row it just expanded.
-                    event.stopPropagation();
-                    event.preventDefault();
-                    const expanded = more.dataset.expanded === "true";
-                    links.forEach((a, i) => {
-                      if (i >= VISIBLE) a.hidden = expanded;
-                    });
-                    more.dataset.expanded = expanded ? "false" : "true";
-                    more.textContent = expanded ? `+${hidden}` : "−";
-                  });
-                  wrap.appendChild(more);
-                }
-                details.appendChild(wrap);
-              }
-            }
-          }
+        const byName = new Map();
+        for (const feature of await fetchFeatures()) {
+          if (typeof feature?.name === "string") byName.set(decodeEntities(feature.name), feature);
         }
 
-        // Expose BEFORE the first apply so a toggle that fires mid-hydration
-        // still finds it.
-        window.__applyFeatureBadges = applyFeatureBadges;
-        window.__hasStandaloneFeatureData = standaloneByName != null;
+        for (const row of document.querySelectorAll(".feat-row")) {
+          const nameEl = row.querySelector(".feat-name");
+          const name = decodeEntities(nameEl?.textContent);
+          const feature = byName.get(name);
+          if (!feature) continue;
 
-        // The host-support toggle cached each host row's *static* badge
-        // class/glyph on init; the apply re-caches once the badges reflect the
-        // live data, so toggling "JS host" off/on restores the derived state,
-        // not the stale static markup.
-        applyFeatureBadges(HOST_LANE_SELECTED);
+          const paths = Array.isArray(feature.testCategories) ? feature.testCategories.filter(Boolean) : [];
+          const pass = Number(feature.passCount ?? 0);
+          const total = Number(feature.totalCount ?? 0);
+          const badge = row.querySelector(".feat-badge");
+          const append = (parent, tag, className, text) => {
+            const node = document.createElement(tag);
+            node.className = className;
+            node.textContent = text;
+            parent.appendChild(node);
+            return node;
+          };
+
+          if (total <= 0) {
+            // No measurable test262 data — the row stays flagged as unmeasured
+            // so the gap is visible (and auditable).
+            if (paths.length === 0) row.dataset.noT262Category = "";
+            if (badge) badge.title = "No isolated test262 subset scores this feature individually.";
+          } else {
+            delete row.dataset.noT262Data;
+            const ratio = pass / total;
+            const tone = toneFor(ratio);
+            const { cls, glyph } = BADGE[tone];
+            if (badge) {
+              badge.className = `feat-badge ${cls}`;
+              badge.textContent = glyph;
+              badge.title = `Test262 pass rate for ${name}: ${pass}/${total} (${Math.round(ratio * 100)}%)`;
+              // An explicit percentage below 95%: "not everything passes yet",
+              // even on green rows.
+              if (ratio < 0.95)
+                append(badge, "span", "feat-badge-pct", `${Math.round(ratio * 100)}%`).dataset.tone = tone;
+            }
+            append(nameEl, "span", "feat-row-counts feature-test-count", `${pass} / ${total}`).dataset.tone = tone;
+
+            // Edition spread. The row sits under the section its
+            // FEATURE belongs to, but it is scored by the tests its paths
+            // match, and those carry their own edition markers — the six
+            // `language/expressions/comma` tests are five ES5 (Sputnik files
+            // whose `es5id` names the ES5.1 section defining the operator)
+            // plus one ES2015 (`tco-final.js`, tail-call). Without this the
+            // row reads "ES3 / Core … 5 / 6" and blames ES3 for an ES2015
+            // failure. Rendered only when the spread reaches outside the
+            // row's own section — otherwise it says nothing new.
+            const sectionLabel = row
+              .closest(".feat-section")
+              ?.querySelector(".feat-edition-label")
+              ?.textContent?.trim();
+            const spread = Array.isArray(feature.editionSpread) ? feature.editionSpread : [];
+            if (spread.some((s) => s.edition !== sectionLabel)) {
+              const text = spread.map((s) => `${s.edition} ${s.pass}/${s.total}`).join(" · ");
+              append(row, "div", "feat-edition-spread", `by edition: ${text}`).title =
+                `This row is placed under "${sectionLabel ?? "its section"}" because that is when the feature ` +
+                `entered the language. Its ${total} test262 test(s) carry their own edition markers, shown here — ` +
+                `so the row's rate is not a statement about ${sectionLabel ?? "that edition"}.`;
+            }
+          }
+
+          // #1327 — link the test262 source of every mapped feature (regardless of total).
+          const details = row.querySelector("details");
+          if (!details || paths.length === 0) continue;
+          // Compact rendering. Rows map to as many as 35 test262 paths
+          // (Operators), and printing each in full — every one repeating
+          // `language/expressions/` — turned this block into the tallest
+          // thing in an expanded row. Factor the shared directory out
+          // into the label and show only what differs; the full path
+          // stays in each link's `title` and in its href.
+          const commonDir = (list) => {
+            if (list.length < 2) return "";
+            const segs = list.map((p) => p.split("/"));
+            const first = segs[0];
+            let n = 0;
+            while (n < first.length - 1 && segs.every((s) => s.length > n + 1 && s[n] === first[n])) n++;
+            return n > 0 ? first.slice(0, n).join("/") + "/" : "";
+          };
+          const prefix = commonDir(paths);
+          const wrap = document.createElement("div");
+          wrap.className = "feat-test262-paths";
+          const label = document.createElement("span");
+          label.className = "feat-test262-paths-label";
+          label.textContent = prefix ? `test262 ${prefix}` : "test262";
+          wrap.appendChild(label);
+
+          const VISIBLE = 6;
+          const links = paths.map((p) => {
+            const a = document.createElement("a");
+            a.href = `https://github.com/tc39/test262/tree/main/test/${p}`;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p;
+            a.title = p;
+            return a;
+          });
+          links.forEach((a, i) => {
+            if (i >= VISIBLE) a.hidden = true;
+            wrap.appendChild(a);
+          });
+          // Keep the long tail one click away rather than always-on.
+          if (links.length > VISIBLE) {
+            const more = document.createElement("button");
+            more.type = "button";
+            more.className = "feat-test262-paths-more";
+            const hidden = links.length - VISIBLE;
+            more.textContent = `+${hidden}`;
+            more.title = `Show ${hidden} more test262 path${hidden === 1 ? "" : "s"}`;
+            more.addEventListener("click", (event) => {
+              // The row itself toggles <details> on click — this button
+              // must not collapse the row it just expanded.
+              event.stopPropagation();
+              event.preventDefault();
+              const expanded = more.dataset.expanded === "true";
+              links.forEach((a, i) => {
+                if (i >= VISIBLE) a.hidden = expanded;
+              });
+              more.dataset.expanded = expanded ? "false" : "true";
+              more.textContent = expanded ? `+${hidden}` : "−";
+            });
+            wrap.appendChild(more);
+          }
+          details.appendChild(wrap);
+        }
       })();
 
       (async function updateHowItWorksSizes() {
