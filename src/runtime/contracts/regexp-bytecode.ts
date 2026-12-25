@@ -137,6 +137,26 @@ export enum ReOp {
   CPCLASS = 15,
 }
 
+/**
+ * (#2723) The opcodes the linear matcher executes (`src/codegen/regex/linear.ts` says why the others stay out). A
+ * program of these alone is linear-safe: a search of it that exhausts its step budget finishes there.
+ */
+export const LINEAR_SAFE_OPS: readonly ReOp[] = [
+  ReOp.CHAR,
+  ReOp.CHARI,
+  ReOp.ANY,
+  ReOp.CLASS,
+  ReOp.CPCLASS,
+  ReOp.SPLIT,
+  ReOp.JMP,
+  ReOp.SAVE,
+  ReOp.CLEAR,
+  ReOp.BOL,
+  ReOp.EOL,
+  ReOp.WBOUND,
+  ReOp.MATCH,
+];
+
 /** Slots per instruction in the flat program array. */
 export const INSTR_WIDTH = 3;
 

@@ -10,13 +10,18 @@
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { optimizeBinaryAsync, type OptimizeOptions, type WasmBranchProfile } from "../optimize.js";
-import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
+import {
+  optimizeBinaryAsync,
+  type OptimizeOptions,
+  requestedOptimization,
+  type WasmBranchProfile,
+} from "../optimize.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
 } from "../test262/test262-prepared-entry.js";
+import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import { ts } from "../ts-api.js";
 
 /** Recorded on every row a benchmark publishes, so a reader can tell where a series switched paths. */
@@ -199,8 +204,7 @@ async function buildPrepared(
   const requested = options.wasmBranchProfile;
   const optimized = level
     ? await optimize(result.binary, {
-        level,
-        prefer,
+        ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
