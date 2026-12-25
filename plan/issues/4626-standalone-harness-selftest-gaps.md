@@ -1,10 +1,11 @@
 ---
 id: 4626
 title: "Standalone test262 harness/ self-test gaps — symbol keys, typeof symbol, realm shim"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -107,3 +108,7 @@ Residual found while reducing (NOT one of the 16): the DECLARED alias form
 | wellKnownIntrinsicObjects | → **#4633** (intrinsic identity across the runtime-eval boundary) |
 | detachArrayBuffer-host | FIXED (third slice): the runtime shim's `var $262` collided with the test's own `var $262` override (no last-assignment-wins for duplicate top-level vars); `assembleVariant` now renames the shim part's `$262` occurrences when the body declares one. Fixes BOTH lanes. |
 | testTypedArray-conversions | FIXED (second slice, above) |
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5ddeed9d56` (2026-08-23); 5 of the 5 test262 files it names pass in the standalone baseline of 2026-12-25; covered by `test262/test/harness/propertyhelper-verifyenumerable-enumerable-symbol.js`.

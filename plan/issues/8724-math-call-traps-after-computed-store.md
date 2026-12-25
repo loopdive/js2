@@ -1,10 +1,11 @@
 ---
 id: 8724
 title: "A call like Math.sqrt(4) traps once the program stores into the result of slice() by a computed index"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-25
 priority: high
 horizon: s
 complexity: S
@@ -60,3 +61,7 @@ value, which this program's realm does not have.
 - `const m = Math; m["sq" + "rt"] = f; Math.sqrt(4)` still calls the replaced function, as it does today.
 - One test for each program and backend; no other module of the parity corpus changes its bytes, except to a direct call.
 - Quality: one rule about the origin of the receiver, no list of methods beside it.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/8724.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

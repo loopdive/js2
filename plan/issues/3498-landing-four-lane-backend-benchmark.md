@@ -1,10 +1,11 @@
 ---
 id: 3498
 title: "Landing benchmark: four honest backend/runtime lanes"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-20
-updated: 2026-07-20
+updated: 2026-12-25
 priority: high
 horizon: xl
 complexity: L
@@ -143,3 +144,7 @@ schema therefore retains each rejection and points to #3497. Arrays and strings
 are still probed through both native routes; any post-#3497 legality gaps will
 be allocated from those concrete follow-on diagnostics rather than guessed in
 this PR.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `0e11b76e2f` (2026-07-21).

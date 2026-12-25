@@ -1,7 +1,9 @@
 ---
 id: 3774
 title: "Standalone RegExp quantified empty backreferences exhaust the step limit"
-status: in-review
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-28
 priority: high
 task_type: bugfix
@@ -77,3 +79,7 @@ host baseline and all 500 occur in the canonical standalone baseline.
 - Focused and related #1912/#1959 tests pass 81/81.
 - Typecheck, scoped format/lint, LOC/function budgets, oracle ratchet, pushRaw,
   dead-export, IR-adoption, codegen-fallback, and coercion-site gates pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3782 (`de9055328a`, 2026-07-28); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.

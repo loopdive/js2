@@ -1,10 +1,11 @@
 ---
 id: 4123
 title: "MISCOMPILE: a prototype method called on a PARAMETER receiver silently returns null/0 in standalone — `f(o){ return o.k(); }` gives null where JS gives 3"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -106,3 +107,7 @@ const res = await compile(src, { fileName: "t.mjs", skipSemanticDiagnostics: tru
 const { exports } = await WebAssembly.instantiate(await WebAssembly.compile(res.binary), {});
 console.log(exports.main()); // null — JS says 3
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4123.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `f2d3b0d4f0` (2026-08-03).
