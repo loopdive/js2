@@ -18,6 +18,8 @@ export interface InlineEvalFacts {
   readonly isValidScript: (text: string) => boolean;
   /** The call has the host run its first argument as a further Script of the realm. */
   readonly runsScript: (call: ts.CallExpression) => boolean;
+  /** The host's own `eval` of what such a call passes. Its text is unknown, but none reaches it: the program ends first. */
+  readonly isHostsEval: (node: ts.Node) => boolean;
 }
 
 export interface EvalRewrite {
