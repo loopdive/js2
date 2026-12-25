@@ -258,6 +258,7 @@ export function planNativeVectorResources(
     );
   }
   return deriveNativeVectorResourcePlan({
+    wholeRuntime: program.wholeRuntime === true,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -786,7 +787,7 @@ function nativeFormatterSetup(
   const canonical = numberFormatRadixSupportDeclarations(anchor.id);
   const entries = abiEntryIndex(program.abi.entries).byId;
   const bindings: NativeStringValueAbiBinding[] = [];
-  for (const association of numberFormatSetupAssociations(program)) {
+  for (const association of numberFormatSetupAssociations(program.inventory)) {
     const declaration = declarationForRole(resources, association.role);
     if (declaration.space !== "function") nativeInvalid("formatter callable role does not name a function");
     const candidate = entries.get(association.bindingId);

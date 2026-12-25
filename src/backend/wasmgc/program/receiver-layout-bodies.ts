@@ -36,7 +36,8 @@ export interface ReceiverReadTargets {
 export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
-    readonly fresh: number;
+    /** The initializer of object literals of three fields, where the program holds one. */
+    readonly fresh?: number;
     /** What makes a new closure a source function object. */
     readonly initFunctions: readonly number[];
     readonly prototypeKey: number;
@@ -54,6 +55,8 @@ export interface NativeReceiverSlots {
     readonly replace?: number;
     readonly fieldRead?: number;
     readonly set: number;
+    /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
+    readonly define?: number;
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;

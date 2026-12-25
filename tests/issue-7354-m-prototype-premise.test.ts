@@ -33,7 +33,7 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     await agreesWithNode(source + ' var out = f() === Object.prototype ? "same" : "different";');
   }, 180_000);
 
-  // (#9147) The read holds Number.prototype.
+  // (#9167) The read holds Number.prototype.
   it("reads the constructor of a number literal and of a dynamic value", async () => {
     const source = "function f(){ return (1).constructor; } function g(v){ return v.constructor; }";
     await agreesWithNode(`${source} var out = f().name + (f() === g(2)) + g("a").name;`, true, runnerOptions());

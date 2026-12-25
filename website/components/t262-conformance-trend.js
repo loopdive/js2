@@ -22,6 +22,8 @@
  * other — a host curve under a "standalone" label is exactly the
  * quietly-wrong number #4362 set out to kill — so a lane with no history is
  * simply absent from the plot and marked "(no history yet)" in the legend.
+ * Each legend entry carries its lane's newest figure with the commit and date
+ * of the run that measured it, because the lanes come from different runs.
  *
  * The standalone IR-only lane (overall scope only) is a dotted line under the
  * standalone one: the share of tests that pass with every unit compiled by the
@@ -30,8 +32,9 @@
  * starts at its first measured run instead of ramping up from zero.
  *
  * The other compiler path (#7656) is a thin long-dashed line: the standalone
- * history of the path the page's detailed views are NOT showing (legacy under
- * the IR view, IR under the legacy view), from that path's own history file.
+ * history of the path the page's detailed views are NOT showing (direct codegen
+ * under the IR view, IR under the direct one), from that path's own history
+ * file. Its legend entry links to the view that shows that path in detail.
  *
  * Requires <trend-chart> (components/trend-chart.js) to be loaded; the data is
  * applied via customElements.whenDefined so load order does not matter.
@@ -50,14 +53,14 @@ const LANE_FILES = {
 };
 
 const LANE_LABEL = {
-  host: "JS-host lane, retired 2026-10-12",
-  standalone: "Standalone pass rate",
+  host: "JS host, retired 2026-10-12",
+  standalone: "Standalone",
   irOnly: "Standalone IR-only (no legacy fallback)",
 };
 
 // The compiler path the page's detailed views do NOT show (#7656): its own
 // runs, at their own dates, drawn beside the selected path's.
-const PATH_NAME = { true: "IR path", false: "Legacy path" };
+const PATH_NAME = { true: "IR path", false: "direct codegen" };
 
 // The JS-host test262 lane's last measurement day. Its frozen snapshot is
 // still published (scripts/preserve-frozen-host-baseline.mjs), but no run
@@ -255,6 +258,21 @@ export function t262BuildHistoryPoints(runs, extract, { minRate = 5, anchorAtPro
   return points;
 }
 
+/** The newest run a lane's `extract` accepts: its figure, commit and date, or null. */
+export function t262LatestMeasurement(runs, extract) {
+  let latest = null;
+  for (const run of runs ?? []) {
+    const { pass, total, timestampRaw } = extract(run) ?? {};
+    const date = parseRunTimestamp(timestampRaw);
+    if (!date || !(total > 1) || (latest && date <= latest.date)) continue;
+    latest = { rate: (pass / total) * 100, sha: run.gitHash ?? run.baseline_sha, date };
+  }
+  return latest;
+}
+
+const measurementNote = ({ rate, sha, date }) =>
+  `${rate.toFixed(1)}% · commit ${sha ? sha.slice(0, 8) : "unknown"} · ${date.toISOString().slice(0, 10)}`;
+
 /**
  * Clip a lane's points at `endsAt`: drop everything later and, if anything was
  * dropped, hold the last kept value to exactly `endsAt` so the line ends on the
@@ -348,15 +366,16 @@ class T262ConformanceTrend extends HTMLElement {
         .chart[hidden] { display: none; }
         .legend {
           display: flex;
-          flex-wrap: wrap;
-          gap: 16px;
+          flex-direction: column;
+          gap: 8px;
           margin-top: 14px;
           font-family: var(--t262-trend-font-mono, monospace);
           font-size: var(--t262-trend-legend-size, 10px);
           color: var(--t262-trend-text-muted, rgba(255, 255, 255, 0.46));
           letter-spacing: 0.04em;
         }
-        .item { display: inline-flex; align-items: center; gap: 8px; }
+        .item { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+        .item a { color: inherit; }
         .item[hidden] { display: none; }
         /* Standalone is the thick white line; the retired JS-host lane is a
            thin, dashed, dim background line. The legend mirrors that
@@ -365,7 +384,7 @@ class T262ConformanceTrend extends HTMLElement {
         .item[data-lane="host"] .swatch {
           border-top-width: 1px;
           border-top-style: dashed;
-          border-top-color: rgba(255, 255, 255, 0.32);
+          border-top-color: rgba(255, 255, 255, 0.5);
         }
         .item[data-lane="irOnly"] .swatch {
           border-top-style: dotted;
@@ -377,7 +396,6 @@ class T262ConformanceTrend extends HTMLElement {
           border-top-color: rgba(255, 255, 255, 0.65);
         }
         .item[data-lane="standalone"] { color: var(--t262-trend-text, #fff); }
-        .item[data-lane="host"] { opacity: 0.7; }
         .item[data-available="false"] { opacity: 0.4; }
         .note { font-size: 0.9em; letter-spacing: 0.02em; }
         .empty {
@@ -397,7 +415,7 @@ class T262ConformanceTrend extends HTMLElement {
           <span class="swatch"></span><span class="label"></span><span class="note"></span>
         </span>
         <span class="item" data-lane="otherPath" data-available="true">
-          <span class="swatch"></span><span class="label"></span><span class="note"></span>
+          <span class="swatch"></span><a class="label"></a><span class="note"></span>
         </span>
         <span class="item" data-lane="host" data-available="true">
           <span class="swatch"></span><span class="label"></span><span class="note"></span>
@@ -427,13 +445,14 @@ class T262ConformanceTrend extends HTMLElement {
 
     const selectedIr = globalThis.t262ViewState?.documentIr;
     const [hostRuns, standaloneRuns, otherPathRuns] = await Promise.all([
-      t262FetchRuns(`${base}/${files.host}`),
+      // The JS host was only ever measured on the direct path, whatever path the page shows.
+      t262FetchRuns(`${base}/${files.host}`, false),
       t262FetchRuns(`${base}/${files.standalone}`),
       selectedIr === undefined ? null : t262FetchRuns(`${base}/${files.standalone}`, !selectedIr),
     ]);
     if (token !== this._renderToken) return;
 
-    const extract = (runs) =>
+    const extractFor = (runs) =>
       isOverallScope
         ? // An IR history row is its report's metadata, so its counts sit under `summary`.
           (run) => ({
@@ -443,12 +462,21 @@ class T262ConformanceTrend extends HTMLElement {
           })
         : t262EditionScopeExtract(scope, runs);
 
-    const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extract(hostRuns)), T262_HOST_LANE_RETIRED_AT);
-    const standalonePoints = t262StandaloneHistory(standaloneRuns, extract(standaloneRuns), scope, selectedIr);
-    // Like IR-only, the other path starts at its first measured run.
-    const otherPathPoints = t262StandaloneHistory(otherPathRuns, extract(otherPathRuns), scope, selectedIr === false, {
-      anchorAtProjectStart: false,
-    });
+    const extractHost = extractFor(hostRuns);
+    const extractStandalone = extractFor(standaloneRuns);
+    const extractOtherPath = extractFor(otherPathRuns);
+    const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extractHost), T262_HOST_LANE_RETIRED_AT);
+    // Both standalone paths start at their first measured run: the lanes behind
+    // them cover the time before it, and a line at zero would claim a measurement.
+    const fromFirstRun = { anchorAtProjectStart: false };
+    const standalonePoints = t262StandaloneHistory(standaloneRuns, extractStandalone, scope, selectedIr, fromFirstRun);
+    const otherPathPoints = t262StandaloneHistory(
+      otherPathRuns,
+      extractOtherPath,
+      scope,
+      selectedIr === false,
+      fromFirstRun,
+    );
     // Only the overall standalone history records `ir_only_pass`.
     const irOnlyPoints = isOverallScope
       ? t262BuildHistoryPoints(
@@ -476,19 +504,34 @@ class T262ConformanceTrend extends HTMLElement {
       irOnly: irOnlyPoints,
       otherPath: otherPathPoints,
     };
+    const latest = {
+      host: t262LatestMeasurement(hostRuns, extractHost),
+      standalone: t262LatestMeasurement(standaloneRuns, extractStandalone),
+      otherPath: t262LatestMeasurement(otherPathRuns, extractOtherPath),
+    };
     for (const item of this.shadowRoot.querySelectorAll(".item")) {
       const lane = item.dataset.lane;
       const available = !!lanePoints[lane];
       if (selectedIr !== undefined && lane === "standalone")
         item.querySelector(".label").textContent = `${LANE_LABEL.standalone} · ${PATH_NAME[selectedIr]}`;
-      if (lane === "otherPath") item.querySelector(".label").textContent = `${PATH_NAME[!selectedIr]} (its own runs)`;
-      item.hidden = (lane === "irOnly" && !isOverallScope) || (lane === "otherPath" && selectedIr === undefined);
+      if (lane === "otherPath" && selectedIr !== undefined) {
+        const link = item.querySelector(".label");
+        link.textContent = `${LANE_LABEL.standalone} · ${PATH_NAME[!selectedIr]}`;
+        link.title = "Show this path in detail";
+        const { edition } = globalThis.t262ViewState.read();
+        link.href = globalThis.t262ViewState.linkTo(location.pathname + location.hash, {
+          mode: "standalone",
+          edition,
+          ir: !selectedIr,
+        });
+      }
+      // The IR path's own runs carry no IR-only count: all of their passes are IR-only.
+      item.hidden = (lane === "irOnly" && !available) || (lane === "otherPath" && selectedIr === undefined);
       item.dataset.available = String(available);
       const showsIr = (lane === "standalone" && selectedIr === true) || (lane === "otherPath" && selectedIr === false);
       item.querySelector(".note").textContent = available
-        ? scope === "ES5" && showsIr
-          ? "(includes development builds)"
-          : ""
+        ? (latest[lane] ? measurementNote(latest[lane]) : "") +
+          (scope === "ES5" && showsIr ? " (line includes development builds)" : "")
         : "(no history yet)";
     }
 
@@ -513,7 +556,7 @@ class T262ConformanceTrend extends HTMLElement {
       { key: "standaloneRate", color: "#ffffff", fill: true },
       { key: "irOnlyRate", color: "#ffffff", lineWidth: 2, lineOpacity: 0.9, dasharray: "2 3" },
       { key: "otherPathRate", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.65, dasharray: "8 4" },
-      { key: "hostRate", color: "#ffffff", lineWidth: 1, lineOpacity: 0.32, dasharray: "3 3", background: true },
+      { key: "hostRate", color: "#ffffff", lineWidth: 1, lineOpacity: 0.5, dasharray: "3 3", background: true },
     ];
     this._chart.setAttribute("labels-key", "label");
     this._chart.setAttribute("series", JSON.stringify(series));

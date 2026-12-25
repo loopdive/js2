@@ -13,47 +13,11 @@ import { branded, receiverKinds, type Algorithm } from "./dynamic-builtin-method
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { createDataProperty, prototypeIgnoringSetter } from "./prototype-ignoring-setter.js";
 import { emptyArray } from "./dynamic-array-like.js";
-import {
-  callbackCall,
-  dataObject,
-  getNamed,
-  namedKey,
-  realmCall,
-  typeErrorAnswer,
-  unlessUndefined,
-} from "./dynamic-realm-calls.js";
+import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { carried } from "./dynamic-value-types.js";
-import { argumentString } from "./string-operands.js";
-
-/**
- * Error.prototype.toString's answer for `object` (§20.5.3.4). The realm's joins strings alone, so it takes them from a
- * record of ToString of `name` and `message`.
- */
-function headerLine(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, result: IrValueId): IrInstr[] {
-  const parts = (["name", "message"] as const).map((key) => {
-    const [value, text] = [b.fresh(), b.fresh()];
-    const { instrs, get } = getNamed(b, object, key, value);
-    const present =
-      (held: IrValueId): Arm =>
-      (r) =>
-        argumentString(b, instr, held, r);
-    const read = unlessUndefined(b, instr, value, { absent: (r) => [carried(value, r)], present }, text, CARRIER);
-    return { property: [key, text] as const, instrs: [...instrs, get, ...read] };
-  });
-  const record = b.fresh();
-  return [
-    ...parts.flatMap(({ instrs }) => instrs),
-    ...dataObject(
-      b,
-      parts.map(({ property }) => property),
-      record,
-      "js.object.create-null",
-    ),
-    realmCall("js.object.error-to-string", [record], result),
-  ];
-}
+import { errorText } from "./error-text.js";
 
 /**
  * The `stack` of `object`: its header line, or what the hook answers for it, where the program set a function. V8 calls
@@ -65,7 +29,7 @@ function stackOf(
   object: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const header: Arm = (r) => headerLine(b, instr, object, r);
+  const header: Arm = (r) => errorText(b, instr, object, r);
   if (!b.program.objects.methodValues.has(ERROR_PREPARE_STACK_TRACE)) return header(result);
   const [ctor, hook, frames, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const read = getNamed(b, ctor, ERROR_PREPARE_STACK_TRACE, hook);

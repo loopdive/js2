@@ -47,6 +47,8 @@ export interface IrIdentityResolvedFunctionTarget {
 export interface IrIdentityImportedFunctionResolver {
   resolveImportedFunctionTarget(node: ts.Identifier): IrIdentityResolvedFunctionTarget | undefined;
   resolveTopLevelFunctionValueTarget(node: ts.Identifier): IrIdentityResolvedFunctionTarget | undefined;
+  /** (#9203) A top-level function of a Script, which every source of the program names once that Script runs. */
+  resolveScriptFunctionTarget(node: ts.Identifier): IrIdentityResolvedFunctionTarget | undefined;
   isImportBinding(node: ts.Identifier): boolean;
 }
 
@@ -490,6 +492,11 @@ export function makeIrImportedFunctionResolver(
       resolveTopLevelFunctionValueTarget(node) {
         identitySources.assertActiveSource(node.getSourceFile());
         return attachIdentity(resolveTopLevelFunctionValue(node));
+      },
+      resolveScriptFunctionTarget(node) {
+        identitySources.assertActiveSource(node.getSourceFile());
+        const target = targetForSymbol(symbolAt(node));
+        return target && !ts.isExternalModule(target.declaration.getSourceFile()) ? attachIdentity(target) : undefined;
       },
       isImportBinding(node) {
         identitySources.assertActiveSource(node.getSourceFile());

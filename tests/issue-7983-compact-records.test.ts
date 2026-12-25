@@ -22,6 +22,8 @@ import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
+const wideFields = (object: string) =>
+  Array.from({ length: RECORD_WIDTH }, (_, i) => `${object}.wide${i} = ${i};`).join(" ");
 const setup = `
   "use strict";
   var out = "";
@@ -36,7 +38,10 @@ const setup = `
   function make(C, n) { return new C(n); }
   function read(o) { return o.amount; }
 `;
-// Request an extensible ordinary carrier only for the positive subtype fixtures.
+// (#9025) One constructor with more fields than a record holds, and no other `new`: the module allocates no record.
+const withoutRecords = setup
+  .replace("this.done = false; }", `this.done = false; ${wideFields("this")} }`)
+  .replace("  function make(C, n) { return new C(n); }\n", "");
 const withWrapper = setup + `note(read(new String("probe")));\n`;
 // (#8482) A program with a collection has a wider ordinary object, whose records are compact too.
 const withMap = setup + `var map = new Map(); map.set("probe", 3); note(map.get("probe"));\n`;
@@ -493,7 +498,7 @@ it("checks both data slots and preserves ordered effects without a compact carri
     note(item.label); note(read(item));
   `,
     undefined,
-    setup,
+    withoutRecords,
   );
   expect(captured.functions.some((fn) => fn.name === "__materialize_record")).toBe(false);
   expect(captured.functions.some((fn) => fn.name === "__create_compact_record")).toBe(false);
@@ -1225,8 +1230,9 @@ it("beside compact records, keeps an array dense until something asks for the pr
     "try-array-push-one": { hits: elements + 9, misses: 2 },
     "try-array-pop": { hits: sizes.length, misses: 1 },
     "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
-    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index.
-    "get-index": { hits: elements + 11, misses: 3 },
+    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index. The loop that
+    // adds the elements up takes them as numbers, without a check for each (#9074).
+    "get-index": { hits: 11, misses: 3 },
     // So do the two pushes write.
     "set-index": { hits: sizes.length + 1, misses: 2 },
   });

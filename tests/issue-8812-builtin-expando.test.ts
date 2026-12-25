@@ -3,7 +3,7 @@
 // #8812 — a member the program itself puts on a built-in constructor is an ordinary property of that function object.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { constructorOwnMisses } from "../src/runtime/contracts/realm-own-misses.js";
+import { lacksOwnKey, mayOwnUnmodelled } from "../src/runtime/contracts/realm-own-misses.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -150,12 +150,6 @@ describe("#8812: what the realm still cannot answer is named", () => {
     async (source, expected) => expect(await refusal(source, runnerOptions())).toContain(expected),
     SLOW,
   );
-
-  it(
-    "a key known only at run time stops the program",
-    () => abortsAtRunTime(`function put(o, k) { o[k] = 1; } put(Array, "un" + "known"); var out = "";`),
-    SLOW,
-  );
 });
 
 describe("#8812: a read past the program's own member stops by name", () => {
@@ -182,15 +176,16 @@ describe("#8812: the proof is Node's own list of keys", () => {
   it.each([...NAMES, "Set", "String", "Symbol", "WeakMap", "Uint8Array"])("%s", (name) => {
     const keys: string[] = runInNewContext(`Object.getOwnPropertyNames(${name})`);
     expect(keys).toContain("prototype");
-    const claimed = [...keys].filter((key) => constructorOwnMisses(`%${name}%`, key)?.includes(`%${name}%`));
+    const claimed = [...keys].filter((key) => lacksOwnKey(`%${name}%`, key));
     expect(claimed).toEqual([]);
-    expect(constructorOwnMisses(`%${name}%`, "extend")).toBeDefined();
+    expect(mayOwnUnmodelled(`%${name}%`, "extend")).toBe(false);
   });
   it("walks the chain of constructors and stops at a modelled property", () => {
-    expect(constructorOwnMisses("%Int8Array%", "extend")).toEqual(["%TypedArray%"]);
-    expect(constructorOwnMisses("%Int8Array%", "BYTES_PER_ELEMENT")).toEqual([]);
-    expect(constructorOwnMisses("%Number%", "isNaN")).toEqual([]);
-    expect(constructorOwnMisses("%TypeError%", "extend")).toEqual([]);
-    expect(constructorOwnMisses("%SharedArrayBuffer%", "extend")).toBeUndefined();
+    expect(mayOwnUnmodelled("%Int8Array%", "extend")).toBe(false);
+    expect(mayOwnUnmodelled("%Int8Array%", "BYTES_PER_ELEMENT")).toBe(false);
+    expect(mayOwnUnmodelled("%Number%", "isNaN")).toBe(false);
+    expect(mayOwnUnmodelled("%Number%", "parseFloat")).toBe(false);
+    expect(mayOwnUnmodelled("%TypeError%", "extend")).toBe(false);
+    expect(mayOwnUnmodelled("%SharedArrayBuffer%", "extend")).toBe(true);
   });
 });

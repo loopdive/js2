@@ -50,9 +50,18 @@ jobs:
       - name: Resolve immutable source revisions
         id: refs
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          echo "candidate_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          # (#9171) On main, measure its newest commit, not the commit of the
+          # push that queued this run. The run before this one publishes while
+          # this one waits, and history.json must continue from that commit.
+          candidate_sha="${{ github.sha }}"
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            candidate_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
+          fi
+          echo "candidate_sha=${candidate_sha}" >> "$GITHUB_OUTPUT"
           echo "BENCHMARK_GENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$GITHUB_ENV"
 
       - name: Checkout candidate
@@ -279,8 +288,7 @@ jobs:
           # artifact. A later main push may change that schema while this run
           # is measuring; checking out moving main made the older, still-valid
           # artifact fail provenance validation (#3817). The promotion step
-          # below separately verifies that main still equals SOURCE_SHA before
-          # configuring write credentials, so stale runs remain no-ops.
+          # below replays the artifacts onto the newest main (#9171).
           ref: ${{ needs.measure-and-gate.outputs.source_sha }}
           path: promote
           fetch-depth: 1
@@ -359,7 +367,7 @@ jobs:
           esac
 
       - name: Atomically promote the complete benchmark set
-        # A deferred refresh is not a failure: the very next push to main
+        # A deferred refresh is not a failure: the next push to main
         # re-measures and promotes, and the 6h staleness floor in the gate
         # bounds how long a permanently busy queue can hold the artifact back.
         # Only an explicit `proceed` pushes — never a missing or error value.
@@ -385,56 +393,37 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add deploykey "git@github.com:${GITHUB_REPOSITORY}.git"
-          git fetch deploykey main
 
-          remote_sha="$(git rev-parse deploykey/main)"
-          if [ "$remote_sha" != "$SOURCE_SHA" ]; then
-            echo "Main advanced from measured ${SOURCE_SHA} to ${remote_sha}; a newer push run owns promotion."
-            exit 0
-          fi
-          git checkout -f -B _benchmark_refresh_tmp "$SOURCE_SHA"
+          snapshot="$GITHUB_WORKSPACE/downloaded/candidate-snapshot"
+          manifest="benchmarks/results/benchmark-manifest.json"
 
-          source_results="$GITHUB_WORKSPACE/downloaded/candidate-snapshot/benchmarks/results"
-          target_results="benchmarks/results"
-          for file in \
-            latest.json latest.md history.json \
-            playground-benchmark-sidebar.json playground-benchmark-sidebar-no-jit.json \
-            size-benchmarks.json loadtime-benchmarks.json \
-            wasm-host-wasmtime-hot-runtime.json wasm-host-wasmtime-module-size-per-test.json \
-            benchmark-manifest.json
-          do
-            cp "$source_results/$file" "$target_results/$file"
-          done
-          rm -rf "$target_results/loadtime"
-          cp -a "$source_results/loadtime" "$target_results/loadtime"
-
-          git add -f -- \
-            benchmarks/results/latest.json \
-            benchmarks/results/latest.md \
-            benchmarks/results/history.json \
-            benchmarks/results/playground-benchmark-sidebar.json \
-            benchmarks/results/playground-benchmark-sidebar-no-jit.json \
-            benchmarks/results/size-benchmarks.json \
-            benchmarks/results/loadtime-benchmarks.json \
-            benchmarks/results/wasm-host-wasmtime-hot-runtime.json \
-            benchmarks/results/wasm-host-wasmtime-module-size-per-test.json \
-            benchmarks/results/benchmark-manifest.json \
-            benchmarks/results/loadtime
-
-          if git diff --cached --quiet; then
-            echo "All generated benchmark artifacts are already current."
-            exit 0
-          fi
-
-          git commit -m "chore(ci): refresh landing benchmark artifacts [skip ci]"
-          if ! git push deploykey HEAD:main; then
-            git fetch deploykey main
-            advanced_sha="$(git rev-parse deploykey/main)"
-            if [ "$advanced_sha" != "$SOURCE_SHA" ]; then
-              echo "Main advanced during promotion; the newer push run will publish its own snapshot."
-              exit 0
+          # (#9171) Main advances during nearly every measurement, so "main is
+          # still SOURCE_SHA" would discard nearly every result (#3988 had the
+          # same livelock). What must hold: nobody else published since
+          # SOURCE_SHA, because the snapshot continues that history.json.
+          for attempt in 1 2 3 4 5; do
+            git fetch --depth=1 deploykey main
+            if ! git diff --quiet "$SOURCE_SHA" FETCH_HEAD -- "$manifest"; then
+              echo "::error::Main has other benchmark artifacts than ${SOURCE_SHA}; not overwriting them."
+              exit 1
             fi
-            echo "::error::Benchmark artifact promotion failed without a main-branch race."
+            git checkout -q -f -B _benchmark_refresh_tmp FETCH_HEAD
+
+            # The snapshot was validated: it holds the canonical files only.
+            rm -rf benchmarks/results/loadtime
+            cp -a "$snapshot/benchmarks/results/." benchmarks/results/
+            (cd "$snapshot" && find benchmarks/results -type f) | git add -f --pathspec-from-file=-
+            git add -u -- benchmarks/results/loadtime
+
+            git commit -q -m "chore(ci): refresh landing benchmark artifacts [skip ci]"
+            if git push deploykey HEAD:main; then
+              published=1
+              break
+            fi
+            echo "Push attempt ${attempt} failed; replaying onto the newest main."
+          done
+          if [ "${published:-0}" != 1 ]; then
+            echo "::error::Benchmark artifact promotion failed five times."
             exit 1
           fi
 

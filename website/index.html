@@ -412,10 +412,6 @@
       }
 
       /* Conformance diagrams */
-      .conformance-path-comparison {
-        margin-top: 56px;
-      }
-
       .conformance-diagrams {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -1758,13 +1754,6 @@
             </a>
           </div>
         </div>
-        <!-- Both compiler paths' pass rates for the scope in view, in either
-             view; its buttons pick the path of the diagrams below (#7656). -->
-        <t262-path-comparison
-          id="conformance-path-comparison"
-          class="conformance-path-comparison"
-          results-base="./benchmarks/results"
-        ></t262-path-comparison>
         <div class="conformance-diagrams">
           <div class="diagram-panel">
             <div id="conformance-donut-slot">
@@ -4241,7 +4230,6 @@ export function run() {
 
     <script type="module" src="./components/site-nav.js"></script>
     <script type="module" src="./components/t262-charts.js"></script>
-    <script type="module" src="./components/t262-path-comparison.js"></script>
     <script type="module" src="./components/perf-benchmark-chart.js"></script>
     <script src="./components/trend-chart.js"></script>
     <script type="module" src="./components/t262-conformance-trend.js"></script>
@@ -5415,10 +5403,6 @@ export function run() {
           };
           const renderSelectedConformance = (scope, hostSummary, captionMain, { exactStrictSummary = null } = {}) => {
             const options = conformanceOptions();
-            const pathComparison = document.getElementById("conformance-path-comparison");
-            pathComparison.setAttribute("scope", scope);
-            pathComparison.setAttribute("scope-label", `${captionMain}${options.strictOnly ? ", strict mode" : ""}`);
-            pathComparison.toggleAttribute("strict", options.strictOnly);
             if (!options.hostEnabled) {
               const standalone = getStandaloneSummary(standaloneData, scope, options.strictOnly);
               if (!standalone.summary) {

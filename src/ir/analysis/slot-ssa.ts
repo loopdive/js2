@@ -22,6 +22,8 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
+  type IrInstrIf,
+  type IrInstrIfStmt,
   type IrInstrSlotWrite,
   type IrInstrWhileLoop,
   type IrLabelId,
@@ -32,14 +34,24 @@ import { effectsOf } from "./effects.js";
 import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
+type IrBranch = IrInstrIf | IrInstrIfStmt;
+export const isIrLoop = (instr: IrInstr): instr is IrLoop => instr.kind === "for.loop" || instr.kind === "while.loop";
 
 /** Where a slot gets a value. */
 export type SlotValue =
   | { readonly kind: "entry" }
   | { readonly kind: "unknown" }
   | { readonly kind: "write"; readonly write: IrInstrSlotWrite }
-  /** `loop` is set for a loop-header merge and absent for a join after a branch. */
-  | { readonly kind: "merge"; readonly loop?: IrLoop; readonly inputs: readonly SlotDef[] };
+  | SlotMerge;
+
+/** One of `inputs`, by the way taken: at the head of `loop`, behind `branch`, or where other ways join. */
+export interface SlotMerge {
+  readonly kind: "merge";
+  readonly loop?: IrLoop;
+  /** Its inputs are the definitions at the end of `then` and of `else`. */
+  readonly branch?: IrBranch;
+  readonly inputs: readonly SlotDef[];
+}
 
 export type SlotDef = SlotValue | SlotGuard;
 
@@ -57,8 +69,6 @@ export interface SlotSsa {
   /** Reaching definition of a `slot.read`, keyed by the read's result value. */
   readonly reaching: ReadonlyMap<IrValueId, SlotDef>;
 }
-
-export type SlotMerge = Extract<SlotValue, { kind: "merge" }>;
 
 /** The definition that `def` has the value of. */
 export const unguarded = (def: SlotDef): SlotValue => (def.kind === "guarded" ? def.tested : def);
@@ -133,10 +143,10 @@ export function slotSsaOf(fn: IrFunction, defs?: ReadonlyMap<IrValueId, IrInstr>
           break;
         case "if":
         case "if.stmt":
-          state = join([
-            walk(instr.then, guard(state, instr.cond, true)),
-            walk(instr.else, guard(state, instr.cond, false)),
-          ]);
+          state = join(
+            [walk(instr.then, guard(state, instr.cond, true)), walk(instr.else, guard(state, instr.cond, false))],
+            instr,
+          );
           break;
         case "labeled.block":
           state = join([walk(instr.body, state), ...exitsTo(instr.label, "break")]);
@@ -210,20 +220,25 @@ function fork(state: State): State {
   return state ? [...state] : null;
 }
 
-/** The state where every reachable input may have been taken. */
-function join(states: readonly State[]): State {
+/** The state where every reachable input may have been taken: the arms of `branch`, if it is given. */
+function join(states: readonly State[], branch?: IrBranch): State {
   const live = states.filter((state): state is SlotDef[] => state !== null);
   if (live.length < 2) return live[0] ?? null;
   // Most slots have one definition on all ways, so only the others cost more than a look (a function can have
   // thousands of slots and of branches).
   return live[0]!.map((def, slot) =>
-    live.every((state) => state[slot] === def) ? def : joinDefs(live.map((state) => state[slot]!)),
+    live.every((state) => state[slot] === def)
+      ? def
+      : joinDefs(
+          live.map((state) => state[slot]!),
+          branch,
+        ),
   );
 }
 
-function joinDefs(inputs: readonly SlotDef[]): SlotDef {
+function joinDefs(inputs: readonly SlotDef[], branch?: IrBranch): SlotDef {
   const value = unguarded(inputs[0]!);
-  if (inputs.some((input) => unguarded(input) !== value)) return { kind: "merge", inputs };
+  if (inputs.some((input) => unguarded(input) !== value)) return { kind: "merge", branch, inputs };
   return inputs.reduce(sharedDef);
 }
 

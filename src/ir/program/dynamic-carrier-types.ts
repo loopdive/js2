@@ -23,7 +23,7 @@ const isDynamicType = (kind: unknown): boolean => kind === "dynamic";
 export const containsDynamic = (value: unknown): boolean => containsKind(value, isDynamicType);
 
 /** The JS dialect may appear in purely scalar bodies, for example when a direct call publishes its argument count. */
-export const needsDynamicLegalization = (fn: IrFunction): boolean =>
+export const mentionsDynamicDialect = (fn: IrFunction): boolean =>
   containsKind(fn, (kind) => isDynamicType(kind) || (typeof kind === "string" && kind.startsWith("dyn.")));
 
 export function carrierOf(type: IrType): IrType {

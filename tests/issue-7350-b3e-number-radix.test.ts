@@ -2,8 +2,8 @@
 //
 // #7350 B3e — Number.prototype.toString(radix) on the Prepared path (src/ir/program/number-to-string-radix.ts). A
 // constant radix is read at compile time: outside 2–36 a catchable RangeError, 10 ToString, any other the native radix
-// body, whose digits are V8's (#7653). Any other radix is read at run time: an integer from 2 to 36 prints, anything
-// else is the named run-time abort (#7655). The RangeError constructor is reserved only where a program raises one.
+// body, whose digits are V8's (#7653). Any other radix is converted and tested at run time (#7655, #8994). The
+// RangeError constructor is reserved only where a program may raise one.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -17,7 +17,6 @@ import type { LegalizationProgram } from "../src/ir/program/dynamic-value-kinds.
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   runPrepared,
@@ -110,17 +109,13 @@ var out = a + b + seen.v;`,
   ],
   // A script `var` is a global, read at run time; inside a function the same `var` is a constant.
   ["a variable radix of 16", "var r = 16; var out = new Number(255).toString(r);"],
-];
-
-describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () => {
-  it.each(atBothLevels(AGREEING))("%s", (_name, program) => agrees(program), SLOW);
-});
-
-const ABORT = "Number.prototype.toString with a run-time radix that is no integer from 2 to 36";
-const ABORTS: readonly (readonly [string, string])[] = [
+  [
+    "a variable radix of 37",
+    "var r = 37; var out; try { out = new Number(255).toString(r); } catch (e) { out = e.name; }",
+  ],
   ['the string "16"', 'var out = new Number(255).toString("16");'],
   [
-    "a valueOf radix on a Number receiver (not called)",
+    "a valueOf radix on a Number receiver",
     'var seen = { v: "" }; var r = {}; r.valueOf = function () { seen.v = "v"; return 2; }; var out = new Number(3).toString(r) + seen.v;',
   ],
   [
@@ -129,28 +124,12 @@ const ABORTS: readonly (readonly [string, string])[] = [
   ],
 ];
 
-describe("#7350 B3e — named run-time aborts", () => {
-  it.each(atBothLevels(ABORTS))(
-    "%s",
-    (_name, body) => abortsAtRunTime(body + CALLS, runnerOptions(), ABORT, freshRealmOut),
-    SLOW,
-  );
-  // A script `var` radix is a global, read at run time; inside a function the same `var` is a constant (RangeError).
-  it(
-    "a script var radix of 37",
-    () =>
-      abortsAtRunTime(
-        "var r = 37; var out; try { out = new Number(255).toString(r); } catch (e) { out = e.name; }" + CALLS,
-        runnerOptions(),
-        ABORT,
-        freshRealmOut,
-      ),
-    SLOW,
-  );
+describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () => {
+  it.each(atBothLevels(AGREEING))("%s", (_name, program) => agrees(program), SLOW);
 });
 
 // (#8266) A typed number's method is GetV's (§7.3.3): it is read from the realm's Number.prototype, which a program
-// holds once it can reach it (`new Number(…)`) or (#8928) prints a number.
+// holds once it can reach it (`new Number(…)`) or (#9167) reads such a method.
 describe("#7350 B3e, #8266 — typed-number receivers", () => {
   it.each(
     atBothLevels([
@@ -158,13 +137,10 @@ describe("#7350 B3e, #8266 — typed-number receivers", () => {
         "a literal and a variable",
         "var w = new Number(0); var n = 255; var out = (255).toString(16) + n.toString(2) + n.toString() + (0.5).toString(2);",
       ],
+      ["a literal alone", "var out = (255).toString(16);"],
+      ["a variable alone", "var n = 255; var out = n.toString();"],
     ]),
   )("agree: %s", (_name, body) => agrees(body), SLOW);
-  it.each(["var out = (255).toString(16);", "var n = 255; var out = n.toString();"])(
-    "agree without another mention of Number: %s",
-    (body) => agrees(body),
-    SLOW,
-  );
 });
 
 /**
