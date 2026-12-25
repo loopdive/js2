@@ -11,6 +11,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 
 import { fusePropertyConsumers } from "./fused-property-numbers.js";
+import { type GlobalVariableSlots, readVariablesFromCells } from "./global-variable-cells.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import { passReceiverArguments } from "./receiver-arguments.js";
 import { combineBoundStores } from "./bound-store-regions.js";
@@ -38,6 +39,7 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 interface ReadSlots {
+  readonly globalVariables?: GlobalVariableSlots;
   readonly probes?: readonly number[];
   readonly receiverLayout?: NativeReceiverSlots;
   readonly numbers?: NativeNumberSlots;
@@ -74,7 +76,9 @@ function preparePropertyReads<
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
 ) {
   const slots = slotsByTypes.get(original.types);
-  const { module: closed, sloppyReceiver } = foldSloppyReceivers(lifted, slots);
+  const { module: folded, sloppyReceiver } = foldSloppyReceivers(lifted, slots);
+  const closed =
+    slots?.globalVariables && !folded.imports.length ? readVariablesFromCells(folded, slots.globalVariables) : folded;
   const withoutSites = (mod: M = closed) => {
     const complete = finalize(mod);
     return training ? profileOwnDataReads(complete, training) : complete;

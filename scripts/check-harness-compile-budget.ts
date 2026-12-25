@@ -42,6 +42,7 @@
 // beyond `marginPct` fails; an intentional/justified slowdown is banked with
 // `--update` (like the LOC / IR ratchets). Set from post-#3433 main.
 
+import "./lib/direct-path.mjs";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
