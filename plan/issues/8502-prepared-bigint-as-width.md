@@ -1,7 +1,9 @@
 ---
 id: 8502
 title: "Prepared IR path: BigInt.asIntN, BigInt.asUintN and BigInt(v) of an object"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8676
 assignee: ttraenkler/claude-lead
 created: 2026-12-22
 updated: 2026-12-23
