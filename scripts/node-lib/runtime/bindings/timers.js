@@ -9,12 +9,12 @@ const now = () => Math.max(waitedUntil, requireBuiltin("internal/perf/utils").no
 
 const immediateInfo = new Uint32Array(3);
 let callbacks;
-/** Calls Node's function `name` as an entry into the program: what it leaves in the queues runs after `settle`. */
+/** Calls Node's function `name` as an entry into the program; it goes on with the next callback after one that throws. */
 function enter(name, settle) {
   const { runNextTicks } = requireBuiltin("internal/process/task_queues").setupTaskQueue();
   callbacks ??= requireBuiltin("internal/timers").getTimerCallbacks(runNextTicks);
-  settle(callbacks[name](now()));
-  runNextTicks();
+  const { library } = requireBuiltin;
+  library.enter(() => library.runThrough(() => settle(callbacks[name](now()))));
 }
 
 let timer;
@@ -35,6 +35,8 @@ function expire() {
   });
 }
 
+/** What ends an operation of the system (`complete`), which Node calls before the immediates. */
+const completions = [];
 let immediate;
 function awaitImmediates() {
   immediate ??= setTimeout(runImmediates, 0);
@@ -42,6 +44,7 @@ function awaitImmediates() {
 const isImmediateAwaited = () => immediateInfo[requireBuiltin("internal/timers").immediateInfoFields.kRefCount] > 0;
 function runImmediates() {
   immediate = undefined;
+  for (const completion of completions.splice(0)) requireBuiltin.library.enter(completion);
   // Those the program does not wait for run too while it waits for something else.
   if (!isAwaited && !isImmediateAwaited()) return;
   enter("processImmediate", () => {
@@ -53,6 +56,13 @@ Object.assign(module.exports, {
   immediateInfo,
   timeoutInfo: new Int32Array(1),
   getLibuvNow: now,
+  /** For `entry.js`: whether the program goes on when its queues are empty. */
+  isWaiting: () => (isAwaited && expiry !== Infinity) || completions.length > 0 || isImmediateAwaited(),
+  /** Calls `completion` as an entry into the program, once the current one and its queues have ended. */
+  complete(completion) {
+    completions.push(completion);
+    awaitImmediates();
+  },
   scheduleTimer(milliseconds) {
     expiry = now() + milliseconds;
     wait();

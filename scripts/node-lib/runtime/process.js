@@ -1,15 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
 // The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
-// lacks of Node 24's `process` is declared below; a program's own files never get this object.
+// lacks of Node 24's `process` is declared below. A CommonJS program (`commonjs.js`) gets this object as its `process`.
 let nextTick;
 const process = {
   platform: "linux",
   arch: "x64",
   version: "v24.24.0",
   // js2 has none of the other two. Node has no such key then either, but the build asks for a word on each one read.
-  versions: { node: "24.24.0", amaro: undefined, openssl: undefined },
-  features: {},
+  versions: { node: "24.24.0", amaro: undefined, openssl: undefined, sqlite: undefined },
+  // Node 24 says true for `ipv6` and `uv` whatever it was built with; the others name what js2 lacks.
+  features: {
+    inspector: false,
+    debug: false,
+    uv: true,
+    ipv6: true,
+    openssl_is_boringssl: false,
+    quic: false,
+    tls_alpn: false,
+    tls_sni: false,
+    tls_ocsp: false,
+    tls: false,
+    cached_builtins: false,
+    require_module: false,
+    typescript: false,
+  },
+  // As the binding `config` says.
+  config: {
+    target_defaults: { default_configuration: "Release" },
+    variables: { asan: 0, node_shared: false, node_use_amaro: false, v8_enable_i18n_support: 0 },
+  },
   env: {},
   noDeprecation: undefined,
   throwDeprecation: undefined,
@@ -18,8 +38,19 @@ const process = {
   release: { name: "node" },
   // js2 has no process id.
   pid: 0,
-  argv0: undefined,
-  // No exit listener runs, so no code runs while the program ends.
+  argv0: "node",
+  // No other process started this one, and no option limits it.
+  channel: undefined,
+  connected: undefined,
+  disconnect: undefined,
+  permission: undefined,
+  send: undefined,
+  argv: [],
+  execArgv: [],
+  exitCode: undefined,
+  // The module `domain` sets it.
+  domain: undefined,
+  // `entry.js` sets it.
   _exiting: false,
   cwd: () => cwd,
   // js2 has no such streams; Node's modules ask whether one is a terminal, to color their messages.
@@ -42,29 +73,38 @@ const LISTENER_METHODS = [
   "addListener", "emit", "eventNames", "getMaxListeners", "listenerCount", "listeners", "off", "on", "once",
   "prependListener", "prependOnceListener", "rawListeners", "removeAllListeners", "removeListener", "setMaxListeners",
 ];
+const firstCalls = {};
+let isEmitter = false;
 function becomeEmitter() {
-  for (const name of LISTENER_METHODS) delete process[name];
+  if (isEmitter) return;
+  isEmitter = true;
+  // A program can have put its own function in the place of one, which calls that one.
+  for (const name of LISTENER_METHODS) if (process[name] === firstCalls[name]) delete process[name];
   const EventEmitter = requireBuiltin("events");
   Object.setPrototypeOf(process, EventEmitter.prototype);
   EventEmitter.call(process);
   process.on("warning", requireBuiltin("internal/process/warning").onWarning);
 }
 for (const name of LISTENER_METHODS)
-  process[name] = (...args) => {
+  firstCalls[name] = (...args) => {
     becomeEmitter();
-    return process[name](...args);
+    return Reflect.apply(requireBuiltin("events").prototype[name], process, args);
   };
+Object.assign(process, firstCalls);
+Object.defineProperty(process, Symbol.toStringTag, { value: "process", configurable: true });
 
 // prettier-ignore
 absentValues(process, [
-  "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "argv", "config", "debugPort", "domain", "execArgv",
-  "execPath", "exitCode", "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
+  "_eval", "_preload_modules", "allowedNodeEnvironmentFlags", "debugPort", "execPath",
+  "finalization", "moduleLoadList", "ppid", "report", "sourceMapsEnabled", "stdin", "title",
 ]);
 // prettier-ignore
-absentValues(process.features, [
-  "cached_builtins", "debug", "inspector", "ipv6", "openssl_is_boringssl", "quic", "require_module", "tls", "tls_alpn",
-  "tls_ocsp", "tls_sni", "typescript", "uv",
-], "features.");
+absentValues(process.versions, [
+  "acorn", "ada", "ares", "brotli", "cldr", "icu", "llhttp", "merve", "modules", "napi", "nbytes", "ncrypto", "nghttp2",
+  "nghttp3", "ngtcp2", "simdjson", "simdutf", "tz", "undici", "unicode", "uv", "uvwasi", "v8", "zlib", "zstd",
+], "versions.");
+absentValues(process.release, ["headersUrl", "lts", "sourceUrl"], "release.");
+// `entry.js` gives a CommonJS program its `exit` and its `umask`.
 // prettier-ignore
 absent(process, [
   "_debugEnd", "_debugProcess", "_fatalException", "_getActiveHandles", "_getActiveRequests", "_kill",
