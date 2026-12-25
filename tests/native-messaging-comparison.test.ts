@@ -240,15 +240,11 @@ async function runFdShim(binary: Uint8Array, stdin: Uint8Array): Promise<Uint8Ar
 function isRunnableStandalone(r: Awaited<ReturnType<typeof compile>>): boolean {
   if (!r.success || !r.binary || !WebAssembly.validate(r.binary)) return false;
   const imports = importModules(r.wat!);
-  // #2696 — a runnable NM host MUST import `wasi_snapshot_preview1` (it does fd
-  // 0/1 IO). The WASI Preview-3 source-reference arm `nm_js2wasm_wasi_p3.ts` imports only
-  // `env` P3-component placeholder stubs and never touches a fd, so it is NOT a
-  // runnable command module even though its standalone binary now VALIDATES (the
-  // #2696 bug-3 coercion fix removed the invalid `__str_to_number` Wasm that
-  // previously made it fail `WebAssembly.validate`, which is what used to gate it
-  // out). Requiring the WASI core import keeps it — and any future component-only
-  // arm — excluded principally, without hard-coding a filename.
-  if (!imports.has("wasi_snapshot_preview1")) return false;
+  // #2696 — a runnable NM host reads its request from fd 0. The WASI Preview 3 source-reference arm
+  // `nm_js2wasm_wasi_p3.ts` calls component functions that nothing provides yet, so all it does is report
+  // `readViaStream is not a function` (#8917). Requiring `fd_read` excludes it, and any later component-only arm,
+  // without a filename.
+  if (!r.wat!.includes('(import "wasi_snapshot_preview1" "fd_read"')) return false;
   return isStandaloneWasi(imports);
 }
 
