@@ -4,6 +4,7 @@
  * each source, and a global for what no instance can see change: the `prototype` of a constructor that has the same one
  * in every `new`, and the one function that a method's key always finds. Only the first use looks it up.
  */
+import { buildLimits } from "../../shared/contracts/build-preference.js";
 import type {
   IrBindingId,
   IrFunctionIdentity,
@@ -14,7 +15,7 @@ import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
-import { whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
+import { isPlainLiteral, whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 import { irDynamic } from "../core/types.js";
@@ -78,11 +79,24 @@ export interface SealedProgramStorage {
 }
 
 /**
- * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something:
- * the source makes objects with a constructor of the program.
+ * Whether the analysis of a program with `source`, which costs about as much as checking its types, can find something
+ * that pays: a constructor of the program that `new` runs, or a literal in code that can run again. A build without
+ * optimizers does not look for the literals.
  */
-const mayHaveSealed = (source: ts.SourceFile, checker: ts.TypeChecker): boolean =>
-  contains(source, (node) => api.isNewExpression(node) && !isGlobalName(node.expression, source, checker));
+function mayHaveSealed(
+  source: ts.SourceFile,
+  { checker, prefer }: Pick<IrProgramSourceInput, "checker" | "prefer">,
+): boolean {
+  const { optimizes } = buildLimits(prefer);
+  return contains(source, (node) =>
+    api.isNewExpression(node)
+      ? !isGlobalName(node.expression, source, checker)
+      : optimizes && isPlainLiteral(node) && node.properties.length > 0 && canRunAgain(node),
+  );
+}
+
+const canRunAgain = (node: ts.Node): boolean =>
+  api.findAncestor(node, (above) => api.isFunctionLike(above) || api.isIterationStatement(above, false)) !== undefined;
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
   isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;
@@ -100,18 +114,15 @@ const isGlobalName = (node: ts.Expression, source: ts.SourceFile, checker: ts.Ty
  */
 export function sealedProgramFacts(
   sources: readonly ts.SourceFile[],
-  {
-    checker,
-    entrySource,
-    entrySourceGoal,
-    libraryRole,
-    guardsKeys,
-  }: Pick<IrProgramSourceInput, "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys">,
+  input: Pick<
+    IrProgramSourceInput,
+    "checker" | "entrySource" | "entrySourceGoal" | "libraryRole" | "guardsKeys" | "prefer"
+  >,
   exports: ModuleExports,
 ): SealedFacts | undefined {
+  const { checker, entrySource, entrySourceGoal, libraryRole, guardsKeys } = input;
   const entry = entrySource ?? sources[0];
-  if (libraryRole || guardsKeys || !entry || !sources.some((source) => mayHaveSealed(source, checker)))
-    return undefined;
+  if (libraryRole || guardsKeys || !entry || !sources.some((source) => mayHaveSealed(source, input))) return undefined;
   const isScript = entrySourceGoal === "script";
   const modules = programModules({ sources, entry, isScript }, checker, exports);
   if (!modules) return undefined;

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 import { expect, vi } from "vitest";
+import type { BuildPreference } from "../../src/shared/contracts/build-preference.js";
 import * as facts from "../../src/ir/classes/sealed-facts.js";
 import { compile, compileMulti } from "../../src/test262/test262-prepared-entry.js";
 import { ts } from "../../src/ts-api.js";
@@ -132,6 +133,12 @@ export async function check(source: string, sealed: readonly string[]): Promise<
 export async function checkLiterals(source: string, literals: readonly string[]): Promise<void> {
   expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
   expect(structs.literals).toEqual([...literals].sort());
+}
+
+/** (#9611) The literals whose objects are structs in a build with this preference. */
+export async function structLiterals(source: string, prefer?: BuildPreference): Promise<readonly string[]> {
+  await compiledWith("real", () => compile(source + READER, { ...OPTIONS, prefer } as never));
+  return structs.literals;
 }
 
 /**

@@ -186,7 +186,7 @@ const literalsOf = (flow: ProgramFlow): AbstractObject[] =>
   [...flow.objects()].filter(({ origin: { at } }) => typeof at !== "string" && isPlainLiteral(at));
 
 /** Whether the literal only gives values to properties that it names, each once. */
-function isPlainLiteral(node: ts.Node): boolean {
+export function isPlainLiteral(node: ts.Node): node is ts.ObjectLiteralExpression {
   if (!api.isObjectLiteralExpression(node)) return false;
   const names = node.properties.map((property) => {
     const isValue = api.isPropertyAssignment(property) || api.isShorthandPropertyAssignment(property);
