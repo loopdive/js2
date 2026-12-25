@@ -104,6 +104,15 @@ export class ProgramRanges {
   }
 }
 
+/** Rewrites each function of a program by its ranges. One that has yet to be split into its states stays as it is. */
+export function mapWithRanges(
+  functions: readonly IrFunction[],
+  rewrite: (fn: IrFunction, ranges: IntegerRanges) => IrFunction,
+): readonly IrFunction[] {
+  const program = new ProgramRanges(functions);
+  return functions.map((fn) => (fn.asyncPlan ? fn : rewrite(fn, program.rangesOf(fn))));
+}
+
 const ZERO: Found = { min: 0, max: 0 };
 
 function contentsRange(contents: readonly number[]): Found {
