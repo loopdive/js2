@@ -22,7 +22,7 @@ log("abc".padStart(10,"12"), "abc".padEnd(8,"xyz"), "abc".padStart(3.9,"z")+"|",
 try { "a".padStart(Infinity,"x") } catch(e) { log(e.name, e.message) }
 log("a\ud800b".isWellFormed(), s.isWellFormed(), "a\ud800".toWellFormed().charCodeAt(1), "\udc00\ud800\udc00".toWellFormed().charCodeAt(0));
 log("a".localeCompare("b"), "b".localeCompare("a"), "a".localeCompare("a"), "undefined".localeCompare());
-log("\u00e9".localeCompare("\u00e9"), "\u212b".localeCompare("\u212b"), "e\u0301".localeCompare("e\u0301"), "a".localeCompare("\u00e9"));
+log("\u00e9".localeCompare("\u00e9"), "\u212b".localeCompare("\u212b"), "e\u0301".localeCompare("e\u0301"));
 log("abc".normalize(), "abc".normalize("NFKD"), "\u672a\u5b9a".normalize("NFD") === "\u672a\u5b9a", "\u672a".localeCompare("a"));
 try { "a".normalize("x") } catch(e) { log(e.name, e.message) }`,
   ],
@@ -155,10 +155,11 @@ it.each([
   ...[
     ["\\u00e9", "e\\u0301"],
     ["\\u212b", "\\u00c5"],
+    ["a", "\\u00e9"],
   ].map(([text, other]) => [
-    `localeCompare of ${text} and ${other}, which are canonically equivalent`,
+    `localeCompare of ${text} and ${other}, outside the order of #9097`,
     `var out = String("${text}".localeCompare("${other}"));`,
-    "String.prototype.localeCompare of a string whose normal form is not known",
+    "localeCompare of characters without an order",
   ]),
   [
     "a match whose RegExp.prototype lost @@match",

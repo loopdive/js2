@@ -60,6 +60,10 @@ two sides had solved the same problem:
   `tests/issue-7486-kind-abort-sites.test.ts` names stops that still exist. Rows of
   `tests/issue-7350-b3b0-wrapper-catalog.test.ts` and `tests/issue-7586-inherited-global.test.ts` were red on main already
   (`Number.parseInt` and the names of the global object have landed since) and are up to date.
+- **`P = class extends P {}`**: the flow analysis (#8869) followed a class into its own parent without end. It stops now;
+  found by `tests/issue-9182-class-name-binding.test.ts`, which main does not have yet.
+- **`%ThrowTypeError%`** is one function for `callee` and `Function.prototype.caller`, as §10.2.4.1 says; V8 has two, so
+  that row of `tests/issue-9214-lost-builtins.test.ts` holds the answer itself.
 
 ## Known gap
 

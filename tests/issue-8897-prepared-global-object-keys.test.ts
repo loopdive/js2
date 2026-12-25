@@ -119,18 +119,21 @@ out += t() + (Object.getOwnPropertyDescriptor(this, "Map").value === Map);`,
 });
 
 describe("#8897 what still aborts", () => {
-  // A read member stores nothing: Test262's `$262.createRealm` reads most built-ins that way, in every program.
   it.each([
-    ["the own keys of the object", "Object.keys(globalThis).length"],
-    ["a built-in read as a member", "(globalThis.Map === Map)"],
+    ["the own keys of the object", `var out = "" + Object.keys(globalThis).length;`],
+    // (#9419) Test262's `$262.createRealm` returns such a table of most built-ins, in every program.
+    [
+      "a table of built-ins beside a store under any key",
+      `var o = {}; o["k" + 1] = 1; var table = { Map: globalThis.Map }; var out = String(table.Map === Map);`,
+    ],
   ])(
     "aborts for %s",
-    async (_label, read) =>
-      expect(await abortsAtRunTime(`var out = "" + ${read};`, runnerOptions(), undefined, freshRealmOut)).toContain(
-        "%GlobalObject%",
-      ),
+    async (_label, source) =>
+      expect(await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut)).toContain("%GlobalObject%"),
     SLOW,
   );
+
+  it("(#9345) answers a built-in read as a member", () => agrees("out += globalThis.Map === Map;"), SLOW);
 
   it(
     "keeps the plan of `new` beside a function that reads the built-in as a member",

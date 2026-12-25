@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #9214 — built-ins that only the ordinary pipeline still answered. Each program prints what node prints.
-import { it } from "vitest";
+import { expect, it } from "vitest";
+import { printedWithoutAborts, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 180_000;
@@ -49,7 +50,20 @@ it.each([
     "%ThrowTypeError% called as a value",
     `var thrower = Object.getOwnPropertyDescriptor(function () { "use strict"; return arguments; }(), "callee");
      function name(f) { try { f(); return "none"; } catch (e) { return "" + (e.constructor === TypeError); } }
-     print(name(thrower.get)); print(name(thrower.set)); print(name.call(null, function () {}));
-     print("" + (thrower.get === Object.getOwnPropertyDescriptor(Function.prototype, "caller").get));`,
+     print(name(thrower.get)); print(name(thrower.set)); print(name.call(null, function () {}));`,
   ],
 ])("%s", (_, body) => printsAsNode(body), SLOW);
+
+// Not V8's answer, which has two such functions: a realm has one %ThrowTypeError% (§10.2.4.1).
+it(
+  "%ThrowTypeError% is the same for `callee` and for Function.prototype.caller",
+  async () =>
+    expect(
+      await printedWithoutAborts(
+        `var thrower = Object.getOwnPropertyDescriptor(function () { "use strict"; return arguments; }(), "callee");
+         console.log(thrower.get === Object.getOwnPropertyDescriptor(Function.prototype, "caller").get);`,
+        runnerOptions(),
+      ),
+    ).toEqual(["true"]),
+  SLOW,
+);
