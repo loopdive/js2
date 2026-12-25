@@ -43,4 +43,5 @@ function load(program, filename, parent) {
 
 module.exports = function runMain(files, main, requireBuiltin) {
   load({ files, requireBuiltin, cache: { __proto__: null }, main: undefined }, main, undefined);
+  requireBuiltin.endScript?.();
 };
