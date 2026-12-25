@@ -27,10 +27,10 @@ export function bcrd(title: string, desc: string, parent: HTMLElement): HTMLElem
 export function addBenchCard(wrap: HTMLElement, title: string, desc: string, fn: () => number): void {
   const card = bcrd(title, desc, wrap);
   card.addEventListener("click", () => {
-    const t0 = performance.now();
+    const t0 = Date.now();
     const v = fn();
-    const ms = performance.now() - t0;
+    const ms = Date.now() - t0;
     const out = card.children[2];
-    out.textContent = v.toString() + " in " + ms.toFixed(2) + "ms";
+    out.textContent = v.toString() + " in " + ms.toString() + "ms";
   });
 }

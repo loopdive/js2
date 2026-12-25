@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+/** The first address a program gives away: address zero is null, and the block of a host call's region follows it. */
+export const FIRST_ADDRESS = 16;
+
 /** Storage vocabulary independent of a machine instruction set. */
 export type LinearStorageKind = "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "bytes16" | "pointer";
 

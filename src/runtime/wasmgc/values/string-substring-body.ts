@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength } from "./emit-idioms.js";
-import { castFlatReads, flatStringParams } from "./string-flat-params.js";
+import { flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 /** Construct a native view after the caller has proved a valid ordered source range. */
@@ -89,6 +89,6 @@ export function buildStringSubstringDefinition(
   ];
   return {
     locals: params.locals,
-    body: [...params.preamble, ...castFlatReads(body, strTypeIdx)],
+    body: [...params.preamble, ...body],
   };
 }

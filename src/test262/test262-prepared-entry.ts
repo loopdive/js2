@@ -80,7 +80,7 @@ export interface Test262CompileOptions extends CompileOptions {
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
   readonly backend: "wasmgc" | "linear";
-  readonly target: "host" | "standalone" | "wasi";
+  readonly target: ReturnType<typeof preparedBackendTarget>;
   readonly requestedTarget: "gc" | "linear" | "standalone" | "wasi";
   readonly units: {
     readonly sources: readonly { readonly id: string; readonly file: string }[];
@@ -688,8 +688,9 @@ interface PresentRequest {
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
-/** `ast` without the diagnostics that refuse valid JavaScript. */
+/** `ast`, or a copy without the diagnostics that refuse valid JavaScript. */
 function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
+  if (![...ast.diagnostics, ...ast.syntacticDiagnostics].some(refusesValidCode)) return ast;
   const kept = <T extends ts.Diagnostic>(diagnostics: readonly T[]): T[] => diagnostics.filter((d) => !refusesValidCode(d));
   return { ...ast, diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) };
 }
