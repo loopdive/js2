@@ -164,6 +164,11 @@ export class BuiltIns {
     return match;
   }
 
+  /** What iterates an array, and an `arguments` too. */
+  get arrayValues(): Known {
+    return only(this.#object("Array.prototype.values"));
+  }
+
   /** An iterator over `values`. */
   iterator(at: ts.Node, values: Known, generator?: Generator): Known {
     const { machine } = this;

@@ -14,7 +14,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { onlyNamesParts, takenApart } from "./pattern-parts.js";
+import { onlyNamesParts, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { codeOf, isPlainClass } from "./sealed-classes.js";
 import type { SealedCall } from "./sealed-invocations.js";
 

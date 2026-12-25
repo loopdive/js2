@@ -11,7 +11,7 @@ export const isAccess = (node: ts.Node): node is Access =>
 
 export interface Places {
   readonly accesses: readonly Access[];
-  /** (#9495) The parts of the object patterns that declare names. */
+  /** (#9495) The parts of the patterns that declare names. */
   readonly parts: readonly ts.BindingElement[];
   readonly constructions: readonly ts.NewExpression[];
   readonly literals: readonly ts.ObjectLiteralExpression[];
@@ -32,7 +32,7 @@ export function placesIn(code: ts.Node): Places {
   const newTargets = new Set<ts.Node>();
   const visit = (node: ts.Node): void => {
     if (isAccess(node)) accesses.push(node);
-    else if (api.isObjectBindingPattern(node)) parts.push(...node.elements);
+    else if (api.isBindingElement(node)) parts.push(node);
     else if (api.isNewExpression(node)) constructions.push(node);
     else if (api.isObjectLiteralExpression(node)) literals.push(node);
     else if (api.isCallExpression(node)) calls.push(node);

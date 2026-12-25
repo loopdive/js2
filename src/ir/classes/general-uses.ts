@@ -11,7 +11,7 @@ import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, SYMBOL } from "../analysis/object-flow/objects.js";
-import { partKey, spelledName, takenApart } from "./pattern-parts.js";
+import { partKey, spelledName, takenApart } from "../analysis/object-flow/pattern-parts.js";
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 

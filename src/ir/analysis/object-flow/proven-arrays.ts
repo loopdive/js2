@@ -11,7 +11,8 @@ import { isDeleteOperand, isStoreTarget, outermostParenthesized } from "../../..
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, isPrimitive, join, type Known, objectsOf, type Type, UNDEFINED } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";
-import type { AbstractObject } from "./objects.js";
+import { type AbstractObject, SYMBOL } from "./objects.js";
+import { onlyNamesElements, takenApart } from "./pattern-parts.js";
 
 /** `number`: the elements are numbers, and undefined. (#9480) `int32`: they are nothing else, in a fixed array. */
 export type ElementKind = "int32" | "number" | "value";
@@ -69,7 +70,7 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
     const elements = kindHeldBy(object);
     if (elements) accepted.set(object, { elements, form: "growing" });
   }
-  const uses = new Uses(known);
+  const uses = new Uses(known, iteratesByIndex());
   const methodAt = (call: ts.CallExpression): ArrayMethod | undefined => methodOf(call, known);
   if (accepted.size > 0) {
     uses.visit(source);
@@ -126,6 +127,23 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
     return [...types].some(isNumber) && [...types].every(isNumberOrHole) ? "number" : "value";
   }
 
+  /**
+   * Whether the file leaves the iteration of arrays as it is, which reads one index after the other. An object that the
+   * analysis does not know can be a prototype of an array or of its iterator, as that of `JSON.parse("[1]")` is.
+   */
+  function iteratesByIndex(): boolean {
+    const isPlain = (prototype: Known, keys: readonly string[]): boolean =>
+      objectsOf(join(prototype, flow.outside.anyObject))
+        .flatMap((object) => [...object.chain()])
+        .every(
+          (each) => each.names()?.every((name) => !keys.includes(name)) && !keys.some((key) => each.isRemoved(key)),
+        );
+    const { builtIns } = flow;
+    return (
+      isPlain(builtIns.prototype("Array"), [SYMBOL]) && isPlain(builtIns.prototype("Iterator"), ["next", "return"])
+    );
+  }
+
   function inheritsIndexes(): boolean {
     return objectsOf(flow.builtIns.prototype("Array")).some((above) =>
       [...above.chain()].some((each) => {
@@ -176,7 +194,10 @@ class Uses {
   /** A value is used whose expression the file does not spell. */
   areAll = false;
 
-  constructor(private readonly known: KnownTypes) {}
+  constructor(
+    private readonly known: KnownTypes,
+    private readonly iteratesByIndex: boolean,
+  ) {}
 
   #add(value: Known): void {
     for (const object of objectsOf(value)) this.others.add(object);
@@ -199,14 +220,20 @@ class Uses {
     typeof object.origin.at !== "string" && api.isFunctionLike(object.origin.at) && !this.#arguments.has(object);
 
   readonly visit = (node: ts.Node): void => {
-    if (api.isBindingName(node) && !api.isIdentifier(node)) {
-      const { parent } = node;
-      this.areAll ||= !(api.isVariableDeclaration(parent) && parent.initializer);
-    } else if (api.isIdentifier(node) && node.text === "arguments")
+    if (api.isBindingName(node) && !api.isIdentifier(node)) this.#pattern(node);
+    else if (api.isIdentifier(node) && node.text === "arguments")
       for (const object of objectsOf(this.known.expression(node))) this.#arguments.add(object);
     if (api.isExpression(node) && !api.isParenthesizedExpression(node)) this.#expression(node);
     api.forEachChild(node, this.visit);
   };
+
+  /** (#9528) What the parts are, the uses of their names show. */
+  #pattern(node: ts.BindingPattern): void {
+    const value = takenApart(node, this.known);
+    if (!value) this.areAll = true;
+    else if (this.iteratesByIndex && onlyNamesElements(node)) this.receivers.push(value);
+    else this.#add(value);
+  }
 
   #expression(node: ts.Expression): void {
     if (isPattern(node)) {
@@ -252,7 +279,7 @@ class Uses {
 
   /** Whether the value goes to a place whose own uses show, or only its identity matters. */
   #isHandedOn(node: ts.Expression, parent: ts.Node): boolean {
-    if (api.isVariableDeclaration(parent)) return parent.initializer === node && api.isIdentifier(parent.name);
+    if (api.isVariableDeclaration(parent)) return parent.initializer === node;
     if (api.isBinaryExpression(parent)) return this.#isOperand(node, parent);
     if (api.isCallExpression(parent) || api.isNewExpression(parent))
       return parent.expression !== node && (this.#runsOwnCode(parent) || this.#isStoredIn(parent));

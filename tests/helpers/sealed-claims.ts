@@ -11,7 +11,7 @@ import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
 import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
-import { partKey } from "../../src/ir/classes/pattern-parts.ts";
+import { partKey } from "../../src/ir/analysis/object-flow/pattern-parts.ts";
 import { codeOf } from "../../src/ir/classes/sealed-classes.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
@@ -198,7 +198,12 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   };
   /** (#9495) The same for each part of a pattern that takes `value` apart. What a default gives is not at hand. */
   const checkParts = (pattern: ts.BindingName, value: unknown, views: readonly SealedView[]): void => {
-    if (!ts.isObjectBindingPattern(pattern) || value === undefined) return;
+    if (ts.isIdentifier(pattern) || value === undefined) return;
+    if (ts.isArrayBindingPattern(pattern)) {
+      for (const [index, part] of pattern.elements.entries())
+        if (Array.isArray(value) && ts.isBindingElement(part)) checkParts(part.name, value[index], views);
+      return;
+    }
     if (made.has(value as object)) met += pattern.elements.length;
     for (const part of pattern.elements) {
       for (const view of views) checkReceiver(part, value, view);

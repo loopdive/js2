@@ -107,6 +107,7 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
     lowerRest(shape.rest, () => objectRest(source, keys, walk.host), walk);
     return;
   }
+  if (readsProvenArray(shape, source, walk)) return;
   if (walk.host.iteratesByProtocol) {
     boundPastIteration(walk.host, (bindsNames) =>
       iterateDynamic(builder, source, (iteration) => bindsNames(() => lowerArrayElements(shape, iteration, walk))),
@@ -124,6 +125,28 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
     },
     walk,
   );
+}
+
+/**
+ * (#9528) Whether the elements were read and stored as those of an array whose uses are all known, by their indexes. No
+ * code runs between them, and the first read throws for null and undefined.
+ */
+function readsProvenArray<Pattern, Leaf>(
+  { elements }: Extract<PatternShape<Pattern, Leaf>, { kind: "array" }>,
+  source: IrValueId,
+  walk: PatternWalk<Pattern, Leaf>,
+): boolean {
+  const { builder, resolver } = walk.host;
+  const reads = elements.flatMap((element, index) => {
+    const part = element && "leaf" in element.target ? (element.target.leaf as ts.Node) : undefined;
+    const site = part && ts.isBindingElement(part) ? resolver?.sealedSites?.member(part) : undefined;
+    return element && site ? [{ element, index, site }] : [];
+  });
+  for (const { element, index, site } of reads) {
+    const key = () => builder.emitConst({ kind: "f64", value: index }, F64);
+    lowerTarget(element, () => site.readDynamic(builder, source, key()), walk);
+  }
+  return reads.length > 0;
 }
 
 /**

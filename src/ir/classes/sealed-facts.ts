@@ -15,7 +15,7 @@ import { type FieldType, sealedLayouts } from "../analysis/object-flow/sealed-la
 import { steadyObject } from "../analysis/object-flow/steady.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
-import { partKey, takenApart } from "./pattern-parts.js";
+import { partKey, takenApart } from "../analysis/object-flow/pattern-parts.js";
 import { hasDirectText } from "./sealed-addends.js";
 import { hasPlainBody, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { codeOf } from "./sealed-classes.js";
@@ -56,7 +56,7 @@ export interface SealedArrays {
   readonly exist: boolean;
   /** The array that `node` makes. */
   madeAt(node: ts.Expression): SealedArray | undefined;
-  /** What stands before the dot or the bracket of an access. */
+  /** What stands before the dot or the bracket of an access, or what the pattern around a part takes apart. */
   readonly accesses: ReadonlyMap<ts.Node, SealedArray>;
   readonly calls: ReadonlyMap<ts.CallExpression, SealedArray & { readonly method: ArrayMethod }>;
 }
@@ -157,14 +157,19 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   };
   const accessAt = (node: Access) => accessOf(known.expression(node.expression), spelledKey(node));
   const partAt = (node: ts.BindingElement): SealedAccess | undefined => {
-    const whole = takenApart(node.parent, known);
-    return whole && accessOf(whole, partKey(node));
+    const key = partKey(node);
+    const whole = key === undefined ? undefined : takenApart(node.parent, known);
+    return whole && accessOf(whole, key);
   };
-  const arrayAt = (node: ts.Expression): SealedArray | undefined => {
-    const value = known.expression(node);
+  const arrayOf = (value: Known): SealedArray | undefined => {
     const kind = arrays.kindOf(value);
     const element = (): FieldType => layouts.typeOfValue(arrays.elementOf(value));
     return kind && { ...kind, element: element(), mayBeNullish: [...value.types].some(isNullish) };
+  };
+  const arrayAt = (node: ts.Expression) => arrayOf(known.expression(node));
+  const arrayOfPart = ({ parent }: ts.BindingElement) => {
+    const whole = api.isArrayBindingPattern(parent) ? takenApart(parent, known) : undefined;
+    return whole && arrayOf(whole);
   };
   const arrayCallAt = (call: ts.CallExpression) => {
     const method = arrays.methodAt(call);
@@ -222,10 +227,13 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       arrays: {
         exist: arrays.exist,
         madeAt: here((node) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined)),
-        accesses: found(
-          accesses,
-          here(({ expression }) => arrayAt(expression)),
-        ),
+        accesses: new Map<ts.Node, SealedArray>([
+          ...found(
+            accesses,
+            here(({ expression }) => arrayAt(expression)),
+          ),
+          ...found(parts, here(arrayOfPart)),
+        ]),
         calls: found(calls, here(arrayCallAt)),
       },
       typeOf,
