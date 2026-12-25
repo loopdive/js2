@@ -2486,6 +2486,14 @@
       "nextBoundary": "Move the evals inside an eval's text to the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/parameter-eval-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9221",
+      "nextBoundary": "Move the vars of evals in parameters to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/strict-eval-text.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

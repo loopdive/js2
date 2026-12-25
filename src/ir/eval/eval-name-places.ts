@@ -10,6 +10,7 @@ import { opensVarScope } from "../../shared/var-scopes.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import { type EvalTextSite, literalEvalSite } from "./literal-eval-site.js";
+import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /**
  * - `caller`: the binding the caller's function or script declares already;
@@ -28,27 +29,28 @@ export type NamePlaces = ReadonlyMap<string, NamePlace>;
  */
 export function placeNames(
   call: ts.CallExpression,
-  { script, names, direct }: EvalTextSite,
+  site: EvalTextSite,
   freshBefore: ReadonlySet<string>,
   observesGlobalObject: boolean,
   atScript: boolean,
 ): NamePlaces | undefined {
+  const { script, direct } = site;
   const places = new Map<string, NamePlace>();
   if (script.evalIsStrict) return places;
-  const blockNames = annexBBlockFunctions(script.sourceFile)
-    .filter(({ writesVar }) => writesVar)
-    .map(({ declaration }) => declaration.name.text);
-  const declared = new Set([...names.varNames, ...blockNames]);
+  const { declared, functions } = declaredNames(site);
   if (declared.size > 0 && deletesName(script.sourceFile)) return undefined;
   const owner = (direct && ts.findAncestor(call, opensVarScope)) || call.getSourceFile();
   const isGlobal = ts.isSourceFile(owner);
   const everyGlobalSeen = isGlobal && (observesGlobalObject || readsReceiver(script.sourceFile));
   const runsAgain = mayRunAgain(call, owner);
-  const functionNames = new Set([...blockNames, ...topLevelFunctionNames(script.sourceFile)]);
   for (const name of declared) {
+    if (name.startsWith(WRITTEN_NAME_PREFIX)) {
+      places.set(name, "caller");
+      continue;
+    }
     // A function is stored into the variable environment, past a binding in between that the name means at the call.
     const isHidden = !atScript && nameBoundBelow(call, name, owner);
-    if (isHidden && functionNames.has(name)) return undefined;
+    if (isHidden && functions.has(name)) return undefined;
     const isCallers = freshBefore.has(name) || callerDeclares(owner, call, name);
     if (isGlobal && !isCallers && !mayCreateGlobal(owner, name)) return undefined;
     const isSeen = everyGlobalSeen || namesOutside(owner, call, name);
@@ -62,6 +64,17 @@ export function placeNames(
     places.set(name, place);
   }
   return places;
+}
+
+/** The names that a sloppy text declares in its caller's variable environment, and those of them that are functions. */
+export function declaredNames({ script: { sourceFile }, names }: EvalTextSite) {
+  const blockNames = annexBBlockFunctions(sourceFile)
+    .filter(({ writesVar }) => writesVar)
+    .map(({ declaration }) => declaration.name.text);
+  return {
+    declared: new Set([...names.varNames, ...blockNames]),
+    functions: new Set([...blockNames, ...topLevelFunctionNames(sourceFile)]),
+  };
 }
 
 /** A `var` keeps its value from one run of the text to the next: of a loop, or of a function that calls a global text. */
@@ -180,7 +193,7 @@ const isBareDeclaration = (node: ts.Node): boolean =>
   ts.isVariableDeclaration(node) && !node.initializer && ts.isVariableStatement(node.parent.parent);
 
 /** Whether `node` is a string that names `name` and may run as code. */
-function codeMayName(node: ts.Node, name: string): boolean {
+export function codeMayName(node: ts.Node, name: string): boolean {
   const text = heldString(node);
   return text !== undefined && textMayName(text, name) && runsAsCode(node);
 }
@@ -194,7 +207,7 @@ const runsAsCode = (node: ts.Node): boolean =>
       ((ts.isCallExpression(ancestor) || ts.isNewExpression(ancestor)) && namesDynamicCode(ancestor.expression)),
   ) !== undefined;
 
-const namesDynamicCode = (node: ts.Node): boolean =>
+export const namesDynamicCode = (node: ts.Node): boolean =>
   (ts.isIdentifier(node) && DYNAMIC_CODE_NAMES.has(node.text)) || ts.forEachChild(node, namesDynamicCode) === true;
 
 /** Whether the caller's variable environment binds `name` before the call. */

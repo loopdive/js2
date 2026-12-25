@@ -3,6 +3,7 @@
 import { assignedValue, isAssignmentOperator, isCommaExpression, stripParens } from "../../shared/binding-writes.js";
 import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantTexts, primitiveToStringValue } from "../../shared/literal-string-value.js";
+import { isUnderWithObject } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 
 const isEvalName = (expression: ts.Expression): boolean => {
@@ -10,9 +11,14 @@ const isEvalName = (expression: ts.Expression): boolean => {
   return ts.isIdentifier(node) && node.text === "eval";
 };
 
-/** The names that `var e = eval` or `e = eval` stores the global `eval` into, somewhere in `file`. */
+/**
+ * The names that `var e = eval` or `e = eval` stores the global `eval` into, somewhere in `file`, and those of the
+ * parameters a call may pass it to: of every function that has one in its place.
+ */
 export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
   const names = new Set<string>();
+  const places = new Set<number>();
+  const parameters: ts.NodeArray<ts.ParameterDeclaration>[] = [];
   const visit = (node: ts.Node): void => {
     if (
       ts.isVariableDeclaration(node) &&
@@ -25,9 +31,14 @@ export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
       const target = stripParens(node.left);
       if (ts.isIdentifier(target) && isEvalName(assignedValue(node))) names.add(target.text);
     }
+    if (ts.isCallExpression(node) || ts.isNewExpression(node))
+      node.arguments?.forEach((argument, place) => isEvalName(argument) && places.add(place));
+    if (ts.isFunctionLike(node)) parameters.push(node.parameters);
     ts.forEachChild(node, visit);
   };
   visit(file);
+  for (const list of parameters)
+    list.forEach(({ name }, place) => places.has(place) && ts.isIdentifier(name) && names.add(name.text));
   return names;
 }
 
@@ -36,7 +47,7 @@ export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<st
   if (call.questionDotToken) return false;
   const callee = stripParens(call.expression);
   // A `with` may give the callee a receiver.
-  if (ts.isIdentifier(callee)) return holders.has(callee.text) && !ts.findAncestor(call, ts.isWithStatement);
+  if (ts.isIdentifier(callee)) return holders.has(callee.text) && !isUnderWithObject(call);
   return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
 }
 

@@ -13,6 +13,17 @@ export function parseRegExpLiteralText(text: string): { pattern: string; flags: 
   return { pattern: text.slice(1, lastSlash), flags: text.slice(lastSlash + 1) };
 }
 
+/** Whether a RegExp literal is one of the language, as the host's constructor answers it: a Script holds no other. */
+export function isValidRegExpLiteral(text: string): boolean {
+  const { pattern, flags } = parseRegExpLiteralText(text);
+  try {
+    new RegExp(pattern, flags);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The (pattern, flags) of a static construction, or undefined. `new RegExp()`
  * is the empty pattern. The `RegExp` it names must be the built-in

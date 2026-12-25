@@ -34,7 +34,12 @@ export function callReplacement(call: ts.CallExpression | ts.NewExpression, text
   const pos = call.getStart();
   // A `new` around a `new` would take the arguments of a bare call as its own.
   const written = ts.isNewExpression(call) ? `(${text})` : text;
-  // The call starts with a name, so a line break before it may end a statement. A parenthesis would continue it.
-  const starts = ts.findAncestor(call, ts.isExpressionStatement)?.getStart() === pos;
-  return { pos, end: call.end, text: starts ? `0, ${written}` : written };
+  return { pos, end: call.end, text: inPlaceOfName(call, written) };
 }
+
+/**
+ * The expression `text` in place of `node`, which starts with a name. Where a statement starts with that name, a line
+ * break before it may end the last one, and a parenthesis would continue it.
+ */
+export const inPlaceOfName = (node: ts.Node, text: string): string =>
+  ts.findAncestor(node, ts.isExpressionStatement)?.getStart() === node.getStart() ? `0, ${text}` : text;

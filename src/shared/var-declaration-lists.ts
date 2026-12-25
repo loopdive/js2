@@ -104,6 +104,13 @@ export function withBodyReferenceSymbol(name: ts.Identifier, checker: ts.TypeChe
     : undefined;
 }
 
+/** Whether the object of a `with` may bind a name at `node`, from a function in its body too. */
+export const isUnderWithObject = (node: ts.Node): boolean =>
+  ts.findAncestor(
+    node,
+    (child) => child.parent && ts.isWithStatement(child.parent) && child.parent.statement === child,
+  ) !== undefined;
+
 /** Whether `node` runs in a `with` body of its own function (or script), under the statement's object environment. */
 export function isInWithBody(node: ts.Node): boolean {
   for (
