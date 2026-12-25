@@ -193,3 +193,10 @@ script; a script goal now counts there as well.
 A library and a program on a compiled one get no structs: the other half can change what the analysis reads, and the
 stored library holds no struct types, so the compiler stopped with "image lacks physical:sealed-class:header:0".
 `prepareSealedProgram` asks `libraryRole`, and `tests/issue-8635-program-on-compiled-library.test.ts` has the case.
+
+## On top of #9018 (2026-12-25)
+
+Main now turns a TypeScript file into JavaScript and exports `f$host` as `f` by a specifier. Two constructors of the
+tests lost their structs. `export { f as g }` gave `f` away while the statement runs; it now counts like `export function`,
+from the end of the file on (`exportedSince`). And names were compared by their source text, where an added function has
+the text of the one it stands for, so both counted as declared twice.
