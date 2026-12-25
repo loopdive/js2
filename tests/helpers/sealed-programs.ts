@@ -25,7 +25,7 @@ const structs = {
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
   const real = sealedFacts(known);
-  if (structs.claims === "none") return { ...real, constructors: [] };
+  if (structs.claims === "none") return { ...real, constructors: [], arrays: { ...real.arrays, exist: false } };
   // A program that would get few structs gets none (`sealed-program.ts`).
   structs.names = real.areWorthStructs ? real.constructors.map(({ layout }) => layout.name).sort() : [];
   structs.hasArrays = real.arrays.exist;
@@ -146,11 +146,12 @@ async function engineAnswerOfModules(modules: Readonly<Record<string, string>>):
   }
 }
 
-/** The program answers as in the JS engine, with exactly the calls of `calls` direct and with none. */
+/** The program answers as in the JS engine, with exactly the method calls of `calls` direct and with none. */
 export async function checkCalls(source: string, calls: readonly string[]): Promise<void> {
   const expected = engineAnswerOf(source);
   expect(await answerOf(source, "real")).toBe(expected);
-  expect(structs.calls).toEqual([...calls].sort());
+  // (#9591) Those of a plain name are direct in most programs.
+  expect(structs.calls.filter((callee) => /\W/.test(callee))).toEqual([...calls].sort());
   expect(await answerOf(source, "no-calls")).toBe(expected);
 }
 

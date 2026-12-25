@@ -76,7 +76,8 @@ export function sealedInvocations(
 
   /** `m(…)`, `m.call(self, …)` or `m.apply(self, arguments)`. */
   const formOf = ({ expression: callee, arguments: args }: ts.CallExpression): Form | undefined => {
-    if (!isAccess(callee)) return undefined;
+    if (!isAccess(callee))
+      return api.isIdentifier(callee) ? { callee, self: undefined, args, isPlain: true } : undefined;
     const path = builtInAt(callee);
     const [self, ...others] = args;
     const method = skipOuterExpressions(callee.expression);
@@ -135,6 +136,8 @@ export function sealedInvocations(
     if (!callable) return undefined;
     // The holder of a method that is at its place for good has no effect to keep.
     const isNeeded = !isPlain || callable.self !== undefined;
+    // A name before the parentheses hands on no object.
+    if (isNeeded && !self) return undefined;
     return {
       targets: [{ receivers: [], callable }],
       mayLackMethod: false,

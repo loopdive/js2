@@ -193,6 +193,9 @@ const readsThis = (fn: SealedFunction): boolean =>
 const startsWithFields = (fn: SealedFunction): boolean =>
   api.isConstructorDeclaration(fn) && !classHeritage(fn.parent) && classFields(fn.parent, "instance").length > 0;
 
+/** What a declaration can start with that says nothing of its body. */
+const EXPORTING: ReadonlySet<ts.SyntaxKind> = new Set([api.SyntaxKind.ExportKeyword, api.SyntaxKind.DefaultKeyword]);
+
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
 const makesFunctions = (code: ts.Node): boolean =>
   nodesOf(code, (node) => api.isFunctionLike(node) || api.isClassLike(node)).length > 0;
@@ -207,7 +210,7 @@ function isTypable(fn: ts.Node, known: KnownTypes, { privateNames }: CodeFacts):
   return (
     (hasNoOwnScope(fn) || (isClassCode(fn) && hasFixedNames(fn.body, privateNames))) &&
     !fn.asteriskToken &&
-    !fn.modifiers?.length &&
+    !fn.modifiers?.some(({ kind }) => !EXPORTING.has(kind)) &&
     fn.parameters.every(
       ({ name, initializer, dotDotDotToken, modifiers }) =>
         api.isIdentifier(name) && !initializer && !dotDotDotToken && !modifiers?.length,
