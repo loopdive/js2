@@ -25,8 +25,8 @@
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
  *   does an `import()` that may answer such an object.
- * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, in a module
- *   whose code may run before its prologue, which makes the object, or as a `new` expression's callee without parentheses.
+ * - (#8990) An `import.meta` in a module whose code may run before its prologue, which makes the object, or as a `new`
+ *   expression's callee without parentheses. (#9384) A member it does not have is refused where it is asked for.
  * - (#9014) A statement whose attributes no module has, or whose file one source requests under two types.
  */
 import { ts } from "../../ts-api.js";
@@ -44,7 +44,6 @@ import {
 } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
-import { hostImportMetaMember } from "./import-meta.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
@@ -203,8 +202,6 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
 }
 
 function refuseImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
-  const member = hostImportMetaMember(meta);
-  if (member !== undefined) refuse(input, meta, `import.meta${member}: a compiled module has no file`);
   if (input.moduleExports.mayRunBeforeItsImports(meta.getSourceFile()))
     refuse(input, meta, "import.meta in a module on an import cycle, or that one imports");
 }
