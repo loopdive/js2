@@ -296,6 +296,7 @@ const refusesPartialReceivers = (feature: string): feature is PartialReceiverRow
  */
 const FRONT_END_PARTIALS: readonly string[] = [OBJECT_PROTOTYPE_ID, FUNCTION_PROTOTYPE_ID];
 
+export { STRING_KEY_LISTS };
 /** (#9011) Whether the operation `feature` lists the string keys of an object. */
 const listsStringKeys = (feature: string): boolean => STRING_KEY_LISTS.includes(feature);
 

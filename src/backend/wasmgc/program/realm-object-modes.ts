@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { STRING_KEY_LISTS } from "../../../ir/runtime/contracts/manifest.js";
+import { STRING_KEY_LISTS } from "../resources/native-realm-arrays.js";
 
 /** What the objects of a realm must do beyond storing properties, each for the features of the program that ask it. */
 const ASKED_BY = {
