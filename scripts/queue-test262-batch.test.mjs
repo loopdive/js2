@@ -188,7 +188,7 @@ test("the last deferred entry measures when no run covers it any more", () => {
 });
 
 /**
- * Plays the queue minute by minute: groups of four, a 15-minute run, and
+ * Plays the queue minute by minute: groups of `depth`, a 15-minute run, and
  * GitHub's rules (HEADGREEN lands everything up to a green run, a red entry
  * leaves, and the entries behind it are rebuilt). `guilty` names PRs that lose a
  * test; auto-park holds the first one that a red run contains (#8967). `broken`
@@ -236,7 +236,7 @@ function play(count, { depth = 4, guilty = [], broken = [], arrivals = () => 0 }
       stack.map((e) => e.oid),
       base,
     );
-    repo.mergeQueue.configuration.maximumEntriesToBuild = depth;
+    Object.assign(repo.mergeQueue.configuration, { maximumEntriesToBuild: depth, maximumEntriesToMerge: depth + 1 });
     repo.mergeQueue.entries.nodes.push(
       ...arrived.map((_, i) => ({ position: stack.length + i + 1, headCommit: null })),
     );
@@ -280,6 +280,15 @@ test("a full queue lands four PRs per run", () => {
   assert.equal(play(8, { depth: 2 }).measured, 4);
 });
 
+test("the queue's own limit sets how many entries share a run", () => {
+  assert.deepEqual(play(16, { depth: 8 }), {
+    landed: Array.from({ length: 16 }, (_, i) => i + 1),
+    held: [],
+    measured: 2,
+    mostAtOnce: 1,
+  });
+});
+
 test("a guilty PR leaves the queue, and every other one lands", () => {
   for (const guilty of [1, 2, 3, 4]) {
     const { landed, held, measured } = play(8, { guilty: [guilty] });
@@ -300,7 +309,7 @@ test("a PR that fails another check costs no test262 run behind it", () => {
 });
 
 test("PRs that arrive one by one never stand still or fill the runners", () => {
-  for (const depth of [2, 3, 4])
+  for (const depth of [2, 3, 4, 8])
     for (const gap of [1, 2, 4, 7, 11, 16]) {
       const { landed, mostAtOnce } = play(20, { depth, guilty: [7], arrivals: (pr) => pr * gap });
       assert.equal(landed.length, 19);
