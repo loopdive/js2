@@ -7,6 +7,7 @@ import type { MultiTypedAST } from "../checker/index.js";
 import type { PreparedIrPipelinePresentationResult } from "./ir-program-presentation.js";
 import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { detectEarlyErrors, validateSafeMode, validateHardenedMode } from "./validation.js";
+import { importPhaseErrors } from "./import-phase-refusal.js";
 import { failResult } from "./output.js";
 import { preparedBackendTarget, requestedCompileTarget } from "../target-profile.js";
 
@@ -114,6 +115,14 @@ export function createPreparedFrontendBoundary() {
     return undefined;
   }
 
+  /** {@link validatePipelineSource} for the ordinary route, (#9323) which lacks what the Prepared one compiles. */
+  function validateOrdinarySource(input: PipelineInput): CompileResult | undefined {
+    const failure = validatePipelineSource(input);
+    if (failure) return failure;
+    const errors = input.userSourceFiles.flatMap(importPhaseErrors);
+    return errors.length > 0 ? failResult([...input.errors, ...errors]) : undefined;
+  }
+
   function rememberSyntax(
     result: PreparedIrPipelinePresentationResult,
     diagnostics: Pick<MultiTypedAST, "syntacticDiagnostics" | "sourceFiles">,
@@ -146,7 +155,13 @@ export function createPreparedFrontendBoundary() {
   function observe(result: PreparedIrPipelinePresentationResult): PreparedFrontendRejectionObservation | undefined {
     return preparedFrontendRejections.get(result);
   }
-  return Object.freeze({ validate: validatePipelineSource, syntax: rememberSyntax, early: carryEarly, observe });
+  return Object.freeze({
+    validate: validatePipelineSource,
+    validateOrdinary: validateOrdinarySource,
+    syntax: rememberSyntax,
+    early: carryEarly,
+    observe,
+  });
 }
 
 /** Source policy and backend projection share one requested-output profile. */

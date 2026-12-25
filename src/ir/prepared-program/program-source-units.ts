@@ -5,6 +5,7 @@
 
 import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { importPhase } from "../../shared/import-calls.js";
 import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
 import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
@@ -348,7 +349,7 @@ function lowerUnitOnce(
       const unsupported = unsupportedUseAt(call);
       if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
       return isImportCall(call) && lowering.imports.sitesOf.has(source)
-        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source)))
+        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source), importPhase(call)))
         : undefined;
     },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
@@ -567,8 +568,8 @@ function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLo
   const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
   const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
   return {
-    importsOf: (source) => {
-      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!;
+    importsOf: (source, phase) => {
+      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
       const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
       const modules = targets.map((target) => ({
         ...names(target),
