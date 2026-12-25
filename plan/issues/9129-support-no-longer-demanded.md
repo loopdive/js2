@@ -39,9 +39,7 @@ support's own body, and the adapter for the default format, which the setup alwa
 
 - `src/ir/program/runtime-support.ts`: `demandedIrRuntimeSupport`, which came to main with PR 8393 for the formatter,
   also drops the RegExp table where no call takes a row of it.
-- `src/ir/program/native-number-format-requirements.ts` and `numberFormatSetupAssociations`
-  (`src/ir/program/formatter-support.ts`): the adapter's provider and binding belong to a program that calls it; without
-  one its setup function has a setup-derived binding, as the other internal ones have.
+- The adapter: #9159 on main requests its provider for every number format, a radix one included.
 
 Acceptance: `tests/issue-9129-support-no-longer-demanded.test.ts` prints what Node prints. A program that still formats a
 number compiles to the same bytes.

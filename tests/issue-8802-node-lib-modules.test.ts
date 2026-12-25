@@ -181,6 +181,9 @@ describe("#8802 generated primordials", () => {
   });
 });
 
+/** What a program with `util` also holds: the files a deprecated function loads (#9079). */
+const WARNING_FILES = { events: "", path: "", "internal/process/warning": "" };
+
 describe("#8802 Node's modules behind js2's loader", () => {
   it("runs each file once in Node's wrapper, also through a cycle", () => {
     const { require, gaps } = load(
@@ -204,7 +207,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
     ["a value of process", "() => process.version", "process.version"],
     ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
     ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
-    ["a method of process", "() => process.nextTick()", "process.nextTick"],
+    ["a method of process", "() => process.hrtime()", "process.hrtime"],
   ])("throws for %s, and records it", (_what, use, name) => {
     const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
     const ask = require("a");
@@ -228,6 +231,7 @@ describe("#8802 Node's modules behind js2's loader", () => {
 
   it("holds what a module of the program loads at its first use, and starts `debuglog` as Node does", () => {
     const files = {
+      ...WARNING_FILES,
       "a/strict": `module.exports = require("util").equal();`,
       util: `exports.equal = () => require("internal/util/comparisons").equal;`,
       "internal/util/comparisons": `exports.equal = require("internal/util/debuglog").enabled();`,
@@ -236,6 +240,32 @@ describe("#8802 Node's modules behind js2's loader", () => {
     expect(load(files, "a/strict").require("a/strict")).toBe("undefined");
     const { "internal/util/comparisons": _comparisons, ...without } = files;
     expect(missingParts(library(without), "a/strict")).toEqual(["internal/util/comparisons"]);
+  });
+
+  it("makes `process` an emitter at its first listener, and warns through Node's own file", async () => {
+    const files = {
+      a: `module.exports = { warn: () => process.emitWarning("old"), hear: (f) => process.on("warning", f), process };`,
+      events: `const E = module.exports = function EventEmitter() { this.heard = {}; };
+E.prototype.on = function (name, f) { (this.heard[name] ??= []).push(f); return this; };
+E.prototype.emit = function (name, ...args) { for (const f of this.heard[name] ?? []) f(...args); };`,
+      path: "",
+      "internal/process/warning": `const { error } = require("internal/console/global");
+exports.onWarning = (warning) => error("shown " + warning);
+exports.emitWarning = (warning) => process.nextTick((...args) => process.emit("warning", ...args), warning);`,
+    };
+    const shown = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { require, gaps } = load(files, "a");
+    const { warn, hear, process: own } = require("a");
+    expect(Object.hasOwn(own, "on")).toBe(true);
+    const heard: unknown[] = [];
+    expect(hear((warning: unknown) => heard.push(warning))).toBe(own);
+    expect(Object.hasOwn(own, "on")).toBe(false);
+    warn();
+    expect(heard).toEqual([]);
+    await Promise.resolve();
+    expect(heard).toEqual(["old"]);
+    expect(shown.mock.calls).toEqual([["shown old"]]);
+    expect(gaps).toEqual([]);
   });
 
   it("does not build a module that would read an undefined member or option", () => {
@@ -314,6 +344,14 @@ describe("#8802 js2's bindings", () => {
     }
   });
 
+  it("answers for the system what `process` names, and nothing it cannot know", () => {
+    const os = binding("os");
+    const [type, version, release, machine] = os.getOSInformation({});
+    expect([type, version, release, machine]).toEqual(["Linux", "", "", "x86_64"]);
+    expect([os.isBigEndian, os.getAvailableParallelism(), os.getCPUs()]).toEqual([false, 1, undefined]);
+    expect(binding("credentials").getTempDir()).toBe("/tmp");
+  });
+
   it("leaves array indices out of own keys", () => {
     const { getOwnNonIndexProperties, constants } = binding("util");
     const list = Object.assign([1, 2], { x: 1, "01": 1, "4294967295": 1 });
@@ -376,7 +414,7 @@ describe("#8802 a CommonJS program as one script", () => {
       ]),
     );
     const lib = library({
-      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.on();",
+      greet: "module.exports = (x) => process.cwd() + x; module.exports.bad = () => process.hrtime();",
     });
     const context = vm.createContext({ out: [] as unknown[] });
     const program = commonJsProgram(lib, graph, join(root, "main.js"), "/w/");
@@ -427,7 +465,7 @@ out.push(dep.main, require('./dep') === dep, require('./d.json').a, require('nod
       { "main.js": { greet: { builtin: "greet" } } },
     );
     expect([...out]).toEqual(["end"]);
-    expect(message).toBe("not provided: process.on, the module 'fs'");
+    expect(message).toBe("not provided: process.hrtime, the module 'fs'");
   });
 });
 

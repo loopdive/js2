@@ -68,7 +68,15 @@ import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
-import { constantIndex, deleteBy, getBy, setBy, whereIndex, type PropertyName } from "./dynamic-index-operations.js";
+import {
+  constantIndex,
+  convertingSet,
+  deleteBy,
+  getBy,
+  setBy,
+  whereIndex,
+  type PropertyName,
+} from "./dynamic-index-operations.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
@@ -84,10 +92,12 @@ import {
 import {
   objectRead,
   readOwnBeforeInherited,
-  readsWithoutPrototype,
   heldPrototype,
   primitiveBase,
   primitiveRead,
+  readsWithoutPrototype,
+  sharedReadBase,
+  sharesRead,
   type Abort,
 } from "./dynamic-member-reads.js";
 
@@ -497,7 +507,6 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     !errorStatic &&
-    (ownBase || kinds.length >= 3) &&
     kinds.includes("object") &&
     !kinds.includes("proxy") &&
     name !== "arguments" &&
@@ -505,8 +514,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       (kind) =>
         !access.missing(kind) &&
         !isStringOwnKey(kind, name) &&
-        (MEMBER_ACCESS_ARM[kind] !== "primitive" ||
-          (primitiveBase(b, kind) !== undefined && !readsWithoutPrototype(b, kind, name))),
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" || sharesRead(b, kind, name)),
     )
   ) {
     const get = (base: IrValueId) => realmCall("js.object.get", [base, instr.key, instr.recv], result);
@@ -517,9 +525,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ...access,
       object: sameReceiver,
       function: sameReceiver,
-      primitive: (kind, r) => b.realmIntrinsic(primitiveBase(b, kind)!, r),
+      primitive: (kind, r) => sharedReadBase(b, kind, r),
     };
-    const target = kinds === b.admitted ? b.propertyReadBase?.() : undefined;
+    const target = b.propertyReadBase?.();
     const cold = (r: IrValueId) =>
       target ? callPropertyReadBase(b, instr.recv, name, target, r) : memberAccess(b, site, chooseBase, r);
     return [
@@ -724,7 +732,7 @@ function putValue(
   const set: Arm = (r) => {
     if (receiver !== undefined && "key" in property)
       return [sharedObjectOperation("set", [recv, property.key, value, receiver], r)];
-    return b.typedArrayWrite ? b.typedArrayWrite(instr, recv, property, value, ordinary, r) : ordinary(r);
+    return convertingSet(b, instr, recv, property, value, ordinary)(r);
   };
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);

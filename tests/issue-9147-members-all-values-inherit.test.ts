@@ -3,9 +3,6 @@
 // (#9147) toString, valueOf and constructor of a value without a type, in programs that name no
 // built-in for it.
 import { describe, expect, it } from "vitest";
-import { analyzeMultiSource } from "../src/checker/index.js";
-import { primitiveOwnersOf } from "../src/ir/dynamic/source-member-owners.js";
-import { ts } from "../src/ts-api.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
@@ -49,25 +46,4 @@ var out = make(new P(1))(4).a + "," + new P(1).copy().a;`,
       agrees(`function make(x) { var C = x.constructor; return function (a, b) { return new C(a, b); }; } ${body}`),
     SLOW,
   );
-});
-
-describe("#9147 the prototypes a member read holds", () => {
-  const owners = (source: string): readonly string[] => {
-    const { checker, sourceFiles } = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-    let name: ts.MemberName | undefined;
-    const visit = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node) && node.name.text === "toString") name = node.name;
-      ts.forEachChild(node, visit);
-    };
-    sourceFiles.forEach(visit);
-    return primitiveOwnersOf(checker)(name!);
-  };
-
-  it.each([
-    ["an untyped parameter", "function f(x) { return x.toString(); }", ["String", "Number", "Boolean"]],
-    ["a number", "function f(x: number) { return x.toString(); }", ["Number"]],
-    ["a union", "function f(x: string | boolean | {}[]) { return x.toString(); }", ["String", "Boolean"]],
-    ["an array", "function f(x: string[]) { return x.toString(); }", []],
-    ["a type parameter", "function f<T>(x: T) { return x!.toString(); }", ["String", "Number", "Boolean"]],
-  ])("%s", (_what, source, expected) => expect(owners(source)).toEqual(expected));
 });

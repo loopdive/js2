@@ -195,6 +195,9 @@ What it does not do yet:
 - It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
 - Exported values that are no functions are left out, with a warning.
+- A function whose result you declare as `number` or `boolean`, or that is called
+  without `wrapCompiledExports`, answers a number even where it returns something
+  else: `NaN` for a string.
 - The module can be larger and slower. TypeScript types do not speed it up: code
   with typed arrays took 9 times as long as on the default path in our test, and a
   recursive number function 8 times.
@@ -297,8 +300,12 @@ Strict host-free check: reject any `env` import that is not on the allowlist
 
 ### `--allow-host-imports`
 
-Debug-only escape hatch that turns the strict host-free check off for a WASI build, for
-temporarily mixing host and WASI imports while migrating a program.
+Write the module although it needs a Node module that no one provides. Without this flag a program
+that uses, for example, `node:crypto` is an error and nothing is written. With it, your own
+JavaScript code has to provide the imports the command lists.
+
+It also turns the strict host-free check off for a WASI build, for temporarily mixing host and
+WASI imports while migrating a program.
 
 ## Define / mode flags
 
