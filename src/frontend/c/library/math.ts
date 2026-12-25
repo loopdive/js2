@@ -3,28 +3,9 @@
  * The functions of `math.h`. Those of `float` calculate with `double` and round once, so that nearly every result is
  * the float next to the exact one. That of `exp` is the busiest of them in a neural network, and has its own.
  */
-const INSTRUCTIONS = ["sqrt", "fabs"];
-const FUNCTIONS = [
-  "floor",
-  "ceil",
-  "trunc",
-  "exp",
-  "expm1",
-  "log",
-  "log1p",
-  "log2",
-  "log10",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "sinh",
-  "cosh",
-  "tanh",
-  "cbrt",
-];
+import { INSTRUCTIONS, INTRINSICS_OF_ONE, ROUNDINGS } from "./math-names.js";
+
+const FUNCTIONS = [...ROUNDINGS, ...INTRINSICS_OF_ONE];
 
 /** Short enough to be copied into a loop, where a power that every pass needs is calculated once. */
 const power = (type: string, name: string) => String.raw`${type} ${name}(${type} x, ${type} y) {

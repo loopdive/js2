@@ -106,9 +106,9 @@ export function deepMap(change: (node: SyntaxNode, map: SyntaxMap) => SyntaxNode
   return map;
 }
 
-/** The variable that the node writes to, or whose address it takes. */
-export function changedName(node: SyntaxNode): string | undefined {
+/** The variable of the function that the node writes to, or whose address it takes. */
+export function changedLocal(node: SyntaxNode): string | undefined {
   const isChange = node.kind === "assign" || node.kind === "step";
   const target = isChange ? node.target : node.kind === "unary" && node.operator === "&" ? node.value : undefined;
-  return target?.kind === "name" ? target.name : undefined;
+  return target?.kind === "name" ? target.local : undefined;
 }

@@ -27,18 +27,22 @@ written with (`alias`), so that a loop reads a pointer once although it writes
 numbers. Characters and members of a union are left out of that.
 
 The sizes are those of wasm32: `int`, `long`, `size_t` and pointers have 4
-bytes. The stack lies below the variables, so one that is too deep traps.
+bytes. The stack has 8 MiB and lies below the variables, so one that is too deep traps.
 `#pragma` lines are skipped.
 
 ## The rule
 
 A program does what clang's does with `-fwrapv -ffp-contract=off`, or the
 compiler refuses it with the place and the reason. `libm` is not specified to
-the last bit, so results of `exp` and its siblings can differ there.
+the last bit, so results of `exp` and its siblings can differ there. Two more
+differences are known: a constant that becomes a `float` is rounded to `double`
+first, which changes the last bit of about one in a billion, and `printf`
+writes at most 340 digits behind the point.
 
 Not supported, and refused: `goto`, bit fields, calls through a pointer,
 functions that return a struct, variable-length arrays, `_Generic`, inner
-arrays without braces of their own. `long double` is a `double`. A function that the
+arrays without braces of their own, a `switch` over a `long long`, a member of
+`c ? a : b`. `long double` is a `double`. A function that the
 headers declare and the library lacks is refused where it is called.
 
 ## Modules

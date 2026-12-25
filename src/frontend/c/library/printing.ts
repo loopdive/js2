@@ -3,7 +3,7 @@
 export const PRINTING = String.raw`
 /* Where the text goes: to a file, or to memory, of which end is the last place. */
 typedef struct { FILE *file; char *at; char *end; int count; } __sink;
-typedef struct { int left; int plus; int space; int zero; int other; int width; int precision; } __form;
+typedef struct { int left; int plus; int space; int zero; int other; int width; int precision; int longs; int shorts; } __form;
 
 static void __put(__sink *to, const char *text, int length) {
   if (length <= 0) return;
@@ -39,7 +39,9 @@ static void __put_integer(__sink *to, __form *form, unsigned long long value, co
   }
   int length = sizeof(digits) - at;
   if (form->precision >= 0) form->zero = 0;
-  __put_number(to, form, prefix, (form->precision < 0 ? 1 : form->precision) - length, digits + at, length);
+  int zeros = (form->precision < 0 ? 1 : form->precision) - length;
+  if (base == 8 && form->other && zeros < 1) zeros = 1;
+  __put_number(to, form, prefix, zeros, digits + at, length);
 }
 
 /* The digits from the place first on, with a point before the digit that stands at point. */
@@ -82,8 +84,10 @@ static void __put_floating(__sink *to, __form *form, double value, char kind) {
   if (lower == 'f') {
     int point = number.count ? number.point : 0;
     length = __digits_at(text, &number, point < 1 ? point - 1 : 0, point, point + precision);
+    if (form->other && precision == 0) text[length++] = '.';
   } else {
     length = __digits_at(text, &number, 0, 1, precision + 1);
+    if (form->other && precision == 0) text[length++] = '.';
     int power = number.count ? number.point - 1 : 0;
     text[length++] = kind == 'e' || kind == 'g' ? 'e' : 'E';
     text[length++] = power < 0 ? '-' : '+';
@@ -102,6 +106,28 @@ static int __number_in(const char **format, va_list *list) {
   return value;
 }
 
+/* Reads what stands between the percent sign and the letter, and answers where the letter is. */
+static const char *__read_form(const char *format, __form *form, va_list *list) {
+  for (;; format++) {
+    if (*format == '-') form->left = 1;
+    else if (*format == '+') form->plus = 1;
+    else if (*format == ' ') form->space = 1;
+    else if (*format == '0') form->zero = 1;
+    else if (*format == '#') form->other = 1;
+    else break;
+  }
+  form->width = __number_in(&format, list);
+  if (form->width < 0) { form->left = 1; form->width = -form->width; }
+  if (*format == '.') { format++; form->precision = __number_in(&format, list); }
+  for (;; format++) {
+    if (*format == 'l') form->longs++;
+    else if (*format == 'j') form->longs = 2;
+    else if (*format == 'h') form->shorts++;
+    else if (*format != 'z' && *format != 't') break;
+  }
+  return format;
+}
+
 static int __print(__sink *to, const char *format, va_list list) {
   for (;;) {
     const char *start = format;
@@ -110,31 +136,14 @@ static int __print(__sink *to, const char *format, va_list list) {
     if (!*format) return to->count;
     start = format++;
     __form form = {.precision = -1};
-    for (;; format++) {
-      if (*format == '-') form.left = 1;
-      else if (*format == '+') form.plus = 1;
-      else if (*format == ' ') form.space = 1;
-      else if (*format == '0') form.zero = 1;
-      else if (*format == '#') form.other = 1;
-      else break;
-    }
-    form.width = __number_in(&format, &list);
-    if (form.width < 0) { form.left = 1; form.width = -form.width; }
-    if (*format == '.') { format++; form.precision = __number_in(&format, &list); }
-    int longs = 0, shorts = 0;
-    for (;; format++) {
-      if (*format == 'l') longs++;
-      else if (*format == 'j') longs = 2;
-      else if (*format == 'h') shorts++;
-      else if (*format != 'z' && *format != 't') break;
-    }
+    format = __read_form(format, &form, &list);
     char kind = *format++;
     switch (kind) {
       case 'd':
       case 'i': {
-        long long value = longs >= 2 ? va_arg(list, long long) : va_arg(list, int);
-        if (shorts == 1) value = (short)value;
-        if (shorts == 2) value = (signed char)value;
+        long long value = form.longs >= 2 ? va_arg(list, long long) : va_arg(list, int);
+        if (form.shorts == 1) value = (short)value;
+        if (form.shorts == 2) value = (signed char)value;
         __put_integer(to, &form, value < 0 ? -(unsigned long long)value : value, __sign(&form, value < 0), 10, 'a');
         break;
       }
@@ -142,10 +151,10 @@ static int __print(__sink *to, const char *format, va_list list) {
       case 'x':
       case 'X':
       case 'o': {
-        unsigned long long value = longs >= 2 ? va_arg(list, unsigned long long) : va_arg(list, unsigned int);
-        if (shorts == 1) value = (unsigned short)value;
-        if (shorts == 2) value = (unsigned char)value;
-        const char *prefix = !form.other || !value ? "" : kind == 'x' ? "0x" : kind == 'X' ? "0X" : kind == 'o' ? "0" : "";
+        unsigned long long value = form.longs >= 2 ? va_arg(list, unsigned long long) : va_arg(list, unsigned int);
+        if (form.shorts == 1) value = (unsigned short)value;
+        if (form.shorts == 2) value = (unsigned char)value;
+        const char *prefix = !form.other || !value ? "" : kind == 'x' ? "0x" : kind == 'X' ? "0X" : "";
         __put_integer(to, &form, value, prefix, kind == 'u' ? 10 : kind == 'o' ? 8 : 16, kind == 'X' ? 'A' : 'a');
         break;
       }

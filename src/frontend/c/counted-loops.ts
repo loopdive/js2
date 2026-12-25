@@ -2,7 +2,7 @@
 /** The passes of a loop that counts from one known number to another. */
 import { type Constant, constantOf, type NamedConstants } from "./constants.js";
 import type { Expression, Statement, Variable } from "./syntax.js";
-import { changedName, deepMap, nodesOf, type SyntaxMap, type SyntaxNode } from "./syntax-walk.js";
+import { changedLocal, deepMap, nodesOf, type SyntaxMap, type SyntaxNode } from "./syntax-walk.js";
 import { INT } from "./types.js";
 
 type Loop = Extract<Statement, { kind: "for" }>;
@@ -11,13 +11,14 @@ type Loop = Extract<Statement, { kind: "for" }>;
 export function counterOf({ first, step, body }: Loop): Variable | undefined {
   if (first?.kind !== "declaration" || first.variables.length !== 1) return undefined;
   const [counter] = first.variables as [Variable];
-  const { name, type } = counter;
-  if (type.kind !== "integer" || !step || changedName(step) !== name) return undefined;
+  const { local, type } = counter;
+  if (type.kind !== "integer" || !step || changedLocal(step) !== local) return undefined;
   const mayDiffer = (node: SyntaxNode): boolean =>
     node.kind === "break" ||
     node.kind === "continue" ||
-    changedName(node) === name ||
-    (node.kind === "declaration" && node.variables.some((variable) => variable.name === name));
+    changedLocal(node) === local ||
+    // It is one variable in all passes.
+    (node.kind === "declaration" && node.variables.some(({ storage }) => storage === "static"));
   return nodesOf([body]).some(mayDiffer) ? undefined : counter;
 }
 
@@ -26,12 +27,12 @@ export function passesOf(loop: Loop, most: number, constants: NamedConstants): r
   const { condition, step, body, position } = loop;
   const counter = counterOf(loop);
   if (!counter || !condition || counter.initializer?.kind === "list") return undefined;
-  const { name, type, initializer } = counter;
+  const { local, type, initializer } = counter;
   const numberOf = (value: Expression | undefined): Constant | undefined =>
     value && constantOf({ kind: "cast", type, value, position }, constants);
   const passes: Statement[] = [];
   for (let number = numberOf(initializer); number; ) {
-    const known = withNumber(name, number);
+    const known = withNumber(local!, number);
     const goesOn = constantOf(known.expression(condition), constants);
     if (!goesOn) return undefined;
     if (!goesOn.value) return passes;
@@ -41,9 +42,9 @@ export function passesOf(loop: Loop, most: number, constants: NamedConstants): r
   return undefined;
 }
 
-const withNumber = (name: string, number: Constant): SyntaxMap =>
+const withNumber = (local: string, number: Constant): SyntaxMap =>
   deepMap((node) =>
-    node.kind === "name" && node.name === name ? { ...number, kind: "number", position: node.position } : undefined,
+    node.kind === "name" && node.local === local ? { ...number, kind: "number", position: node.position } : undefined,
   );
 
 /** What an expression that changes a variable gives it. */

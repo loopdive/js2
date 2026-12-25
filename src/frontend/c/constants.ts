@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Calculates the expressions of C whose value is known when the program is translated. */
-import type { BinaryOperator, Expression, NumberExpression } from "./syntax.js";
+import type { BinaryOperator, Expression, NameExpression, NumberExpression } from "./syntax.js";
 import { type ArithmeticType, commonType, type CType, INT, promoted, SIZE, sizeOf } from "./types.js";
 
 export type Constant = Pick<NumberExpression, "type" | "value">;
 /** The constant that a name stands for: one of an `enum`, or a `const` variable. */
-export type NamedConstants = (name: string) => Constant | undefined;
+export type NamedConstants = (name: NameExpression) => Constant | undefined;
 
 const NO_NAMES: NamedConstants = () => undefined;
 const truth = (value: boolean): Constant => ({ type: INT, value: value ? 1n : 0n });
@@ -15,7 +15,7 @@ export function constantOf(expression: Expression, names: NamedConstants = NO_NA
     case "number":
       return expression;
     case "name":
-      return names(expression.name);
+      return names(expression);
     case "unary": {
       const value = constantOf(expression.value, names);
       return value && unary(expression.operator, value);
@@ -29,8 +29,11 @@ export function constantOf(expression: Expression, names: NamedConstants = NO_NA
       return right && binary(expression.operator, left, right);
     }
     case "conditional": {
-      const condition = constantOf(expression.condition, names);
-      return condition && constantOf(condition.value ? expression.then : expression.else, names);
+      const [condition, then, orElse] = [expression.condition, expression.then, expression.else].map((part) =>
+        constantOf(part, names),
+      );
+      if (!condition || !then || !orElse) return undefined;
+      return convertedConstant(condition.value ? then : orElse, commonType(then.type, orElse.type));
     }
     case "cast": {
       const value = constantOf(expression.value, names);

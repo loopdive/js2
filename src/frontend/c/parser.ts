@@ -50,7 +50,7 @@ class Parser extends DeclarationParser {
   }
 
   private body(parameters: readonly Variable[]): Statement[] {
-    for (const { name } of parameters) this.scope.define(name, "other");
+    for (const { name, local } of parameters) this.scope.define(name, "other", local);
     this.expect("{");
     return this.statementsUntil("}");
   }

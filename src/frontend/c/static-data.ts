@@ -8,7 +8,7 @@ import type { Variable } from "./syntax.js";
 import { alignedTo, alignmentOf, describe, isArithmetic, sizeOf } from "./types.js";
 
 /** The stack lies below the variables and grows down, so that one that is too deep leaves the memory. */
-export const STACK_SIZE = 1 << 20;
+export const STACK_SIZE = 8 << 20;
 
 export interface DataSegment {
   readonly offset: number;

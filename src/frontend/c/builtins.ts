@@ -5,6 +5,7 @@ import type { IrUnop, IrValueId } from "../../ir/core/nodes.js";
 import type { IntrinsicId } from "../../ir/intrinsics.js";
 import type { Code, CValue } from "./code.js";
 import { refuse } from "./diagnostics.js";
+import { INTRINSICS_OF_ONE } from "./library/math-names.js";
 import type { Node } from "./syntax.js";
 import { type CType, DOUBLE, FLOAT, INT, pointerTo, SIZE, UNSIGNED, UNSIGNED_LONG_LONG, VOID } from "./types.js";
 
@@ -41,27 +42,8 @@ const memory = (operation: "copy" | "fill"): Builtin => ({
   },
 });
 
-const FUNCTIONS_OF_ONE = [
-  "exp",
-  "expm1",
-  "log",
-  "log1p",
-  "log2",
-  "log10",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "sinh",
-  "cosh",
-  "tanh",
-  "cbrt",
-] as const;
-
 const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
-  ...FUNCTIONS_OF_ONE.map((name) => [name, intrinsic(`math.${name}`, 1)] as const),
+  ...INTRINSICS_OF_ONE.map((name) => [name, intrinsic(`math.${name}`, 1)] as const),
   ["atan2", intrinsic("math.atan2", 2)],
   ["pow", intrinsic("math.pow", 2)],
   ["sqrt", unary("f64.sqrt", DOUBLE)],

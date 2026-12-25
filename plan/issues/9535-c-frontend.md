@@ -39,8 +39,8 @@ addresses itself.
 
 **The core gets what every language with numbers of a width needs**, not something for C:
 
-- `src/ir/core/machine-operators.ts`: one table of operators with their operand and result kinds. The verifier, the
-  speculation analysis, the folds and the emitters read it, so an operator is one row.
+- `src/ir/core/machine-operators.ts`: one table of operators with their operand and result kinds. The verifier and
+  the speculation analysis read it. An operator is one row there, one in the folds and one in the opcode tables.
 - `src/ir/core/memory-access.ts`, and the instructions `memory.load`, `memory.store`, `memory.bulk`, `memory.grow`. The
   memory is the module's own. No object of the runtime lies in it, so an address and a reference never name the same
   place, and the effects have one memory kind, `addressed`.
@@ -99,3 +99,15 @@ Measured per function over 41 steps, in ms:
 - **Inlining.** A function that returns at its end does so with the block's terminator, which the inliner needs. Changes
   of a float's width do not count towards its limit, so `powf` fits.
 - **Small arrays** become variables in the frontend, because only there it is known that no pointer reaches them.
+
+### Review
+
+A reviewer with fresh context looked for programs that go wrong, and found 13 that were accepted with a wrong result and
+five that were refused or trapped. The shared passes of the IR were sound; the faults lay in the frontend and its
+library. All but two are fixed, with a test in `tests/fixtures/c/rules.c`: variables are told apart by an identity
+instead of their name, `strtod` is exact, `#if` has 64 bits, clang's order of evaluation holds. The two that stay are in
+the README: constants of `float` round twice, and a `switch` over 64 bits is refused.
+
+Findings that were not followed: the casts of an operator to `Instr` in the emitters stay, because TypeScript does not
+compare a union of so many operators with the instructions; an integer division by a constant is not hoisted on its own,
+because engines multiply instead.

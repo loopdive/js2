@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Reads the declarations of C: types, structs, variables and their initializers. */
-import { constantOf, convertedConstant } from "./constants.js";
+import { type Constant, constantOf, convertedConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { ExpressionParser } from "./expression-parser.js";
 import type { Expression, Initializer, InitializerItem, Node, Variable } from "./syntax.js";
@@ -70,6 +70,7 @@ export interface Declarator extends Node {
 
 export class DeclarationParser extends ExpressionParser {
   private unnamed = 0;
+  private locals = 0;
 
   protected startsType({ kind, text }: Token = this.next): boolean {
     if (kind !== "name") return false;
@@ -163,17 +164,22 @@ export class DeclarationParser extends ExpressionParser {
     return struct;
   }
 
+  /** GCC and Clang make an `enum` unsigned if none of its constants is negative. */
   private enumeration(): CType {
-    if (this.next.kind === "name") this.take();
-    let next = 0;
-    if (this.accept("{"))
-      this.list("}", () => {
-        const { text } = this.name();
-        const value = this.accept("=") ? this.constant(this.conditional()) : next;
-        this.scope.define(text, { enumerator: { type: INT, value: BigInt(value) } });
-        next = value + 1;
-      });
-    return INT;
+    // No other name has a space.
+    const tag = `enum ${this.next.kind === "name" ? this.take().text : ""}`;
+    if (!this.accept("{")) return this.scope.type(tag) ?? refuse(`${tag} is not defined`, this.next);
+    let [next, least] = [0, 0];
+    this.list("}", () => {
+      const { text } = this.name();
+      const value = this.accept("=") ? this.constant(this.conditional()) : next;
+      this.scope.define(text, { enumerator: { type: INT, value: BigInt(value) } });
+      least = Math.min(least, value);
+      next = value + 1;
+    });
+    const type = least < 0 ? INT : UNSIGNED;
+    this.scope.define(tag, { type });
+    return type;
   }
 
   /** The name and the type of one thing that a declaration declares; a type name has an empty name. */
@@ -238,7 +244,14 @@ export class DeclarationParser extends ExpressionParser {
       }
       const { name, type, position } = this.declarator(this.specifiers().type);
       const passed = type.kind === "function" ? pointerTo(type) : decayed(type);
-      found.push({ name, type: passed, initializer: undefined, storage: "automatic", position });
+      found.push({
+        name,
+        type: passed,
+        initializer: undefined,
+        storage: "automatic",
+        local: this.local(name),
+        position,
+      });
     });
     return variadic;
   }
@@ -253,22 +266,28 @@ export class DeclarationParser extends ExpressionParser {
       if (!name) refuse(`expected a name, found ${this.next.text}`, this.next);
       if (storage === "typedef") this.scope.define(name, { type: declared.type });
       else {
-        this.scope.define(name, "other");
+        const local = isLocal ? this.local(name) : undefined;
+        this.scope.define(name, "other", local);
         const initializer = this.accept("=") ? this.initializer() : undefined;
-        if (isConst) this.defineConstant(name, declared.type, initializer);
+        const value = isConst ? this.constantIn(declared.type, initializer) : undefined;
+        if (value) this.scope.define(name, { constant: value }, local);
         const kept = storage ?? (isLocal ? "automatic" : "static");
-        variables.push({ name, type: declared.type, initializer, storage: kept, position });
+        variables.push({ name, type: declared.type, initializer, storage: kept, local, position });
       }
       if (!this.is(";")) this.expect(",");
     }
     return variables;
   }
 
-  /** A `const` integer can be the length of an array. */
-  private defineConstant(name: string, type: CType, initializer: Initializer | undefined): void {
-    if (type.kind !== "integer" || !initializer || initializer.kind === "list") return;
-    const value = constantOf(initializer, (other) => this.scope.constant(other));
-    if (value) this.scope.define(name, { constant: convertedConstant(value, type) });
+  private local(name: string): string {
+    return `${name}#${++this.locals}`;
+  }
+
+  /** The value of a `const` integer, which can be the length of an array. */
+  private constantIn(type: CType, initializer: Initializer | undefined): Constant | undefined {
+    if (type.kind !== "integer" || !initializer || initializer.kind === "list") return undefined;
+    const value = constantOf(initializer, ({ name }) => this.scope.constant(name));
+    return value && convertedConstant(value, type);
   }
 
   private initializer(): Initializer {

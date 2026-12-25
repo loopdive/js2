@@ -12,15 +12,16 @@
 import { type Constant, constantOf, type NamedConstants } from "./constants.js";
 import { counterOf, passesOf } from "./counted-loops.js";
 import type { Expression, FunctionDefinition, Statement, Variable } from "./syntax.js";
-import { changedName, deepMap, mapParts, nodesOf, type SyntaxNode } from "./syntax-walk.js";
+import { changedLocal, deepMap, mapParts, nodesOf, type SyntaxNode } from "./syntax-walk.js";
 import { type ArrayType, isScalar } from "./types.js";
 
 /** So many numbers fit in the registers, and so many times a loop is written out. */
 const MOST_ELEMENTS = 16;
 
 type SmallArray = Variable & { readonly type: ArrayType & { readonly length: number } };
+/** By `local`. */
 type Arrays = ReadonlyMap<string, SmallArray>;
-type Element = Extract<Expression, { kind: "index" }> & { readonly base: { readonly kind: "name" } };
+type Element = Extract<Expression, { kind: "index" }> & { readonly base: { readonly local: string } };
 
 export function spreadArrays(definition: FunctionDefinition): FunctionDefinition {
   const { arrays, constants } = knownNames(definition);
@@ -28,30 +29,27 @@ export function spreadArrays(definition: FunctionDefinition): FunctionDefinition
     const body = writtenOut(definition.body!, arrays, constants);
     const kept = stayInMemory(body, arrays, constants);
     if (kept.size === 0) return { ...definition, body: withElements(body, arrays, constants) };
-    for (const name of kept) arrays.delete(name);
+    for (const local of kept) arrays.delete(local);
   }
   return definition;
 }
 
-/** The small arrays and the numbers that never change, whose names mean nothing else in the function. */
-function knownNames({ parameters, body }: FunctionDefinition) {
-  const variables = [...parameters];
-  const changed = new Set<string | undefined>();
-  for (const node of nodesOf(body!)) {
-    changed.add(changedName(node));
-    if (node.kind === "declaration") variables.push(...node.variables);
-  }
-  const numbers = new Map<string, Constant>();
+/** The small arrays of the function, and its numbers that never change. */
+function knownNames({ body }: FunctionDefinition) {
+  const nodes = nodesOf(body!);
+  const changed = new Set(nodes.map(changedLocal));
+  const numbers = new Map<string | undefined, Constant>();
   const arrays = new Map<string, SmallArray>();
-  for (const variable of variables) {
-    const { name, type, initializer, storage, position } = variable;
-    if (storage !== "automatic" || variables.some((other) => other !== variable && other.name === name)) continue;
-    if (isSmallArray(variable)) arrays.set(name, variable);
-    if (type.kind !== "integer" || !initializer || initializer.kind === "list" || changed.has(name)) continue;
+  for (const variable of nodes.flatMap((node) => (node.kind === "declaration" ? node.variables : []))) {
+    const { local, type, initializer, storage, position } = variable;
+    if (storage !== "automatic") continue;
+    if (isSmallArray(variable)) arrays.set(local!, variable);
+    if (type.kind !== "integer" || !initializer || initializer.kind === "list" || changed.has(local)) continue;
     const number = constantOf({ kind: "cast", type, value: initializer, position });
-    if (number) numbers.set(name, number);
+    if (number) numbers.set(local, number);
   }
-  return { arrays, constants: (name: string) => numbers.get(name) };
+  const constants: NamedConstants = ({ local }) => numbers.get(local);
+  return { arrays, constants };
 }
 
 const isSmallArray = (variable: Variable): variable is SmallArray =>
@@ -61,15 +59,16 @@ const isSmallArray = (variable: Variable): variable is SmallArray =>
   !variable.initializer;
 
 const isElement = (node: SyntaxNode, arrays: Arrays): node is Element =>
-  node.kind === "index" && node.base.kind === "name" && arrays.has(node.base.name);
+  node.kind === "index" && node.base.kind === "name" && arrays.has(node.base.local ?? "");
 
 /** Writes out the loops that count through one of the arrays. */
 function writtenOut(statements: readonly Statement[], arrays: Arrays, constants: NamedConstants): Statement[] {
   const map = deepMap((node, { statement }) => {
-    const counter = node.kind === "for" ? counterOf(node)?.name : undefined;
+    const counter = node.kind === "for" ? counterOf(node)?.local : undefined;
     if (node.kind !== "for" || !counter) return undefined;
     const isCounted = (part: SyntaxNode): boolean =>
-      isElement(part, arrays) && nodesOf([part.index]).some((inner) => inner.kind === "name" && inner.name === counter);
+      isElement(part, arrays) &&
+      nodesOf([part.index]).some((inner) => inner.kind === "name" && inner.local === counter);
     const passes = nodesOf([node.body]).some(isCounted) ? passesOf(node, MOST_ELEMENTS, constants) : undefined;
     return passes && { kind: "block", statements: passes.map(statement), position: node.position };
   });
@@ -85,36 +84,34 @@ function elementOf({ index }: Element, { type }: SmallArray, constants: NamedCon
 /** The arrays that are more than the elements that known indexes name. */
 function stayInMemory(body: readonly Statement[], arrays: Arrays, constants: NamedConstants): ReadonlySet<string> {
   const mentions = new Map<string, number>();
-  const count = (name: string, by: number): unknown => mentions.set(name, (mentions.get(name) ?? 0) + by);
+  const count = (local: string, by: number): unknown => mentions.set(local, (mentions.get(local) ?? 0) + by);
   for (const node of nodesOf(body))
-    if (node.kind === "name" && arrays.has(node.name)) count(node.name, 1);
-    else if (isElement(node, arrays) && elementOf(node, arrays.get(node.base.name)!, constants) !== undefined)
-      count(node.base.name, -1);
-  return new Set([...mentions].filter(([, others]) => others > 0).map(([name]) => name));
+    if (node.kind === "name" && arrays.has(node.local ?? "")) count(node.local!, 1);
+    else if (isElement(node, arrays) && elementOf(node, arrays.get(node.base.local)!, constants) !== undefined)
+      count(node.base.local, -1);
+  return new Set([...mentions].filter(([, others]) => others > 0).map(([local]) => local));
 }
 
 function withElements(body: readonly Statement[], arrays: Arrays, constants: NamedConstants): Statement[] {
-  /** No name of C has a bracket. */
-  const nameOf = (array: string, element: number): string => `${array}[${element}]`;
+  const nameOf = ({ name, local }: Variable, element: number) => ({
+    name: `${name}[${element}]`,
+    local: `${local}[${element}]`,
+  });
   const elements = (variable: Variable): readonly Variable[] => {
-    const array = arrays.get(variable.name);
+    const array = arrays.get(variable.local!);
     if (!array) return [variable];
-    const { name, type } = array;
+    const { type } = array;
     return Array.from({ length: type.length }, (_, index) => ({
       ...variable,
-      name: nameOf(name, index),
+      ...nameOf(variable, index),
       type: type.of,
     }));
   };
   const map = deepMap((node, parts) => {
     if (node.kind === "declaration") return mapParts({ ...node, variables: node.variables.flatMap(elements) }, parts);
     if (!isElement(node, arrays)) return undefined;
-    const { name } = node.base;
-    return {
-      kind: "name",
-      name: nameOf(name, elementOf(node, arrays.get(name)!, constants)!),
-      position: node.position,
-    };
+    const array = arrays.get(node.base.local)!;
+    return { kind: "name", ...nameOf(array, elementOf(node, array, constants)!), position: node.position };
   });
   return body.map(map.statement);
 }

@@ -22,7 +22,7 @@ export function compileSourceProgram(
   input: ProgramInput,
   fileName: string,
   backend: SourceBackend,
-  memorySize = 0,
+  memorySize?: number,
 ): WasmModule {
   const policy = preparedPresentationPolicy(backend, "standalone");
   const runtimeSupport = prepareNumberFormatRuntimeSupport(input, policy);
@@ -36,7 +36,7 @@ export function compileSourceProgram(
   if (result.kind === "unsupported") throw new Error(`${fileName}: ${result.failure.detail}`);
   const module = releaseOwnedFunctions(result.emission.module);
   widenNonDefaultableTypes(module);
-  module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
+  if (memorySize !== undefined) module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
   const profile = resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" });
   return lowerPreparedProgram(module, profile, {}, false, false).module;
 }

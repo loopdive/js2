@@ -15,7 +15,7 @@ export function lowerStatement(body: FunctionBody, statement: Statement): boolea
   const { builder, inside } = body.code;
   switch (statement.kind) {
     case "block":
-      return body.inBlock(() => lowerStatements(body, statement.statements));
+      return lowerStatements(body, statement.statements);
     case "declaration":
       for (const variable of statement.variables) declare(body, variable);
       return true;
@@ -68,32 +68,32 @@ type Loop = Extract<Statement, { kind: "while" | "do" | "for" }>;
 function lowerLoop(body: FunctionBody, loop: Loop): boolean {
   const { code } = body;
   const { builder, inside } = code;
-  return body.inBlock(() => {
-    if (loop.kind === "for" && loop.first) lowerStatement(body, loop.first);
-    const loopLabel = builder.freshLoopLabel();
-    let condValue = NOTHING;
-    const cond = inside(() => {
-      condValue = loop.condition ? conditionOf(body, loop.condition) : code.word(1);
-    });
-    body.targets.push({ break: loopLabel, continue: loopLabel });
-    const inner = inside(() => lowerStatement(body, loop.body));
-    body.targets.pop();
-    if (loop.kind === "for") {
-      const { step } = loop;
-      const update = step ? inside(() => lowerExpression(body, step)) : [];
-      builder.emitForLoop({ cond, condValue, body: inner, update, loopLabel });
-    } else builder.emitWhileLoop({ cond, condValue, body: inner, loopLabel, postCond: loop.kind === "do" });
-    return true;
+  if (loop.kind === "for" && loop.first) lowerStatement(body, loop.first);
+  const loopLabel = builder.freshLoopLabel();
+  let condValue = NOTHING;
+  const cond = inside(() => {
+    condValue = loop.condition ? conditionOf(body, loop.condition) : code.word(1);
   });
+  body.targets.push({ break: loopLabel, continue: loopLabel });
+  const inner = inside(() => lowerStatement(body, loop.body));
+  body.targets.pop();
+  if (loop.kind === "for") {
+    const { step } = loop;
+    const update = step ? inside(() => lowerExpression(body, step)) : [];
+    builder.emitForLoop({ cond, condValue, body: inner, update, loopLabel });
+  } else builder.emitWhileLoop({ cond, condValue, body: inner, loopLabel, postCond: loop.kind === "do" });
+  return true;
 }
 
 function lowerSwitch(body: FunctionBody, value: Expression, clauses: readonly SwitchClause[]): boolean {
   const { code } = body;
-  const disc = code.converted(lowerExpression(body, value), INT, value).id;
+  const given = lowerExpression(body, value);
+  if (sizeOf(given.type) === 8) refuse("a switch over a number of 64 bits is not supported", value);
+  const disc = code.converted(given, INT, value).id;
   const breakLabel = code.builder.freshLoopLabel();
   const discSlot = code.builder.declareSlot("switch", { kind: "i32" });
   body.targets.push({ break: breakLabel });
-  const bodies = body.inBlock(() => clauses.map((clause) => code.inside(() => lowerStatements(body, clause.body))));
+  const bodies = clauses.map((clause) => code.inside(() => lowerStatements(body, clause.body)));
   body.targets.pop();
   const tests = clauses.map(({ test }) => (test === undefined ? null : test | 0));
   code.builder.emitSwitch({ disc, discSlot, tests, bodies, breakLabel });
