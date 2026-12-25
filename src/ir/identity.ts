@@ -35,11 +35,20 @@ import {
   type ClassPlacement,
 } from "../shared/class-syntax.js";
 import {
+  createDerivedIrClassId,
   createDerivedIrUnitId,
-  canonicalIrIdentityNumber as canonicalNumber,
-  irIdentityComponent as identityComponent,
+  createIrClassId,
+  createIrSourceId,
+  createIrUnitId,
 } from "./identity-values.js";
-export { createDerivedIrUnitId, createIrBindingId } from "./identity-values.js";
+export {
+  createDerivedIrClassId,
+  createDerivedIrUnitId,
+  createIrBindingId,
+  createIrClassId,
+  createIrSourceId,
+  createIrUnitId,
+} from "./identity-values.js";
 import type { CompilerSourceOrigin } from "../position-map.js";
 import {
   promoteClassMember,
@@ -215,44 +224,7 @@ export interface BuildIrUnitInventoryOptions {
   ) => number | undefined;
 }
 
-export interface CreateIrSourceIdInput {
-  readonly kind: IrSourceKind;
-  readonly order: number;
-  readonly sourceKey: string;
-}
-
-export interface CreateIrUnitIdInput {
-  readonly sourceId: IrSourceId;
-  readonly lexicalOwnerId: IrLexicalOwnerId | null;
-  readonly kind: IrUnitKind;
-  readonly ordinal: number;
-}
-
-export interface CreateIrClassIdInput {
-  readonly sourceId: IrSourceId;
-  readonly lexicalOwnerId: IrLexicalOwnerId | null;
-  readonly declarationKind: "declaration" | "expression";
-  readonly ordinal: number;
-}
-
-export interface CreateDerivedIrClassIdInput {
-  readonly parentId: IrSourceId | IrLexicalOwnerId;
-  readonly role: IrSyntheticClassRole;
-  readonly ordinal: number;
-}
-
-const ownerComponent = (owner: IrLexicalOwnerId | null): string => (owner === null ? "root" : identityComponent(owner));
 const compareCanonicalText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-export function createIrSourceId(input: CreateIrSourceIdInput): IrSourceId {
-  return `ir-source:v1:${canonicalNumber(input.order, "source order")}:${input.kind}:${identityComponent(input.sourceKey)}` as IrSourceId;
-}
-
-export function createIrUnitId(input: CreateIrUnitIdInput): IrUnitId {
-  return `ir-unit:v1:${identityComponent(input.sourceId)}:${ownerComponent(input.lexicalOwnerId)}:${input.kind}:${canonicalNumber(input.ordinal, "unit ordinal")}` as IrUnitId;
-}
-
-/** Derive a unit identity from semantic compiler role, never a display label. */
 
 /** Allocate a lifted artifact's label and structural identity from one ordinal. */
 export function allocateLiftedFunctionArtifact(
@@ -267,15 +239,6 @@ export function allocateLiftedFunctionArtifact(
     role: "lifted-closure",
     ordinal,
   };
-}
-
-export function createIrClassId(input: CreateIrClassIdInput): IrClassId {
-  return `ir-class:v1:${identityComponent(input.sourceId)}:${ownerComponent(input.lexicalOwnerId)}:${input.declarationKind}:${canonicalNumber(input.ordinal, "class ordinal")}` as IrClassId;
-}
-
-/** Derive a compiler-created class identity from its parent and semantic role. */
-export function createDerivedIrClassId(input: CreateDerivedIrClassIdInput): IrClassId {
-  return `ir-class:v1:derived:${identityComponent(input.parentId)}:${identityComponent(input.role)}:${canonicalNumber(input.ordinal, "derived class ordinal")}` as IrClassId;
 }
 
 export function compareIrIdentity(a: IrSourceId | IrUnitId | IrClassId | IrBindingId, b: typeof a): number {

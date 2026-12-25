@@ -2207,6 +2207,10 @@
   ],
   "nonModules": [
     {
+      "path": "src/frontend/python/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/experimental/README.md",
       "reason": "Folder documentation; not implementation or type code."
     },
@@ -2492,6 +2496,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
+      "path": "src/frontend/python",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Python source to typed IR (#9491) without TypeScript; it builds functions with src/ir/builder.ts, so it follows once the builder is migrated."
     },
     {
       "path": "src/interp",
