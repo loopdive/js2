@@ -3,6 +3,7 @@ import type {
   PhysicalModuleReservations,
   FunctionReservation,
   GlobalReservation,
+  TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringOutputPhysicalPlan } from "../program/native-string-output.js";
@@ -36,6 +37,7 @@ import {
   requireCompletedNativeStringFlatten,
   type NativeStringFlattenReservations,
 } from "./native-string-flatten.js";
+import { createTailStringShape } from "../../../runtime/wasmgc/values/string-layouts.js";
 import {
   buildStringConcatDefinition,
   buildStringBatchedConcatDefinition,
@@ -96,7 +98,12 @@ export function declareNativeStringOutputResources(
     signature: NativeDeclaredSignature,
     signatureName?: string,
   ) => add({ key: `${key}:${suffix}`, role: ["output", ...role], space: "function", name, signature }, signatureName);
-  if (selected.binaryConcat) fn("concat", ["concat"], "__str_concat", { params: [ref, ref], results: [ref] });
+  if (selected.binaryConcat) {
+    const data = { kind: "ref" as const, typeKey: keys.data };
+    const shape = createTailStringShape(data, { kind: "resource" as const, typeKey: keys.flat });
+    add({ key: `${key}:tail`, role: ["output", "tail"], space: "type", shape });
+    fn("concat", ["concat"], "__str_concat", { params: [ref, ref], results: [ref] });
+  }
   for (const arity of selected.batchArities)
     fn(`batch:${arity}`, ["batch", String(arity)], `__str_concat_${arity}`, {
       params: Array.from({ length: arity }, () => ({ ...ref })),
@@ -151,6 +158,8 @@ export interface NativeStringOutputDependencies {
   readonly flatten: NativeStringFlattenReservations;
 }
 export interface NativeStringOutputReservations {
+  /** The growing right part of ropes. */
+  readonly tail: TypeReservation;
   readonly concat: FunctionReservation;
   readonly batches: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly stdout?: {
@@ -255,6 +264,7 @@ export function reserveNativeStringOutputResources(
   const fn = (role: string) => requireNativeDeclaredReservation(records, `${plan.key}:${role}`, "function");
   const global = (role: string) => requireNativeDeclaredReservation(records, `${plan.key}:${role}`, "global");
   const pack = Object.freeze({
+    tail: requireNativeDeclaredReservation(records, `${plan.key}:tail`, "type"),
     concat: fn("concat"),
     batches: Object.freeze(plan.batchArities.map((arity) => Object.freeze({ arity, function: fn(`batch:${arity}`) }))),
     ...(plan.stdout
@@ -303,6 +313,8 @@ export function nativeStringOutputReservationInventory(
 export function fillNativeStringOutputResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringOutputReservations,
+  /** Whether ropes grow a shared tail. Linear memory keeps the rope layout of its strings, which has no such tail. */
+  growsTails = true,
 ): void {
   const owner = ownerFor(tx, pack);
   if (tx.state !== "filling" || owner.filled) fail("output requires one filling-phase fill");
@@ -315,6 +327,7 @@ export function fillNativeStringOutputResources(
     strDataTypeIdx: l.nativeStrDataTypeIdx,
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
+    ...(growsTails && { tailStrTypeIdx: pack.tail.typeIndex }),
   };
   const literal = (): NeutralInstr[] => {
     const binding = requireNativeStringLiteral(tx, strings, "undefined");

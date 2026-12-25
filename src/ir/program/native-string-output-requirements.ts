@@ -4,21 +4,18 @@ import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindi
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../core/string-callables.js";
+import { IR_STRING_CONCAT_FN } from "../core/string-callables.js";
 import { STRING_CONCAT_RUNTIME_PROVIDERS, STRING_CONCAT_MANY_RUNTIME_PROVIDERS } from "../runtime/manifest.js";
 import {
   NATIVE_ASYNC_CALLABLE_DECLARATIONS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
+  irStringConcatManyDeclaration,
   nativeAsyncCallMismatch,
   nativeAsyncCallablePolicyMismatch,
 } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import {
-  NATIVE_STDOUT_APPEND_FEATURE,
-  STRING_CONCAT_MANY_NATIVE_ARITY,
-  type RuntimeProviderDefinition,
-} from "../runtime/contracts/manifest.js";
+import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   collectNativeStringValueDemands,
@@ -177,15 +174,8 @@ function canonicalProvider(feature: RuntimeProviderDefinition["feature"]): Runti
 function exactReference(actual: IrFuncRef, expected: IrFuncRef): boolean {
   return irCallableBindingKey(actual.binding) === irCallableBindingKey(expected.binding);
 }
-function batchContract(call: IrInstrCall): IrRuntimeCallableDeclaration | undefined {
-  if (exactReference(call.target, batchDeclaration.ref)) return batchDeclaration;
-  for (let arity = STRING_CONCAT_MANY_NATIVE_ARITY.min; arity <= STRING_CONCAT_MANY_NATIVE_ARITY.max; arity++) {
-    const ref = irIntrinsicFuncRef(irStringConcatManySymbol(arity));
-    if (exactReference(call.target, ref))
-      return { ...batchDeclaration, ref, params: Array.from({ length: arity }, () => batchDeclaration.params[0]!) };
-  }
-  return undefined;
-}
+const batchContract = (call: IrInstrCall): IrRuntimeCallableDeclaration | undefined =>
+  exactReference(call.target, batchDeclaration.ref) ? batchDeclaration : irStringConcatManyDeclaration(call.target);
 
 function selectUse(
   demands: NativeStringValueDemands,

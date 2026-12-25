@@ -3678,6 +3678,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-unit-copy.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/uri-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"

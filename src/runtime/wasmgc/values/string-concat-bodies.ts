@@ -2,6 +2,25 @@
 
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  i32Const as i32,
+  i32Local,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  objectAs,
+  objectIs,
+  recordGet,
+  recordSet,
+} from "./emit-idioms.js";
+import {
+  CONS_STR_FIELD_LEFT,
+  CONS_STR_FIELD_RIGHT,
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  TAIL_STRING_USED_FIELD,
+} from "./string-layouts.js";
+import { copyFlat, type FlatCopyLocals } from "./string-unit-copy.js";
 
 /** Already resolved index spaces, not resource-admission authority. */
 export interface StringConcatLayout {
@@ -9,6 +28,8 @@ export interface StringConcatLayout {
   readonly strDataTypeIdx: TypeHandle;
   readonly anyStrTypeIdx: TypeHandle;
   readonly consStrTypeIdx: TypeHandle;
+  /** The type of a rope's growing tail, where the backend appends into one. */
+  readonly tailStrTypeIdx?: TypeHandle;
 }
 
 export interface StringConcatResources {
@@ -24,143 +45,199 @@ export interface StringBatchedConcatResources {
 }
 
 const FLAT_CONCAT_LIMIT = 64;
+/** A tail takes pieces up to this length: a longer one is cheaper to share than to copy. */
+const TAIL_PIECE = 64;
+/** A tail starts with room for one such piece and doubles up to the most, so a text of n units has log n tails. */
+const [FIRST_TAIL, LAST_TAIL] = [TAIL_PIECE, 1 << 15];
+/** The used length of a full tail that another one has taken over from: no text ends there. */
+const PASSED_ON = -1;
+
+const [A, B] = [0, 1];
+// The locals of the binary concat, in the order of its definition.
+const [LEN_A, LEN_B, NEW_LEN, FLAT_A, FLAT_B] = [2, 3, 4, 5, 6];
+const [DATA, AT, SOURCE, FROM, CURSOR] = [7, 8, 9, 10, 11];
+const [ROPE, TAIL, ROOM, RIGHT] = [12, 13, 14, 15];
+
+const COPY: FlatCopyLocals = { data: DATA, at: AT, source: SOURCE, from: FROM, cursor: CURSOR };
+
+/** Both operands copied into one new flat string. */
+function shortConcat(layout: StringConcatLayout, flattenIdx: FuncHandle): NeutralInstr[] {
+  const flatten = (operand: number, flat: number): NeutralInstr[] => [
+    get(operand),
+    { op: "call", funcIdx: flattenIdx },
+    set(flat),
+  ];
+  return [
+    ...flatten(A, FLAT_A),
+    ...flatten(B, FLAT_B),
+    get(NEW_LEN),
+    { op: "sequence.new_default", type: layout.strDataTypeIdx },
+    set(DATA),
+    i32(0),
+    set(AT),
+    ...copyFlat(layout, FLAT_A, LEN_A, COPY),
+    get(LEN_A),
+    set(AT),
+    ...copyFlat(layout, FLAT_B, LEN_B, COPY),
+    get(NEW_LEN),
+    i32(0),
+    get(DATA),
+    { op: "record.new", type: layout.strTypeIdx },
+  ];
+}
+
+/**
+ * Appending to a rope writes the text into the rope's tail: a flat string with room behind its text, which the ropes
+ * of all earlier prefixes share. Each of them takes only as many code units of it as its own length leaves after its
+ * left part (`buildStringCopyTreeDefinition`). So a text built piece by piece is a few large parts, not one per piece.
+ * Only the longest of the ropes may write: the tail's `used` tells. A first append to a flat string makes a plain
+ * rope, since most texts end there.
+ */
+function appendToTail(layout: StringConcatLayout, tailType: TypeHandle): NeutralInstr[] {
+  const { strTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
+  const left: NeutralInstr[] = [get(ROPE), recordGet(consStrTypeIdx, CONS_STR_FIELD_LEFT)];
+  const answer = (leftPart: NeutralInstr[]): NeutralInstr[] => [
+    get(NEW_LEN),
+    ...leftPart,
+    get(TAIL),
+    { op: "record.new", type: consStrTypeIdx },
+    { op: "return" },
+  ];
+  const intoRoom: NeutralInstr[] = [
+    get(TAIL),
+    recordGet(tailType, NATIVE_STR_FIELD_DATA),
+    set(DATA),
+    ...copyFlat(layout, FLAT_B, LEN_B, COPY),
+    get(TAIL),
+    get(AT),
+    get(LEN_B),
+    { op: "i32.add" },
+    recordSet(tailType, TAIL_STRING_USED_FIELD),
+    ...answer(left),
+  ];
+  const newTail: NeutralInstr[] = [
+    get(ROOM),
+    { op: "sequence.new_default", type: layout.strDataTypeIdx },
+    set(DATA),
+    i32(0),
+    set(AT),
+    ...copyFlat(layout, FLAT_B, LEN_B, COPY),
+    get(ROOM),
+    i32(0),
+    get(DATA),
+    get(LEN_B),
+    { op: "record.new", type: tailType },
+    set(TAIL),
+    ...answer([get(A)]),
+  ];
+  // Each cast stands in the arm of its own test, where an engine need not check again.
+  const when = (operand: number, type: TypeHandle, cast: number, then: NeutralInstr[]): NeutralInstr[] => [
+    get(operand),
+    objectIs(type),
+    ifEmpty<NeutralInstr>([get(operand), objectAs(type), set(cast), ...then]),
+  ];
+  const intoOwnTail: NeutralInstr[] = [
+    get(LEN_A),
+    ...left,
+    recordGet(anyStrTypeIdx, NATIVE_STR_FIELD_LEN),
+    { op: "i32.sub" },
+    set(AT),
+    get(TAIL),
+    recordGet(tailType, TAIL_STRING_USED_FIELD),
+    get(AT),
+    { op: "i32.eq" },
+    ifEmpty<NeutralInstr>([
+      get(TAIL),
+      recordGet(tailType, NATIVE_STR_FIELD_LEN),
+      set(ROOM),
+      get(ROOM),
+      get(AT),
+      { op: "i32.sub" },
+      get(LEN_B),
+      { op: "i32.ge_u" },
+      ifEmpty<NeutralInstr>(intoRoom),
+      get(ROOM),
+      i32(LAST_TAIL),
+      { op: "i32.lt_u" },
+      ifEmpty<NeutralInstr>([get(ROOM), i32(1), { op: "i32.shl" }, set(ROOM)]),
+      // Full: the next tail takes over, once. Another text that goes on from here starts a small one.
+      get(TAIL),
+      i32(PASSED_ON),
+      recordSet(tailType, TAIL_STRING_USED_FIELD),
+    ]),
+  ];
+  return when(A, consStrTypeIdx, ROPE, [
+    ...when(B, strTypeIdx, FLAT_B, [
+      get(LEN_B),
+      i32(TAIL_PIECE),
+      { op: "i32.le_u" },
+      ifEmpty<NeutralInstr>([
+        i32(FIRST_TAIL),
+        set(ROOM),
+        get(ROPE),
+        recordGet(consStrTypeIdx, CONS_STR_FIELD_RIGHT),
+        set(RIGHT),
+        ...when(RIGHT, tailType, TAIL, intoOwnTail),
+        ...newTail,
+      ]),
+    ]),
+  ]);
+}
 
 /** Complete binary concat body; registration and the environment switch stay with the caller. */
 export function buildStringConcatDefinition(
   layout: StringConcatLayout,
   resources: StringConcatResources,
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
-  const { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
+  const { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx, tailStrTypeIdx } = layout;
   const { flattenIdx, emptyIdentity } = resources;
-  const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
-  // params: a(0), b(1)
-  // locals: lenA(2), lenB(3), newLen(4), newArr(5), flatA(6), flatB(7)
-  const body: NeutralInstr[] = [
-    // lenA = a.len (field 0 of AnyString)
-    { op: "local.get", index: 0 },
-    { op: "record.get", type: anyStrTypeIdx, field: 0 },
-    { op: "local.set", index: 2 }, // lenA
-
-    // lenB = b.len (field 0 of AnyString)
-    { op: "local.get", index: 1 },
-    { op: "record.get", type: anyStrTypeIdx, field: 0 },
-    { op: "local.set", index: 3 }, // lenB
-
-    // Empty strings are the identity element for concatenation. Returning
-    // the other immutable string directly avoids allocating and copying a
-    // fresh flat string for common accumulator shapes such as
-    // `let out = ""; out += value`. Keep a compile-time kill switch so the
-    // optimization can be measured against the identical compiler tree.
-    ...(!emptyIdentity
-      ? []
-      : [
-          { op: "local.get" as const, index: 2 },
-          { op: "i32.eqz" as const },
-          {
-            op: "if" as const,
-            blockType: { kind: "empty" as const },
-            then: [{ op: "local.get" as const, index: 1 }, { op: "return" as const }],
-          },
-          { op: "local.get" as const, index: 3 },
-          { op: "i32.eqz" as const },
-          {
-            op: "if" as const,
-            blockType: { kind: "empty" as const },
-            then: [{ op: "local.get" as const, index: 0 }, { op: "return" as const }],
-          },
-        ]),
-
-    // newLen = lenA + lenB
-    { op: "local.get", index: 2 },
-    { op: "local.get", index: 3 },
-    { op: "i32.add" },
-    { op: "local.set", index: 4 }, // newLen
-
-    // if newLen >= 64, create ConsString (O(1) rope node)
-    { op: "local.get", index: 4 },
-    { op: "i32.const", value: 64 },
-    { op: "i32.ge_u" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: strRef },
-      then: [
-        // struct.new $ConsString(newLen, a, b)
-        { op: "local.get", index: 4 }, // len = newLen
-        { op: "local.get", index: 0 }, // left = a
-        { op: "local.get", index: 1 }, // right = b
-        { op: "record.new", type: consStrTypeIdx },
-      ],
-      else: [
-        // Short string: flatten both sides and copy
-        // flatA = flatten(a)
-        { op: "local.get", index: 0 },
-        { op: "call", funcIdx: flattenIdx },
-        { op: "local.set", index: 6 },
-
-        // flatB = flatten(b)
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: flattenIdx },
-        { op: "local.set", index: 7 },
-
-        // newArr = array.new_default(newLen)
-        { op: "local.get", index: 4 },
-        { op: "sequence.new_default", type: strDataTypeIdx },
-        { op: "local.set", index: 5 },
-
-        // array.copy(newArr, 0, flatA.data, flatA.off, lenA)
-        { op: "local.get", index: 5 }, // dst
-        { op: "object.non_null" },
-        { op: "i32.const", value: 0 }, // dstOffset
-        { op: "local.get", index: 6 }, // flatA
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 2 }, // flatA.data
-        { op: "local.get", index: 6 }, // flatA
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 1 }, // flatA.off
-        { op: "local.get", index: 2 }, // lenA
-        {
-          op: "sequence.copy",
-          to: strDataTypeIdx,
-          from: strDataTypeIdx,
-        },
-
-        // array.copy(newArr, lenA, flatB.data, flatB.off, lenB)
-        { op: "local.get", index: 5 }, // dst
-        { op: "object.non_null" },
-        { op: "local.get", index: 2 }, // dstOffset = lenA
-        { op: "local.get", index: 7 }, // flatB
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 2 }, // flatB.data
-        { op: "local.get", index: 7 }, // flatB
-        { op: "object.non_null" },
-        { op: "record.get", type: strTypeIdx, field: 1 }, // flatB.off
-        { op: "local.get", index: 3 }, // lenB
-        {
-          op: "sequence.copy",
-          to: strDataTypeIdx,
-          from: strDataTypeIdx,
-        },
-
-        // result = struct.new $NativeString(newLen, 0, newArr)
-        { op: "local.get", index: 4 }, // len = newLen
-        { op: "i32.const", value: 0 }, // off = 0
-        { op: "local.get", index: 5 }, // data = newArr
-        { op: "object.non_null" },
-        { op: "record.new", type: strTypeIdx },
-      ],
-    },
+  const data = { kind: "ref" as const, typeIdx: strDataTypeIdx };
+  // Returning the other immutable string avoids a copy for `let out = ""; out += value`.
+  const unlessEmpty = (length: number, other: number): NeutralInstr[] => [
+    get(length),
+    { op: "i32.eqz" },
+    ifEmpty<NeutralInstr>([get(other), { op: "return" }]),
   ];
-
+  const length = (operand: number, local: number): NeutralInstr[] => [
+    get(operand),
+    recordGet(anyStrTypeIdx, NATIVE_STR_FIELD_LEN),
+    set(local),
+  ];
   return {
     locals: [
-      { name: "lenA", type: { kind: "i32" } },
-      { name: "lenB", type: { kind: "i32" } },
-      { name: "newLen", type: { kind: "i32" } },
-      { name: "newArr", type: { kind: "ref_null", typeIdx: strDataTypeIdx } },
-      { name: "flatA", type: { kind: "ref_null", typeIdx: strTypeIdx } },
-      { name: "flatB", type: { kind: "ref_null", typeIdx: strTypeIdx } },
+      ...["lenA", "lenB", "newLen"].map(i32Local),
+      ...["flatA", "flatB"].map((name) => ({ name, type: { kind: "ref" as const, typeIdx: strTypeIdx } })),
+      { name: "data", type: data },
+      i32Local("at"),
+      { name: "source", type: data },
+      ...["from", "cursor"].map(i32Local),
+      ...(tailStrTypeIdx === undefined
+        ? []
+        : [
+            { name: "rope", type: { kind: "ref" as const, typeIdx: consStrTypeIdx } },
+            { name: "tail", type: { kind: "ref" as const, typeIdx: tailStrTypeIdx } },
+            i32Local("room"),
+            { name: "right", type: { kind: "ref" as const, typeIdx: anyStrTypeIdx } },
+          ]),
     ],
-    body,
+    body: [
+      ...length(A, LEN_A),
+      ...length(B, LEN_B),
+      ...(emptyIdentity ? [...unlessEmpty(LEN_A, B), ...unlessEmpty(LEN_B, A)] : []),
+      get(LEN_A),
+      get(LEN_B),
+      { op: "i32.add" },
+      set(NEW_LEN),
+      get(NEW_LEN),
+      i32(FLAT_CONCAT_LIMIT),
+      { op: "i32.lt_u" },
+      ifEmpty<NeutralInstr>([...shortConcat(layout, flattenIdx), { op: "return" }]),
+      ...(tailStrTypeIdx === undefined ? [] : appendToTail(layout, tailStrTypeIdx)),
+      get(NEW_LEN),
+      get(A),
+      get(B),
+      { op: "record.new", type: consStrTypeIdx },
+    ],
   };
 }
 
@@ -177,12 +254,16 @@ export function buildStringBatchedConcatDefinition(
       throw new Error("native batched concat: missing literal sequence");
   const { strTypeIdx, strDataTypeIdx, anyStrTypeIdx } = layout;
   const { flattenIdx, concatIdx } = resources;
-  const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
-  // Params: operand0..operandN-1.
-  // Locals: totalLen(N), output(N+1), offset(N+2).
-  const totalLenLocal = arity;
-  const outputLocal = arity + 1;
-  const offsetLocal = arity + 2;
+  // Params: operand0..operandN-1; then the locals, in the order of the definition.
+  const [total, flat, count] = [arity, arity + 1, arity + 2];
+  const copy: FlatCopyLocals = {
+    data: arity + 3,
+    at: arity + 4,
+    source: arity + 5,
+    from: arity + 6,
+    cursor: arity + 7,
+  };
+  const length = (operand: number): NeutralInstr[] => [get(operand), recordGet(anyStrTypeIdx, NATIVE_STR_FIELD_LEN)];
   const body: NeutralInstr[] = [];
   // (#4394) Null-carrier ToString guard. A statically-string-typed operand can
   // carry the null $AnyString sentinel at runtime — the JS `undefined` of a
@@ -192,7 +273,8 @@ export function buildStringBatchedConcatDefinition(
   // ("dereferencing a null pointer in __str_concat_N"). §7.1.17 ToString of
   // that carrier is "undefined", so substitute exactly that — never the empty
   // string, which would silently corrupt the concatenation.
-  for (let index = 0; index < arity; index++) {
+  const operands = Array.from({ length: arity }, (_, index) => index);
+  for (const index of operands) {
     body.push(
       { op: "local.get", index },
       { op: "object.is_null" },
@@ -203,96 +285,51 @@ export function buildStringBatchedConcatDefinition(
       },
     );
   }
-  body.push({ op: "i32.const", value: 0 });
-  for (let index = 0; index < arity; index++) {
-    body.push({ op: "local.get", index }, { op: "record.get", type: anyStrTypeIdx, field: 0 }, { op: "i32.add" });
-  }
   body.push(
-    { op: "local.tee", index: totalLenLocal },
-    { op: "i32.const", value: FLAT_CONCAT_LIMIT },
+    i32(0),
+    ...operands.flatMap((operand) => [...length(operand), { op: "i32.add" as const }]),
+    set(total),
+    get(total),
+    i32(FLAT_CONCAT_LIMIT),
     { op: "i32.lt_u" },
+    ifEmpty<NeutralInstr>([
+      get(total),
+      { op: "sequence.new_default", type: strDataTypeIdx },
+      set(copy.data),
+      i32(0),
+      set(copy.at),
+      ...operands.flatMap((operand) => [
+        get(operand),
+        { op: "call" as const, funcIdx: flattenIdx },
+        set(flat),
+        ...length(operand),
+        set(count),
+        ...copyFlat(layout, flat, count, copy),
+        get(copy.at),
+        get(count),
+        { op: "i32.add" as const },
+        set(copy.at),
+      ]),
+      get(total),
+      i32(0),
+      get(copy.data),
+      { op: "record.new", type: strTypeIdx },
+      { op: "return" },
+    ]),
+    // A longer result is joined from the left, as the operators would.
+    get(0),
+    ...operands.slice(1).flatMap((operand) => [get(operand), { op: "call" as const, funcIdx: concatIdx }]),
   );
-
-  const flatArm: NeutralInstr[] = [];
-  for (let index = 0; index < arity; index++) {
-    flatArm.push(
-      { op: "local.get", index },
-      { op: "object.is", type: strTypeIdx },
-      { op: "i32.eqz" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index },
-          { op: "call", funcIdx: flattenIdx },
-          { op: "local.set", index },
-        ],
-      },
-    );
-  }
-  flatArm.push(
-    { op: "local.get", index: totalLenLocal },
-    { op: "sequence.new_default", type: strDataTypeIdx },
-    { op: "local.set", index: outputLocal },
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: offsetLocal },
-  );
-  for (let index = 0; index < arity; index++) {
-    flatArm.push(
-      { op: "local.get", index: outputLocal },
-      { op: "object.non_null" },
-      { op: "local.get", index: offsetLocal },
-      { op: "local.get", index },
-      { op: "object.as", type: strTypeIdx },
-      { op: "record.get", type: strTypeIdx, field: 2 },
-      { op: "local.get", index },
-      { op: "object.as", type: strTypeIdx },
-      { op: "record.get", type: strTypeIdx, field: 1 },
-      { op: "local.get", index },
-      { op: "record.get", type: anyStrTypeIdx, field: 0 },
-      { op: "sequence.copy", to: strDataTypeIdx, from: strDataTypeIdx },
-    );
-    if (index + 1 < arity) {
-      flatArm.push(
-        { op: "local.get", index: offsetLocal },
-        { op: "local.get", index },
-        { op: "record.get", type: anyStrTypeIdx, field: 0 },
-        { op: "i32.add" },
-        { op: "local.set", index: offsetLocal },
-      );
-    }
-  }
-  flatArm.push(
-    { op: "local.get", index: totalLenLocal },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: outputLocal },
-    { op: "object.non_null" },
-    { op: "record.new", type: strTypeIdx },
-  );
-
-  // Preserve the exact existing left-associated concat/rope behaviour for
-  // longer results. Only the short-string allocation path changes.
-  const pairwiseArm: NeutralInstr[] = [
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: concatIdx },
-  ];
-  for (let index = 2; index < arity; index++) {
-    pairwiseArm.push({ op: "local.get", index }, { op: "call", funcIdx: concatIdx });
-  }
-
-  body.push({
-    op: "if",
-    blockType: { kind: "val", type: strRef },
-    then: flatArm,
-    else: pairwiseArm,
-  });
-
+  const data = { kind: "ref" as const, typeIdx: strDataTypeIdx };
   return {
     locals: [
-      { name: "totalLen", type: { kind: "i32" } },
-      { name: "output", type: { kind: "ref_null", typeIdx: strDataTypeIdx } },
-      { name: "offset", type: { kind: "i32" } },
+      i32Local("total"),
+      { name: "flat", type: { kind: "ref", typeIdx: strTypeIdx } },
+      i32Local("count"),
+      { name: "data", type: data },
+      i32Local("at"),
+      { name: "source", type: data },
+      ...["from", "cursor"].map(i32Local),
     ],
     body,
   };

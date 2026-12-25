@@ -293,7 +293,9 @@ describe("#4566 standalone Algorithms compile-once component", () => {
     expect(mainTargets).toContain("number_toString");
     expect(mainTargets).not.toContain("__ir_number_toString_native");
     expect(count(mainTargets, "__str_concat_3")).toBe(7);
-    expect(count(mainTargets, "__str_concat")).toBe(6);
+    // (#9213) The joining of seven strings is a call: its body, with the six joins of long texts, is not inlined here.
+    expect(count(mainTargets, "__str_concat_7")).toBe(1);
+    expect(count(mainTargets, "__str_concat")).toBe(0);
     expect(ir.wat).toContain("(func $__str_concat_7");
     expect(watCallTargets(ir, watFunction(ir, "__module_init").body)).toEqual(
       watCallTargets(direct, watFunction(direct, "__module_init").body),
