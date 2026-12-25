@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -95,6 +96,8 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeObjectLookupRe
   for (const role of Object.keys(owner.identities) as (keyof NativeObjectLookupDependencies)[]) {
     if (owner.dependencies[role] !== owner.identities[role]) fail("substituted dependency identity");
   }
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   requireDependencies(tx, owner.dependencies);
   if (
     preparedIrDataMismatch(owner.sourcePlan, owner.recipe) !== undefined ||

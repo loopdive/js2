@@ -166,7 +166,7 @@ import {
 import {
   ARRAY_ACCESS_ROWS,
   KEY_LIST_ROWS,
-  nativePartialOwnKeyReceivers,
+  nativeRowPartialReceivers,
   type NativeIndexKeys,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
@@ -290,6 +290,8 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/** The realm's global object, whatever the function's operands. */
+const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
@@ -380,13 +382,17 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+function objectIntegrityOperands(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  feature: "js.object.set-integrity" | "js.object.test-integrity",
+) {
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
   };
 }
 function sourceFunctionInit(
@@ -1009,17 +1015,9 @@ const ROWS = {
   },
   [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
-  "js.object.global-binding-object": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => {
-      const object = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID);
-      if (!object) fail("global binding requires a held global object");
-      return {
-        locals: [],
-        body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
-      };
-    },
-  },
+  "js.object.global-binding-object": { signature: { params: [EXTERNREF], results: [EXTERNREF] }, body: globalObject },
+  // (#8781) `realm-copies.ts` makes one copy of the realm per realm the program makes, each with this entry.
+  "js.object.create-realm": { signature: { params: [I32], results: [EXTERNREF] }, body: globalObject },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
@@ -1079,7 +1077,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildSetIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.set-integrity"),
         preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
         defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
       }),
@@ -1088,7 +1086,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildTestIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.test-integrity"),
         isExtensible: dependencies.kernel.functions.isExtensible.handle,
       }),
   },
