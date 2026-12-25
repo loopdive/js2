@@ -1934,6 +1934,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read # is the other workflow still running?
       contents: write # delete the branch once both workflows have reported
       statuses: write
     steps:

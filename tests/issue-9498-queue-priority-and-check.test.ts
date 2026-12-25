@@ -80,7 +80,6 @@ describe("#9498 the label queue-check", () => {
       "GET git/ref/heads/main": { object: { sha: "main" } },
       "GET git/ref/heads/queue-check/7": { object: { sha: MERGE } },
       [`GET commits/${MERGE}`]: { parents: [{ sha: "main" }, { sha: HEAD }] },
-      [`GET commits/${HEAD}/status?per_page=100`]: { statuses: [] },
       "POST merges": { sha: MERGE },
       ...answers,
     };
@@ -116,7 +115,14 @@ describe("#9498 the label queue-check", () => {
     expect(did("POST", "actions/workflows/")).toEqual([]);
   });
 
-  const run = { sha: MERGE, branch: "queue-check/7", url: "https://run" };
+  it("starts the workflows also with a login that may not set statuses", () => {
+    const { api, did } = github({ [`POST statuses/${HEAD}`]: new Error("HTTP 403") });
+    start(7, api);
+    expect(did("POST", "actions/workflows/")).toHaveLength(2);
+  });
+
+  // Run 2 is the one of `github()` that has not completed: this one, while it reports.
+  const run = { sha: MERGE, branch: "queue-check/7", runId: 2, url: "https://run" };
 
   it("is green only when every gating job succeeded", () => {
     for (const [result, state] of [
@@ -136,12 +142,8 @@ describe("#9498 the label queue-check", () => {
     const last = github();
     report("ci.yml", { ...run, needs }, last.api);
     expect(last.did("DELETE", "git/refs/heads/queue-check/7")).toHaveLength(1);
-    const first = github({
-      [`GET commits/${HEAD}/status?per_page=100`]: {
-        statuses: [{ context: "queue check: test262", state: "pending" }],
-      },
-    });
-    report("ci.yml", { ...run, needs }, first.api);
+    const first = github();
+    report("ci.yml", { ...run, runId: 3, needs }, first.api);
     expect(first.did("DELETE", "git/")).toEqual([]);
   });
 

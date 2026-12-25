@@ -44,6 +44,11 @@ function setStatus(api, sha, context, state, description, url) {
   api("POST", `statuses/${sha}`, { state, context, description: description.slice(0, 140), target_url: url });
 }
 
+const openRuns = (api, branch) =>
+  api("GET", `actions/runs?branch=${encodeURIComponent(branch)}&per_page=100`).workflow_runs.filter(
+    (run) => run.status !== "completed",
+  );
+
 /** For a branch or label that may not be there. */
 function remove(api, path) {
   try {
@@ -71,12 +76,16 @@ export function start(number, api = ghApi) {
   const branch = `${BRANCH_PREFIX}${number}`;
   // The label is a button: it goes off at once, so setting it again starts a new check.
   remove(api, `issues/${number}/labels/${LABEL}`);
-  for (const run of api("GET", `actions/runs?branch=${encodeURIComponent(branch)}&per_page=100`).workflow_runs)
-    if (run.status !== "completed") api("POST", `actions/runs/${run.id}/cancel`);
+  for (const run of openRuns(api, branch)) api("POST", `actions/runs/${run.id}/cancel`);
 
   const mark = (state, description) => {
-    for (const [file, { context }] of Object.entries(CHECKS))
-      setStatus(api, head.sha, context, state, description, `${head.repo.html_url}/actions/workflows/${file}`);
+    try {
+      for (const [file, { context }] of Object.entries(CHECKS))
+        setStatus(api, head.sha, context, state, description, `${head.repo.html_url}/actions/workflows/${file}`);
+    } catch (error) {
+      // A cloud session's login may not set statuses. The workflows' own `report` can.
+      console.warn(`queue-check: no "${state}" status on #${number}: ${reasonOf(error)}`);
+    }
   };
   try {
     mergeIntoMain(api, branch, head.sha);
@@ -90,7 +99,7 @@ export function start(number, api = ghApi) {
 }
 
 /** `needs` is the workflow's `needs` context: the jobs that gate the queue, each with its result. */
-export function report(file, { needs, sha, branch, url }, api = ghApi) {
+export function report(file, { needs, sha, branch, runId, url }, api = ghApi) {
   const { context } = CHECKS[file];
   // A later `start` moved the branch: its own runs answer.
   if (api("GET", `git/ref/heads/${branch}`).object.sha !== sha) return;
@@ -99,10 +108,8 @@ export function report(file, { needs, sha, branch, url }, api = ghApi) {
   const description = red.length ? red.map(([job, { result }]) => `${job}: ${result}`).join(", ") : "Passed";
   setStatus(api, head, context, red.length ? "failure" : "success", description, url);
 
-  const contexts = Object.values(CHECKS).map((check) => check.context);
-  const { statuses } = api("GET", `commits/${head}/status?per_page=100`);
-  if (!statuses.some((status) => contexts.includes(status.context) && status.state === "pending"))
-    remove(api, `git/refs/heads/${branch}`);
+  // The other workflow still needs the branch to report.
+  if (openRuns(api, branch).every((run) => run.id === runId)) remove(api, `git/refs/heads/${branch}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
@@ -114,6 +121,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       needs: JSON.parse(env.NEEDS),
       sha: env.GITHUB_SHA,
       branch: env.GITHUB_REF_NAME,
+      runId: Number(env.GITHUB_RUN_ID),
       url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     });
   else {
