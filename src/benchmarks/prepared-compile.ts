@@ -10,7 +10,12 @@
  */
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { optimizeBinaryAsync, type OptimizeOptions, type WasmBranchProfile } from "../optimize.js";
+import {
+  optimizeBinaryAsync,
+  type OptimizeOptions,
+  requestedOptimization,
+  type WasmBranchProfile,
+} from "../optimize.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
@@ -195,8 +200,7 @@ async function buildPrepared(
   const requested = options.wasmBranchProfile;
   const optimized = level
     ? await optimize(result.binary, {
-        level,
-        prefer,
+        ...requestedOptimization({ optimize: level, prefer, target }),
         passes: options.optimizePasses,
         wasmBranchProfile: target === "standalone" ? requested : undefined,
       })
