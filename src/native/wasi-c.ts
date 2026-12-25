@@ -3,23 +3,15 @@
 // The system calls of `wasi_snapshot_preview1` that a program of js2 uses, over POSIX. A program that imports anything
 // else is refused while it is compiled.
 
-export const WASI_FUNCTIONS = new Set([
-  "args_get",
-  "args_sizes_get",
-  "clock_time_get",
-  "environ_get",
-  "environ_sizes_get",
-  "fd_close",
-  "fd_prestat_dir_name",
-  "fd_prestat_get",
-  "fd_read",
-  "fd_write",
-  "path_filestat_get",
-  "path_open",
-  "poll_oneoff",
-  "proc_exit",
-  "random_get",
-  "sched_yield",
+import { HOST_CALL_PARAMETERS } from "../shared/contracts/system-calls.js";
+
+/** The parameters of every call; all but `proc_exit` answer an error number, an `i32`. */
+export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ...Object.entries(HOST_CALL_PARAMETERS),
+  ["clock_time_get", ["i32", "i64", "i32"]],
+  ["proc_exit", ["i32"]],
+  ["random_get", ["i32", "i32"]],
+  ["sched_yield", []],
 ]);
 
 export const WASI_RUNTIME_C = String.raw`
@@ -27,12 +19,15 @@ export const WASI_RUNTIME_C = String.raw`
 #include <poll.h>
 #include <sched.h>
 #include <sys/uio.h>
+#if defined(__APPLE__)
+#include <sys/random.h>
+#endif
 extern char **environ;
-enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NAMETOOLONG = 37 };
+enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NOENT = 44, WASI_NAMETOOLONG = 37 };
 /* The number that WASI gives an error of the system. */
 #define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EEXIST, 20) E(EFBIG, 22) E(EINTR, 27)       \
   E(EINVAL, WASI_INVAL) E(EISDIR, 31) E(ELOOP, 32) E(EMFILE, 33) E(ENAMETOOLONG, WASI_NAMETOOLONG)          \
-  E(ENFILE, 41) E(ENOENT, 44) E(ENOMEM, 48) E(ENOSPC, 51) E(ENOTDIR, 54) E(EPERM, 63) E(EPIPE, 64) E(EROFS, 69)
+  E(ENFILE, 41) E(ENOENT, WASI_NOENT) E(ENOMEM, 48) E(ENOSPC, 51) E(ENOTDIR, 54) E(EPERM, 63) E(EPIPE, 64) E(EROFS, 69)
 COLD u32 wasi_error(void) {
 #define CASE(SYSTEM, WASI) case SYSTEM: return WASI;
   switch (errno) { ERRORS(CASE) default: return WASI_IO; }
@@ -65,12 +60,13 @@ u32 js2_environ_sizes_get(const memory *m, u32 count, u32 size) { return wasi_st
 u32 js2_environ_get(const memory *m, u32 pointers, u32 bytes) { return wasi_strings(m, environ, environment_count(), pointers, bytes); }
 static u32 wasi_vector(const memory *m, u32 fd, u32 list, u32 count, u32 done_at, int writes) {
   struct iovec parts[16];
-  u32 used = count < 16 ? count : 16;
-  for (u32 i = 0; i < used; i++) {
+  u32 used = 0;
+  for (u32 i = 0; i < count && used < 16; i++) {
     const u8 *entry = wasi_at(m, list + 8 * i, 8);
     u32 length = load_u32(entry + 4);
-    parts[i] = (struct iovec){wasi_at(m, load_u32(entry), length), length};
+    if (length) parts[used++] = (struct iovec){wasi_at(m, load_u32(entry), length), length};
   }
+  if (!used) parts[used++] = (struct iovec){m->base, 0};
   ssize_t done = writes ? writev((int)fd, parts, (int)used) : readv((int)fd, parts, (int)used);
   if (done < 0) return wasi_error();
   store_u32(wasi_at(m, done_at, 4), (u32)done);
@@ -81,7 +77,7 @@ u32 js2_fd_read(const memory *m, u32 fd, u32 list, u32 count, u32 done) { return
 u32 js2_fd_close(const memory *m, u32 fd) { (void)m; return close((int)fd) ? wasi_error() : WASI_OK; }
 /*
  * Files. A program may open what its user may: the granted directories are the root, 3, and the current one, 4. They
- * are numbers only and take no descriptor.
+ * are numbers only; the descriptors of opened files start above them.
  */
 enum { ROOT = 3, CURRENT = 4 };
 u32 js2_fd_prestat_get(const memory *m, u32 fd, u32 at) {
@@ -99,7 +95,8 @@ u32 js2_fd_prestat_dir_name(const memory *m, u32 fd, u32 at, u32 length) {
 typedef struct { int directory; char text[4096]; } path;
 COLD u32 wasi_path(const memory *m, u32 fd, u32 at, u32 length, path *to) {
   const u8 *from = wasi_at(m, at, length);
-  if (length + 2 > sizeof to->text) return WASI_NAMETOOLONG;
+  if (!length) return WASI_NOENT;
+  if (length > sizeof to->text - 2) return WASI_NAMETOOLONG;
   if (memchr(from, 0, length)) return WASI_INVAL;
   char *text = to->text;
   if (fd == ROOT) *text++ = '/';
@@ -119,6 +116,13 @@ u32 js2_path_open(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 c
   mode |= (flags & 1 ? O_APPEND : 0) | (flags & 4 ? O_NONBLOCK : 0) | (flags & (2 | 8 | 16) ? O_SYNC : 0);
   int opened = openat(file.directory, file.text, mode, 0666);
   if (opened < 0) return wasi_error();
+  if (opened <= CURRENT) {
+    int above = fcntl(opened, F_DUPFD_CLOEXEC, CURRENT + 1);
+    u32 error = above < 0 ? wasi_error() : WASI_OK;
+    close(opened);
+    if (error) return error;
+    opened = above;
+  }
   store_u32(wasi_at(m, result, 4), (u32)opened);
   return WASI_OK;
 }
@@ -173,51 +177,49 @@ __attribute__((noreturn)) void js2_proc_exit(const memory *m, u32 code) { (void)
 /* Clocks and readable or writable files; one event at least when it returns. */
 u32 js2_poll_oneoff(const memory *m, u32 in, u32 out, u32 count, u32 count_at) {
   struct pollfd files[16];
-  u64 wait = UINT64_MAX, now;
+  struct { u64 userdata, after; u8 kind; } wanted[16];
+  u64 first = UINT64_MAX, begin, now, passed = 0;
   if (!count || count > 16) return WASI_INVAL;
+  /* All of it is read first: the events may lie in the same place. */
   for (u32 i = 0; i < count; i++) {
     const u8 *entry = wasi_at(m, in + 48 * i, 48);
     u8 kind = load_u8(entry + 8);
+    u64 after = UINT64_MAX;
     files[i] = (struct pollfd){-1, 0, 0};
     if (kind == 0) {
-      u64 at = load_u64(entry + 24);
+      after = load_u64(entry + 24);
       if (!wasi_clock(load_u32(entry + 16), &now)) return WASI_INVAL;
-      if (load_u16(entry + 40) & 1) at = at > now ? at - now : 0;
-      if (at < wait) wait = at;
+      if (load_u16(entry + 40) & 1) after = after > now ? after - now : 0;
+      if (after < first) first = after;
     } else if (kind <= 2) {
       files[i] = (struct pollfd){(int)load_u32(entry + 16), kind == 1 ? POLLIN : POLLOUT, 0};
     } else return WASI_INVAL;
+    wanted[i].userdata = load_u64(entry);
+    wanted[i].after = after;
+    wanted[i].kind = kind;
   }
-  u64 begin, limit = wait;
   wasi_clock(1, &begin);
   int ready;
   for (;;) {
-    /* Rounded up, so that a timer is not early. */
-    u64 ms = wait == UINT64_MAX ? 0 : (wait + 999999) / 1000000;
-    ready = poll(files, count, limit == UINT64_MAX ? -1 : ms > 1000000000 ? 1000000000 : (int)ms);
-    if (ready > 0 || (ready < 0 && errno != EINTR)) break;
-    if (limit == UINT64_MAX) continue;
+    /* Rounded up, so that a timer is not early. A longer wait comes in parts. */
+    u64 left = first - passed;
+    int ms = left > 1000000000000000u ? 1000000000 : (int)((left + 999999) / 1000000);
+    ready = poll(files, count, ms);
+    if (ready > 0) break;
+    if (ready < 0 && errno != EINTR) return wasi_error();
     wasi_clock(1, &now);
-    if (now - begin >= limit) break;
-    wait = limit - (now - begin);
+    passed = now - begin;
+    if (passed >= first) break;
   }
-  if (ready < 0 && errno != EINTR) return wasi_error();
   u32 events = 0;
   for (u32 i = 0; i < count; i++) {
-    const u8 *entry = wasi_at(m, in + 48 * i, 48);
-    u8 kind = load_u8(entry + 8);
-    if (kind == 0) {
-      if (ready > 0) continue;
-      u64 at = load_u64(entry + 24);
-      if (load_u16(entry + 40) & 1) { wasi_clock(load_u32(entry + 16), &now); at = 0; (void)now; }
-      if (!(load_u16(entry + 40) & 1) && at != limit) continue;
-    } else if (!files[i].revents) continue;
+    if (wanted[i].kind ? !files[i].revents : ready > 0 || wanted[i].after > passed) continue;
     u8 *event = wasi_at(m, out + 32 * events++, 32);
     memset(event, 0, 32);
-    store_u64(event, load_u64(entry));
+    store_u64(event, wanted[i].userdata);
     store_u16(event + 8, files[i].revents & POLLNVAL ? WASI_BADF : WASI_OK);
-    store_u8(event + 10, kind);
-    if (kind) { store_u64(event + 16, 1); store_u16(event + 24, files[i].revents & POLLHUP ? 1 : 0); }
+    store_u8(event + 10, wanted[i].kind);
+    if (wanted[i].kind) { store_u64(event + 16, 1); store_u16(event + 24, files[i].revents & POLLHUP ? 1 : 0); }
   }
   store_u32(wasi_at(m, count_at, 4), events);
   return WASI_OK;

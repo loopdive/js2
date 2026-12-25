@@ -3,6 +3,7 @@
 // A finished WebAssembly module as one LLVM module. `runtime-c.ts` stands beside it: it gives the memories their
 // address space, answers system calls, and runs `js2_initialize` and then the entry.
 
+import { OP } from "../emit/opcodes.js";
 import {
   decodeModule,
   type Initializer,
@@ -16,12 +17,12 @@ import {
   functionToLlvm,
   LLVM_TYPES,
   type ModuleNames,
-  number,
+  parameters,
   resultType,
-  zero,
 } from "./function-to-llvm.js";
+import { number, zero } from "./llvm-constants.js";
 import { CodeReader } from "./code-reader.js";
-import { skipImmediates } from "./immediates.js";
+import { walk } from "./immediates.js";
 import { libraryFor, RARELY, trap } from "./llvm-library.js";
 import { throwingFunctions } from "./throwing-functions.js";
 import { WASI_FUNCTIONS } from "./wasi-c.js";
@@ -33,7 +34,7 @@ export function moduleToLlvm(bytes: Uint8Array, entries: readonly string[] = ["_
   const module = decodeModule(bytes);
   const names = moduleNames(module);
   const functions = [
-    ...module.imports.map((entry, i) => systemCall(module, names, entry, i)),
+    ...systemCalls(module, names),
     ...module.functions.map((fn, i) => functionToLlvm(names, module.imports.length + i, fn)),
     initialize(module, names),
     ...entries.map((name) => entryPoint(module, names, name)),
@@ -66,8 +67,7 @@ export function moduleToLlvm(bytes: Uint8Array, entries: readonly string[] = ["_
 
 function moduleNames(module: NativeModule): ModuleNames {
   const ids = new Map<string, number>();
-  const signatures = module.types.map((type) => {
-    const key = JSON.stringify(type);
+  const signatures = module.types.map(({ key }) => {
     if (!ids.has(key)) ids.set(key, ids.size + 1);
     return ids.get(key)!;
   });
@@ -103,19 +103,14 @@ function changingTailCalls(module: NativeModule, signatures: readonly number[]):
   for (const { start, type } of module.functions) {
     const code = new CodeReader(module.bytes, start);
     const caller = signatures[type]!;
-    for (let depth = 0; depth >= 0; ) {
-      const op = code.byte();
-      if (op === 0x12 || op === 0x13 || op === 0x15) {
-        const index = code.u32();
-        const callee = signatures[op === 0x12 ? module.functionTypes[index]! : index]!;
-        if (op === 0x13) code.u32();
-        if (callee !== caller) found.add(caller).add(callee);
-        continue;
-      }
-      if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x1f) depth++;
-      else if (op === 0x0b) depth--;
-      skipImmediates(code, op);
-    }
+    walk(code, (op) => {
+      if (op !== OP.return_call && op !== OP.return_call_indirect && op !== OP.return_call_ref) return false;
+      const index = code.u32();
+      const callee = signatures[op === OP.return_call ? module.functionTypes[index]! : index]!;
+      if (op === OP.return_call_indirect) code.u32();
+      if (callee !== caller) found.add(caller).add(callee);
+      return true;
+    });
   }
   return found;
 }
@@ -144,7 +139,8 @@ function memories({ memories, data }: NativeModule): string[] {
     `@js2_memories = constant [${memories.length} x ptr] [${memories.map((_, i) => `ptr @memory${i}`).join(", ")}]`,
     ...data.flatMap(({ bytes, offset }, i) => [
       `@data${i} = internal constant [${bytes.length} x i8] c"${escaped(bytes)}"`,
-      ...(offset ? [] : [`@data${i}_size = internal global i32 ${bytes.length}`]),
+      // The start uses up a segment with an offset.
+      `@data${i}_size = internal global i32 ${offset ? 0 : bytes.length}`,
     ]),
   ];
 }
@@ -185,30 +181,29 @@ function tables({ tables, elements }: NativeModule, names: ModuleNames): string[
   });
 }
 
-function parameters({ params }: Signature): string {
-  return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
-}
-
-function systemCall(
-  { types, memories }: NativeModule,
-  names: ModuleNames,
-  { module, name, type }: NativeModule["imports"][number],
-  index: number,
-): string {
-  if (module !== "wasi_snapshot_preview1" || !WASI_FUNCTIONS.has(name))
-    throw new NativeUnsupportedError(`the import ${module}.${name}`);
-  if (!memories.length) throw new NativeUnsupportedError("system calls of a program without a memory");
-  const signature = types[type]!;
-  const result = resultType(signature);
-  const passed = ["ptr @memory0", ...signature.params.map((param, i) => `${LLVM_TYPES[param]} %p${i}`)].join(", ");
-  const declared = ["ptr", ...signature.params.map((param) => LLVM_TYPES[param])].join(", ");
-  const call = `call ${result} @js2_${name}(${passed})`;
-  return [
-    `declare ${result} @js2_${name}(${declared}) nounwind`,
-    `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
-    ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
-    "}",
-  ].join("\n");
+/** Imports of WASI as functions of the module, which hand on the memory that the module exports. */
+function systemCalls(module: NativeModule, names: ModuleNames): string[] {
+  const memory = module.exports.find(({ kind, name }) => kind === "memory" && name === "memory")?.index;
+  const declared = new Set<string>();
+  const functions = module.imports.map(({ module: from, name, type }, index) => {
+    const known = from === "wasi_snapshot_preview1" ? WASI_FUNCTIONS.get(name) : undefined;
+    const signature = module.types[type]!;
+    const answers = name === "proc_exit" ? "" : "i32";
+    if (!known) throw new NativeUnsupportedError(`the import ${from}.${name}`);
+    if (signature.params.join() !== known.join() || signature.results.join() !== answers)
+      throw new NativeUnsupportedError(`the import ${from}.${name} with other parameters or results than in WASI`);
+    if (memory === undefined) throw new NativeUnsupportedError("system calls without an exported memory");
+    const result = resultType(signature);
+    declared.add(`declare ${result} @js2_${name}(${["ptr", ...known].join(", ")}) nounwind`);
+    const passed = [`ptr @memory${memory}`, ...known.map((param, i) => `${param} %p${i}`)].join(", ");
+    const call = `call ${result} @js2_${name}(${passed})`;
+    return [
+      `define internal ${names.convention(type)} ${result} ${names.functionName(index)}(${parameters(signature)}) nounwind {`,
+      ...(result === "void" ? [`  ${call}`, "  ret void"] : [`  %r = ${call}`, `  ret ${result} %r`]),
+      "}",
+    ].join("\n");
+  });
+  return [...declared, ...functions];
 }
 
 const TEST_THROWN = [
@@ -247,6 +242,8 @@ function entryPoint(module: NativeModule, names: ModuleNames, name: string): str
   if (!entry) throw new NativeUnsupportedError(`a program without the export ${name}`);
   const type = module.functionTypes[entry.index]!;
   const signature = module.types[type]!;
+  if (name === "_start" && signature.params.length + signature.results.length > 0)
+    throw new NativeUnsupportedError("a _start that takes or returns something");
   const result = resultType(signature);
   const call = `call ${names.convention(type)} ${result} ${names.functionName(entry.index)}(${parameters(signature)})`;
   return [

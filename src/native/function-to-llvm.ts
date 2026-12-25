@@ -6,6 +6,7 @@
 // An exception is a value in the global `thrown`. A call that may throw is followed by a test that jumps to the
 // innermost handler, or returns to a caller that tests in turn. Entering a `try` costs nothing.
 
+import { OP, SIMD } from "../emit/opcodes.js";
 import { CodeReader } from "./code-reader.js";
 import {
   type DecodedFunction,
@@ -17,10 +18,11 @@ import {
   type ValueType,
   valueType,
 } from "./decode-module.js";
-import { blockType, catchClause, skipImmediates } from "./immediates.js";
+import { EXPLICIT_MEMORY } from "../link/instructions.js";
+import { blockType, catchClause, opensBlock, skipImmediates } from "./immediates.js";
+import { number, zero } from "./llvm-constants.js";
 import { RARELY, type Trap, trap, VECTOR } from "./llvm-library.js";
 import {
-  doubleBits,
   LLVM_NUMBERS,
   MEMORY_OPERATIONS,
   type MemoryOperation,
@@ -89,6 +91,10 @@ export function resultType({ results }: Signature): string {
   return results.length === 1 ? LLVM_TYPES[results[0]!] : `{ ${results.map((type) => LLVM_TYPES[type]).join(", ")} }`;
 }
 
+export function parameters({ params }: Signature): string {
+  return params.map((type, i) => `${LLVM_TYPES[type]} %p${i}`).join(", ");
+}
+
 export function functionToLlvm(names: ModuleNames, index: number, fn: DecodedFunction): string {
   return new FunctionTranslation(names, index, fn).text();
 }
@@ -147,8 +153,7 @@ class FunctionTranslation {
     ]);
     const type = resultType(this.#signature);
     const unwind = this.#unwinds ? ["unwind:", `  ret ${type}${type === "void" ? "" : " zeroinitializer"}`] : [];
-    const declared = params.map((param, i) => `${LLVM_TYPES[param]} %p${i}`).join(", ");
-    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${declared}) nounwind {`;
+    const head = `define internal ${this.#names.convention(this.#type)} ${type} ${this.#names.functionName(this.#index)}(${parameters(this.#signature)}) nounwind {`;
     return [head, "entry:", ...locals, ...memories, ...this.#lines, ...this.#handlers, ...unwind, ...stops, "}"].join(
       "\n",
     );
@@ -337,11 +342,11 @@ class FunctionTranslation {
     let depth = 0;
     for (;;) {
       const op = this.#code.byte();
-      if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x1f) depth++;
-      else if (op === 0x0b && depth-- === 0) {
+      if (opensBlock(op)) depth++;
+      else if (op === OP.end && depth-- === 0) {
         this.#leave(false);
         return;
-      } else if (op === 0x05 && depth === 0) {
+      } else if (op === OP.else && depth === 0) {
         this.#otherwise(false);
         return;
       }
@@ -365,7 +370,7 @@ class FunctionTranslation {
     let block = handler;
     let open = true;
     lines.push(`${handler}:`, `  %${handler}_tag = load i32, ptr @thrown`);
-    this.#code.list(() => {
+    this.#code.repeat(() => {
       const { depth, tag, withReference } = catchClause(this.#code);
       if (!open) return;
       const target = this.#label(depth);
@@ -414,6 +419,8 @@ class FunctionTranslation {
     const type = resultType(signature);
     const call = `call ${this.#names.convention(called)} ${type} ${callee}(${operands})`;
     if (tail) {
+      // More than fit in registers everywhere: LLVM cannot leave them where the caller's caller expects them.
+      if (results.length > 3) throw new NativeUnsupportedError("a tail call with more than three results");
       const text = `musttail ${call}`;
       if (results.length) this.#emit(`ret ${type} ${this.#define(text)}`);
       else {
@@ -475,7 +482,7 @@ class FunctionTranslation {
     const numeric = NUMERIC_OPERATIONS.get(op);
     if (numeric) {
       // A test of a test: `!(a < b)`.
-      if (op === 0x45 && this.#stack.at(-1)!.test) {
+      if (op === OP.i32_eqz && this.#stack.at(-1)!.test) {
         const value = this.#define(`xor i1 ${this.#operand().value}, true`);
         this.#stack.push({ type: "i32", value, test: true });
         return;
@@ -490,19 +497,19 @@ class FunctionTranslation {
     }
     const { module } = this.#names;
     switch (op) {
-      case 0x00:
+      case OP.unreachable:
         this.#stop("unreachable");
         this.#unreachable();
         return;
-      case 0x01:
+      case OP.nop:
         return;
-      case 0x02:
+      case OP.block:
         this.#enter("block", blockType(this.#code, module.types));
         return;
-      case 0x03:
+      case OP.loop:
         this.#enter("loop", blockType(this.#code, module.types));
         return;
-      case 0x04: {
+      case OP.if: {
         const type = blockType(this.#code, module.types);
         const condition = this.#condition();
         const { name } = this.#enter("if", type);
@@ -510,10 +517,10 @@ class FunctionTranslation {
         this.#start(`T${name}`, false);
         return;
       }
-      case 0x05:
+      case OP.else:
         this.#otherwise(true);
         return;
-      case 0x08: {
+      case OP.throw: {
         const tag = this.#code.u32();
         const { params } = module.types[module.tags[tag]!]!;
         this.#popMany(params.length).forEach((value, i) =>
@@ -525,6 +532,7 @@ class FunctionTranslation {
         return;
       }
       case 0x0a: {
+        // throw_ref
         const value = this.#pop();
         const tag = this.#define(`extractvalue %exception ${value}, 0`);
         this.#trapIf(this.#define(`icmp eq i32 ${tag}, 0`), "null reference");
@@ -533,16 +541,16 @@ class FunctionTranslation {
         this.#unreachable();
         return;
       }
-      case 0x0b:
+      case OP.end:
         this.#leave(true);
         return;
-      case 0x0c: {
+      case OP.br: {
         const target = this.#label(this.#code.u32());
         this.#branch(target, this.#popMany(target.carried.length));
         this.#unreachable();
         return;
       }
-      case 0x0d: {
+      case OP.br_if: {
         const target = this.#label(this.#code.u32());
         const condition = this.#condition();
         // They stay on the stack for the case that the branch is not taken.
@@ -552,7 +560,7 @@ class FunctionTranslation {
         this.#leaveIf(condition, target.name);
         return;
       }
-      case 0x0e: {
+      case OP.br_table: {
         const targets = this.#code.list(() => this.#code.u32()).map((depth) => this.#label(depth));
         const otherwise = this.#label(this.#code.u32());
         const selector = this.#pop();
@@ -568,49 +576,49 @@ class FunctionTranslation {
         this.#unreachable();
         return;
       }
-      case 0x0f:
+      case OP.return:
         this.#branch(this.#labels[0]!, this.#popMany(this.#signature.results.length));
         this.#unreachable();
         return;
-      case 0x10:
-      case 0x12:
-        this.#direct(op === 0x12);
+      case OP.call:
+      case OP.return_call:
+        this.#direct(op === OP.return_call);
         return;
-      case 0x11:
-      case 0x13:
-        this.#indirect(op === 0x13);
+      case OP.call_indirect:
+      case OP.return_call_indirect:
+        this.#indirect(op === OP.return_call_indirect);
         return;
-      case 0x14:
-      case 0x15:
-        this.#throughReference(this.#code.u32(), op === 0x15);
+      case OP.call_ref:
+      case OP.return_call_ref:
+        this.#throughReference(this.#code.u32(), op === OP.return_call_ref);
         return;
-      case 0x1a:
+      case OP.drop:
         this.#operand();
         return;
-      case 0x1c:
-        this.#code.list(() => valueType(this.#code));
+      case 0x1c: // select with a type
+        this.#code.repeat(() => valueType(this.#code));
         this.#select();
         return;
-      case 0x1b:
+      case OP.select:
         this.#select();
         return;
-      case 0x1f:
+      case OP.try_table:
         this.#tryTable();
         return;
-      case 0x20:
+      case OP.local_get:
         this.#read(this.#code.u32());
         return;
-      case 0x21:
+      case OP.local_set:
         this.#write(this.#code.u32(), this.#pop());
         return;
-      case 0x22: {
+      case OP.local_tee: {
         const type = this.#stack.at(-1)!.type;
         const value = this.#pop();
         this.#write(this.#code.u32(), value);
         this.#push(type, value);
         return;
       }
-      case 0x23: {
+      case OP.global_get: {
         const index = this.#code.u32();
         const { type } = module.globals[index]!;
         const constant = this.#names.constant(index);
@@ -621,59 +629,59 @@ class FunctionTranslation {
         this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr @g${index}`);
         return;
       }
-      case 0x24: {
+      case OP.global_set: {
         const index = this.#code.u32();
         this.#emit(`store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr @g${index}`);
         return;
       }
-      case 0x25:
+      case OP.table_get:
         this.#pushNew("funcref", `load %function_ref, ptr ${this.#entry(this.#code.u32(), this.#pop())}`);
         return;
-      case 0x26: {
+      case OP.table_set: {
         const [index, value] = this.#popMany(2);
         this.#emit(`store %function_ref ${value}, ptr ${this.#entry(this.#code.u32(), index!)}`);
         return;
       }
-      case 0x3f:
+      case OP.memory_size:
         this.#pushNew("i32", `load i32, ptr ${pagesOf(this.#code.u32())}`);
         return;
-      case 0x40: {
+      case OP.memory_grow: {
         const more = this.#pop();
         this.#pushNew("i32", `call i32 @js2_memory_grow(ptr @memory${this.#code.u32()}, i32 ${more})`);
         return;
       }
-      case 0x41:
+      case OP.i32_const:
         this.#push("i32", number("i32", this.#code.signed()));
         return;
-      case 0x42:
+      case OP.i64_const:
         this.#push("i64", number("i64", this.#code.signed()));
         return;
-      case 0x43:
+      case OP.f32_const:
         this.#push("f32", number("f32", this.#code.littleEndian(4)));
         return;
-      case 0x44:
+      case OP.f64_const:
         this.#push("f64", number("f64", this.#code.littleEndian(8)));
         return;
-      case 0xd0: {
+      case OP.ref_null: {
         const type = heapType(this.#code);
         this.#push(type, zero(type));
         return;
       }
-      case 0xd1: {
+      case OP.ref_is_null: {
         const value = this.#define(`icmp eq ${this.#identity(this.#operand())}, 0`);
         this.#stack.push({ type: "i32", value, test: true });
         return;
       }
-      case 0xd2:
+      case OP.ref_func:
         this.#push("funcref", functionReference(this.#names, this.#code.u32()));
         return;
-      case 0xd4:
+      case OP.ref_as_non_null:
         this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
         return;
-      case 0xfc:
+      case OP.misc_prefix:
         this.#bulk(this.#code.u32());
         return;
-      case 0xfd:
+      case OP.simd_prefix:
         this.#vector(this.#code.u32());
         return;
     }
@@ -699,7 +707,7 @@ class FunctionTranslation {
   /** The memory and the constant offset behind a memory instruction. */
   #place(): { memory: number; offset: number } {
     const flags = this.#code.u32();
-    const memory = flags & 0x40 ? this.#code.u32() : 0;
+    const memory = flags & EXPLICIT_MEMORY ? this.#code.u32() : 0;
     return { memory, offset: this.#code.u32() };
   }
   /** `inbounds` holds for every address: a memory reserves whatever 32 bits and an offset can reach. */
@@ -713,6 +721,7 @@ class FunctionTranslation {
     const at = this.#define(`getelementptr inbounds i8, ptr ${base}, i64 ${wide}`);
     return offset ? this.#define(`getelementptr inbounds i8, ptr ${at}, i64 ${offset}`) : at;
   }
+  /** LLVM leaves a load out whose value nobody uses, and with it the trap of a bad address. */
   #load(type: string, place: { memory: number; offset: number }, address: string): string {
     return this.#define(
       `load ${type}, ptr ${this.#address(place, address)}, align 1${this.#names.aliases(place.memory)}`,
@@ -804,17 +813,17 @@ class FunctionTranslation {
       this.#operate(lane(this.#code.byte()));
       return;
     }
-    if (op === 0x0c) {
+    if (op === SIMD.v128_const) {
       this.#push("v128", number("v128", this.#code.littleEndian(16)));
       return;
     }
-    if (op === 0x0d) {
+    if (op === SIMD.i8x16_shuffle) {
       const picked = Array.from({ length: 16 }, () => `i32 ${this.#code.byte()}`).join(", ");
       const [a, b] = this.#popMany(2);
       this.#pushNew("v128", `shufflevector ${VECTOR} ${a}, ${VECTOR} ${b}, <16 x i32> <${picked}>`);
       return;
     }
-    if (op === 0x0b) {
+    if (op === SIMD.v128_store) {
       const place = this.#place();
       const [address, value] = this.#popMany(2);
       this.#store(VECTOR, value!, place, address!);
@@ -868,37 +877,6 @@ const pagesOf = (memory: number): string => `getelementptr inbounds (i8, ptr @me
 export function functionReference(names: ModuleNames, index: number): string {
   const id = names.signatureId(names.module.functionTypes[index]!);
   return `{ ptr ${names.functionName(index)}, i32 ${id} }`;
-}
-
-export const zero = (type: ValueType): string =>
-  type === "i32" || type === "i64" || type === "externref" ? "0" : "zeroinitializer";
-
-/** A constant with exactly these bits. */
-export function number(type: NumericType, bits: bigint): string {
-  switch (type) {
-    case "i32":
-      return String(BigInt.asIntN(32, bits));
-    case "i64":
-      return String(BigInt.asIntN(64, bits));
-    case "f64":
-      return `0x${bits.toString(16).toUpperCase().padStart(16, "0")}`;
-    case "f32":
-      return float(bits);
-    case "v128":
-      return `<${Array.from({ length: 16 }, (_, i) => `i8 ${BigInt.asIntN(8, bits >> BigInt(8 * i))}`).join(", ")}>`;
-  }
-}
-
-function float(bits: bigint): string {
-  const exponent = (bits >> 23n) & 255n;
-  if (exponent === 255n) {
-    // Infinite or not a number: the bits of the fraction move along unchanged.
-    const wide = ((bits >> 31n) << 63n) | (2047n << 52n) | ((bits & 0x7fffffn) << 29n);
-    return number("f64", wide);
-  }
-  const view = new DataView(new ArrayBuffer(4));
-  view.setUint32(0, Number(bits));
-  return doubleBits(view.getFloat32(0));
 }
 
 /** The type an exception's value has in its slot of 64 bits. */

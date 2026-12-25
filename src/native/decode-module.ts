@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Reads a finished WebAssembly module without garbage collected types, as far as its translation to C needs it.
+// Reads a finished WebAssembly module without garbage collected types, as far as its translation needs it.
 // It trusts the module: whoever calls it has had an engine or Binaryen validate the bytes.
 
 import type { Limits } from "../link/byte-reader.js";
@@ -10,6 +10,8 @@ export type NumericType = "i32" | "i64" | "f32" | "f64" | "v128";
 export type ValueType = NumericType | "funcref" | "externref" | "exnref";
 
 export interface Signature {
+  /** Equal for equal types. References that differ only in the function type they name have one `ValueType`. */
+  readonly key: string;
   readonly params: readonly ValueType[];
   readonly results: readonly ValueType[];
 }
@@ -18,7 +20,7 @@ export type ExternalKind = "func" | "table" | "memory" | "global" | "tag";
 /** The value a global, an offset or an element starts with. */
 export type Initializer =
   | { readonly kind: "number"; readonly type: NumericType; readonly bits: bigint }
-  | { readonly kind: "null"; readonly type: ValueType }
+  | { readonly kind: "null" }
   | { readonly kind: "function"; readonly index: number }
   | { readonly kind: "global"; readonly index: number };
 
@@ -51,7 +53,7 @@ export interface NativeModule {
   readonly names: Map<number, string>;
 }
 
-/** The module uses something the translation to C does not know. Never answered by leaving it out. */
+/** The module uses something the translation does not know. Never answered by leaving it out. */
 export class NativeUnsupportedError extends Error {
   override readonly name = "NativeUnsupportedError";
 }
@@ -88,6 +90,23 @@ export function valueType(reader: CodeReader): ValueType {
   return numeric ?? heapType(reader);
 }
 
+/** Names a reference to a function type by what that type is, not by its number; undefined for all other types. */
+function typeKey(reader: CodeReader, types: readonly Signature[]): string | undefined {
+  const kind = reader.byte();
+  if (kind !== 0x63 && kind !== 0x64) return undefined;
+  const heap = Number(reader.signed());
+  return `(${kind} ${heap < 0 ? heap : (types[heap]?.key ?? `later ${heap}`)})`;
+}
+
+/** What `src/link` cannot read is as unsupported as what is refused here. */
+export function supported<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw new NativeUnsupportedError(`this module: ${(error as Error).message}`);
+  }
+}
+
 function initializer(reader: CodeReader): Initializer {
   const value = initialValue(reader);
   if (reader.byte() !== 0x0b) throw new NativeUnsupportedError("a computed initial value");
@@ -108,7 +127,8 @@ function initialValue(reader: CodeReader): Initializer {
     case 0x23:
       return { kind: "global", index: reader.u32() };
     case 0xd0:
-      return { kind: "null", type: heapType(reader) };
+      heapType(reader);
+      return { kind: "null" };
     case 0xd2:
       return { kind: "function", index: reader.u32() };
     case 0xfd:
@@ -149,7 +169,17 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
     reader.repeat(() => {
       if (reader.byte() !== 0x60)
         throw new NativeUnsupportedError("garbage collected types (compile for linear memory instead)");
-      types.push({ params: reader.list(() => valueType(reader)), results: reader.list(() => valueType(reader)) });
+      const key: string[] = [];
+      const list = (): ValueType[] => {
+        key.push("|");
+        return reader.list(() => {
+          const start = reader.pos;
+          const type = valueType(reader);
+          key.push(typeKey(new CodeReader(reader.bytesBetween(start, reader.pos)), types) ?? type);
+          return type;
+        });
+      };
+      types.push({ params: list(), results: list(), key: key.join(" ") });
     }),
   2: (reader, { imports, functionTypes }) =>
     reader.repeat(() => {
@@ -164,9 +194,9 @@ const SECTIONS: Readonly<Record<number, (reader: CodeReader, module: NativeModul
   4: (reader, { tables }) =>
     reader.repeat(() => {
       if (valueType(reader) !== "funcref") throw new NativeUnsupportedError("a table of something else than functions");
-      tables.push(reader.limits());
+      tables.push(supported(() => reader.limits()));
     }),
-  5: (reader, { memories }) => reader.repeat(() => memories.push(reader.limits())),
+  5: (reader, { memories }) => reader.repeat(() => memories.push(supported(() => reader.limits()))),
   6: (reader, { globals }) =>
     reader.repeat(() => {
       const type = valueType(reader);

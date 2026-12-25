@@ -5,7 +5,7 @@
 
 import type { NumericType } from "./decode-module.js";
 import { define, intrinsic, VECTOR } from "./llvm-library.js";
-import type { Operation } from "./numeric-operations.js";
+import { LLVM_NUMBERS as LLVM, type Operation } from "./numeric-operations.js";
 
 interface Shape {
   readonly name: string;
@@ -40,7 +40,6 @@ export const VECTOR_OPERATIONS = new Map<number, Operation>();
 export const LANE_OPERATIONS = new Map<number, (lane: number) => Operation>();
 
 const V = "v128" as const;
-const LLVM = { i32: "i32", i64: "i64", f32: "float", f64: "double", v128: VECTOR } as const;
 
 const add = (opcode: number, name: string, operands: readonly NumericType[], result: NumericType): void => {
   VECTOR_OPERATIONS.set(opcode, {

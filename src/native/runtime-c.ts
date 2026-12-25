@@ -32,10 +32,6 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
-typedef int8_t s8;
-typedef int16_t s16;
-typedef int32_t s32;
-typedef int64_t s64;
 #define INLINE static inline __attribute__((always_inline, unused))
 #define COLD static __attribute__((cold, noinline, unused))
 
@@ -94,7 +90,8 @@ static void on_fault(int number, siginfo_t *info, void *context) {
   for (u32 i = 0; i < js2_memory_count; i++)
     if (at >= js2_memories[i]->base && at < js2_memories[i]->base + RESERVED) trap("memory access out of bounds");
   struct rlimit limit;
-  if (getrlimit(RLIMIT_STACK, &limit) == 0 && at < stack_top && at > stack_top - limit.rlim_cur - PAGE)
+  if (getrlimit(RLIMIT_STACK, &limit) == 0 && at < stack_top &&
+      (limit.rlim_cur == RLIM_INFINITY || (u64)(stack_top - at) < limit.rlim_cur + PAGE))
     trap("call stack exhausted");
   signal(number, SIG_DFL);
   raise(number);
@@ -108,6 +105,8 @@ COLD void catch_faults(void) {
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigaction(SIGSEGV, &action, 0);
   sigaction(SIGBUS, &action, 0);
+  /* Who writes to a closed pipe gets an error number, as in every host of WASI. */
+  signal(SIGPIPE, SIG_IGN);
 }
 /* Everything a program needs before its first instruction. */
 void js2_initialize(void);

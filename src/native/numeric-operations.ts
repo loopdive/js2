@@ -4,6 +4,7 @@
 // defines (a division by zero, a number too large for an integer), a function of the library tests for it.
 
 import type { NumericType } from "./decode-module.js";
+import { doubleBits } from "./llvm-constants.js";
 import { define, intrinsic, RARELY, trap } from "./llvm-library.js";
 
 export const LLVM_NUMBERS = { i32: "i32", i64: "i64", f32: "float", f64: "double", v128: "<16 x i8>" } as const;
@@ -11,7 +12,7 @@ export const LLVM_NUMBERS = { i32: "i32", i64: "i64", f32: "float", f64: "double
 export interface Operation {
   readonly operands: readonly NumericType[];
   readonly result: NumericType;
-  /** One LLVM instruction. */
+  /** One LLVM instruction, or a call of a function of the library. */
   readonly text: (...operands: string[]) => string;
   /** The instruction gives an `i1` that stands for the `i32` 0 or 1. */
   readonly test?: true;
@@ -247,13 +248,6 @@ for (const [opcode, type, width] of [
     [`%low = trunc ${type} %a to i${width}`, `%r = sext i${width} %low to ${type}`, `ret ${type} %r`],
   );
   add(opcode, [type], type, call(type, name, type));
-}
-
-/** LLVM writes the bits of a number as those of a double, also for a float. */
-export function doubleBits(value: number): string {
-  const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, value);
-  return `0x${view.getBigUint64(0).toString(16).toUpperCase().padStart(16, "0")}`;
 }
 
 const FULL: readonly NumericType[] = ["i32", "i64", "f32", "f64"];

@@ -3,7 +3,7 @@
 // Runs the machine's own clang on a translated module and the runtime beside it.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { moduleToLlvm } from "./module-to-llvm.js";
@@ -26,9 +26,17 @@ export class NativeBuildError extends Error {
 }
 
 /** Writes the WASI command `binary`, which keeps its objects in linear memory, as a program for this machine. */
-export function buildExecutable(binary: Uint8Array, output: string, wanted = process.env.CC): { compiler: string } {
+export function buildExecutable(
+  binary: Uint8Array,
+  output: string,
+  wanted = process.env.CC?.trim(),
+): { compiler: string } {
   if (process.platform === "win32")
     throw new NativeBuildError("native programs can be built on Linux and macOS, not on Windows yet");
+  if (existsSync(output) && statSync(output).isDirectory())
+    throw new NativeBuildError(
+      `the program cannot be written: ${output} is a directory. Choose another one with --out`,
+    );
   const compiler = findClang(wanted);
   const text = moduleToLlvm(binary);
   // Beside the result, so that it appears there finished or not at all.

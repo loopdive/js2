@@ -444,7 +444,7 @@ if (!inputPath) {
 // #1856 — the bump/arena allocator only exists on the linear backend. The
 // WasmGC targets delegate object lifetime to the host GC, so `--allocator`
 // has nothing to act on there; reject it rather than silently ignore.
-if (allocator !== undefined && target !== "linear") {
+if (allocator !== undefined && target !== "linear" && !native) {
   console.error("error: --allocator requires --target linear");
   process.exit(1);
 }
@@ -488,6 +488,11 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 // used to dump artifacts into `node_modules` (loopdive/js2wasm#389). Writing to the
 // CWD keeps output in the user's working tree; `-o <dir>` still overrides.
 const dir = outDir ? resolve(outDir) : process.cwd();
+const programPath = resolve(dir, name);
+if (native && programPath === absInput) {
+  console.error(`error: the program would replace ${absInput}. Choose another directory with --out`);
+  process.exit(1);
+}
 
 const compileOptions = {
   optimize,
@@ -642,7 +647,6 @@ mkdirSync(dir, { recursive: true });
 if (native) {
   const { buildExecutable, NativeBuildError } = await import("./native/build-executable.js");
   const { NativeUnsupportedError } = await import("./native/decode-module.js");
-  const programPath = resolve(dir, name);
   try {
     const { compiler } = buildExecutable(result.binary, programPath);
     console.log(`${programPath}  (${statSync(programPath).size} bytes, built with ${compiler})`);

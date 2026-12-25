@@ -239,14 +239,67 @@ describe("#9357: native programs", { timeout: 120_000 }, () => {
     expect(String(stdout)).toBe(`${"y".repeat(9)}from a filey`);
   });
 
+  it("answers system calls that a program makes wrongly or in unusual ways", async () => {
+    const { stdout, stderr } = await runOnce(`
+      (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+      (import "wasi_snapshot_preview1" "poll_oneoff" (func $wait (param i32 i32 i32 i32) (result i32)))
+      (import "wasi_snapshot_preview1" "fd_write" (func $again (param i32 i32 i32 i32) (result i32)))
+      (memory $huge 65536)
+      (data $tmp (i32.const 1000) "tmp")
+      (func (export "_start")
+        (call $check (call $open (i32.const 3) (i32.const 1) (i32.const 1000) (i32.const 0) (i32.const 0) (i64.const 2) (i64.const 2) (i32.const 0) (i32.const 32)) (i32.const 44))
+        (call $check (call $open (i32.const 3) (i32.const 1) (i32.const 1000) (i32.const 5000) (i32.const 0) (i64.const 2) (i64.const 2) (i32.const 0) (i32.const 32)) (i32.const 37))
+        (call $check (call $open (i32.const 3) (i32.const 1) (i32.const 1000) (i32.const 3) (i32.const 2) (i64.const 2) (i64.const 2) (i32.const 0) (i32.const 32)) (i32.const 0))
+        (call $check (i32.gt_u (i32.load (i32.const 32)) (i32.const 4)) (i32.const 1))
+        (i64.store (i32.const 2000) (i64.const 7)) (i32.store (i32.const 2016) (i32.const 1)) (i64.store (i32.const 2024) (i64.const 1000000))
+        (i64.store (i32.const 2048) (i64.const 8)) (i32.store (i32.const 2064) (i32.const 1)) (i64.store (i32.const 2072) (i64.const -1))
+        (call $check (call $wait (i32.const 2000) (i32.const 2000) (i32.const 2) (i32.const 36)) (i32.const 0))
+        (call $check (i32.load (i32.const 36)) (i32.const 1)) (call $check (i32.load (i32.const 2000)) (i32.const 7))
+        (memory.init $tmp (i32.const 0) (i32.const 0) (i32.const 0)) (data.drop $tmp))`);
+    expect(stderr).toBe("");
+    expect(String(stdout)).toBe("y".repeat(7));
+  });
+
+  it("does not take a function for one whose parameters are other references", async () => {
+    // Neither text format at hand writes these types without garbage collection.
+    const section = (id: number, ...content: number[]) => [id, content.length, ...content];
+    const binary = Uint8Array.from([
+      ...[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0],
+      // () -> (), (i32) -> (), (ref null 0) -> (), (ref null 1) -> ()
+      ...section(1, 4, 0x60, 0, 0, 0x60, 1, 0x7f, 0, 0x60, 1, 0x63, 0, 0, 0x60, 1, 0x63, 1, 0),
+      ...section(3, 2, 2, 0),
+      ...section(4, 1, 0x70, 0, 1),
+      ...section(7, 1, 6, ...Buffer.from("_start"), 0, 1),
+      ...section(9, 1, 0, 0x41, 0, 0x0b, 1, 0),
+      // The table holds a function of type 2: ref.null 1, i32.const 0, call_indirect 3 0
+      ...section(10, 2, 2, 0, 0x0b, 9, 0, 0xd0, 1, 0x41, 0, 0x11, 3, 0, 0x0b),
+    ]);
+    new WebAssembly.Module(binary);
+    const program = nativeProgram(binary);
+    const { stderr } = program.run();
+    program.remove();
+    expect(stderr).toBe("js2: the program stopped: call of a null function or of one with another signature\n");
+  });
+
   it("refuses what it does not know, and names what is missing", async () => {
     const translate = async (text: string) => moduleToLlvm(await assemble(text));
     await expect(translate(`(module (import "env" "f" (func)) (func (export "_start")))`)).rejects.toThrow(
       new NativeUnsupportedError("the import env.f"),
     );
     await expect(translate("(module)")).rejects.toThrow("a program without the export _start");
+    await expect(translate(`(module (func (export "_start") (param i32)))`)).rejects.toThrow("a _start that takes");
+    await expect(
+      translate(
+        `(module (import "wasi_snapshot_preview1" "fd_close" (func (param i64) (result i32))) (memory (export "memory") 1))`,
+      ),
+    ).rejects.toThrow("the import wasi_snapshot_preview1.fd_close with other parameters");
+    const four = "(result i32 i32 i32 i32)";
+    await expect(translate(`(module (func $f ${four} (return_call $f)) (func (export "_start")))`)).rejects.toThrow(
+      "a tail call with more than three results",
+    );
     const folder = mkdtempSync(join(tmpdir(), "js2-native-test-"));
     const binary = await assemble(`(module (func (export "_start")))`);
+    expect(() => buildExecutable(binary, folder)).toThrow("is a directory");
     const path = process.env.PATH;
     process.env.PATH = folder;
     try {

@@ -2,10 +2,14 @@
 
 import { ByteReader } from "../link/byte-reader.js";
 
-/** Reads what the translation to C needs beyond indices: whole constants, and lists. */
+/** Reads what the translation needs beyond indices: whole constants, and lists. */
 export class CodeReader extends ByteReader {
   peek(): number {
     return this.data[this.pos]!;
+  }
+  /** What lies from `start` up to `end`. */
+  bytesBetween(start: number, end: number): Uint8Array {
+    return this.data.subarray(start, end);
   }
   /** A signed number of up to 64 bits. */
   signed(): bigint {

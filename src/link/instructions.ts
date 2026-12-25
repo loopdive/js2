@@ -66,6 +66,7 @@ const PLAIN = ranges(
   [OP.ref_null, OP.ref_null, ["heap type"]],
   [OP.ref_is_null, OP.ref_is_null, NONE],
   [OP.ref_func, OP.ref_func, ["function"]],
+  [OP.ref_as_non_null, OP.ref_as_non_null, NONE],
 );
 
 const MISC = ranges(

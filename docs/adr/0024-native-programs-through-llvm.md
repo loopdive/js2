@@ -17,7 +17,7 @@ The part that talks to the system (address space, faults, files, clocks) stays C
 - **Starting from the module, not from the IR.** Whatever the linear backend compiles becomes native, with one meaning.
   The objection of ADR-0021, that WebAssembly in between hides what the optimizer needs, was about an engine written in
   C, which this path does not have. Isolated files (`compileIsolated`) keep their separate memories.
-- **LLVM instead of C.** Tail calls between any two signatures, wrapping integers, exact rounding, separate memories
+- **LLVM instead of C.** Tail calls between any two signatures (with up to three results), wrapping integers, exact rounding, separate memories
   (`!alias.scope`) and constants with exact bits are stated and not worked around, and 128 bit instructions map one to one.
 
 ## Measurements
@@ -40,7 +40,7 @@ time within 5 %: clang makes LLVM of C, so the choice between them is about mean
 - LLVM's text can change between releases. Every instruction is compared with V8 bit for bit in
   `tests/issue-9357-native-instructions.test.ts`, which shows a release that reads it differently.
 - An access outside a memory faults on pages that nobody may touch, so no address is tested. That takes 8 GiB of address
-  space for each memory.
+  space for each memory. LLVM leaves out a load whose value nobody uses, so such a load does not stop the program.
 - An exception is a value in a global that calls test. Leaving out all the tests saved at most 5 % in one of the programs,
   so LLVM's own unwinding, whose throws are slow, is not worth it.
 

@@ -4,7 +4,7 @@
 
 import { CodeReader } from "./code-reader.js";
 import type { DecodedFunction, NativeModule } from "./decode-module.js";
-import { blockType, catchClause, skipImmediates } from "./immediates.js";
+import { blockType, catchClause, walk } from "./immediates.js";
 
 interface Escapes {
   readonly throws: boolean;
@@ -14,7 +14,7 @@ interface Escapes {
 }
 
 export function throwingFunctions(module: NativeModule): ReadonlySet<number> {
-  const keys = module.types.map((type) => JSON.stringify(type));
+  const keys = module.types.map(({ key }) => key);
   const imported = module.imports.length;
   const throwing = new Set<number>();
   // Who throws when this one does: functions by index, signatures by their key.
@@ -47,8 +47,7 @@ function escapes(module: NativeModule, fn: DecodedFunction): Escapes {
   let throws = false;
   /** For every open block, whether it or one around it catches everything. */
   const caught = [false];
-  while (caught.length) {
-    const op = code.byte();
+  walk(code, (op) => {
     const inside = caught.at(-1)!;
     switch (op) {
       case 0x02:
@@ -63,11 +62,11 @@ function escapes(module: NativeModule, fn: DecodedFunction): Escapes {
           if (catchClause(code).tag === undefined) all = true;
         });
         caught.push(all);
-        continue;
+        return true;
       }
       case 0x0b:
         caught.pop();
-        continue;
+        break;
       case 0x08:
       case 0x0a:
         throws ||= !inside;
@@ -77,7 +76,7 @@ function escapes(module: NativeModule, fn: DecodedFunction): Escapes {
         // A tail call leaves the handlers around it.
         const callee = code.u32();
         if (!inside || op === 0x12) callees.add(callee);
-        continue;
+        return true;
       }
       case 0x11:
       case 0x13:
@@ -86,10 +85,10 @@ function escapes(module: NativeModule, fn: DecodedFunction): Escapes {
         const type = code.u32();
         if (op < 0x14) code.u32();
         if (!inside || op === 0x13 || op === 0x15) types.add(type);
-        continue;
+        return true;
       }
     }
-    skipImmediates(code, op);
-  }
+    return false;
+  });
   return { throws, callees: [...callees], types: [...types] };
 }
