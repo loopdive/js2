@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { mergeNpmCompatPartials } from "../scripts/lib/npm-compat-partials.mjs";
+import { mergeNpmPerfHistory } from "../scripts/lib/npm-compat-perf.mjs";
 
 function partial(names: string[], sourceRevision = "source", downloadBase = 0) {
   return {
@@ -202,6 +203,9 @@ describe("npm-compat partial aggregation", () => {
     // No history point: the one package measured this run produced no timing.
     // Stale rows are not backdated into one.
     expect(result.perfHistory.runs).toEqual([]);
+    // (#9608) A point without a package that an earlier run has written goes away.
+    const written = { generatedAt: "2026-08-23T00:00:00.000Z", packages: {} };
+    expect(mergeNpmPerfHistory([written], []).runs).toEqual([]);
   });
 
   it("keeps a stale row's OWN measurement time instead of creeping it forward each refresh", () => {

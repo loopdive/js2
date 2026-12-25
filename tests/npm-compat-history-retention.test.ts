@@ -269,9 +269,7 @@ describe("npm-compat mixed-age committed report backfill", () => {
     const point = npmPerfHistoryPoint([fresh, stale], fastStamp);
     expect(Object.keys(point.packages)).toEqual(["acorn"]);
     expect(point.packages.acorn.jsHost.dynamic).toBe(3);
-    const empty = npmPerfHistoryPoint([stale], fastStamp);
-    expect(empty.packages).toEqual({});
-    expect(mergeNpmPerfHistory([empty], [point, empty]).runs).toEqual([point]);
+    expect(npmPerfHistoryPoint([stale], fastStamp).packages).toEqual({});
   });
 
   it.each([laneRevision, undefined])(
