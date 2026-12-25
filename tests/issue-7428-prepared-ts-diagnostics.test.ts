@@ -28,7 +28,7 @@ describe("#7428 one compile-refusal predicate for both test262 lanes", () => {
 
   it("the execution report accepts a compiled result that carries only warnings", () => {
     const base = {
-      target: "standalone",
+      requestedTarget: "standalone",
       backend: "wasmgc",
       units: { sources: ["test.js"], original: [1], emitted: [1], physical: [1], abi: [1] },
     };

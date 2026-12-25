@@ -18,7 +18,7 @@ import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "onSourcesLowered"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
   };
@@ -48,6 +48,7 @@ export function preparedPresentationRequest(
       ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
       literalDynamicCodeSources,
+      onSourcesLowered: input.onSourcesLowered,
     },
     backendOptions,
     output: {
