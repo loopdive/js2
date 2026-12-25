@@ -169,6 +169,17 @@ export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   return locals;
 }
 
+/** The global that a key operand of `fn` loads, itself or through a local; see {@link literalLocals}. */
+export function literalOperands(fn: WasmFunction<NeutralInstr>) {
+  let locals: ReturnType<typeof literalLocals> | undefined;
+  return (key: NeutralInstr | undefined): number | undefined =>
+    key?.op === "global.get"
+      ? key.index
+      : key?.op === "local.get"
+        ? (locals ??= literalLocals(fn)).get(key.index)
+        : undefined;
+}
+
 function observeCalls(
   mod: PhysicalModuleStorage<NeutralInstr>,
   fn: WasmFunction<NeutralInstr>,
