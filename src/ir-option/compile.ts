@@ -90,8 +90,16 @@ function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly Bridg
 /** What the checked program asks for beyond its answers: things of the host, and exports that take or return no data. */
 function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: CompileOptions): string[] {
   const functions = options.hostBridge === "off" ? [] : lost.filter(({ flags }) => flags & ts.SymbolFlags.Function);
-  return [...hostNeeds(ast), ...functions.map(({ name }) => `the export '${name}'`)];
+  return [...hostNeeds(ast), ...functions.map(({ name }) => `the export '${name}'`), ...moduleGenerators(ast)];
 }
+
+/** (#9042) The generator declarations at the top of a module: calling one throws until a module graph gives them a prototype. */
+const moduleGenerators = ({ sourceFiles }: MultiTypedAST): string[] =>
+  sourceFiles
+    .filter(ts.isExternalModule)
+    .flatMap(({ statements }) => [...statements])
+    .filter((statement) => ts.isFunctionDeclaration(statement) && statement.asteriskToken !== undefined)
+    .map((generator) => `the generator '${(generator as ts.FunctionDeclaration).name?.text ?? "default"}' of a module`);
 
 /** A file {@link addBridge} made, which has no place in the user's source. */
 const isBridgeFile = (file: string): boolean => file.slice(file.lastIndexOf("/") + 1).startsWith(VALUE_BRIDGE_PREFIX);

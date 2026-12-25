@@ -212,6 +212,7 @@ What it does not do yet:
   without a message.
 - It lacks `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
+- A program with a generator function at the top of a module uses the direct path.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.

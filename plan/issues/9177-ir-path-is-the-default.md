@@ -50,7 +50,7 @@ not part of it.
 
 | What | Measured |
 |---|---|
-| test262 files only the direct path passes, without Temporal | about 1,300: of 3,073 candidates at cbb0964c, a random 600 at 9ac24ae032 had 254 that still fail |
+| test262 files only the direct path passes, without Temporal | 1,229: the direct path's baseline of 2026-12-24 18:56 UTC against CI's rows of the IR path at 3c14229846 (23:52 UTC). A sample at cbb0964c gave about 1,300 |
 | of these: a text run by `eval` / `Function` | 145 of 254 |
 | a second realm | 59 of 254 |
 | single cases | 50 of 254 |
@@ -64,3 +64,7 @@ Temporal is no loss: a program that names it goes to the direct path.
 
 `tests/issue-9177-ir-path-default.test.ts` compares the default with both named paths for every entry point, each option
 and each need, and with programs that only look as if they had one.
+
+A generator declared at the top of a module throws on the IR path until #9042 (PR 8955) is on main. `moduleGenerators` in
+`src/ir-option/compile.ts` sends such a program to the direct path; #9042 deletes it with its test row and the lines in
+`docs/cli.md` and `CHANGELOG.md`.
