@@ -6,8 +6,9 @@ export const VALUE_BRIDGE_PREFIX = "__js2b_";
 
 /**
  * (#9352) The exports `() -> ()` and `(from: number) -> ()` around the calls that carry the values of one call: the module
- * forgets the values from the number `from` on, and with linear memory gives back what the calls allocated. The two come
- * in pairs that do not lie inside each other, while the host has no other call of the module to finish but older ones.
+ * forgets the values from the number `from` on, and with linear memory gives back what the calls allocated. The pairs
+ * do not lie inside each other. One may begin while an older call of the module waits for the host; that call goes on only
+ * after the pair has ended.
  */
 export const VALUES_BEGIN = `${VALUE_BRIDGE_PREFIX}begin`;
 export const VALUES_END = `${VALUE_BRIDGE_PREFIX}release`;

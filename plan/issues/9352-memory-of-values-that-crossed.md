@@ -41,6 +41,8 @@ the program, and the last ones read the result. The table is older than each of 
   such calls does, because JavaScript may call the program from within one.
 - A call of the program that waits for the page, while the page calls the program, holds only objects older than the inner
   region. It goes on in a new region, as before.
+- Found by the review, and older than this change: when a loop of the waiting call had a region of its own (after 16 KB),
+  the program then hung, because that region was no longer among the open ones. Now that region stays as it is.
 - Modules without a bridge, and WasmGC, get none of this.
 - Quality: no second mechanism for freeing; no list of what to free.
 
@@ -62,5 +64,7 @@ Tests: `tests/issue-9352-memory-of-crossing-values.test.ts`.
 
 ## Not part of this
 
+- While a promise that JavaScript waits for is open, the table stays, and so does what crosses meanwhile. Async exports do not
+  compile on linear memory yet; a function that returns a promise does.
 - A call that keeps something keeps everything that crossed for it, also a long string it only looked at.
 - An embedder that uses the exports by itself has to call the pair, too.

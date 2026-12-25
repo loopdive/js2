@@ -297,7 +297,10 @@ export class MemoryRegions {
     ];
     return [get(region), call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
   }
-  /** `[] -> []`: end every region that is still open inside `region`. */
+  /**
+   * `[] -> []`: end every region that is still open inside `region`. When the host called the program meanwhile, `region`
+   * is not open any more (`host-regions.ts`). Nobody has told it since what was written, so it has to stay.
+   */
   closeInner(region: number): Instr[] {
     const inner = 1;
     const body = (): Instr[] => [
@@ -307,6 +310,9 @@ export class MemoryRegions {
         get(0),
         op("i32.eq"),
         { op: "br_if", depth: 1 },
+        get(inner),
+        op("i32.eqz"),
+        when([...put(0, "oldest", [i32(0)]), get(0), this.#write("innermost"), { op: "br", depth: 2 }]),
         ...this.#tellParent(inner),
         ...word(inner, "parent"),
         this.#write("innermost"),

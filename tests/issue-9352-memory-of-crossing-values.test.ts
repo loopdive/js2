@@ -30,6 +30,18 @@ function around(label) {
   button.click();
   return before.map(({ name, next }) => name + "/" + next.name).join();
 }
+/** A loop that gives back the memory of its passes while the page calls the program. */
+function loop(label) {
+  let last = "";
+  for (let i = 0; i < 4000; i++) {
+    const parts = [label, i, { i }];
+    last = parts[0] + parts[1] + parts[2].i;
+    if (i % 1000 === 999) button.click();
+  }
+  return last;
+}
+export function loopText(label) { return loop(label); }
+export function loopNumber(n: number): number { return loop("n" + n).length; }
 export function aroundText(label) { return around(label); }
 export function aroundNumber(n: number): number { return around("n" + n).length; }
 `;
@@ -116,4 +128,20 @@ describe("#9352 values that crossed on linear memory", () => {
     }
     expect(calls).toBe(80);
   });
+
+  it("keeps what the page's calls store while a loop is running", () => {
+    const { api, button } = load();
+    const stored: unknown[] = [];
+    button.addEventListener("click", () => {
+      stored.push({ text: `stored ${stored.length}`, list: [stored.length] });
+      expect(api.keep!(stored.at(-1))).toBe(stored.length);
+    });
+    for (let round = 0; round < 5; round++) {
+      expect(api.loopText!(`round ${round} `)).toBe(`round ${round} 39993999`);
+      expect(api.loopNumber!(round)).toBe("n039993999".length);
+      api.same!(LONG);
+    }
+    expect(stored).toHaveLength(40);
+    stored.forEach((value, index) => expect(api.keptAt!(index)).toEqual(value));
+  }, 20_000);
 });

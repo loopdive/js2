@@ -13,10 +13,10 @@ import {
   PLAIN_NUMBERS_PREFIX,
   RUN_REALM_JOBS,
   TEXT_CALLS,
-  VALUES_BEGIN,
-  VALUES_END,
   TEXT_CALL_TYPES,
   VALUE_BRIDGE_PREFIX as B,
+  VALUES_BEGIN,
+  VALUES_END,
 } from "./shared/contracts/value-bridge-abi.js";
 import { ADDRESS_CALL, MAILBOX_CALLS } from "./shared/contracts/text-copy-abi.js";
 import type { BridgedExport } from "./value-bridge-exports.js";

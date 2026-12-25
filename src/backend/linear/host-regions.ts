@@ -39,7 +39,7 @@ export class HostRegions {
     this.#types = types;
     this.#regions = regions;
     this.#allocator = allocator;
-    if (exported.includes(VALUES_BEGIN) && exported.includes(VALUES_END))
+    if (exported.includes(VALUES_BEGIN))
       this.#around = sink.addGlobal({ name: "__region_around_calls", type: I32, mutable: true, init: [i32(0)] });
   }
 
@@ -51,26 +51,27 @@ export class HostRegions {
     return this.#call(callee);
   }
 
-  /** `[] -> []`: the region of a call begins. An exception may have ended the last call, so its regions may be open. */
-  #beginCall(region: number): Instr[] {
-    const abandon = this.#regions.abandon();
-    const around: Instr[] = this.#around === undefined ? [] : [{ op: "global.get", index: this.#around }, tee(region)];
-    return [
-      ...(around.length ? [...around, when(this.#regions.closeInner(region), abandon)] : abandon),
-      i32(CALL_REGION),
-      set(region),
-      ...this.#regions.begin(region),
-    ];
+  /** `[] -> [results]`: calls `callee` with the parameters of the function around it. */
+  #forward({ index, signature }: Callee): Instr[] {
+    return [...signature.params.map((_, param) => get(param)), call(index)];
   }
 
-  #call({ index, signature: { params, results } }: Callee): number {
+  /** `[] -> []`: the region of a call begins. An exception may have ended the last call, so its regions may be open. */
+  #beginCall(region: number): Instr[] {
+    let end = this.#regions.abandon();
+    if (this.#around !== undefined)
+      end = [{ op: "global.get", index: this.#around }, tee(region), when(this.#regions.closeInner(region), end)];
+    return [...end, i32(CALL_REGION), set(region), ...this.#regions.begin(region)];
+  }
+
+  #call(callee: Callee): number {
+    const { params, results } = callee.signature;
     const held = results.map((type, result) => ({ type, read: get(params.length + result) }));
     const region = params.length + results.length;
     const locals = [...results.map((type) => this.#types.carrier(type)), I32];
-    return this.#sink.helper(`__entry_${index}`, params, results, locals, () => [
+    return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
       ...this.#beginCall(region),
-      ...params.map((_, param) => get(param)),
-      call(index),
+      ...this.#forward(callee),
       ...results.map((_, result) => set(params.length + result)).reverse(),
       this.#allocator.top,
       ...word(region, "start"),
@@ -86,9 +87,10 @@ export class HostRegions {
   }
 
   /** What `callee` makes belongs to the region, too. */
-  #begin({ index, signature: { params, results } }: Callee, around: number): number {
+  #begin(callee: Callee, around: number): number {
+    const { params, results } = callee.signature;
     const region = params.length;
-    return this.#sink.helper(`__entry_${index}`, params, results, [I32], () => [
+    return this.#sink.helper(`__entry_${callee.index}`, params, results, [I32], () => [
       ...this.#regions.abandon(),
       i32(BLOCK_SIZE),
       call(this.#allocator.allocate),
@@ -96,17 +98,16 @@ export class HostRegions {
       ...this.#regions.begin(region),
       get(region),
       { op: "global.set", index: around },
-      ...params.map((_, param) => get(param)),
-      call(index),
+      ...this.#forward(callee),
     ]);
   }
 
   /** `callee` lets go of the values. */
-  #end({ index, signature: { params, results } }: Callee, around: number): number {
+  #end(callee: Callee, around: number): number {
+    const { params, results } = callee.signature;
     const region = params.length;
-    return this.#sink.helper(`__entry_${index}`, params, results, [I32], () => [
-      ...params.map((_, param) => get(param)),
-      call(index),
+    return this.#sink.helper(`__entry_${callee.index}`, params, results, [I32], () => [
+      ...this.#forward(callee),
       { op: "global.get", index: around },
       set(region),
       get(region),

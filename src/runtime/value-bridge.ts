@@ -11,10 +11,10 @@ import {
   isValueBridgeName,
   TYPED_ARRAY_NAMES,
   VALUE_BRIDGE_PREFIX,
-  VALUES_BEGIN,
-  VALUES_END,
   VALUE_BRIDGE_WRAPPER,
   VALUE_KIND as K,
+  VALUES_BEGIN,
+  VALUES_END,
 } from "../shared/contracts/value-bridge-abi.js";
 
 type Exports = Record<string, any>;
