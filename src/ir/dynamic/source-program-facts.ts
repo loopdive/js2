@@ -38,7 +38,7 @@ import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
 import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 
-interface ProgramFacts {
+export interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
    * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer

@@ -488,7 +488,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  * a value. The realm then holds the family (`native-realm-requirements.ts`); the Error family's prototypes the program
  * can read and write.
  */
-export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
+export const holdsFamily = (program: Pick<LegalizationProgram, "objects" | "catches">, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
 /** The realm families besides {@link FUNCTION_KINDS} that reach a constructor under another ({@link holdsOtherFunctionPrototypes}). */
 const CONSTRUCTOR_PARENT_FAMILIES = ["error", "promise", "typedArray"] as const;
