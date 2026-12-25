@@ -7,6 +7,7 @@
 import type { IrSiteId } from "../core/nodes.js";
 import type { IrValueId } from "../nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import type { IrDerivedUnitProvenance, IrFunctionIdentity } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type {
   IrSourceMapDerivedSource,
@@ -63,7 +64,7 @@ export function sourceMapLoweringUnsupported(detail: string): never {
   throw new IrUnsupportedError("body-shape-rejected", "build", `ir/from-ast: source map ${detail}`);
 }
 
-export function frontendSourceProjection(scope: FrontendSourceScope, node: ts.Node): IrSourceMapNodeProjection {
+function frontendSourceProjection(scope: FrontendSourceScope, node: ts.Node): IrSourceMapNodeProjection {
   const context = scope.sourceMap!;
   const synthetic = scope.sourceMapState!.synthetic.get(node);
   if (synthetic) return frontendSourceProjection(scope, synthetic.cause);
@@ -305,6 +306,50 @@ export function withNodeSourceSite<T>(scope: FrontendSourceScope, node: ts.Node,
     if (previous) scope.sourceMapState!.active.set(scope.builder, previous);
     else scope.sourceMapState!.active.delete(scope.builder);
   }
+}
+
+export function nestedSourceScope(
+  cx: FrontendSourceScope,
+  builder: IrFunctionBuilder,
+  unitId: IrUnitId,
+  declaration: ts.Node,
+): FrontendSourceScope | undefined {
+  if (!cx.sourceMap) return undefined;
+  const projection = frontendSourceProjection(cx, declaration);
+  if (projection.kind !== "source") return sourceMapLoweringUnsupported("nested declaration has no source donor");
+  return {
+    builder,
+    sourceMap: { ...cx.sourceMap, donorUnitId: projection.site.origin.point.donorUnitId },
+    sourceMapState: cx.sourceMapState,
+    sourceMapBuilderUnitId: unitId,
+    sourceMapFunctionNode: declaration,
+  };
+}
+
+export function recordSourceMapDerived(
+  cx: FrontendSourceScope & { readonly liftedUnitProvenance: readonly IrDerivedUnitProvenance[] },
+  identity: IrFunctionIdentity,
+  declaration: ts.Node,
+): void {
+  if (!cx.sourceMap) return;
+  const projection = frontendSourceProjection(cx, declaration);
+  if (projection.kind !== "source") {
+    sourceMapLoweringUnsupported("derived declaration has no source donor");
+    return;
+  }
+  const donorUnitId = projection.site.origin.point.donorUnitId;
+  if (donorUnitId === identity.unitId) return;
+  const provenance = cx.liftedUnitProvenance.find((row) => row.id === identity.unitId);
+  if (!provenance) {
+    sourceMapLoweringUnsupported("unjoined derived source identity");
+    return;
+  }
+  const prior = cx.sourceMapState!.derived.find((row) => row.unitId === identity.unitId);
+  if (prior && prior.donorUnitId !== donorUnitId) {
+    sourceMapLoweringUnsupported("conflicting derived source donor");
+    return;
+  }
+  if (!prior) cx.sourceMapState!.derived.push(Object.freeze({ unitId: identity.unitId, donorUnitId }));
 }
 
 export function sourceMapResult(scope: FrontendSourceScope) {

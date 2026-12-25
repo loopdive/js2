@@ -151,7 +151,7 @@ import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { readsForHeadTdz, refuseForHeadWrite, forHeadShadowNames } from "./bindings/for-head-lexical.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
-import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../checker/oracle.js";
 import { IR_DYN_ADD_FN } from "../shared/contracts/dynamic-operator-helpers.js";
 import {
   IR_DYN_CALL_BOX_FN,
@@ -205,7 +205,6 @@ import {
   isCanonI32Lowerable,
   isWrapI32Term,
   type IsPromotedI32,
-  isDiscardedValue,
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
@@ -218,9 +217,10 @@ import { loweringTrace } from "./lowering/lowering-trace.js";
 import {
   entersSourceSite,
   type FrontendSourceMapState,
-  frontendSourceProjection,
   type FrontendSourceScope,
   type IrFunctionSourceMapContext,
+  nestedSourceScope,
+  recordSourceMapDerived,
   scaffoldBinding,
   selectFrontendControlScopes,
   sourceMapLoweringUnsupported,
@@ -429,14 +429,13 @@ import {
   collectStringLiteralLens,
   consoleSurfaceCapability,
   domSurfaceCapability,
-  hostExternCapability,
   prefixOpCapability,
   stringElementReadLowerable,
   stringMemberReadLowerable,
 } from "./capability.js";
 import { lowerNativeBufferOperation } from "./arrays/native-buffer-lowering.js"; // (#7274)
 import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host/host-free-runtime.js";
-import type { IrLowerResolver, IrVecLowering } from "./lower.js";
+import type { IrVecLowering } from "./lower.js";
 import {
   allocateLiftedFunctionArtifact,
   recordLiftedUnitProvenance,
@@ -616,7 +615,6 @@ import {
   type IrLabelId,
   type IrObjectShape,
   type IrType,
-  type IrUnop,
   type IrSlotDef,
   type IrValueId,
 } from "./nodes.js";
@@ -961,46 +959,6 @@ export interface LoweredFunctionResult {
   readonly liftedUnitProvenance: readonly IrDerivedUnitProvenance[];
   /** Plans actually consumed by this exact source artifact. */
   readonly countedStringAppendPlans?: readonly IrCountedStringAppendLoweringPlan[];
-}
-
-function nestedSourceScope(
-  cx: LowerCtx,
-  builder: IrFunctionBuilder,
-  unitId: IrUnitId,
-  declaration: ts.Node,
-): FrontendSourceScope | undefined {
-  if (!cx.sourceMap) return undefined;
-  const projection = frontendSourceProjection(cx, declaration);
-  if (projection.kind !== "source") return sourceMapLoweringUnsupported("nested declaration has no source donor");
-  return {
-    builder,
-    sourceMap: { ...cx.sourceMap, donorUnitId: projection.site.origin.point.donorUnitId },
-    sourceMapState: cx.sourceMapState,
-    sourceMapBuilderUnitId: unitId,
-    sourceMapFunctionNode: declaration,
-  };
-}
-
-function recordSourceMapDerived(cx: LowerCtx, identity: IrFunctionIdentity, declaration: ts.Node): void {
-  if (!cx.sourceMap) return;
-  const projection = frontendSourceProjection(cx, declaration);
-  if (projection.kind !== "source") {
-    sourceMapLoweringUnsupported("derived declaration has no source donor");
-    return;
-  }
-  const donorUnitId = projection.site.origin.point.donorUnitId;
-  if (donorUnitId === identity.unitId) return;
-  const provenance = cx.liftedUnitProvenance.find((row) => row.id === identity.unitId);
-  if (!provenance) {
-    sourceMapLoweringUnsupported("unjoined derived source identity");
-    return;
-  }
-  const prior = cx.sourceMapState!.derived.find((row) => row.unitId === identity.unitId);
-  if (prior && prior.donorUnitId !== donorUnitId) {
-    sourceMapLoweringUnsupported("conflicting derived source donor");
-    return;
-  }
-  if (!prior) cx.sourceMapState!.derived.push(Object.freeze({ unitId: identity.unitId, donorUnitId }));
 }
 
 function lowerMutableParameterStorage(
