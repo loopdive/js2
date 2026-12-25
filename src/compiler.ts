@@ -1147,6 +1147,7 @@ function runPipeline(input: PipelineInput): CompileResult {
           column: err.column,
           severity: isFatalCodegenDiagnostic(err) ? "error" : "warning",
           ...(err.file ? { file: err.file } : {}),
+          ...(err.code ? { code: err.code } : {}),
         });
       }
       // #1921 — gate on severity, not a "Codegen error:" message prefix.
