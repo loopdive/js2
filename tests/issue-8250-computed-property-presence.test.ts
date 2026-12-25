@@ -70,17 +70,25 @@ it(
   180000,
 );
 
-for (const [label, body] of [
-  ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__proto__");'],
-] as const)
-  it(
-    "refuses an inconclusive miss for " + label,
-    () =>
-      abortsAtRunTime(
-        body,
-        runnerOptions(),
-        "property presence can depend on unpopulated realm properties",
-        freshRealmOut,
-      ),
-    180000,
-  );
+it(
+  "(#9058) finds the __proto__ accessor of Object.prototype",
+  () =>
+    agrees(
+      `function has(t,k){return Reflect.has(t,k);}
+var out = [has({},"__proto__"), has(Object.create(null),"__proto__")].join();`,
+    ),
+  180000,
+);
+
+it(
+  "refuses an inconclusive miss for an omitted string",
+  () =>
+    abortsAtRunTime(
+      `function has(t,k){return Reflect.has(t,k);}
+var error = new Error("x"); var out = "" + has(TypeError.bind(null),"prepareStackTrace");`,
+      runnerOptions(),
+      "property presence can depend on unpopulated realm properties",
+      freshRealmOut,
+    ),
+  180000,
+);

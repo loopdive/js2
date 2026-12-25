@@ -85,6 +85,10 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
       "a define of a getter",
       `var g = globalThis; Object.defineProperty(g, "encodeURI", { get: ${mine} }); var out = encodeURI;`,
     ],
+    [
+      "a define of a getter through `this`",
+      `var g = this; Object.defineProperty(g, "encodeURI", { get: ${mine} }); var out = encodeURI;`,
+    ],
   ])("%s of the global object's property is what the name reads", (_route, body) => agreesInOwnRealm(body), 240_000);
 
   // A write that the compiler does not see: the bare name reads the intrinsic, so the program must not go on (#8679).

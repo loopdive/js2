@@ -419,6 +419,25 @@ test("a linear measurement is the whole corpus on few runners, under its own art
   assert.equal(outputs.artifact, IR_ARTIFACTS.linear);
   await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
 });
+test("a queue check measures what the queue does, and nothing else asks for it (#9498)", async () => {
+  const check = {
+    MEASUREMENT: "true",
+    QUEUE_CHECK: "true",
+    COMPILER_PATH: "ir",
+    MEASUREMENT_TARGET: "standalone",
+    QUEUE_RUN: "",
+  };
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, check);
+  const { outputs: queued } = await planMeasurement("merge_group", 1, { RUN_SHARDS: "true" });
+  assert.deepEqual(outputs, queued);
+  // Without the measurement switch a dispatch runs, and promotes, the legacy matrix.
+  for (const wrong of [
+    { MEASUREMENT: "false" },
+    { MEASUREMENT: "false", FULL_RUN: "true" },
+    { MEASUREMENT_TARGET: "linear" },
+  ])
+    await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...check, ...wrong }), /queue_check needs/);
+});
 test("manual measurement is immediate, explicit and never JS Host", async () => {
   assert.equal(
     (
@@ -570,7 +589,12 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"), workflow.indexOf("\n  test262-shard:"));
   const step = merge.slice(
     merge.indexOf("      - name: Classify the IR results by ES edition"),
-    merge.indexOf("      - name: Record separate status and run history"),
+    merge.indexOf("      - name: Build requested IR report including compiler failures"),
+  );
+  // (#9509) The report counts its failures by the editions of this run, so the map is written first.
+  assert.match(
+    merge.slice(merge.indexOf(step) + step.length),
+    /--file-editions ir-editions-raw\/test262-file-editions\.json/,
   );
   assert.match(step, /scripts\/generate-editions\.ts[\s\\]+--results ir-measurement\/results\.jsonl/);
   // The `test262-editions.json` basename is what makes the generator write the two maps beside it.

@@ -13,6 +13,7 @@ import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/valu
 import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import {
   compileMulti,
+  requiredPreparedPerformanceReport,
   requiredPreparedUnsupportedCode,
   type Test262CompileOptions,
 } from "../test262/test262-prepared-entry.js";
@@ -339,6 +340,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
         wholeProgram: { kind: "prepared-program-required", version: 1 },
         unsupportedCode: "throw",
         exceptionKindExport: true,
+        performanceReport: options.performanceReport !== false,
         hostServices: true,
         ...more,
       },
@@ -366,6 +368,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     // The bridge adds a statement and exports of its own.
     hasMain: callsMain || targets.some(({ exportName }) => exportName === "main"),
     hasTopLevelStatements: ast.sourceFiles.some(runsAtStart),
+    performanceReport: requiredPreparedPerformanceReport(result),
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),
   };
   return applyOptimize(compiled, options, ast.entryFile);

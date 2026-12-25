@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9435) The Octane series of the website: takes the node and ir rows of the last run (run.mjs) and writes
-// `benchmarks/results/octane.json`, which benchmark-refresh.yml publishes from main.
+// `benchmarks/results/octane.json`, which benchmark-refresh.yml publishes from main. The runs published before stay in it
+// as `history`.
 //
 //   node benchmarks/octane/publish.mjs
 import { readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +32,19 @@ function program(bench, { rows }) {
   };
 }
 
-export function publishedOctane(report) {
+/** The runs before this one, oldest first, each with the warm times of the programs that ran. */
+function earlierRuns(previous, generatedAt) {
+  const { history = [], js2Commit, programs } = previous;
+  const last = {
+    generatedAt: previous.generatedAt,
+    js2Commit,
+    programs: programs.filter(({ error }) => !error).map(({ name, wasmUs, jsUs }) => ({ name, wasmUs, jsUs })),
+  };
+  return [...history, last].filter((run) => run.programs.length > 0 && run.generatedAt < generatedAt);
+}
+
+/** The file of a run. `previous` is the file it replaces. */
+export function publishedOctane(report, previous) {
   if (report.rows.length < Object.keys(MANIFEST.benchmarks).length * 2) {
     throw new Error("the run left programs out; publish only a run of all of them");
   }
@@ -43,10 +56,12 @@ export function publishedOctane(report) {
     compilerPath: "prepared-ir",
     programs: Object.keys(MANIFEST.benchmarks).map((bench) => program(bench, report)),
     excluded: report.excluded,
+    history: earlierRuns(previous, report.generatedAt),
   };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const report = JSON.parse(readFileSync(join(RESULTS, "octane-latest.json"), "utf8"));
-  writeFileSync(join(RESULTS, "octane.json"), `${JSON.stringify(publishedOctane(report), null, 2)}\n`);
+  const read = (file) => JSON.parse(readFileSync(join(RESULTS, file), "utf8"));
+  const published = publishedOctane(read("octane-latest.json"), read("octane.json"));
+  writeFileSync(join(RESULTS, "octane.json"), `${JSON.stringify(published, null, 2)}\n`);
 }

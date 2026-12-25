@@ -122,9 +122,10 @@ export class ObjectLowering {
     const { heap } = this.#module;
     switch (instr.op) {
       case "record.new": {
+        if (this.#types.role(instr.type) === "cache") throw new Error("linear backend: a cache made at run time");
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
         const primitive = this.#types.primitive(instr.type);
-        const code = primitive ? PRIMITIVES[primitive].box() : [call(heap.record(instr.type))];
+        const code = primitive ? PRIMITIVES[primitive].box() : heap.record(instr.type);
         this.#produce(stack, code, reference(instr.type));
         break;
       }
@@ -144,7 +145,7 @@ export class ObjectLowering {
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
         this.popAs(stack, type);
         const { nonNull = false } = this.known(this.#unboxBelow(stack));
-        stack.emit([...this.#beforeWrite(type, nonNull), ...store(this.#field(instr))]);
+        stack.emit([...this.#beforeWrite(instr.type, type, nonNull), ...store(this.#field(instr))]);
         break;
       }
       case "sequence.new":
@@ -293,11 +294,13 @@ export class ObjectLowering {
     this.#learn(operand, { nonNull: true });
     return operand;
   }
-  /** `[address, value of `type`] -> [address, value]`: what a write into a record needs. */
-  #beforeWrite(type: ValType, nonNull: boolean): Instr[] {
+  /** `[address, value of `type`] -> [address, value]`: what a write into a record of the type `into` needs. */
+  #beforeWrite(into: number, type: ValType, nonNull: boolean): Instr[] {
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(type), 2);
-    const written = this.#module.regions.written(address, value, type);
+    const { regions } = this.#module;
+    const isCached = this.#types.role(into) === "cache" && this.#types.isReference(type);
+    const written = isCached ? regions.cached(address, into) : regions.written(address, value, type);
     if (nonNull && !written.length) return [];
     const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
     return [set(value), ...hold, ...written, get(address), get(value)];
