@@ -9,6 +9,7 @@ import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { checkProofs } from "../passes/check-proofs.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
+import { foldProgramConstants } from "../passes/fold-program-constants.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
@@ -86,7 +87,7 @@ export function optimizePreparedIrProgramIr(
       allocations,
       controls,
     );
-  const hygienic = input.ir.functions.map(beforeInlining);
+  const hygienic = foldProgramConstants(input.ir.functions.map(beforeInlining), allocations, hygiene);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
