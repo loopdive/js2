@@ -13,7 +13,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -42,6 +42,7 @@ import {
   tailType,
   type RecordLayout,
 } from "./compact-record-storage.js";
+import { remapReceiverLocals } from "./receiver-arguments.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 type RewriteChildren = (op: NeutralInstr, rewrite: (a: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
@@ -94,12 +95,23 @@ function exposeMap(
   };
 }
 
+/** Whether `ops` can run before each copy of an allocation: they read the prototype (local 0) and go on. */
+function onlyChecksPrototype(ops: NeutralInstr[]): boolean {
+  let holds = true;
+  walkInstructionDag(ops, (op) => {
+    if (op.op === "return" || (isLocalAccess(op) && (op.op !== "local.get" || op.index !== 0))) holds = false;
+  });
+  return holds;
+}
+
 // The source operation receives the evaluated constructor prototype. Only specialize
 // this exact ordinary allocation. Default, null, exotic and internal factories are separate.
+// (#9362) A realm with TypedArrays checks the prototype first (`withTypedArrayAccess`), and so does every copy.
 function allocation(fn: WasmFunction<NeutralInstr>, mod: PhysicalModuleStorage<NeutralInstr>, d: RecordLayout) {
-  const [base, cast, create] = fn.body;
+  const checks = fn.body.slice(0, -3);
+  const [base, cast, create] = fn.body.slice(-3);
   if (
-    fn.body.length !== 3 ||
+    !onlyChecksPrototype(checks) ||
     base?.op !== "local.get" ||
     base.index !== 0 ||
     cast?.op !== "object.as" ||
@@ -113,6 +125,7 @@ function allocation(fn: WasmFunction<NeutralInstr>, mod: PhysicalModuleStorage<N
     const row = allocateRecord(d, prototype);
     registerRecordFactory(row.at(-1)!, d);
     return [
+      ...remapReceiverLocals(checks, () => prototype),
       get(prototype),
       cast,
       recordGet(d.object, O.count),

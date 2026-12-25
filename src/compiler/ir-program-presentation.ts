@@ -39,6 +39,7 @@ import {
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
+import { ownFunctions } from "../ir/prepared-program/program-own-functions.js";
 import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
@@ -1085,6 +1086,11 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
     const receiverLayout = runtime?.receiverLayout && {
       ...runtime.receiverLayout,
+      ownFunctions: new Set(
+        ownFunctions(program).flatMap(
+          (id) => emittedProgramBindingIndex(emission, irUnitCallableBindingId(id))?.index ?? [],
+        ),
+      ),
       ...(emittedPhysicalSetupPlan(emission).sealedClasses && {
         sealedAllocations: sealedAllocations(program.ir.functions),
       }),

@@ -2891,6 +2891,14 @@
       "nextBoundary": "The Prepared-lane carrier join of a conditional's lowered arms, called from from-ast's lowerConditionalBranches; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/prepared-program/program-own-functions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9362",
+      "nextBoundary": "Which functions the program's author wrote (#9362), read from the unit inventory; no backend type."
+    },
+    {
       "path": "src/ir/prepared-program/program-source-direct-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

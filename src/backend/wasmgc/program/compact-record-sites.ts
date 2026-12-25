@@ -7,7 +7,7 @@ import { callOperands, type CallOperands } from "./call-operands.js";
 import { RECORD_WIDTH } from "./compact-record-storage.js";
 import { receiverPrologue } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import { constructorsPassedTo } from "./shared-constructions.js";
+import { constructorsPassedTo, type NamedConstructor, namedGlobal } from "./shared-constructions.js";
 import { localOrigins, resolve, type LocalOrigins, type Site } from "./local-origins.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
@@ -158,27 +158,33 @@ function heldGlobals(calls: CallOperands, [ops, at]: Site, origin: LocalOrigins[
   };
 }
 
-/** An allocation and the global of each constructor that a call names for it, `undefined` for one no global names. */
+/** An allocation and each constructor that a call names for it. */
 interface Allocation {
   readonly site: Site;
-  bindings: readonly (number | undefined)[];
+  constructors: readonly NamedConstructor[];
 }
 
 /**
- * Whether at least half of the `new` sites and of the calls of shared construct functions name a constructor whose code is known. A record costs every access of an
- * ordinary object a test, and its fields are predicted from the known constructors. Octane's raytrace makes nearly all
- * its objects through one forwarding function (`Class.create()`), and records for all of them made it a quarter slower.
+ * Whether at least half of the `new` sites and of the calls of shared construct functions name a constructor whose code
+ * is known. A record costs every access of an ordinary object a test, and its fields are predicted from the known
+ * constructors. Octane's raytrace makes nearly all its objects through one forwarding function (`Class.create()`), and
+ * records for all of them made it a quarter slower.
  * Below the half, only the large strict constructors allocate records: records for the few known sloppy ones still cost
  * raytrace 5 %.
+ * (#9362) Only the program's own code counts. The realm's functions make objects of constructors they are passed, so the
+ * timers or promises that a program links would outvote its constructors.
  * (#9045) A sealed instance is no record, but the reads that may get one test for records all the same.
  */
 const mostlyKnown = (
   allocations: readonly Allocation[],
-  sealed: number,
+  { ownFunctions, sealedAllocations = 0 }: NativeReceiverSlots,
   entryOf: (binding: number | undefined) => number | null | undefined,
 ): boolean => {
-  const constructed = allocations.flatMap(({ bindings }) => bindings);
-  return 2 * constructed.filter((binding) => entryOf(binding) != null).length >= constructed.length + sealed;
+  const constructed = allocations
+    .flatMap(({ constructors }) => constructors)
+    .filter(({ namedIn }) => ownFunctions?.has(namedIn) !== false);
+  const known = constructed.filter(({ binding }) => entryOf(binding) != null);
+  return 2 * known.length >= constructed.length + sealedAllocations;
 };
 
 // Collect the source closure registrations and allocations together. A closure
@@ -256,19 +262,19 @@ export function specializeRecordAllocations(
       const sites = candidates.get(index) ?? [];
       const allocation: Allocation = {
         site: [ops, i],
-        bindings: [callee?.op === "global.get" ? callee.index : undefined],
+        constructors: [{ binding: namedGlobal(callee), namedIn: index }],
       };
       sites.push(allocation);
       candidates.set(index, sites);
       if (named === undefined && base.index === 0) shared.set(index, [...(shared.get(index) ?? []), allocation]);
     }
   }
-  for (const [index, bindings] of constructorsPassedTo(mod, new Set(shared.keys()), calls)) {
-    for (const allocation of shared.get(index)!) allocation.bindings = bindings;
+  for (const [index, constructors] of constructorsPassedTo(mod, new Set(shared.keys()), calls)) {
+    for (const allocation of shared.get(index)!) allocation.constructors = constructors;
   }
   const entryOf = (binding: number | undefined) => (binding === undefined ? undefined : constructors.get(binding));
   const { recordsOnly = false, sealedAllocations = 0 } = slots;
-  const everywhere = recordsOnly && mostlyKnown([...candidates.values()].flat(), sealedAllocations, entryOf);
+  const everywhere = recordsOnly && mostlyKnown([...candidates.values()].flat(), slots, entryOf);
   // The few records left would give every generic access of the program a cache.
   if (recordsOnly && !everywhere && sealedAllocations > 0) return;
   const reader: ConstructorReader = {
@@ -297,11 +303,11 @@ export function specializeRecordAllocations(
     let matched = false;
     for (const {
       site: [ops, i],
-      bindings,
+      constructors: named,
     } of sites) {
       // Without a known constructor nothing speaks against a record: a wide object leaves it at the first key too many.
-      const entries = bindings.map(entryOf).filter((entry) => entry != null);
-      if (entries.length < bindings.length && !everywhere) continue;
+      const entries = named.map(({ binding }) => entryOf(binding)).filter((entry) => entry != null);
+      if (entries.length < named.length && !everywhere) continue;
       if (2 * entries.filter(keysOf).length < entries.length) continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));

@@ -62,6 +62,8 @@ export interface NativeReceiverSlots {
   readonly recordsOnly?: boolean;
   /** (#9045) The places that make instances of sealed constructors, which are no records. */
   readonly sealedAllocations?: number;
+  /** (#9362) The functions that the program's author wrote, where they are known. */
+  readonly ownFunctions?: ReadonlySet<number>;
   readonly cursor?: {
     readonly functions: readonly number[];
     readonly wordDispatch?: number;

@@ -9,15 +9,25 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { CallOperands } from "./call-operands.js";
 import { localOrigins, type Site } from "./local-origins.js";
 
-/** The global that each direct call of a function of `shared` passes first, `undefined` where that is no global. */
+/** The constructor that the function `namedIn` gives an allocation: a global, `undefined` where that is no global. */
+export interface NamedConstructor {
+  readonly binding: number | undefined;
+  readonly namedIn: number;
+}
+
+/** The global that `value` reads. */
+export const namedGlobal = (value: NeutralInstr | undefined): number | undefined =>
+  value?.op === "global.get" ? value.index : undefined;
+
+/** What each direct call of a function of `shared` passes first. */
 export function constructorsPassedTo(
   mod: PhysicalModuleStorage<NeutralInstr>,
   shared: ReadonlySet<number>,
   { target, firstOperand }: CallOperands,
-): ReadonlyMap<number, readonly (number | undefined)[]> {
-  const passed = new Map<number, (number | undefined)[]>();
+): ReadonlyMap<number, readonly NamedConstructor[]> {
+  const passed = new Map<number, NamedConstructor[]>();
   if (shared.size === 0) return passed;
-  for (const fn of mod.functions) {
+  for (const [namedIn, fn] of mod.functions.entries()) {
     const calls: { readonly site: Site; readonly callee: number }[] = [];
     const { origin } = localOrigins(fn, (ops, i, op) => {
       const callee = target(op);
@@ -28,9 +38,9 @@ export function constructorsPassedTo(
       callee,
     } of calls) {
       const passedConstructor = origin(ops, firstOperand(ops, i));
-      const bindings = passed.get(callee) ?? [];
-      bindings.push(passedConstructor?.op === "global.get" ? passedConstructor.index : undefined);
-      passed.set(callee, bindings);
+      const constructors = passed.get(callee) ?? [];
+      constructors.push({ binding: namedGlobal(passedConstructor), namedIn });
+      passed.set(callee, constructors);
     }
   }
   return passed;
