@@ -1,7 +1,9 @@
 ---
 id: 7603
 title: "Return undefined after a normally completing function tail"
-status: in-review
+status: done
+completed: 2026-12-03
+pr: 7763
 created: 2026-11-27
 updated: 2026-12-03
 priority: high
