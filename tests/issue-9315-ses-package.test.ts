@@ -3,11 +3,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { compile, compileMulti, compileProject, type CompileOptions, type CompileResult } from "../src/index.js";
+import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printedBy } from "./helpers/prepared-stdout.js";
 
 const MINUTES = 180_000;
+
+beforeEach(yieldToRpc);
 
 const errorsOf = ({ errors }: CompileResult): string[] =>
   errors.filter(({ severity }) => severity === "error").map(({ message }) => message);

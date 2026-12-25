@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compileProject } from "../../src/index.js";
 import { setPreparedValidation } from "../../src/shared/contracts/prepared-validation.js";
+import { yieldToRpc } from "./prepared-compile-after-rpc.js";
 import { printedBy } from "./prepared-stdout.js";
 
 /**
@@ -15,6 +16,7 @@ export function answersLikeSes(...programs: string[]): void {
     it.each(["standalone", "linear"] as const)(
       "%s",
       async (target) => {
+        await yieldToRpc();
         setPreparedValidation(false);
         const entry = fileURLToPath(new URL(`../fixtures/issue-9315/${program}.mjs`, import.meta.url));
         const result = await compileProject(entry, { ir: true, target, allowJs: true });

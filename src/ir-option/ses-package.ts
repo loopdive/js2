@@ -4,7 +4,6 @@
  * package itself needs a compiler at run time, so an installed one is not read.
  */
 import { isNonReferenceName } from "../shared/binding-writes.js";
-import { requestedModuleNames } from "../shared/requested-module.js";
 import { SES_MODULES, SES_PACKAGE } from "../shared/contracts/ses-package.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
@@ -52,7 +51,7 @@ const importsOf = (name: string, text: string): string[] =>
           ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
             ? statement.moduleSpecifier
             : undefined;
-        return specifier && ts.isStringLiteral(specifier) ? [requestedModuleNames(specifier)[0]!] : [];
+        return specifier && ts.isStringLiteral(specifier) ? [specifier.text] : [];
       })
     : [];
 
