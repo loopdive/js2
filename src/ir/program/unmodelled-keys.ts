@@ -31,7 +31,7 @@ export function unmodelledKeyPath(
 }
 
 /**
- * (#7839) Whether the walk from `recv` reaches the realm's `id` (into `prototype`) without an own `key` on the way or
+ * (#7839) Whether the walk from `recv` reaches the realm's `id` without an own `key` on the way or
  * on `id` itself, into `precedes`: the key then resolves to `id`'s projected property, which the realm may not hold.
  */
 export function keyPathReaches(
@@ -39,16 +39,13 @@ export function keyPathReaches(
   recv: IrValueId,
   id: string,
   key: IrValueId,
-): { readonly prototype: IrValueId; readonly precedes: IrValueId; readonly instrs: IrInstr[] } {
-  const [prototype, precedes] = [b.fresh(), b.fresh()];
-  return {
-    prototype,
-    precedes,
-    instrs: [
-      ...b.realmIntrinsic(id, prototype),
-      ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
-    ],
-  };
+  precedes: IrValueId,
+): IrInstr[] {
+  const prototype = b.fresh();
+  return [
+    ...b.realmIntrinsic(id, prototype),
+    ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
+  ];
 }
 
 /**
