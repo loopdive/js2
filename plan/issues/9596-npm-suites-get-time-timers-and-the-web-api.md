@@ -40,7 +40,7 @@ Since 2026-12-25 21:50 UTC the npm page shows 0 passing tests for most packages,
 - `tests/dogfood/package-entry-harness.mjs`: the options of the suites, 12 GB of memory, one limit of 900 seconds
   (TypeScript: 2,700). The options per package go away: `allowFs` is an error since #8110.
 - `tests/dogfood/eslint-harness.mjs`: a copy of the package-entry harness; becomes a call of it.
-- Acceptance: the lane's test covers a timer and an interval; the suites below report their tests.
+- Acceptance: `tests/dogfood/upstream-standalone-lane.test.ts` covers a timer and an interval; the suites below report their tests.
 
 ## Result
 
