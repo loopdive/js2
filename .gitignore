@@ -26,8 +26,10 @@ benchmarks/results/*.json
 !benchmarks/results/playground-benchmark-sidebar.json
 !benchmarks/results/playground-benchmark-sidebar-no-jit.json
 !benchmarks/results/size-benchmarks.json
+!benchmarks/results/acorn-benchmark.json
 !benchmarks/results/loadtime-benchmarks.json
 !benchmarks/results/test262-standalone-highwater.json
+!benchmarks/results/octane.json
 !benchmarks/results/npm-compat.json
 !benchmarks/results/npm-compat-perf.json
 !benchmarks/results/npm-compat-history.json
@@ -73,6 +75,8 @@ website/public/benchmarks/results/loadtime/binaryen.js
 .node-tests-cache/
 output/
 examples/native-messaging/out/
+examples/edge-workloads/out/
+examples/http-server/out/
 scripts/compiler-bundle.mjs
 scripts/runtime-bundle.mjs
 scripts/main-compiler-bundle.mjs

@@ -220,9 +220,8 @@ export function buildOwnDescriptorDefinition(
   };
 }
 
-/** The kernel's SameValue and the held receivers whose own keys the integrity walk cannot see all of. */
+/** The held receivers whose own keys the integrity walk cannot see all of. */
 interface OwnKeyCompleteness {
-  readonly sameValue: FuncHandle;
   readonly partialReceivers: readonly PartialOwnKeyReceiver[];
 }
 
@@ -264,7 +263,7 @@ export function buildTestIntegrityDefinition(
       ...object,
       call(d.isExtensible),
       returnFalse,
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, object),
+      ...abortAtPartialReceivers(d.partialReceivers, object),
       ...eachOwnKey(d, object, INTEGRITY_KEYS, [...attributesAboveLevel(), returnFalse]),
       n(1),
     ],
@@ -310,7 +309,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
+      ...abortAtPartialReceivers(d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
       { op: "drop" },

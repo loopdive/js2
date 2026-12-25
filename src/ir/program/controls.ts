@@ -11,4 +11,6 @@ export interface IrPreparationControls {
   readonly verifyDominanceNaive: boolean;
   /** (#9027) What the passes may spend on second versions of code. */
   readonly prefer?: BuildPreference;
+  /** (#9356) The program checks at run time what the compiler has proven. For tests. */
+  readonly checkProofs?: boolean;
 }

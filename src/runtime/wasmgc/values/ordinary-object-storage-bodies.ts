@@ -46,16 +46,27 @@ export function ordinaryObjectStorageFields(
   fieldCount: number,
   flags: number | readonly NeutralInstr[] = 0,
 ): NeutralInstr[] {
-  return [
+  const table: readonly NeutralInstr[] = [
     { op: "i32.const", value: initialCapacity },
     { op: "sequence.new_default", type: propMapTypeIdx },
-    { op: "i32.const", value: 0 }, // count
-    { op: "i32.const", value: 0 }, // tombstones
-    ...(typeof flags === "number" ? [{ op: "i32.const", value: flags } as const] : flags),
-    { op: "i32.const", value: 0 }, // nextSeq
-    ...emptyOptionalFields(fieldCount),
   ];
+  return filledStorageFields(table, 0, fieldCount, flags);
 }
+
+/** The same fields of an object whose `table` holds its first `count` properties already (`knownPropertyTable`). */
+export const filledStorageFields = (
+  table: readonly NeutralInstr[],
+  count: number,
+  fieldCount: number,
+  flags: number | readonly NeutralInstr[],
+): NeutralInstr[] => [
+  ...table,
+  { op: "i32.const", value: count },
+  { op: "i32.const", value: 0 }, // tombstones
+  ...(typeof flags === "number" ? [{ op: "i32.const", value: flags } as const] : flags),
+  { op: "i32.const", value: count }, // nextSeq
+  ...emptyOptionalFields(fieldCount),
+];
 
 /** The nulls of the optional fields (`OPTIONAL_OBJECT_FIELD`) of an object with `fieldCount` fields. */
 export const emptyOptionalFields = (fieldCount: number): NeutralInstr[] =>

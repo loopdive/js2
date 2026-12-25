@@ -4,7 +4,6 @@ import {
   ifEmpty,
   localGet as get,
   localSet as set,
-  localTee as tee,
   objectNull,
   nullableRef,
   recordGet,
@@ -13,12 +12,12 @@ import {
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { emptyOptionalFields } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { objectHeader } from "./record-allocation.js";
 
 // Nine logical fields keep a record compact past the initial table capacity.
 // A table with twice the initial capacity still has room below the growth threshold.
@@ -38,6 +37,8 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly tail: number;
   readonly shape: number;
   readonly emptyShape: number;
+  /** The shape of a record that became an ordinary object. Where sites remember shapes it is not the empty one. */
+  readonly leftShape: number;
   readonly transition: number;
   /** Whether an inherited data property lets an assignment append (`record-shadowing.ts`). */
   readonly shadows?: number;
@@ -154,14 +155,7 @@ export function allocateRecord(
   initial?: { readonly shape: number; readonly values: readonly NeutralInstr[][] },
 ): NeutralInstr[] {
   return [
-    get(prototype),
-    { op: "object.as", type: d.object },
-    objectNull(d.propMap),
-    n(initial?.values.length ?? 0),
-    n(0),
-    n(0),
-    n(initial?.values.length ?? 0),
-    ...emptyOptionalFields(d.offset),
+    ...objectHeader(d, prototype, d.offset, initial?.values.length),
     ...(initial
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),
@@ -222,7 +216,7 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
       // No tail ever escapes so unlinking it releases all spilled references.
       ...inlineSlots.flatMap((i) => [get(0), objectNull(ANY_OBJECT), recordSet(d.record, valueSlot(d, i))]),
       get(0),
-      { op: "global.get", index: d.emptyShape },
+      { op: "global.get", index: d.leftShape },
       recordSet(d.record, d.offset),
       get(0),
       get(1),
@@ -230,30 +224,4 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
       get(1),
     ],
   };
-}
-
-/** Retain the ordinary non-null load in place. The slow edge sees the original operand
- * once even if the caller got it via an effectful expression. */
-export function mapRead(d: RecordLayout, expand: number, base: number, table: number): NeutralInstr[] {
-  return [
-    tee(base),
-    recordGet(d.object, O.props),
-    tee(table),
-    { op: "object.is_null" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: nullableRef(d.propMap) },
-      then: [
-        get(base),
-        { op: "object.is", type: d.record },
-        {
-          op: "if",
-          blockType: { kind: "val", type: nullableRef(d.propMap) },
-          then: [get(base), { op: "object.as", type: d.record }, { op: "call", funcIdx: expand }],
-          else: [get(table)],
-        },
-      ],
-      else: [get(table)],
-    },
-  ];
 }

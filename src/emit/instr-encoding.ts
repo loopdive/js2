@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { BlockType, Instr } from "../ir/types.js";
+import { SOURCE_POS } from "../wasm/model/instructions.js";
 import { WasmEncoder } from "./encoder.js";
 import {
   bodyRecording,
@@ -36,10 +37,19 @@ export function setInstrArrayEmitCache(cache: InstrArrayEmitCache | null): void 
   instrArrayEmitCache = cache;
 }
 
-/** Record immediately before the real opcode, then use the ordinary serializer. */
-function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: BodyRecordingContext): void {
-  if (instr.sourcePos) recording.entries.push({ instrOffset: enc.length, sourcePos: instr.sourcePos });
-  encodeInstr(instr, enc);
+/**
+ * Encodes `instrs` and records where the source position changes. An instruction without a position belongs to the one
+ * before it, or to the instruction around it.
+ */
+function encodePositionedInstrs(instrs: Instr[], enc: WasmEncoder, recording: BodyRecordingContext): void {
+  let position = recording.position;
+  for (const instr of instrs) {
+    position = instr[SOURCE_POS] ?? position;
+    if (recording.entries.length === 0 || recording.entries.at(-1)!.sourcePos !== position)
+      recording.entries.push({ instrOffset: enc.length, sourcePos: position });
+    recording.position = position;
+    encodeInstr(instr, enc);
+  }
 }
 
 function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
@@ -128,9 +138,11 @@ export function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
     if (recording.activeArrays.has(instrs))
       throw new Error("Codegen error: cyclic instruction-array graph cannot be emitted");
     recording.activeArrays.add(instrs);
+    const enclosing = recording.position;
     try {
-      for (const instr of instrs) encodeInstrWithSourceMap(instr, enc, recording);
+      encodePositionedInstrs(instrs, enc, recording);
     } finally {
+      recording.position = enclosing;
       recording.activeArrays.delete(instrs);
     }
     return;

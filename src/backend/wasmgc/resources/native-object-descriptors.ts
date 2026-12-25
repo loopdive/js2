@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -181,6 +182,8 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeObjectDescript
   );
   for (const key of Object.keys(owner.identities) as (keyof NativeObjectDescriptorDependencies)[])
     if (owner.dependencies[key] !== owner.identities[key]) fail("substituted dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   requireDependencies(tx, owner.dependencies);
   if (
     preparedIrDataMismatch(owner.sourcePlan, owner.plan) ||

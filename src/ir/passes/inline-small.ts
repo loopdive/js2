@@ -18,9 +18,12 @@
 //       return x;
 //     become structured branches first (`analysis/inline-cfg.ts`).
 //   - Callee is non-recursive (not part of any SCC, including self-loops).
+//     `unfold-recursion.ts` copies a function into itself, with the copier of
+//     this file but not its rules for callees and places.
 //   - Callee body ≤ N instructions, both arms of structured branches included
-//     and constants not: a constant becomes an operand (N = 10 by default).
-//     The size budget below does count them.
+//     and constants not: a constant, boxed or not, becomes an operand (N = 10 by
+//     default). (#9114) Nor is an `if` counted that only calls for the
+//     general operation where a number test failed. The size budget below does count them.
 //   - Callee body contains no `raw.wasm` — its `ops` may reference
 //     function-local Wasm indices (local.get, etc.) which would be invalid
 //     in a different caller's local frame. Plain SSA ops (const, binary,
@@ -87,7 +90,7 @@ import {
   mapArray,
   mapDirectUses,
   mapNestedBuffers,
-  type IrBranch,
+  mapTerminatorUses,
   type IrFunction,
   type IrInstr,
   type IrInstrCall,
@@ -98,6 +101,7 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { isLoop, suspendsFunction } from "../core/node-questions.js";
+import { isNumberBox } from "../analysis/number-homes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { hasCountedStringAppend } from "../strings/counted-string-append-provenance.js";
 import type { IrUnitId } from "../identity.js";
@@ -192,22 +196,16 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry, options
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(mod.functions.filter(hasCountedStringAppend).map((fn) => fn.unitId));
 
+  const staysCalled = ({ unitId }: IrFunction): boolean =>
+    provenanceBearingUnitIds.has(unitId) ||
+    recursiveSet.has(unitId) ||
+    // Import/capability boundaries stay shared across multiple local call sites.
+    ((localUnitCallSiteCounts.get(unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(unitId));
   const bodiesUpTo = (limit: number) => {
     const bodies = new Map<IrUnitId, InlineBody | undefined>();
     return (callee: IrFunction): InlineBody | undefined => {
       if (!bodies.has(callee.unitId))
-        bodies.set(
-          callee.unitId,
-          inlineBody(
-            callee,
-            recursiveSet,
-            localUnitCallSiteCounts,
-            externalCapabilityBoundaryUnits,
-            provenanceBearingUnitIds,
-            limit,
-            options.cfg,
-          ),
-        );
+        bodies.set(callee.unitId, staysCalled(callee) ? undefined : inlineBody(callee, limit, options.cfg));
       return bodies.get(callee.unitId);
     };
   };
@@ -289,12 +287,14 @@ function canCopy(callee: IrFunction, repeats: boolean): boolean {
 
 /** What the module knows about a call, by the instruction the caller had before the pass. */
 interface InlineSites {
+  /** The size the caller may reach, if not the usual budget. */
+  readonly budget?: number;
   readonly isHot: (call: IrInstr) => boolean;
   readonly bodyOf: (call: IrInstr, callee: IrFunction) => InlineBody | undefined;
   readonly foldOf: (caller: IrFunction, call: IrInstrCall, callee: IrFunction) => InlinePredicateFold | undefined;
 }
 
-function inlineIntoFunction(
+export function inlineIntoFunction(
   caller: IrFunction,
   isRecursive: boolean,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
@@ -303,7 +303,8 @@ function inlineIntoFunction(
   registry?: AllocSiteRegistry,
 ): IrFunction {
   const originalSize = countInstrs(caller);
-  const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
+  const budget =
+    sites.budget ?? Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
   let currentSize = originalSize;
   let nextValueId = caller.valueCount;
   // #6921 — the caller's slot table grows by one fresh copy of the callee's
@@ -402,9 +403,8 @@ function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number
   const defs = callee.slots ?? [];
   if (defs.some((def, i) => def.index !== i)) return null;
   const offset = callerSlots.length;
-  for (const def of defs) {
-    callerSlots.push({ index: offset + def.index, name: `${callee.name}$${def.name}`, type: def.type });
-  }
+  for (const { index, name, type, typeRef } of defs)
+    callerSlots.push({ index: offset + index, name: `${callee.name}$${name}`, type, typeRef });
   return offset;
 }
 
@@ -436,42 +436,43 @@ function finishInlineClone(
 // ---------------------------------------------------------------------------
 
 /** What a call of `callee` would become, with at most `limit` operations; `undefined` where the call has to stay. */
-function inlineBody(
-  callee: IrFunction,
-  recursiveSet: ReadonlySet<IrUnitId>,
-  localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
-  externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
-  provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-  limit: number,
-  cfg = false,
-): InlineBody | undefined {
-  if (
-    provenanceBearingUnitIds.has(callee.unitId) ||
-    recursiveSet.has(callee.unitId) ||
-    callee.closureSubtype !== undefined ||
-    callee.asyncRuntime !== undefined ||
-    suspendsFunction(callee)
-  )
-    return;
-  // Import/capability boundaries stay shared across multiple local call sites.
-  if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId))
-    return;
+export function inlineBody(callee: IrFunction, limit: number, cfg = false): InlineBody | undefined {
+  // (#8781) A function that runs in its operand's realm is called there, never copied into a caller's realm.
+  if (callee.realmOfParameter !== undefined) return;
+  if (callee.closureSubtype !== undefined || callee.asyncRuntime !== undefined || suspendsFunction(callee)) return;
   const body = straightBody(callee) ?? (cfg ? planInlineCfg(callee, limit, renameInstrOperands) : undefined);
   if (!body) return;
+  const isFree = freeOperations();
   let operations = 0;
-  let constants = 0;
+  let size = 0;
   let supported = true;
   let hasPredicate = false;
   for (const instr of body.instrs) {
     forEachInstrDeep(instr, (nested) => {
-      if (nested.kind === "const") constants++;
-      else operations++;
+      size++;
+      if (!isFree(nested)) operations++;
       supported &&= inlineInstructionSupported(nested);
       hasPredicate ||= isIntegerPredicate(nested);
     });
     if (!supported || operations > limit) return;
   }
-  return { ...body, operations, size: operations + constants, hasPredicate };
+  return { ...body, operations, size, hasPredicate };
+}
+
+/** Asked for each instruction of a body in order: whether the limit leaves it out, as a constant or as the choice between numbers and a call. */
+function freeOperations(): (instr: IrInstr) => boolean {
+  const constants = new Set<IrValueId>();
+  const numberTests = new Set<IrValueId>();
+  return (instr) => {
+    if (instr.kind === "const" || (isNumberBox(instr) && constants.has(instr.args[0]!))) {
+      constants.add(instr.result!);
+      return true;
+    }
+    if (instr.kind === "intrinsic" && instr.id === "js.value.is_number") numberTests.add(instr.result!);
+    return (
+      instr.kind === "if" && numberTests.has(instr.cond) && instr.else.length === 1 && instr.else[0]!.kind === "call"
+    );
+  };
 }
 
 /** The body of a function of one block that returns one value. */
@@ -596,9 +597,13 @@ function reachesSelf(start: IrUnitId, edges: ReadonlyMap<IrUnitId, ReadonlySet<I
 // Value-id remapping helpers
 // ---------------------------------------------------------------------------
 
-function countInstrs(fn: IrFunction): number {
+/** The instructions of `fn`, nested ones included, that `counts` accepts. */
+export function countInstrs(fn: IrFunction, counts: (instr: IrInstr) => boolean = () => true): number {
   let count = 0;
-  for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, () => count++);
+  const visit = (instr: IrInstr): void => {
+    if (counts(instr)) count++;
+  };
+  for (const { instrs } of fn.blocks) for (const instr of instrs) forEachInstrDeep(instr, visit);
   return count;
 }
 
@@ -623,30 +628,5 @@ export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueI
 }
 
 export function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {
-  if (rename.size === 0) return t;
-  switch (t.kind) {
-    case "return": {
-      const values = mapArray(t.values, (value) => mapId(rename, value));
-      return values === t.values ? t : { ...t, values };
-    }
-    case "br": {
-      const b = renameBranchOperands(t.branch, rename);
-      if (b === t.branch) return t;
-      return { ...t, branch: b };
-    }
-    case "br_if": {
-      const c = mapId(rename, t.condition);
-      const tt = renameBranchOperands(t.ifTrue, rename);
-      const ff = renameBranchOperands(t.ifFalse, rename);
-      if (c === t.condition && tt === t.ifTrue && ff === t.ifFalse) return t;
-      return { ...t, condition: c, ifTrue: tt, ifFalse: ff };
-    }
-    case "unreachable":
-      return t;
-  }
-}
-
-function renameBranchOperands(br: IrBranch, rename: ReadonlyMap<IrValueId, IrValueId>): IrBranch {
-  const args = mapArray(br.args, (arg) => mapId(rename, arg));
-  return args === br.args ? br : { ...br, args };
+  return rename.size === 0 ? t : mapTerminatorUses(t, (use) => mapId(rename, use));
 }

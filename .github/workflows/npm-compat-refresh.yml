@@ -280,9 +280,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # The two LONG-POLE packages (react-dom ~3-4h; lit ~40m — each runs its
-  # package's own upstream suite) get their own lane so their duration and
-  # their failures never gate the fast lane's promotion.
+  # The LONG-POLE package (react-dom, which runs its own upstream suite) gets
+  # its own lane so its duration and its failures never gate the fast lane's
+  # promotion. (#9473) Keep packages that finish in minutes out of this lane:
+  # react-dom's row is superseded by nearly every merge, the lane then promotes
+  # what is left at once, and the open PR blocks the fast lane's result.
   measure-slow:
     name: Measure npm-compat (${{ matrix.package }})
     needs: resolve
@@ -345,7 +347,7 @@ jobs:
           retention-days: 14
 
   # Each lane promotes the moment ITS rows finish — the fast lane's dashboard
-  # update is never delayed or blocked by react-dom/lit or by any failing
+  # update is never delayed or blocked by react-dom or by any failing
   # package (row failures are carried forward from the last snapshot, marked
   # stale, inside the coordinator). Cross-lane consistency lives in the
   # coordinator's branch-overlay + freshness stamps. A lane whose rows were

@@ -105,8 +105,8 @@ export const ERR_UNSUPPORTED = 1;
 /** Definitely invalid pattern → SyntaxError. */
 export const ERR_SYNTAX = 2;
 
-/** Largest `{n,m}` bound the emitter expands (matches compile.ts). */
-export const MAX_REPEAT = 1000;
+/** (#9409) The most instructions of a program, 48 MB: nested repetitions multiply. */
+export const MAX_PROGRAM_LENGTH = 1 << 22;
 
 /**
  * Every helper function, in the order the linking module reserves their

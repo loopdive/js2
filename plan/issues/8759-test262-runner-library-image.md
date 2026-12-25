@@ -56,6 +56,8 @@ Before the reviews' corrections the sum on the library was 712: a program now as
 
 ## Limits
 
+- The interpreter runs every RegExp literal of a library and of a program on it. The search they share calls the function
+  of a literal (#8988) by a number that only one text could give out.
 - A literal `eval` is refused by name on the library, which may have replaced it. No Temporal file spells `eval`.
 - The worker needs the source checkout's compiler bundle. The packaged one has no `decodeLibrary`.
 - From the text, a top-level statement that reads a library's global with a name TypeScript does not know is refused by name, on
@@ -65,8 +67,7 @@ Before the reviews' corrections the sum on the library was 712: a program now as
 
 ## Not in this change
 
-- **CI does not use it yet.** The daily run needs one job that builds the library, and the shards that download it. If the job fails,
-  the measurement must not run. The merge queue needs nothing: no test up to ES2015 names Temporal.
+- **The daily CI run** takes it since #9413. The merge queue needs nothing: no test up to ES2015 names Temporal.
 - **What is left of the time** on the library is mostly the runtime: a program reserves and fills all its functions again and
   compares them with the library's (#8374, step 5).
 

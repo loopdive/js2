@@ -6,10 +6,13 @@
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND, UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
+import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  clearObjectFlag,
   ifArrayBrand,
   isBrandedObject,
+  markBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { isBoundFunction } from "./builtin-function-bodies.js";
@@ -30,12 +33,12 @@ import {
   readModuleBinding,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { entryLinkedObjects } from "./realm-family-bodies.js";
 import { isEnumerableGlobalKey, wherePresentGlobalKey } from "./global-key-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
   entryLink,
+  linksEntries,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -132,10 +135,31 @@ export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreat
 }
 
 /**
+ * (#9317) `js.object.link-function-prototype(object)`: the [[Prototype]] link of a fresh ordinary object to
+ * %Function.prototype%. A record's link holds an ordinary object alone, so it stays null and unresolved, and the brand
+ * tells the kernel's parent step what it is (`entryLink`).
+ */
+export function buildFunctionPrototypeLinkDefinition(objectTypeIdx: TypeHandle): SourceObjectDefinition {
+  const object: NeutralInstr[] = [{ op: "local.get", index: 0 }];
+  return {
+    locals: [],
+    body: [
+      ...object,
+      { op: "value.to_object" },
+      { op: "object.as", type: objectTypeIdx },
+      { op: "object.null", type: objectTypeIdx },
+      { op: "record.set", type: objectTypeIdx, field: OBJECT_FIELD.proto },
+      ...clearObjectFlag(objectTypeIdx, object, flags.nullPrototype),
+      ...markBrand(objectTypeIdx, object, REALM_BRAND.functionHeir),
+    ],
+  };
+}
+
+/**
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
  * (`create-default`, `create-with-prototype`, `set-prototype-link`) and the last one is null, so the walk meets no
- * other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * other layout; (#8130) but where the realm holds an object linked to an entry (`linksEntries`), the
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]]. So does (#9020) the chain of
  * a function (`fromFunction`), `js.object.function-inherits`.
  */
@@ -152,7 +176,7 @@ export function buildSourceObjectInheritsDefinition(
     { op: "value.from_object" },
   ];
   const link: NeutralInstr[] =
-    entryLinkedObjects(d).length === 0 && !fromFunction
+    !linksEntries(d) && !fromFunction
       ? ordinaryLink
       : [
           { op: "local.get", index: cursor },
@@ -246,7 +270,6 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
               // (#8368) Where the realm stores every own key of an object (a function kind's prototype), a miss is known.
               then: [
                 ...branchIfShape(
-                  d,
                   cursor,
                   d.partialObjectShapes.filter(({ whole }) => whole),
                 ),
@@ -294,7 +317,11 @@ type SourceObjectSetOperands = Pick<
   | "state"
   | "mapTypeIdx"
   | "hashedStringType"
+  | "flatStringType"
+  | "hashKey"
   | "defineData"
+  | "objInsertIdx"
+  | "objGrowIdx"
   | "bag"
   | "isExtensible"
   | "nonExtensibleObjects"
@@ -536,6 +563,35 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
   };
 }
 
+/** The hash of each name in `unheld`, as `hashKey` answers it: without the bit that marks a kept one. */
+export function unheldKeyHashes(unheld: UnheldKeys): readonly number[] {
+  const names = [...unheld.error, ...unheld.boundFunction, ...unheld.objects.flatMap(({ keys }) => keys)];
+  return names.map((name) => nativeStringLiteralHash(name) & 0x7fffffff);
+}
+
+/** Whether the word in `local` is one of `constants`, by halves. */
+function isOneOf(local: number, constants: readonly number[]): NeutralInstr[] {
+  const search = (sorted: readonly number[]): NeutralInstr[] => {
+    if (sorted.length <= 1)
+      return sorted.length === 0
+        ? [{ op: "i32.const", value: 0 }]
+        : [{ op: "local.get", index: local }, { op: "i32.const", value: sorted[0]! }, { op: "i32.eq" }];
+    const middle = sorted.length >> 1;
+    return [
+      { op: "local.get", index: local },
+      { op: "i32.const", value: sorted[middle]! },
+      { op: "i32.lt_s" },
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: search(sorted.slice(0, middle)),
+        else: search(sorted.slice(middle)),
+      },
+    ];
+  };
+  return search([...new Set(constants)].sort((a, b) => a - b));
+}
+
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
  * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: V8's own
@@ -547,12 +603,15 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
  * keys of %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype
  * in the realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel
  * cannot follow aborts.
+ *
+ * (#9153) Most keys are none of the names, which their hash tells: `hashes` are those of all names.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
+  hashes: readonly number[],
   unheld: UnheldKeys<readonly NeutralInstr[], readonly NeutralInstr[]>,
 ): SourceObjectDefinition {
-  const [selector, cursor, next, allKeys] = [2, 3, 4, 5];
+  const [selector, cursor, next, allKeys, hash] = [2, 3, 4, 5, 6];
   const answer = (value: number): NeutralInstr[] => [{ op: "i32.const", value }, { op: "return" }];
   const tests = (keys: readonly (readonly NeutralInstr[])[]): NeutralInstr[] =>
     testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
@@ -569,8 +628,15 @@ export function buildSourceObjectUnheldDefinition(
       { name: "cursor", type: { kind: "externref" } },
       { name: "next", type: { kind: "externref" } },
       { name: "allKeys", type: { kind: "i32" } },
+      { name: "hash", type: { kind: "i32" } },
     ],
     body: [
+      { op: "local.get", index: 1 },
+      { op: "call", funcIdx: d.hashKey },
+      { op: "local.set", index: hash },
+      ...isOneOf(hash, hashes),
+      { op: "i32.eqz" },
+      { op: "if", blockType: { kind: "empty" }, then: answer(0) },
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
       { op: "i32.const", value: 1 },

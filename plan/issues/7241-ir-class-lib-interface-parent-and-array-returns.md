@@ -1,7 +1,9 @@
 ---
 id: 7241
 title: "IR class shapes: classes that extend a lib interface (`extends Iterator`) and array-returning members get no shape"
-status: in-review
+status: done
+completed: 2026-11-05
+pr: 7075
 sprint: current
 created: 2026-11-05
 updated: 2026-11-05

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
+    <title>js2wasm — npm packages as WebAssembly</title>
+    <meta
+      name="description"
+      content="Popular npm packages, compiled to WebAssembly by js2: run them in your browser, or download them and use them in Node, Deno, Bun or a web page."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <site-nav
+      base="../"
+      links='[{"label":"Home","href":"../"},{"label":"Get Started","href":"../getting-started/"},{"label":"Conformance","href":"../benchmarks/report.html"},{"label":"npm Packages","href":"../npm-compat.html"},{"label":"Downloads","href":"./"},{"label":"Blog","href":"../blog/"}]'
+    ></site-nav>
+
+    <header>
+      <h1>npm packages as WebAssembly</h1>
+      <p>
+        Popular packages, compiled by js2 from the files published on npm. Run them here, or download the two files of a
+        package: the WebAssembly module, and a small JavaScript file that exports its functions.
+      </p>
+    </header>
+
+    <main>
+      <nav id="packages" aria-label="Packages"></nav>
+      <article id="package" aria-live="polite">Loading the packages …</article>
+    </main>
+
+    <footer>
+      <p>
+        The modules need a WebAssembly engine with garbage collection. Tested in Chrome, Node 22, Deno and Bun; other
+        current browsers have it too. Each module offers a few functions of its package. Arguments and results are plain
+        data and cross as JSON.
+      </p>
+      <p>
+        Every example gives the same result as the package itself in Node. More packages:
+        <a href="../npm-compat.html">npm package compatibility</a>
+      </p>
+    </footer>
+
+    <script type="module" src="../components/site-nav.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

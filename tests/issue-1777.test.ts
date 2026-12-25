@@ -75,7 +75,7 @@ describe("#1777 the draft edition is not a published notch", () => {
     const publishedLimitRank = T262_EDITION_SCOPE_RANK.get(latest?.edition ?? "") ?? Number.MAX_SAFE_INTEGER;
     const draftLabel = `ES${T262_CURRENT_DRAFT_EDITION_YEAR}`;
     const draftRank = T262_EDITION_SCOPE_RANK.get(draftLabel) ?? Number.MAX_SAFE_INTEGER;
-    // rank > publishedLimitRank ⇒ the component routes it into proposalEditionLabels.
+    // rank > publishedLimitRank ⇒ the component routes it into draftEditions.
     expect(draftRank).toBeGreaterThan(publishedLimitRank);
   });
 });

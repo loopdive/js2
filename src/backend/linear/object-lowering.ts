@@ -16,6 +16,7 @@ import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.j
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
+import type { FieldOfLocal } from "./loop-fields.js";
 import type { MemoryRegions } from "./memory-regions.js";
 import type { Fact, Known, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
@@ -42,6 +43,8 @@ export interface FunctionLocals {
   readonly facts: LocalFacts;
   scratch(kind: CoreKind, slot?: number): number;
   fresh(kind: CoreKind): number;
+  /** The variable that holds the field in the loops around. */
+  kept(field: FieldOfLocal): number | undefined;
 }
 
 const JS_VALUE: ValType = { kind: "externref" };
@@ -129,8 +132,10 @@ export class ObjectLowering {
         const primitive = this.#types.primitive(instr.type);
         if (primitive) stack.emit([...this.#trapOnNull(stack.pop()), ...PRIMITIVES[primitive].unbox()]);
         else {
+          const { of } = stack.peek();
+          const kept = of && this.#locals.kept({ ...instr, local: of.local });
           this.#popAddress(stack);
-          stack.emit(load(this.#field(instr)));
+          stack.emit(kept === undefined ? load(this.#field(instr)) : [op("drop"), get(kept)]);
         }
         stack.push(this.#types.record(instr.type).fields[instr.field]!.type);
         break;

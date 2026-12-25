@@ -1284,6 +1284,21 @@ a ~2 min lane with the change-scoped ratchets. If it ever needs to become its ow
 e.g. to move it off `quality`'s critical path — that is a ruleset change and
 goes through §8, not through a workflow edit.
 
+### Speed guard for Octane and Acorn (#9322) — a lane, not a seventh context
+
+`quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
+commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
+(`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
+change `src/` are measured. It runs in the queue, not on main.
+
+- Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
+- Accept a loss in the PR's own issue file, by program and with a reason:
+
+  ```yaml
+  speed-regression-allow:
+    - richards # 2026-12-25: <why>
+  ```
+
 `benchmark-refresh.yml` (the playground perf gate) is not in the required-
 checks list but its `pull_request` event path is a hard fail on regression
 (§6). Promote it to required once we have a longer stable signal window.

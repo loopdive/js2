@@ -57,7 +57,10 @@ export function setIndexResolution(armed: { layout: ModuleLayout; relocations: C
 
 export interface BodyRecordingContext {
   readonly encoder: WasmEncoder;
-  readonly entries: { instrOffset: number; sourcePos: SourcePos }[];
+  /** Where the source position changes; `undefined` for code that comes from no source. */
+  readonly entries: { instrOffset: number; sourcePos: SourcePos | undefined }[];
+  /** The position of the instruction whose nested code is being encoded. */
+  position?: SourcePos;
   readonly activeArrays: Set<Instr[]>;
   /** Body-relative relocations; present only for relocatable emission. */
   readonly relocations: CodeRelocation[] | undefined;

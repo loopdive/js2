@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <title>js2wasm — Performance benchmarks</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -113,6 +114,32 @@
       .legend-dot.legend-gc-native {
         border-top-width: 3px;
       }
+      .section-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1.25rem;
+        margin-bottom: 1.5rem;
+        font-size: 0.9rem;
+      }
+      .section-links a,
+      .speed-section a {
+        color: rgba(255, 255, 255, 0.7);
+      }
+      .speed-section {
+        margin: 3rem 0;
+        scroll-margin-top: 72px;
+        --fg-faint: var(--text-muted);
+        --line: var(--border);
+      }
+      .speed-section .intro {
+        margin-bottom: 1rem;
+      }
+      .eval-chart-pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 1rem;
+        margin-top: 1rem;
+      }
       .bench-section {
         max-width: 1200px;
         margin: 0 auto;
@@ -150,7 +177,7 @@
         display: inline-block;
         min-width: 0;
         width: max-content;
-        max-width: calc(40ch + 76px);
+        max-width: min(100%, calc(40ch + 76px));
         overflow-x: auto;
         padding: 34px 38px;
         border: 1px solid rgba(255, 255, 255, 0.12);
@@ -295,6 +322,9 @@
         padding: 1rem;
         font-size: 12px;
       }
+      .eval-benchmark {
+        scroll-margin-top: 72px;
+      }
       .eval-methodology a {
         color: #6db3ff;
       }
@@ -316,12 +346,190 @@
     <site-nav base="../"></site-nav>
     <h1 class="brand">Performance benchmarks</h1>
     <p class="intro">
-      How js2wasm-compiled WebAssembly performs against plain JavaScript across a set of representative workloads —
-      runtime speed per benchmark, plus how those numbers have trended across benchmark runs over time.
+      Every figure on this page compares a compiled program with the same program as JavaScript in V8, the engine of
+      Node.js and Chrome. 1× is as fast as V8, 0.5× takes twice as long. The figures are measured in CI on the main
+      branch, not on a branch in work.
     </p>
+    <p class="intro">
+      <strong>Warm</strong>
+      is the speed once the program has run often enough for V8 to optimize it.
+      <strong>Cold</strong>
+      is the first run: a new process loads the program from memory, starts it and gets the first result. Compiling
+      JavaScript to WebAssembly happens before and is not part of either. Sections that measure something else say so.
+    </p>
+    <nav class="section-links" aria-label="Benchmarks">
+      <a href="#octane">Octane</a>
+      <a href="#npm">npm packages</a>
+      <a href="#small-programs">Micro benchmarks</a>
+      <a href="#v8-benchmarks">Four programs in detail</a>
+      <a href="#wasmtime">Wasmtime</a>
+      <a href="#eval">eval</a>
+      <a href="#app">Source and trends</a>
+    </nav>
     <a class="back-link" href="../#benchmarks">← Back to home</a>
 
-    <section class="eval-benchmark" aria-labelledby="eval-benchmark-title">
+    <section class="speed-section" id="octane">
+      <h2>Octane</h2>
+      <p class="intro">
+        The benchmark suite that V8 was tuned with until 2017. The programs run unchanged and check their own results,
+        except Box2D, zlib and Mandreel, which have no check. pdf.js and Gameboy are left out because they need a
+        browser's canvas.
+      </p>
+      <benchmark-speeds series="octane" results="./results/"></benchmark-speeds>
+    </section>
+
+    <section class="speed-section" id="npm">
+      <h2>npm packages</h2>
+      <p class="intro">
+        Unchanged packages from npm, each with one typical call: Acorn parses its own source text, uuid checks an id,
+        marked renders a piece of Markdown. The input arrives after compilation. More packages, and how many of their
+        own tests pass, are on the
+        <a href="../npm-compat.html">npm page</a>
+        .
+      </p>
+      <benchmark-speeds series="npm" results="./results/"></benchmark-speeds>
+    </section>
+
+    <section class="speed-section" id="small-programs">
+      <h2>Micro benchmarks</h2>
+      <p class="intro">
+        Small programs that each test one operation. They show where compiling ahead of time helps or hurts, and say
+        little about a whole application. Their source and their history are
+        <a href="#app">at the end of this page</a>
+        .
+      </p>
+      <benchmark-speeds series="small" results="./results/"></benchmark-speeds>
+    </section>
+
+    <section class="eval-benchmark" id="v8-benchmarks" aria-labelledby="v8-benchmarks-title">
+      <h2 id="v8-benchmarks-title">Compiled programs against JavaScript in V8</h2>
+      <p class="eval-summary">
+        The same four programs, compiled to WebAssembly and as plain JavaScript, both run in V8 (Node.js). Bars past the
+        JavaScript baseline mean WebAssembly is faster. Here cold means that V8's optimizing compilers are switched off
+        for both, and warm that both are fully optimized.
+      </p>
+      <div class="eval-chart-grid">
+        <div class="eval-chart-card">
+          <perf-benchmark-chart
+            src="./results/playground-benchmark-sidebar-no-jit.json"
+            mode="perf"
+            title="cold speed"
+            baseline-label="JS"
+            legend="Baseline tiers only — V8 Liftoff for Wasm (no TurboFan), V8 Ignition for JS (jitless). Bars show speedup over the cold-jitless JS runtime."
+          ></perf-benchmark-chart>
+        </div>
+        <div class="eval-chart-card">
+          <perf-benchmark-chart
+            src="./results/playground-benchmark-sidebar.json"
+            mode="perf"
+            rerun-src="./results/loadtime-benchmarks.json"
+            rerun-label="Run Browser Benchmark"
+            title="warm speed"
+            baseline-label="JS"
+            legend="Production tiers enabled — V8 TurboFan for JS, Liftoff→TurboFan for Wasm. Bars show speedup over the warm/hot JS runtime."
+          ></perf-benchmark-chart>
+        </div>
+      </div>
+      <details class="eval-methodology">
+        <summary>Source of the four programs</summary>
+        <p>
+          Each source is the measured kernel taken verbatim from
+          <code>website/playground/examples/benchmarks/</code>
+          . The files also export a
+          <code>main()</code>
+          for the playground card; that scaffolding is compiled but not timed.
+        </p>
+        <div class="v8-benchmark-sources">
+          <div data-test="fib">
+            <h3>fib — fib(30)</h3>
+            <p>Recursive — pure i32/f64 math, no host calls.</p>
+            <pre class="report-code-block">
+export function fib(n: number): number {
+  if (n &lt;= 1) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+export function bench_fib(): number {
+  return fib(30);
+}</pre
+            >
+          </div>
+          <div data-test="loop">
+            <h3>loop — 1M Int32 sum</h3>
+            <p>Tight i32 loop with explicit | 0 wrap, no allocations.</p>
+            <pre class="report-code-block">
+export function bench_loop(): number {
+  let s = 0;
+  for (let i = 0; i &lt; 1000000; i++) s = (s + i) | 0;
+  return s;
+}</pre
+            >
+          </div>
+          <div data-test="string">
+            <h3>string — concat 1k</h3>
+            <p>wasm:js-string concat per iteration.</p>
+            <pre class="report-code-block">
+export function bench_string(): number {
+  let str = "";
+  for (let i = 0; i &lt; 1000; i++) str = str + "abcde";
+  return str.length;
+}</pre
+            >
+          </div>
+          <div data-test="array">
+            <h3>array — fill+sum 10k</h3>
+            <p>Wasm GC array — push / get loop.</p>
+            <pre class="report-code-block">
+export function bench_array(): number {
+  const arr: number[] = [];
+  for (let i = 0; i &lt; 10000; i++) arr.push(i);
+  let total = 0;
+  for (let i = 0; i &lt; arr.length; i++) total = total + arr[i];
+  return total;
+}</pre
+            >
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="eval-benchmark" id="wasmtime" aria-labelledby="wasmtime-title">
+      <h2 id="wasmtime-title">In Wasmtime, without a JavaScript engine</h2>
+      <p class="eval-summary">
+        What one request costs on an edge server, for three ways to run JavaScript without V8, compared with
+        <strong>JS in V8</strong>
+        (1×).
+        <strong>AOT</strong>
+        is the program compiled by js2 and then by Cranelift to machine code.
+        <strong>Interpreter</strong>
+        is a small module per program that uses an embedded interpreter loaded before.
+        <strong>Engine</strong>
+        bundles a whole JavaScript engine into the module.
+      </p>
+      <p class="eval-summary">
+        Cold is a fresh instance per request plus the first call. Each module is compiled once before, while V8 gets a
+        fresh context and compiles the script. Warm is the time per call after many calls.
+      </p>
+      <div id="wasmtime-programs"></div>
+      <h3>Module size</h3>
+      <p class="eval-summary">
+        Size of the .wasm file of one of the programs, compared with its minified JavaScript file. The interpreter's own
+        size is not included in its bar.
+      </p>
+      <div class="eval-chart-card">
+        <perf-benchmark-chart
+          src="./results/wasm-host-wasmtime-module-size-per-test.json"
+          benchmark="fib"
+          mode="absolute-lower-better"
+          title="Fibonacci loop"
+          baseline-label="JS"
+          show-delta
+          delta-kind="factor"
+        ></perf-benchmark-chart>
+      </div>
+    </section>
+
+    <section class="eval-benchmark" id="eval" aria-labelledby="eval-benchmark-title">
       <span class="eval-eyebrow">Dynamic code evaluation</span>
       <h2 id="eval-benchmark-title">Bytecode interpreter vs QuickJS vs AOT</h2>
       <p class="eval-summary">
@@ -410,100 +618,11 @@
       </details>
     </section>
 
-    <section class="eval-benchmark" id="v8-benchmarks" aria-labelledby="v8-benchmarks-title">
-      <h2 id="v8-benchmarks-title">Compiled programs against JavaScript in V8</h2>
-      <p class="eval-summary">
-        The same four programs, compiled to WebAssembly and as plain JavaScript, both run in V8 (Node.js). Bars past the
-        JavaScript baseline mean WebAssembly is faster.
-      </p>
-      <div class="eval-chart-grid">
-        <div class="eval-chart-card">
-          <perf-benchmark-chart
-            src="./results/playground-benchmark-sidebar-no-jit.json"
-            mode="perf"
-            title="cold speed"
-            baseline-label="JS"
-            legend="Baseline tiers only — V8 Liftoff for Wasm (no TurboFan), V8 Ignition for JS (jitless). Bars show speedup over the cold-jitless JS runtime."
-          ></perf-benchmark-chart>
-        </div>
-        <div class="eval-chart-card">
-          <perf-benchmark-chart
-            src="./results/playground-benchmark-sidebar.json"
-            mode="perf"
-            rerun-src="./results/loadtime-benchmarks.json"
-            rerun-label="Run Browser Benchmark"
-            title="warm speed"
-            baseline-label="JS"
-            legend="Production tiers enabled — V8 TurboFan for JS, Liftoff→TurboFan for Wasm. Bars show speedup over the warm/hot JS runtime."
-          ></perf-benchmark-chart>
-        </div>
-      </div>
-      <details class="eval-methodology">
-        <summary>Source of the four programs</summary>
-        <p>
-          Each source is the measured kernel taken verbatim from
-          <code>website/playground/examples/benchmarks/</code>
-          . The files also export a
-          <code>main()</code>
-          for the playground card; that scaffolding is compiled but not timed.
-        </p>
-        <div class="v8-benchmark-sources">
-          <div data-test="fib">
-            <h3>fib — fib(30)</h3>
-            <p>Recursive — pure i32/f64 math, no host calls.</p>
-            <pre class="report-code-block">
-export function fib(n: number): number {
-  if (n &lt;= 1) return n;
-  return fib(n - 1) + fib(n - 2);
-}
-
-export function bench_fib(): number {
-  return fib(30);
-}</pre
-            >
-          </div>
-          <div data-test="loop">
-            <h3>loop — 1M Int32 sum</h3>
-            <p>Tight i32 loop with explicit | 0 wrap, no allocations.</p>
-            <pre class="report-code-block">
-export function bench_loop(): number {
-  let s = 0;
-  for (let i = 0; i &lt; 1000000; i++) s = (s + i) | 0;
-  return s;
-}</pre
-            >
-          </div>
-          <div data-test="string">
-            <h3>string — concat 1k</h3>
-            <p>wasm:js-string concat per iteration.</p>
-            <pre class="report-code-block">
-export function bench_string(): number {
-  let str = "";
-  for (let i = 0; i &lt; 1000; i++) str = str + "abcde";
-  return str.length;
-}</pre
-            >
-          </div>
-          <div data-test="array">
-            <h3>array — fill+sum 10k</h3>
-            <p>Wasm GC array — push / get loop.</p>
-            <pre class="report-code-block">
-export function bench_array(): number {
-  const arr: number[] = [];
-  for (let i = 0; i &lt; 10000; i++) arr.push(i);
-  let total = 0;
-  for (let i = 0; i &lt; arr.length; i++) total = total + arr[i];
-  return total;
-}</pre
-            >
-          </div>
-        </div>
-      </details>
-    </section>
-
     <div id="app"><div class="no-data">Loading benchmark data…</div></div>
 
     <script type="module" src="../components/perf-benchmark-chart.js"></script>
+    <script type="module" src="../components/benchmark-speeds.js"></script>
+    <script type="module" src="./wasmtime-benchmarks.js"></script>
     <script src="../components/site-nav.js"></script>
     <script>
       const BENCH_SUITE_FILES = [
@@ -532,8 +651,7 @@ export function bench_array(): number {
         const e = document.createElement(tag);
         if (attrs)
           for (const [k, v] of Object.entries(attrs)) {
-            if (k === "style" && typeof v === "object") Object.assign(e.style, v);
-            else if (k === "className") e.className = v;
+            if (k === "className") e.className = v;
             else e.setAttribute(k, v);
           }
         for (const c of children) {
@@ -548,7 +666,7 @@ export function bench_array(): number {
         for (const [label, color, strategy] of items) {
           const dot = el("div", {
             className: `legend-dot legend-${strategy}`,
-            style: { "--legend-color": color },
+            style: `--legend-color: ${color}`,
           });
           const item = el("div", { className: "legend-item" }, dot, " " + label);
           legend.appendChild(item);
@@ -645,241 +763,37 @@ export function bench_array(): number {
         container.appendChild(section);
       }
 
-      const STRAT_COLORS = {
-        js: "#8b949e",
-        "host-call": "#58a6ff",
-        "gc-native": "#3fb950",
-        "linear-memory": "#d29922",
-      };
-
-      /** (#8054) The compile path of a strategy's rows in one history point; points before the switch omit it. */
-      function compilerPathAt(point, strat) {
-        return point.compilerPaths?.[strat] ?? (strat === "js" ? "js" : "ordinary");
-      }
-
-      /** Splits a series into runs of consecutive points on one compile path. */
-      function pathSegments(points) {
-        const segments = [];
-        for (const point of points) {
-          const last = segments.at(-1);
-          if (last && last.at(-1).path === point.path) last.push(point);
-          else segments.push([point]);
-        }
-        return segments;
-      }
-
-      function pathSwitchMarker(svgNS, x, height, path) {
-        const line = document.createElementNS(svgNS, "line");
-        line.setAttribute("x1", x.toFixed(1));
-        line.setAttribute("x2", x.toFixed(1));
-        line.setAttribute("y1", "0");
-        line.setAttribute("y2", String(height));
-        line.setAttribute("stroke", "#8b949e");
-        line.setAttribute("stroke-dasharray", "2 3");
-        line.setAttribute("opacity", "0.6");
-        const title = document.createElementNS(svgNS, "title");
-        title.textContent = "Compile path switched to " + path;
-        line.appendChild(title);
-        return line;
-      }
-
-      function renderTrends(history, container) {
-        if (!history || history.length < 2) return;
-
+      async function renderTrends(history, container) {
+        const { TREND_LEGEND, trendChart, trends } = await import(assetPath("components/benchmark-trends.js"));
+        const { runs, programs } = trends(history ?? []);
         container.appendChild(el("h2", null, "Performance Trends"));
-        container.appendChild(el("div", { className: "subtitle" }, history.length + " benchmark runs"));
-        container.appendChild(
-          makeLegend([
-            ["JavaScript (V8)", STRAT_COLORS.js, "js"],
-            ["Host-call", STRAT_COLORS["host-call"], "host-call"],
-            ["GC-native", STRAT_COLORS["gc-native"], "gc-native"],
-            ["Linear-memory", STRAT_COLORS["linear-memory"], "linear-memory"],
-          ]),
-        );
-
-        // Collect all benchmark names that appear in at least 2 runs
-        const allNames = new Set();
-        for (const run of history) {
-          for (const name of Object.keys(run.benchmarks)) allNames.add(name);
+        if (programs.length === 0) {
+          container.appendChild(el("div", { className: "no-data" }, "Fewer than two runs are published."));
+          return;
         }
+        const minute = ({ timestamp }) => timestamp.slice(0, 16).replace("T", " ");
+        const range = `${runs.length} runs, ${minute(runs[0])} to ${minute(runs.at(-1))} UTC. Lower is faster.`;
+        container.appendChild(el("div", { className: "subtitle" }, range));
+        container.appendChild(makeLegend(TREND_LEGEND));
 
-        const benchGroups = new Map();
-        for (const name of [...allNames].sort()) {
-          const group = name.split("/")[0];
-          if (!benchGroups.has(group)) benchGroups.set(group, []);
-          benchGroups.get(group).push(name);
-        }
-
-        for (const [group, names] of benchGroups) {
-          container.appendChild(el("h3", null, group.charAt(0).toUpperCase() + group.slice(1)));
-          const grid = el("div", { className: "trend-grid" });
-
-          for (const name of names) {
-            // Collect data points per strategy
-            const stratData = {};
-            for (let i = 0; i < history.length; i++) {
-              const b = history[i].benchmarks[name];
-              if (!b) continue;
-              for (const [strat, ms] of Object.entries(b)) {
-                if (!stratData[strat]) stratData[strat] = [];
-                stratData[strat].push({ idx: i, ms, path: compilerPathAt(history[i], strat) });
-              }
-            }
-
-            // Skip if fewer than 2 data points for all strategies
-            const hasData = Object.values(stratData).some((d) => d.length >= 2);
-            if (!hasData) continue;
-
-            const card = el("div", { className: "trend-card" });
-            const shortN = name.split("/")[1] || name;
-            const nameEl = el("div", { className: "bench-name" }, shortN);
-            card.appendChild(nameEl);
-
-            // SVG sparkline chart
-            const W = 300,
-              H = 80,
-              PAD = 4;
-            const svgNS = "http://www.w3.org/2000/svg";
-            const svg = document.createElementNS(svgNS, "svg");
-            svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-            svg.setAttribute("preserveAspectRatio", "none");
-            svg.style.height = H + "px";
-
-            const gcPoints = stratData["gc-native"];
-            if (gcPoints?.length >= 2) {
-              const gradientId = `gc-fill-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
-              const defs = document.createElementNS(svgNS, "defs");
-              const gradient = document.createElementNS(svgNS, "linearGradient");
-              gradient.setAttribute("id", gradientId);
-              gradient.setAttribute("x1", "0");
-              gradient.setAttribute("y1", "0");
-              gradient.setAttribute("x2", "0");
-              gradient.setAttribute("y2", "1");
-              const topStop = document.createElementNS(svgNS, "stop");
-              topStop.setAttribute("offset", "0%");
-              topStop.setAttribute("stop-color", STRAT_COLORS["gc-native"]);
-              topStop.setAttribute("stop-opacity", "0.24");
-              const bottomStop = document.createElementNS(svgNS, "stop");
-              bottomStop.setAttribute("offset", "100%");
-              bottomStop.setAttribute("stop-color", STRAT_COLORS["gc-native"]);
-              bottomStop.setAttribute("stop-opacity", "0");
-              gradient.append(topStop, bottomStop);
-              defs.appendChild(gradient);
-              svg.appendChild(defs);
-            }
-
-            // Find global min/max across all strategies for this benchmark
-            let globalMin = Infinity,
-              globalMax = 0;
-            for (const pts of Object.values(stratData)) {
-              for (const p of pts) {
-                if (p.ms < globalMin) globalMin = p.ms;
-                if (p.ms > globalMax) globalMax = p.ms;
-              }
-            }
-            if (globalMax === globalMin) globalMax = globalMin + 1;
-            // Add 10% padding
-            const range = globalMax - globalMin;
-            globalMin = Math.max(0, globalMin - range * 0.1);
-            globalMax = globalMax + range * 0.1;
-
-            const xScale = (idx) => PAD + (idx / (history.length - 1)) * (W - 2 * PAD);
-            const yScale = (ms) => PAD + (1 - (ms - globalMin) / (globalMax - globalMin)) * (H - 2 * PAD);
-
-            // Draw the GC-native area below every line, then draw GC-native last
-            // so it remains the one visually dominant series. Each compile-path segment gets its own area, so the
-            // fill never bridges a switch.
-            if (gcPoints?.length >= 2) {
-              const gradientId = `gc-fill-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
-              for (const segment of pathSegments(gcPoints)) {
-                if (segment.length < 2) continue;
-                let fillD = "";
-                for (let i = 0; i < segment.length; i++) {
-                  const x = xScale(segment[i].idx);
-                  const y = yScale(segment[i].ms);
-                  fillD += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
-                }
-                fillD += `L${xScale(segment.at(-1).idx).toFixed(1)},${H - PAD}`;
-                fillD += `L${xScale(segment[0].idx).toFixed(1)},${H - PAD}Z`;
-                const fill = document.createElementNS(svgNS, "path");
-                fill.setAttribute("d", fillD);
-                fill.setAttribute("fill", `url(#${gradientId})`);
-                svg.appendChild(fill);
-              }
-            }
-
-            const strategies = Object.entries(stratData).sort(([left], [right]) => {
-              if (left === "gc-native") return 1;
-              if (right === "gc-native") return -1;
-              return 0;
-            });
-            // One marker per point index, however many strategies switch there.
-            const markedSwitches = new Set();
-            for (const [strat, pts] of strategies) {
-              if (pts.length < 2) continue;
-              const color = STRAT_COLORS[strat] || "#888";
-
-              // A change of compile path (#8054) starts a new segment and marks the switch: the series keeps its
-              // name, but the two sides measure different compilers.
-              let d = "";
-              for (const [s, segment] of pathSegments(pts).entries()) {
-                for (let i = 0; i < segment.length; i++) {
-                  const x = xScale(segment[i].idx);
-                  const y = yScale(segment[i].ms);
-                  d += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
-                }
-                const switchIdx = segment[0].idx;
-                if (s > 0 && !markedSwitches.has(switchIdx)) {
-                  markedSwitches.add(switchIdx);
-                  svg.appendChild(pathSwitchMarker(svgNS, xScale(switchIdx), H, segment[0].path));
-                }
-              }
-
-              const path = document.createElementNS(svgNS, "path");
-              path.setAttribute("d", d);
-              path.setAttribute("fill", "none");
-              path.setAttribute("stroke", color);
-              path.setAttribute("stroke-width", strat === "gc-native" ? "2.75" : strat === "js" ? "0.9" : "1.1");
-              path.setAttribute("opacity", strat === "gc-native" ? "1" : strat === "js" ? "0.62" : "0.7");
-              if (strat === "js") path.setAttribute("stroke-dasharray", "4 5");
-              path.setAttribute("stroke-linecap", "round");
-              path.setAttribute("stroke-linejoin", "round");
-              svg.appendChild(path);
-            }
-
-            card.appendChild(svg);
-
-            // Match the visual hierarchy: GC-native is the primary trend when available.
-            const primaryStrat = stratData["gc-native"] ? "gc-native" : stratData["host-call"] ? "host-call" : "js";
-            // The delta compares runs on the latest compile path only; across a switch it would measure the switch.
-            const latestPath = stratData[primaryStrat]?.at(-1)?.path;
-            const pts = stratData[primaryStrat]?.filter((p) => p.path === latestPath);
-            if (pts && pts.length >= 2) {
-              const first = pts[0].ms;
-              const last = pts[pts.length - 1].ms;
-              const delta = ((last - first) / first) * 100;
-              const meta = el("div", { className: "trend-meta" });
-
-              const firstDate = history[pts[0].idx].timestamp.split("T")[0];
-              const lastDate = history[pts[pts.length - 1].idx].timestamp.split("T")[0];
-              meta.appendChild(el("span", null, firstDate + " → " + lastDate));
-
-              const deltaClass = delta < -5 ? "improved" : delta > 5 ? "regressed" : "neutral";
-              const deltaText = delta > 0 ? "+" + delta.toFixed(0) + "%" : delta.toFixed(0) + "%";
-              meta.appendChild(
-                el(
-                  "span",
-                  { className: "trend-delta " + deltaClass },
-                  deltaText + " (" + primaryStrat + (latestPath === "ordinary" ? "" : ", " + latestPath) + ")",
-                ),
-              );
-
-              card.appendChild(meta);
-            }
-
-            grid.appendChild(card);
+        const grids = new Map();
+        for (const program of programs) {
+          const [group, shortName] = program.name.split("/");
+          if (!grids.has(group)) {
+            grids.set(group, el("div", { className: "trend-grid" }));
+            container.appendChild(el("h3", null, group.charAt(0).toUpperCase() + group.slice(1)));
+            container.appendChild(grids.get(group));
           }
-          container.appendChild(grid);
+          const percent = Math.round(program.change * 100);
+          const verdict = percent < -10 ? "improved" : percent > 10 ? "regressed" : "neutral";
+          const change = `${percent > 0 ? "+" : ""}${percent} % time against V8`;
+          const meta = el(
+            "div",
+            { className: "trend-meta" },
+            el("span", { className: `trend-delta ${verdict}` }, change),
+          );
+          const title = el("div", { className: "bench-name" }, shortName);
+          grids.get(group).appendChild(el("div", { className: "trend-card" }, title, trendChart(program), meta));
         }
       }
 
@@ -894,13 +808,7 @@ export function bench_array(): number {
         renderBenchmarks(snippets, app);
         await highlightReportCode();
 
-        if (benchmarkHistory && benchmarkHistory.length >= 2) {
-          renderTrends(benchmarkHistory, app);
-        } else {
-          app.appendChild(
-            el("div", { className: "no-data" }, "Not enough benchmark history yet to plot performance trends."),
-          );
-        }
+        await renderTrends(benchmarkHistory, app);
       }
 
       main();

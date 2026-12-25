@@ -499,6 +499,7 @@ for (const relativePath of [
   "ir/linear/test262-standalone-editions.json",
   "ir/linear/test262-category-editions.json",
   "ir/linear/test262-file-editions.json",
+  "ir/linear/feature-examples-standalone.json",
   "ir/linear/test262-standalone-categories.json",
   "ir/linear/runs/standalone-index.json",
   "ir/linear/runs/standalone-editions-index.json",
@@ -561,6 +562,8 @@ writeJson(join(PLAYGROUND_APP_DATA_DIR, "test262-file-results.json"), test262Dat
 const TOP_BENCH_RESULTS = join(PAGES_DIST, "benchmarks", "results");
 for (const fileName of [
   "benchmark-manifest.json",
+  "acorn-benchmark.json",
+  "octane.json",
   "playground-benchmark-sidebar.json",
   "playground-benchmark-sidebar-no-jit.json",
   "loadtime-benchmarks.json",
@@ -609,6 +612,10 @@ for (const file of [
   "t262-view-state.js",
   "trend-chart.js",
   "perf-benchmark-chart.js",
+  "benchmark-speeds.js",
+  "benchmark-speed-data.js",
+  "benchmark-tints.js",
+  "benchmark-trends.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",
 ]) {

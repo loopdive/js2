@@ -98,6 +98,24 @@ function byKind(b: ObjectStaticBuilders, kind: IrValueId, arm: (kind: IterationK
   );
 }
 
+/** The index in `ITERATION_KINDS` of the kind of the iterator object `iterator`, an i32 into `result`. */
+export const iteratorKind = (iterator: IrValueId, result: IrValueId): IrInstr =>
+  realmCall("js.object.iterator-kind", [iterator], result);
+
+/** (#9096) A new iterator object of `family` that goes on where `iterator` is, an exhausted one included. */
+export const copyIterator =
+  (b: ObjectStaticBuilders, family: IteratorObjectKind, iterator: IrValueId): Arm =>
+  (result) => {
+    const [object, index, kind] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.iterator-object", [iterator], object),
+      realmCall("js.object.iterator-index", [iterator], index),
+      iteratorKind(iterator, kind),
+      ...byKind(b, kind, (each) => (r) => createIteratorObject(b, family, object, each, r))(result),
+      advanceIterator(result, object, index),
+    ];
+  };
+
 /** A step's value at `position`: the value of a source without a key, else its kind's result. */
 function stepValue(
   b: ObjectStaticBuilders,
@@ -112,10 +130,7 @@ function stepValue(
   if (key === undefined) return read(value);
   return (r) => {
     const kind = b.fresh();
-    return [
-      realmCall("js.object.iterator-kind", [receiver], kind),
-      ...byKind(b, kind, (each) => kindResult(b, each, read(key), read(value)))(r),
-    ];
+    return [iteratorKind(receiver, kind), ...byKind(b, kind, (each) => kindResult(b, each, read(key), read(value)))(r)];
   };
 }
 

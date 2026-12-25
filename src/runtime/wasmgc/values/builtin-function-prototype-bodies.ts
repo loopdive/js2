@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isHeldObject } from "./emit-idioms.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -20,7 +21,12 @@ import {
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  objectFlags,
+  testBrand,
+} from "./ordinary-object-descriptor-common.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
@@ -30,12 +36,18 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
+  /** A flat string, which the hashed one extends. */
+  readonly flatStringType: number;
+  /** The 31 bits of a key's hash. */
+  readonly hashKey: FuncHandle;
   readonly stringWrapperType?: number;
   /** (#8782) The carrier of the realm's TypedArrays, and `js.object.typed-array-key`: -2 where a key names no element. */
   readonly elementKey?: { readonly bufferTypeIdx: number; readonly key: FuncHandle };
   readonly isExtensible: FuncHandle;
   /** The program can make an object non-extensible: OrdinarySet checks extensibility before it creates a property. */
   readonly nonExtensibleObjects?: true;
+  /** (#9317) The program links an ordinary object to %Function.prototype% (`js.object.link-function-prototype`). */
+  readonly functionHeirs?: true;
 }
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const set = (index: number): PlainInstr => ({ op: "local.set", index });
@@ -52,7 +64,7 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): NeutralInst
  * initial shape is known. (#8130) An object linked to an entry answers it.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): NeutralInstr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
+  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(cursor, d.partialObjectShapes)),
   ...entryLink(d, cursor, [
     ...object(d, cursor),
     { op: "record.get", type: d.objectTypeIdx, field: 0 },
@@ -74,38 +86,49 @@ const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Ne
   { op: "i32.eqz" },
   { op: "i32.and" },
 ];
-/** (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, else `link`. */
+/** Whether an ordinary object of the realm may link to an entry ({@link entryLink}). */
+export const linksEntries = (d: BuiltinFunctionPrototypeOperands): boolean =>
+  d.functionHeirs === true || entryLinkedObjects(d).length > 0;
+/**
+ * (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, or (#9317)
+ * %Function.prototype% for one with the brand of its heirs, else `link`.
+ */
 export const entryLink = (
   d: BuiltinFunctionPrototypeOperands,
   cursor: number,
   link: NeutralInstr[],
 ): NeutralInstr[] => {
-  const linked = entryLinkedObjects(d);
-  if (linked.length === 0) return link;
+  if (!linksEntries(d)) return link;
+  const answeredWhere = (isLinked: NeutralInstr[], entry: number): NeutralInstr[] => [
+    ...isLinked,
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        ...unresolvedLink(d, cursor),
+        {
+          op: "if",
+          blockType: empty,
+          then: [{ op: "global.get", index: entry }, { op: "value.from_object" }, { op: "br", depth: 2 }],
+        },
+      ],
+    },
+  ];
+  const isObject = (held: number): NeutralInstr[] => [
+    ...object(d, cursor),
+    { op: "global.get", index: held },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
+    { op: "object.same" },
+  ];
+  const isHeir = testBrand(objectFlags(d.objectTypeIdx, [get(cursor)]), REALM_BRAND.functionHeir);
   return [
     {
       op: "block",
       blockType: { kind: "val", type: { kind: "externref" } },
       body: [
-        ...linked.flatMap(({ object: linkedObject, entry }): NeutralInstr[] => [
-          ...object(d, cursor),
-          { op: "global.get", index: linkedObject },
-          { op: "value.to_object" },
-          { op: "object.as", type: d.objectTypeIdx },
-          { op: "object.same" },
-          {
-            op: "if",
-            blockType: empty,
-            then: [
-              ...unresolvedLink(d, cursor),
-              {
-                op: "if",
-                blockType: empty,
-                then: [{ op: "global.get", index: entry }, { op: "value.from_object" }, { op: "br", depth: 2 }],
-              },
-            ],
-          },
-        ]),
+        ...entryLinkedObjects(d).flatMap((linked) => answeredWhere(isObject(linked.object), linked.entry)),
+        ...(d.functionHeirs ? answeredWhere(isHeir, d.entries[0]!.singleton) : []),
         ...link,
       ],
     },
@@ -129,9 +152,7 @@ export function ordinaryParent(
       op: "if",
       blockType: empty,
       then: [
-        get(cursor),
-        { op: "global.get", index: d.objectPrototype },
-        call(d.sameValue),
+        ...isHeldObject([get(cursor)], [{ op: "global.get", index: d.objectPrototype }]),
         ...object(d, cursor),
         { op: "record.get", type: d.objectTypeIdx, field: 4 },
         n(128),
