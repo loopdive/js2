@@ -2830,6 +2830,14 @@
       "nextBoundary": "Frontend emit helper for the realm's own-data-property define (object literal members, eval globals, array rest); separate the realm contract binding from the pure IR call when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/dynamic/bigint-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9179",
+      "nextBoundary": "Checker-and-source proof of which values are no BigInt (#9179); moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/iteration-array.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5262,12 +5270,12 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/run-realm-jobs.ts",
+      "path": "src/ir/realm/bridge-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "3518-coordinator",
-      "nextBoundary": "Recognizes one call by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
+      "nextBoundary": "Recognizes the calls of the value bridge by name in the source tree; moves with the frontend half of module-init-chunk-lowering.ts."
     },
     {
       "path": "src/ir/modules/module-init-chunk-lowering.ts",
@@ -5598,12 +5606,28 @@
       "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/check-proofs.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9356",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-passes",
       "owner": "8891",
       "nextBoundary": "The pass takes the operand renaming of inline-small.ts, which reads the mixed src/ir/nodes.ts aliases. Move that renaming to the core node module first."
+    },
+    {
+      "path": "src/ir/passes/new-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9356",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
       "path": "src/ir/passes/hoist-invariants.ts",
@@ -7104,6 +7128,14 @@
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: replaces an importable module that cannot be linked before the program is compiled (#8894)."
     },
     {
+      "path": "src/test262/compile-realm-library.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8759",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it compiles through (#8759)."
+    },
+    {
       "path": "src/test262/prepared-dead-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7342,6 +7374,30 @@
       "destination": "frontend-ts",
       "owner": "9238",
       "nextBoundary": "What the index proof of `src/ir/analysis/index-bounds/` knows about number vectors (#9238); moves with `src/ir/dynamic/source-number-vectors.ts`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/linear.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9337",
+      "nextBoundary": "The quantities an expression names, products of variables among them, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/definitions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9337",
+      "nextBoundary": "Names that stand for the expression they were declared with, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
+    },
+    {
+      "path": "src/ir/analysis/index-bounds/tables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9337",
+      "nextBoundary": "Places in tables that lie in one plain array, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
     },
     {
       "path": "src/ir/analysis/index-bounds/values.ts",
@@ -7832,6 +7888,11 @@
     },
     {
       "path": "src/ir/program/dynamic-function-methods.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-host-callbacks.ts",
       "state": "clean",
       "layer": "ir-program"
     },

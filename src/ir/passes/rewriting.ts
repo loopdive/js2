@@ -1,20 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What the passes share that rewrite the instructions of a function one by one, nested buffers included. */
-import {
-  asValueId,
-  mapArray,
-  mapNestedBuffers,
-  type IrBlock,
-  type IrFunction,
-  type IrInstr,
-  type IrInstrBinary,
-  type IrInstrConst,
-  type IrInstrIf,
-  type IrInstrSelect,
-  type IrInstrUnary,
-  type IrType,
-  type IrValueId,
-} from "../core/nodes.js";
+import { mapArray, mapNestedBuffers, type IrBlock, type IrFunction, type IrInstr } from "../core/nodes.js";
 
 /** Adds to `out` what `instr` becomes, whose buffers already are rewritten. */
 type RewriteInstr = (instr: IrInstr, out: IrInstr[]) => void;
@@ -36,28 +22,3 @@ export const rewriteBlocks = ({ blocks }: IrFunction, rewrite: RewriteInstr): re
     const instrs = rewriteBuffer(block.instrs, rewrite);
     return instrs === block.instrs ? block : { ...block, instrs };
   });
-
-/** An instruction, or one that has yet to get its answer. */
-export type Computation =
-  | IrInstr
-  | Pick<IrInstrBinary, "kind" | "op" | "lhs" | "rhs">
-  | Pick<IrInstrConst, "kind" | "value">
-  | Pick<IrInstrIf, "kind" | "cond" | "then" | "thenValue" | "else" | "elseValue">
-  | Pick<IrInstrSelect, "kind" | "condition" | "whenTrue" | "whenFalse">
-  | Pick<IrInstrUnary, "kind" | "op" | "rand">;
-
-/** The new values of a function. */
-export class FreshValues {
-  constructor(public count: number) {}
-
-  next(): IrValueId {
-    return asValueId(this.count++);
-  }
-
-  /** Emits what computes a new value for `user`. */
-  answer(computation: Computation, resultType: IrType, { site }: Pick<IrInstr, "site">, out: IrInstr[]): IrValueId {
-    const result = this.next();
-    out.push({ ...computation, result, resultType, site } as IrInstr);
-    return result;
-  }
-}

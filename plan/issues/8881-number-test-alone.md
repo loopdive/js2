@@ -28,7 +28,8 @@ arithmetic and bitwise operand on untyped values paid for that.
 
 `toNumber` in `dynamic-value-chains.ts`: the site tests for a Number alone and unboxes it. The shared function
 (`__to_number_slow`) converts every other kind, the primitives included. Where the program cannot share the conversion (it
-holds Symbols), the other kinds are converted at the site, after the test for a Number.
+holds Symbols), the other kinds are converted at the site, after the test for a Number. (#9380 ended that
+exception.)
 
 **Acceptance:** node's answers for every pair of kinds, the left operand converted first; one test and one call at a site.
 

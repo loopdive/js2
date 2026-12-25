@@ -11,80 +11,62 @@ import type { IrBodyLoweringContext } from "./body-context.js";
 import { bufferHasBrLabel } from "./buffer-walks.js";
 import { lowerIrTypeToValType } from "./value-types.js";
 
-export function emitIfInstr<S>(instr: Extract<IrInstr, { kind: "if" }>, ctx: IrBodyLoweringContext<S>, out: S): void {
-  const { func, resolver, emitter, emitValue, emitBufferAsStatements, ctrlStack } = ctx;
-
-  // (#1392) Value-producing short-circuiting if/else. Lowers to:
-  //   <cond>
-  //   if (result T)
-  //     <then arm instrs (SSA materialisation rules)>
-  //     <emit thenValue tree-style — leaves value on stack>
-  //   else
-  //     <else arm instrs>
-  //     <emit elseValue tree-style>
-  //   end
-  // Each arm's last stack-top becomes the if-block's result; the
-  // outer SSA `result` is bound by the caller's `local.set`
-  // (handled by `emitBlockBody` since this instr has a result).
-  if (instr.resultType === null) {
-    throw new Error(`ir/lower: IrInstrIf without resultType (${func.name})`);
-  }
-  const armResultType = lowerIrTypeToValType(instr.resultType, resolver, func.name);
-  const blockType: BlockType = { kind: "val", type: armResultType };
-
-  // #1584 (a0-tail): the value-producing `if` IS in the bytecode subset
-  // (`emitter.emitIf` realizes it on every backend). So each arm is built
-  // into its OWN sink via `emitter.newSink()` (type S) and handed to
-  // `emitIf`.
-
-  // 1. Emit cond.
-  emitValue(instr.cond, out);
-
-  // 2. THEN arm. (#2952 slice 2 — each arm is one structured Wasm
-  // frame; push a plain CtrlFrame so any br.label nested in the arm
-  // derives the correct depth. Byte-inert for arms without one.)
-  const thenBody: S = emitter.newSink();
-  ctrlStack.push({ kind: "plain" });
-  emitBufferAsStatements(instr.then, thenBody);
-  emitValue(instr.thenValue, thenBody);
-  ctrlStack.pop();
-
-  // 3. ELSE arm.
-  const elseBody: S = emitter.newSink();
-  ctrlStack.push({ kind: "plain" });
-  emitBufferAsStatements(instr.else, elseBody);
-  emitValue(instr.elseValue, elseBody);
-  ctrlStack.pop();
-
-  // 4. Wrap in `if (result T) ... else ... end`.
-  emitter.emitIf(blockType, thenBody, elseBody, out);
+/**
+ * An arm in its own sink, which every backend's `emitIf` takes, with `value` on the stack at its end. It is one structured
+ * Wasm frame, so a `br.label` inside counts a plain frame.
+ */
+function emitArm<S>(buffer: readonly IrInstr[], value: IrValueId | null, ctx: IrBodyLoweringContext<S>): S {
+  const body: S = ctx.emitter.newSink();
+  ctx.ctrlStack.push({ kind: "plain" });
+  ctx.emitBufferAsStatements(buffer, body);
+  if (value !== null) ctx.emitValue(value, body);
+  ctx.ctrlStack.pop();
+  return body;
 }
 
-// #2952 slice 2 — statement-level if (void arms, else may be empty).
-// Each arm is one structured Wasm frame → one plain CtrlFrame so a
-// br.label inside an arm counts it toward its depth.
-export function emitIfStatementInstr<S>(
-  instr: Extract<IrInstr, { kind: "if.stmt" }>,
+/**
+ * An `if` with a rare arm ends a block of its own, where the backend finds the condition and the arms together
+ * (`wasm/physical/rare-arms.ts`).
+ */
+function emitBranch<S>(
+  instr: Extract<IrInstr, { kind: "if" | "if.stmt" }>,
+  blockType: BlockType,
   ctx: IrBodyLoweringContext<S>,
   out: S,
 ): void {
-  const { emitter, emitValue, emitBufferAsStatements, ctrlStack } = ctx;
-
-  emitValue(instr.cond, out);
-  const thenBody: S = emitter.newSink();
-  ctrlStack.push({ kind: "plain" });
-  emitBufferAsStatements(instr.then, thenBody);
-  ctrlStack.pop();
-  const elseBody: S = emitter.newSink();
-  if (instr.else.length > 0) {
-    ctrlStack.push({ kind: "plain" });
-    emitBufferAsStatements(instr.else, elseBody);
-    ctrlStack.pop();
+  const { emitter, emitValue, ctrlStack } = ctx;
+  const [thenValue, elseValue] = instr.kind === "if" ? [instr.thenValue, instr.elseValue] : [null, null];
+  const emitInto = (sink: S): void => {
+    emitValue(instr.cond, sink);
+    const then = emitArm(instr.then, thenValue, ctx);
+    emitter.emitIf(blockType, then, emitArm(instr.else, elseValue, ctx), sink, instr.rare);
+  };
+  if (!instr.rare) {
+    emitInto(out);
+    return;
   }
-  // Empty-else encodes as a bare `if ... end` (binary.ts omits the
-  // else opcode for an empty arm under an empty blocktype).
-  emitter.emitIf({ kind: "empty" }, thenBody, elseBody, out);
+  const body: S = emitter.newSink();
+  ctrlStack.push({ kind: "plain" });
+  emitInto(body);
+  ctrlStack.pop();
+  emitter.emitBlock(blockType, body, out);
 }
+
+/** (#1392) An `if` whose arms each leave the result on the stack. The caller binds it. */
+export function emitIfInstr<S>(instr: Extract<IrInstr, { kind: "if" }>, ctx: IrBodyLoweringContext<S>, out: S): void {
+  const { func, resolver } = ctx;
+  if (instr.resultType === null) {
+    throw new Error(`ir/lower: IrInstrIf without resultType (${func.name})`);
+  }
+  emitBranch(instr, { kind: "val", type: lowerIrTypeToValType(instr.resultType, resolver, func.name) }, ctx, out);
+}
+
+/** (#2952) An `if` without a result. An empty else arm encodes as a bare `if ... end`. */
+export const emitIfStatementInstr = <S>(
+  instr: Extract<IrInstr, { kind: "if.stmt" }>,
+  ctx: IrBodyLoweringContext<S>,
+  out: S,
+): void => emitBranch(instr, { kind: "empty" }, ctx, out);
 
 // #2952 slice 4 — switch over literal tests: the block-per-case
 // ladder documented on IrInstrSwitch (nodes.ts). Dispatch is an

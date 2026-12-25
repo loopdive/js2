@@ -29,18 +29,9 @@ import type {
   IrSlotDef,
   IrValueId,
 } from "../core/nodes.js";
-import { irVal } from "../core/types.js";
-import { FreshValues, rewriteBlocks } from "./rewriting.js";
-
-const I32 = irVal({ kind: "i32" });
-const I64 = irVal({ kind: "i64" });
-const F64 = irVal({ kind: "f64" });
-
-/**
- * Added to an integer below 2^51, it gives an f64 whose low 32 bits are the ones of the integer. Any other number gives
- * some low 32 bits, so converting them back tells whether they are the number.
- */
-const INTEGER_BIAS = 2 ** 52 + 2 ** 51;
+import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
+import { I64, NewValues } from "./new-values.js";
+import { rewriteBlocks } from "./rewriting.js";
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);
@@ -59,7 +50,7 @@ class IndexConverting {
   private readonly slots: ReadonlyMap<number, IrSlotDef>;
   /** The i64 beside each number that is some steps away from a variable. */
   private readonly indexes = new Map<IrValueId, IrValueId>();
-  private readonly fresh: FreshValues;
+  private readonly added: NewValues;
 
   constructor(
     private readonly fn: IrFunction,
@@ -74,13 +65,13 @@ class IndexConverting {
         { index: first + at, name: `${fn.slots![slot]!.name}$index`, type: { kind: "i64" } },
       ]),
     );
-    this.fresh = new FreshValues(fn.valueCount);
+    this.added = new NewValues(fn.valueCount);
   }
 
   apply(): IrFunction {
     const { fn } = this;
     const blocks = rewriteBlocks(fn, this.rewrite);
-    return { ...fn, blocks, slots: [...(fn.slots ?? []), ...this.slots.values()], valueCount: this.fresh.count };
+    return { ...fn, blocks, slots: [...(fn.slots ?? []), ...this.slots.values()], valueCount: this.added.valueCount };
   }
 
   private readonly rewrite = (instr: IrInstr, out: IrInstr[]): void => {
@@ -100,7 +91,7 @@ class IndexConverting {
   private readIndex(read: IrInstrSlotRead, out: IrInstr[]): void {
     const slot = this.slots.get(read.slotIndex);
     if (!slot) return;
-    const result = this.fresh.next();
+    const result = this.added.next();
     out.push({ ...read, slotIndex: slot.index, result, resultType: I64 });
     this.indexes.set(read.result!, result);
   }
@@ -115,14 +106,14 @@ class IndexConverting {
   private moveIndex(number: IrValueId, { from, by }: IndexStep, user: IrInstr, out: IrInstr[]): void {
     const lhs = this.indexes.get(from);
     if (lhs === undefined) return;
-    const { fresh } = this;
-    const unknown = this.constant(NO_INDEX, user, out);
-    const cond = fresh.answer({ kind: "binary", op: "i64.eq", lhs, rhs: unknown }, I32, user, out);
+    const { added } = this;
+    const unknown = added.constantWide(NO_INDEX, user, out);
+    const cond = added.word({ kind: "binary", op: "i64.eq", lhs, rhs: unknown }, user, out);
     const [then, otherwise]: IrInstr[][] = [[], []];
     const thenValue = this.indexOf(number, user, then);
-    const rhs = this.constant(BigInt(by), user, otherwise);
-    const elseValue = fresh.answer({ kind: "binary", op: "i64.add", lhs, rhs }, I64, user, otherwise);
-    const moved = fresh.answer({ kind: "if", cond, then, thenValue, else: otherwise, elseValue }, I64, user, out);
+    const rhs = added.constantWide(BigInt(by), user, otherwise);
+    const elseValue = added.wide({ kind: "binary", op: "i64.add", lhs, rhs }, user, otherwise);
+    const moved = added.wide({ kind: "if", cond, then, thenValue, else: otherwise, elseValue }, user, out);
     this.indexes.set(number, moved);
   }
 
@@ -154,22 +145,22 @@ class IndexConverting {
 
   /** The i64 of a number that nothing is known of. */
   private indexOf(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
-    const { fresh } = this;
+    const { added } = this;
     const bits = this.biasedBits(number, user, out);
-    const word = fresh.answer({ kind: "unary", op: "i32.wrap_i64", rand: bits }, I32, user, out);
-    const back = fresh.answer({ kind: "unary", op: "f64.convert_i32_s", rand: word }, F64, user, out);
-    const condition = fresh.answer({ kind: "binary", op: "f64.eq", lhs: back, rhs: number }, I32, user, out);
+    const word = added.word({ kind: "unary", op: "i32.wrap_i64", rand: bits }, user, out);
+    const back = added.number({ kind: "unary", op: "f64.convert_i32_s", rand: word }, user, out);
+    const condition = added.word({ kind: "binary", op: "f64.eq", lhs: back, rhs: number }, user, out);
     const whenTrue = this.widened("i64.extend_i32_s", word, user, out);
-    const whenFalse = this.constant(NO_INDEX, user, out);
-    return fresh.answer({ kind: "select", condition, whenTrue, whenFalse }, I64, user, out);
+    const whenFalse = added.constantWide(NO_INDEX, user, out);
+    return added.wide({ kind: "select", condition, whenTrue, whenFalse }, user, out);
   }
 
   /** An i64 with the low 32 bits of an int32 `number`, and with any others for another number. */
   private biasedBits(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
-    const { fresh } = this;
-    const bias = fresh.answer({ kind: "const", value: { kind: "f64", value: INTEGER_BIAS } }, F64, user, out);
-    const biased = fresh.answer({ kind: "binary", op: "f64.add", lhs: number, rhs: bias }, F64, user, out);
-    return fresh.answer({ kind: "unary", op: "i64.reinterpret_f64", rand: biased }, I64, user, out);
+    const { added } = this;
+    const bias = added.constantNumber(INTEGER_BIAS, user, out);
+    const biased = added.number({ kind: "binary", op: "f64.add", lhs: number, rhs: bias }, user, out);
+    return added.wide({ kind: "unary", op: "i64.reinterpret_f64", rand: biased }, user, out);
   }
 
   private widened(
@@ -178,10 +169,6 @@ class IndexConverting {
     user: IrInstr,
     out: IrInstr[],
   ): IrValueId {
-    return this.fresh.answer({ kind: "unary", op, rand: word }, I64, user, out);
-  }
-
-  private constant(value: bigint, user: IrInstr, out: IrInstr[]): IrValueId {
-    return this.fresh.answer({ kind: "const", value: { kind: "i64", value } }, I64, user, out);
+    return this.added.wide({ kind: "unary", op, rand: word }, user, out);
   }
 }

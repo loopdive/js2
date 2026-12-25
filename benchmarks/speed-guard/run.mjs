@@ -14,6 +14,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 
 import { build } from "esbuild";
@@ -112,9 +113,12 @@ async function compare(program, base, head) {
   }
 }
 
-/** The Octane sources are downloaded. Without them Acorn alone is measured: GitHub's trouble is not the PR's. */
+/** What CI's cache lacks is downloaded. Without the sources Acorn alone is measured: GitHub's trouble is not the PR's. */
 async function octaneAvailable() {
-  for (let attempt = 0; attempt < 3; attempt++) if ((await ensureOctaneSources()).bad.length === 0) return true;
+  for (const pause of [0, 5_000, 20_000]) {
+    await setTimeout(pause);
+    if ((await ensureOctaneSources()).bad.length === 0) return true;
+  }
   console.log("::warning::The Octane sources could not be downloaded, only Acorn is measured.");
   return false;
 }

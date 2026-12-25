@@ -357,8 +357,17 @@ export interface ProgramObjects {
   readonly createsFromPrototype: boolean;
   /** (#9240) The program holds a module namespace object, whose exports a define may not change (`allowsChange`). */
   readonly moduleNamespaces?: true;
-  /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
+  /**
+   * (#8211) Object's or Reflect's `setPrototypeOf`, or (#9372) a write of `__proto__`, may run: an object's [[Prototype]]
+   * may not be the one it was made with.
+   */
   readonly setsPrototypeOf: boolean;
+  /**
+   * (#9372) Object.prototype may own another `__proto__` than the realm's accessor: the source defines a member by the
+   * key or by one it does not spell (`Object.defineProperty(Object.prototype, "__proto__", d)`), or deletes one by the
+   * key, after which a write makes a data property.
+   */
+  readonly redefinesRootProto?: true;
   /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
   readonly recompilesRegExp?: true;
   /** (#8692) The source may name an object's `maxByteLength`, the option that makes a buffer resizable or growable (`dynamic-buffer.ts`). */
@@ -367,6 +376,8 @@ export interface ProgramObjects {
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
   readonly schedulesAgents?: true;
+  /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
+  readonly tracksRejections?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }
@@ -622,6 +633,7 @@ export function carrierKindOf(
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.date-iso-string" ||
+    feature === "js.object.date-part-text" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||
     feature === "js.object.try-cursor-slice-advance" ||

@@ -21,10 +21,17 @@ export interface PreludeTarget {
   /** A local's type annotation, which JavaScript does without. */
   readonly annotation: (type: string) => string;
   readonly names: (pattern: RegExp) => boolean;
+  /** Carries the text of `any` values in and out. */
+  readonly text: (helper: HelperWriter) => string;
 }
 
 export function preludeTarget(js: boolean, names: PreludeTarget["names"]): PreludeTarget {
-  return { helper: helperWriter(js), annotation: (type) => (js ? "" : `: ${type}`), names };
+  return {
+    helper: helperWriter(js),
+    annotation: (type) => (js ? "" : `: ${type}`),
+    names,
+    text: (helper) => textHelpers(helper, "any"),
+  };
 }
 
 /** A JavaScript entry carries the parameter types as JSDoc. */
@@ -40,7 +47,7 @@ function helperWriter(js: boolean): HelperWriter {
 }
 
 /** Carries a string in or out as one code unit per call. */
-export function textHelpers({ helper }: PreludeTarget, value: "any" | "string"): string {
+export function textHelpers(helper: HelperWriter, value: "any" | "string"): string {
   return [
     `let ${B}text = "";\n`,
     helper("text_start", {}, "void", `${B}text = "";`),
@@ -80,7 +87,7 @@ export function valueHelpers(target: PreludeTarget): string {
   const typedArrays = usedTypedArrays(target.names);
   const kinds = new Set<number>(builtins.map(({ kind }) => kind));
   return [
-    textHelpers(target, "any"),
+    target.text(target.helper),
     kindHelper(target, [
       { kind: K.error, test: "v instanceof Error" },
       ...builtins,

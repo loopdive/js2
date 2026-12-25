@@ -36,6 +36,8 @@
 
 ### Changed
 
+- With `ir: true`, strings pass between JavaScript and the module 12 times faster on the way
+  in and 7 times faster on the way out (1,024 characters, Node 22, WasmGC and linear memory).
 - The command line refuses a program that needs a Node module js2 does not have, such as
   `node:crypto`, and names the module. It wrote a module that could not start.
   `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
