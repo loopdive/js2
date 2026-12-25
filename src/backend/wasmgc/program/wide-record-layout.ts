@@ -38,7 +38,7 @@ export interface WideLayout extends NativeReceiverSlots {
   readonly record: number;
   /** The keys of one shape by their slots. */
   readonly keys: number;
-  /** The slot where a key was found last. */
+  /** The two slots where a key was found last. */
   readonly place: number;
   /** The record's own two fields follow those of the ordinary object. */
   readonly shapeField: number;
@@ -124,7 +124,7 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
       name: "$WidePlace",
       final: true,
       superTypeIdx: -1,
-      fields: [field("slot", i32, true)],
+      fields: [field("last", i32, true), field("before", i32, true)],
     },
   ];
 }

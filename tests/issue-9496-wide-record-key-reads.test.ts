@@ -55,6 +55,10 @@ for (var i = 0; i < others.length; i++) { both(others[i]); both(make(0)); }
 for (var i = 0; i < 4; i++) { var o = new (makers[3])(i); put(o.run(1)); o.n += 2; put(o.n); o.n++; put(o.run(o.n)); }`,
   ],
   [
+    "arrays are pushed and popped beside records",
+    `make(0); var list = []; for (var i = 0; i < 5; i++) { list.push(make(i % 3)); put(list.length); } both(list.pop()); both(list[1]); put(list.length);`,
+  ],
+  [
     "a key that a parameter brings",
     `var pick = held(function (o, k) { if (k === undefined) k = "a"; return o[k]; });
 for (var i = 0; i < 6; i++) put(pick(make(i % 3)) + "," + pick(make(i % 3), "b") + "," + pick(make(i % 3), "none"));`,

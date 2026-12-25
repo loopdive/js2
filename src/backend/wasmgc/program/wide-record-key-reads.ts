@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9496) A read of a literal key from a wide record, by its slot. Every key remembers the slot it was found in last, and
+// (#9496) A read of a literal key from a wide record, by its slot. Every key remembers the slots it was found in last, and
 // a shape knows the key of each slot, so one comparison replaces the search by hash. Objects of different constructors
 // share the answer where they hold the key in the same slot.
 import {
   globalGet,
   i32Const as n,
-  i32Local,
-  ifEmpty,
   localGet as get,
+  localSet as set,
   localSlotTable,
   localTee as tee,
   nullableRef,
@@ -17,7 +16,6 @@ import {
   recordGet,
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import { atPosition, SOURCE_POS } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -28,49 +26,87 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { projectionRewriter } from "./closed-projection.js";
 import { literalPropertyKey } from "./literal-property-key.js";
-import { literalLocals } from "./receiver-helper-sites.js";
+import { literalOperands } from "./receiver-helper-sites.js";
 import { guardLiveRecord } from "./record-table-reads.js";
-import { hashOf, loadWideValue, SHAPE, type WideLayout } from "./wide-record-layout.js";
-import { ABSENT } from "./wide-record-shapes.js";
+import { accessLocals, hashedKey, readBody } from "./wide-record-access.js";
+import { loadWideValue, SHAPE, type WideLayout } from "./wide-record-layout.js";
 
 const miss = { op: "br_if", depth: 0 } as const;
 const ret = { op: "return" } as const;
 const eqz = { op: "i32.eqz" } as const;
+const isNull = { op: "object.is_null" } as const;
 const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
 
 /** A fused read takes a mark where a plain Get takes the receiver, which is the object itself in the reads here. */
-export interface GeneralRead {
+interface GeneralRead {
   readonly kind: "fused" | "get";
   readonly index: number;
+  /** The same read without its own test for a wide record. */
+  readonly ordinary: number;
 }
 
-/** A general read, and the function that looks in the remembered slot first. */
-export type KeyRead = GeneralRead & { readonly reader: number };
+/** A general read, and the function that looks in the remembered slots first. */
+type KeyRead = GeneralRead & { readonly reader: number };
 
 const [OBJECT, KEY, PLACE] = [0, 1, 2];
+/** The fields of a place. */
+const [LAST, BEFORE] = [0, 1];
 
-/** (object, key, place): Get of a literal key, in the slot in `place` first. What is no record asks the `general` read. */
+/**
+ * (object, key, place): Get of a literal key. The two slots in `place` come first, so a read that meets two kinds of
+ * objects in turns searches neither.
+ */
 export function wideKeyReader(
   d: WideLayout,
   typeIdx: number,
-  slotOf: number,
-  ordinaryGet: number,
+  calls: { readonly slot: number; readonly get: number },
   general: GeneralRead,
 ): WasmFunction<NeutralInstr> {
-  const { at, locals } = localSlotTable(3, {
-    owner: { name: "wide", type: nullableRef(d.record) },
+  const first = 3;
+  const access = accessLocals(d, first);
+  const { at } = access;
+  const { at: own, locals } = localSlotTable(first + access.locals.length, {
     shape: { name: "shape", type: nullableRef(d.shape) },
     keys: { name: "keys", type: nullableRef(d.keys) },
-    slot: i32Local("slot"),
   });
-  const key: NeutralInstr[] = [get(KEY), objectAs(d.hashedString)];
-  const proto: NeutralInstr[] = [get(at.owner), recordGet(d.object, OBJECT_FIELD.proto)];
-  const load: NeutralInstr[] = [...loadWideValue(d, at.owner, at.slot), ret];
+  const ask = (funcIdx: number): NeutralInstr[] => [
+    get(OBJECT),
+    get(KEY),
+    general.kind === "fused" ? n(0) : get(OBJECT),
+    { op: "call", funcIdx },
+  ];
+  const slotIn = (field: number): NeutralInstr[] => [get(PLACE), recordGet(d.place, field)];
+  const tryPlace = (field: number): NeutralInstr =>
+    block([
+      ...slotIn(field),
+      tee(at.slot),
+      get(own.keys),
+      { op: "sequence.length" },
+      { op: "i32.ge_u" },
+      miss,
+      get(own.keys),
+      get(at.slot),
+      { op: "sequence.get", type: d.keys },
+      get(KEY),
+      { op: "object.same" },
+      eqz,
+      miss,
+      ...loadWideValue(d, at.owner, at.slot),
+      ret,
+    ]);
+  const remember: NeutralInstr[] = [
+    get(PLACE),
+    ...slotIn(LAST),
+    recordSet(d.place, BEFORE),
+    get(PLACE),
+    get(at.slot),
+    recordSet(d.place, LAST),
+  ];
   return {
     name: "__read_wide_key",
     typeIdx,
     exported: false,
-    locals,
+    locals: [...access.locals, ...locals],
     body: [
       block([
         get(OBJECT),
@@ -81,56 +117,23 @@ export function wideKeyReader(
         objectAs(d.record),
         tee(at.owner),
         recordGet(d.record, d.shapeField),
-        tee(at.shape),
-        { op: "object.is_null" },
+        tee(own.shape),
+        isNull,
         miss,
+        get(own.shape),
+        recordGet(d.shape, SHAPE.keys),
+        set(own.keys),
+        tryPlace(LAST),
+        tryPlace(BEFORE),
         block([
-          get(PLACE),
-          recordGet(d.place, 0),
-          tee(at.slot),
-          get(at.shape),
-          recordGet(d.shape, SHAPE.keys),
-          tee(at.keys),
-          { op: "sequence.length" },
-          { op: "i32.ge_u" },
-          miss,
-          get(at.keys),
-          get(at.slot),
-          { op: "sequence.get", type: d.keys },
-          get(KEY),
-          { op: "object.same" },
-          eqz,
-          miss,
-          ...load,
+          ...guardLiveRecord(d, OBJECT, at.owner),
+          ...hashedKey(d, at),
+          ...readBody(d, at, calls, { kind: "get", get: calls.get, receiver: OBJECT }, remember),
         ]),
-        ...guardLiveRecord(d, OBJECT, at.owner),
-        get(at.shape),
-        ...key,
-        ...key,
-        hashOf(d),
-        { op: "call", funcIdx: slotOf },
-        tee(at.slot),
-        n(0),
-        { op: "i32.ge_s" },
-        ifEmpty<NeutralInstr>([get(PLACE), get(at.slot), recordSet(d.place, 0), ...load]),
-        // The general read would search the shape once more before it asks the prototype.
-        get(at.slot),
-        n(ABSENT),
-        { op: "i32.ne" },
-        miss,
-        ...proto,
-        { op: "object.is_null" },
-        miss,
-        ...proto,
-        get(KEY),
-        get(OBJECT),
-        { op: "call", funcIdx: ordinaryGet },
+        ...ask(general.index),
         ret,
       ]),
-      get(OBJECT),
-      get(KEY),
-      general.kind === "fused" ? n(0) : get(OBJECT),
-      { op: "call", funcIdx: general.index },
+      ...ask(general.ordinary),
     ],
   };
 }
@@ -148,7 +151,7 @@ export function readKeysBySlot<M extends PhysicalModuleStorage<NeutralInstr>>(
   const placeOf = (key: number): number => {
     const known = places.get(key);
     if (known !== undefined) return known;
-    const init: NeutralInstr[] = [n(0), { op: "record.new", type: d.place }];
+    const init: NeutralInstr[] = [n(0), n(0), { op: "record.new", type: d.place }];
     const place = globals.push({ name: "widePlace", type: nullableRef(d.place), mutable: false, init }) - 1;
     places.set(key, place);
     return place;
@@ -157,17 +160,13 @@ export function readKeysBySlot<M extends PhysicalModuleStorage<NeutralInstr>>(
   const functions = mod.functions.map((fn, index) => {
     if (own.has(index)) return fn;
     const type = signatures[fn.typeIdx]!.definition as FuncTypeDef;
-    let locals: ReturnType<typeof literalLocals> | undefined;
+    const literalOf = literalOperands(fn);
     /** The literal key of the read at `i`. A parameter can hold another key than the function's writes to it say. */
     const literalKey = (ops: readonly NeutralInstr[], i: number, { kind }: KeyRead): number | undefined => {
       const [object, key, last] = [ops[i - 3], ops[i - 2], ops[i - 1]];
       if (kind === "fused" ? last?.op !== "i32.const" : !sameLocal(object, last)) return;
-      const global =
-        key?.op === "global.get"
-          ? key.index
-          : key?.op === "local.get" && key.index >= type.params.length
-            ? (locals ??= literalLocals(fn)).get(key.index)
-            : undefined;
+      if (key?.op === "local.get" && key.index < type.params.length) return;
+      const global = literalOf(key);
       return global !== undefined && literalPropertyKey(mod.globals[global], d.hashedString) ? global : undefined;
     };
     const rewrite = projectionRewriter((ops, child) => {

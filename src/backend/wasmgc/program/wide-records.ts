@@ -56,7 +56,7 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
 ): {
   readonly module: M;
   readonly fast: Block;
-  readonly inlineSites?: (complete: M) => M;
+  readonly readKeys?: (complete: M) => M;
 } {
   const old = { module: mod, fast };
   const source = slots.records;
@@ -105,15 +105,13 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   };
   const root = add((type) => wideRoot(d, type, shapeGlobals), [owner], shape);
 
-  const keyReads = (
-    [
-      { kind: "fused", index: reads.fused },
-      { kind: "get", index: reads.get },
-    ] as const
-  ).map((read) => ({
-    ...read,
-    reader: add((type) => wideKeyReader(d, type, calls.slot, reads.get, read), [any, any, nullableRef(d.place)], any),
-  }));
+  const keyReads = [{ kind: "fused", index: reads.fused } as const, { kind: "get", index: reads.get } as const].map(
+    (read) => {
+      const general = { ...read, ordinary: functions.push({ ...functions[read.index]!, exported: false }) - 1 };
+      const reader = (type: number) => wideKeyReader(d, type, { slot: calls.slot, get: reads.get }, general);
+      return { ...general, reader: add(reader, [any, any, nullableRef(d.place)], any) };
+    },
+  );
 
   const signatures = indexPhysicalTypes(types).entries;
   const rewrite = (index: number | undefined, change: (fn: Fn, type: FuncTypeDef) => Fn) => {
@@ -139,6 +137,6 @@ export function wideRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   return {
     module: { ...mod, types, functions, globals },
     fast: guarded,
-    inlineSites: (complete) => readKeysBySlot(complete, d, keyReads),
+    readKeys: (complete) => readKeysBySlot(complete, d, keyReads),
   };
 }
