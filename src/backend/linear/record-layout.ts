@@ -36,6 +36,8 @@ export interface RecordLayout {
   readonly size: number;
   readonly fields: readonly FieldLayout[];
   readonly words: readonly ConstantWord[];
+  /** A cache has room for the next one in a list (`weak-records.ts`). */
+  readonly link?: FieldLayout;
 }
 export interface SequenceLayout {
   /** The first element; element `n` lies `n * elementSize` behind it. */
@@ -134,7 +136,10 @@ export class Layouts {
       if (!placed) size = offset + SIZES[storage];
       fields.push(placed ?? { offset, storage });
     }
-    return { size, fields, words: placement?.words ?? parent?.words ?? [] };
+    const plan = { fields, words: placement?.words ?? parent?.words ?? [] };
+    if (role !== "cache") return { ...plan, size };
+    const offset = align(size, SIZES.i32);
+    return { ...plan, size: offset + SIZES.i32, link: { offset, storage: "i32" } };
   }
 }
 

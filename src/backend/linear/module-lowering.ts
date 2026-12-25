@@ -33,6 +33,7 @@ import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
+import { WeakRecords } from "./weak-records.js";
 
 /** What the module begins with. */
 interface LinearStart {
@@ -98,6 +99,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   };
   readonly #image: StaticImage;
   readonly #allocator: BumpAllocator;
+  readonly #caches: WeakRecords;
   readonly #host: HostRegions;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
@@ -114,7 +116,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
+    this.#caches = new WeakRecords(this, this.types, this.layouts);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, this.#caches);
     const calls = new CallGraph(program);
     this.allocating = new AllocatingCode(program, this.types, calls);
     this.loopFields = new LoopFields(program, this.types, calls);
@@ -167,6 +170,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const image = heap.image(room);
     if (!image) return undefined;
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
+    // The records of a list are static, so their addresses stay.
+    for (const index of this.#caches.globals) globals.set(index, global(index));
     return { image, globals };
   }
 
