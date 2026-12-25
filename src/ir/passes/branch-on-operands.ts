@@ -18,6 +18,7 @@ import {
   type IrLabelId,
   type IrValueId,
 } from "../core/nodes.js";
+import { labelRangeOf } from "../core/labels.js";
 import { forEachBodyInstruction } from "../core/node-questions.js";
 import { irVal } from "../core/types.js";
 import { rewriteBlocks } from "./rewriting.js";
@@ -55,15 +56,15 @@ class OperandBranches {
   private readonly constants = new Map<IrValueId, boolean>();
   private readonly effects = new Map<IrInstr, IrEffects>();
   private valueCount: number;
-  private labelCount = 0;
+  private labelCount: number;
 
   constructor(private readonly fn: IrFunction) {
     this.valueCount = fn.valueCount;
+    this.labelCount = labelRangeOf(fn);
     this.useCounts = useCountsOf(fn);
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "const" && (instr.value.kind === "i32" || instr.value.kind === "bool"))
         this.constants.set(instr.result!, Boolean(instr.value.value));
-      this.labelCount = Math.max(this.labelCount, 1 + (labelOf(instr) ?? -1));
     });
   }
 
@@ -141,9 +142,3 @@ const armsOf = (isThen: boolean, one: readonly IrInstr[], other: readonly IrInst
 const isJump = ({ kind }: IrInstr): boolean => kind === "br.label";
 
 const leave = (label: IrLabelId): IrInstr => ({ kind: "br.label", label, mode: "break", ...NOTHING });
-
-function labelOf(instr: IrInstr): IrLabelId | undefined {
-  if ("loopLabel" in instr) return instr.loopLabel;
-  if (instr.kind === "switch") return instr.breakLabel;
-  return instr.kind === "labeled.block" ? instr.label : undefined;
-}

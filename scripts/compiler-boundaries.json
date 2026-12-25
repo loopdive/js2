@@ -4386,6 +4386,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/labels.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/node-questions.ts",
       "state": "clean",
       "layer": "ir-core"

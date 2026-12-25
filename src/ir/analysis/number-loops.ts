@@ -11,6 +11,7 @@
  * decides it for the whole run of the loop. `program/guarded-number-loops.ts` builds the test and the copy behind it.
  */
 import { directUses, forEachInstrDeep, type IrBinop, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { labelOf } from "../core/labels.js";
 import type { IrType } from "../core/types.js";
 import {
   IR_DYN_ADD_FN,
@@ -122,12 +123,7 @@ class LoopBody {
 
   /** A jump to a label outside passes the code behind the loop, which stores the variables back. */
   jumpsPastEnd(): boolean {
-    const labels = new Set<number>();
-    for (const instr of this.instrs) {
-      if (instr.kind === "labeled.block") labels.add(instr.label);
-      else if (instr.kind === "switch") labels.add(instr.breakLabel);
-      else if ("loopLabel" in instr && instr.loopLabel !== undefined) labels.add(instr.loopLabel);
-    }
+    const labels = new Set(this.instrs.filter(({ kind }) => kind !== "br.label").map(labelOf));
     return this.instrs.some((instr) => instr.kind === "br.label" && !labels.has(instr.label));
   }
 

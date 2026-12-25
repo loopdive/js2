@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * #8963: an argument or a result that is an int32 or a uint32 in every call goes from function to function as an i32. A
- * function with a loop or a call of itself is not inlined.
+ * function with a call of itself is not inlined, nor is one with a loop where another loop stands beside its call.
  */
 import { describe, expect, it } from "vitest";
 import { annotateIr } from "../scripts/annotate-ir.mts";
@@ -98,7 +98,8 @@ const PROGRAMS: Record<string, ProgramWithFunctions> = {
 const signatureOf = (functions: string, body: string): string => {
   const module =
     "const INTS = new Int32Array(16); let position = 0; export function move() { position = position + 0.5; INTS[2] = 5; return 0; }";
-  const ir = annotateIr("main.js", `${module} ${functions} export function run() { ${body} }`);
+  const loop = "while (position > 9) position = position / 2;";
+  const ir = annotateIr("main.js", `${module} ${functions} export function run() { ${loop} ${body} }`);
   return /func @(?:count|mix|low)(\(.*\) -> .*) \{/.exec(ir)![1]!;
 };
 
