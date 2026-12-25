@@ -1,10 +1,11 @@
 ---
 id: 7133
 title: "IR: seed homogeneous literal return unions with their primitive kind"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -83,3 +84,7 @@ failure on this volume's space, and its committed mode reports an empty index.
 The actual `check-committed-issue-integrity.mjs HEAD` gate scans 4981/4981
 frontmatter-bearing files and passes. The allocator's full PR scan and the
 separate against-main collision check also pass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6868 (`35684e8208`, 2026-10-22).

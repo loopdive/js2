@@ -1,10 +1,11 @@
 ---
 id: 4731
 title: "ES2015 standalone Set iterator methods and non-constructor semantics"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 assignee: codex/4731-es2015-set-iterator-not-constructor
 priority: high
 horizon: m
@@ -111,3 +112,7 @@ control and is not silently counted as a Set-only fix.
   the runtime image; invoking the checked-in lint-staged binary produced the
   same staged-file checks. LOC/function budget hooks pass with the measured
   allowances above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4974 (`e0464b46b2`, 2026-08-26); 3 of the 3 test262 files it names pass in the standalone baseline of 2026-12-25.

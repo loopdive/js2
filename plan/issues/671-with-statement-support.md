@@ -1,9 +1,9 @@
 ---
 id: 671
 title: "ES5 `with`: complete Object Environment Record semantics on the IR path"
-status: in-progress
+status: ready
 created: 2026-03-20
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -671,3 +671,7 @@ collision risk.
 Do not revive a second legacy-only implementation while resolving conflicts.
 `FunctionContext.withScopes` remains a compatibility adapter until its last
 consumer migrates, then should be deleted.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-13. The open points above are unchanged.
