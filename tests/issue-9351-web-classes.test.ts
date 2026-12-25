@@ -2,10 +2,8 @@
 //
 // (#9351) The classes of the web platform on the IR path. Each program also runs in Node, whose answers are the
 // reference; none of them asks for a message, which Node changes between versions.
-import { execFile } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-
-const RUNNER = new URL("./helpers/web-program.mjs", import.meta.url).pathname;
+import { answerOf } from "./helpers/web-program-answer.js";
 
 // A program with Request and Response takes about a minute and a half to compile.
 vi.setConfig({ testTimeout: 400_000 });
@@ -31,18 +29,6 @@ export function start() { all(); return 0; }
 export function answer() { return isDone ? answers : ""; }
 `;
 
-/** What the compiled program answers. */
-function compiled(source: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const env = { ...process.env, JS2WASM_DEFAULT_PATH: undefined, JS2WASM_VALIDATE_PREPARED: "0" };
-    const options = ["--max-old-space-size=4096", "--import", "tsx", RUNNER];
-    const child = execFile(process.execPath, options, { env }, (error, stdout) =>
-      error ? reject(error) : resolve(stdout),
-    );
-    child.stdin!.end(source);
-  });
-}
-
 async function inNode(source: string): Promise<string> {
   const { start, answer } = new Function(`${source.replace(/^export /gm, "")}; return { start, answer };`)();
   start();
@@ -53,7 +39,7 @@ async function answersAsNode(cases: Cases): Promise<void> {
   const source = program(cases);
   const expected = await inNode(source);
   expect(expected).not.toContain(" throws ");
-  expect((await compiled(source)).split("\n")).toEqual(expected.split("\n"));
+  expect((await answerOf(source)).split("\n")).toEqual(expected.split("\n"));
 }
 
 describe("#9351 the web platform's classes", () => {

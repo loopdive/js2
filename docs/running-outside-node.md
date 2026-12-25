@@ -56,7 +56,7 @@ program that uses something from the right column is refused with its name.
 | `process.argv`, `process.env`, `process.exit(3)`, `process.stdin` | the other members of `process` |
 | `readFileSync`, `writeFileSync` and [six more](standalone-io.md#process-and-nodefs), with `--dir` for files | the other modules of Node |
 | Timers, `await`, `Promise.all` | |
-| `Math.random`, `Date.now`, `performance.now` | `crypto.getRandomValues`, `crypto.randomUUID` ([#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning)) |
+| `Math.random`, `Date.now`, `performance.now`, `crypto.getRandomValues`, `crypto.randomUUID` | |
 | `JSON.parse`, also read through an interface | |
 | `TextEncoder`, `TextDecoder`, regular expressions | `URL`, `Headers`, `fetch`, `structuredClone` |
 

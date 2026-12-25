@@ -6,6 +6,7 @@ import type { NativeSourceObjectRow } from "./native-source-objects.js";
 export const RANDOM_ROWS: Readonly<Record<typeof HOST_RANDOM, NativeSourceObjectRow>> = {
   [HOST_RANDOM]: {
     signature: { params: [], results: [{ kind: "f64" }] },
-    body: () => ({ locals: [], body: [{ op: "unreachable" }] }),
+    // A body of `unreachable` alone is the sign of a function that nothing calls (`isDropped`).
+    body: () => ({ locals: [], body: [{ op: "unreachable" }, { op: "return" }] }),
   },
 };

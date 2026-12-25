@@ -1,11 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9351) `crypto.subtle` (Web Cryptography API §14) for digests and HMAC; another algorithm is an error that names it.
- * `getRandomValues` and `randomUUID` are not defined, so that a program that asks for them first takes its other way.
+ * The global `crypto` (Web Cryptography API): (#9387) random values and UUIDs of the host's secure generator, and (#9351)
+ * `crypto.subtle` for digests and HMAC, where another algorithm is an error that names it.
  */
 import { DIGESTS, type Digest, equalBytes, hmac } from "./digests.js";
 import { DOMException } from "./dom-exception.js";
 import { bytesOf, defineClass, defineGlobal, isObject, OWN } from "./values.js";
+
+/** The most bytes that one call of `getRandomValues` fills. */
+const RANDOM_BYTES = 65536;
+
+/** `RANDOM_CALL` of `shared/contracts/host-random.ts`: 32 random bits. */
+function __js2b_random_bits(): number {
+  return 0;
+}
+
+const isIntegerArray = (value: unknown): value is Uint8Array =>
+  ArrayBuffer.isView(value) && /^(Uint|Int|BigInt|BigUint)\d+(Clamped)?Array$/.test(kindOf(value));
+
+/** The name of a view's class, whatever the program made of its prototype; undefined for a DataView. */
+const kindOf = (view: ArrayBufferView): string =>
+  `${Reflect.get(Object.getPrototypeOf(Uint8Array.prototype) as object, Symbol.toStringTag, view)}`;
+
+function fillWithRandom(bytes: Uint8Array): void {
+  let bits = 0;
+  for (let index = 0; index < bytes.length; index++) {
+    bits = index % 4 === 0 ? __js2b_random_bits() : bits >>> 8;
+    bytes[index] = bits;
+  }
+}
+
+const hex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 type Algorithm = string | { readonly name: string; readonly hash?: Algorithm };
 
@@ -138,6 +163,24 @@ class Crypto {
 
   get subtle(): SubtleCrypto {
     return this.#subtle;
+  }
+
+  getRandomValues<View extends ArrayBufferView>(array: View): View {
+    if (!isIntegerArray(array))
+      throw new DOMException("The data argument must be an integer-type TypedArray", "TypeMismatchError");
+    if (array.byteLength > RANDOM_BYTES)
+      throw new DOMException(`The requested length exceeds ${RANDOM_BYTES} bytes`, "QuotaExceededError");
+    fillWithRandom(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+    return array;
+  }
+
+  /** A UUID of version 4 (RFC 9562 §5.4). */
+  randomUUID(): string {
+    const bytes = new Uint8Array(16);
+    fillWithRandom(bytes);
+    bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+    return hex(bytes).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
   }
 }
 
