@@ -24,6 +24,7 @@
 // Invoke:  pnpm run dogfood:acorn-official-suite
 //          npx tsx tests/dogfood/acorn-official-suite.mjs --json
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
