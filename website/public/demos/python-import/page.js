@@ -50,8 +50,13 @@ async function main() {
   const [method] = / {4}def spread[\s\S]*?\n(?=\n)/.exec(texts[1]);
   byId("function").append(
     sourcePanes([
-      { title: "Python", about: "A method of the class Summary", text: method.replace(/^ {4}/gm, "") },
-      { title: "WebAssembly", about: "The same method in the module, optimized", text: index.function },
+      { title: "Python", language: "py", about: "A method of the class Summary", text: method.replace(/^ {4}/gm, "") },
+      {
+        title: "WebAssembly",
+        language: "wat",
+        about: "The same method in the module, optimized",
+        text: index.function,
+      },
     ]),
   );
 

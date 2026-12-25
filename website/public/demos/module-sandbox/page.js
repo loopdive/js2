@@ -99,10 +99,16 @@ async function main() {
     sourcePanes([
       {
         title: "Source",
+        language: "js",
         about: "The accessors of payments.js, and the loop of report.js",
         text: `// payments.js\n${accessors.exec(texts[0])[0]}\n\n// report.js\n${loop.exec(texts[1])[0]}`,
       },
-      { title: "WebAssembly", about: "The function total of the merged module, optimized", text: index.loop },
+      {
+        title: "WebAssembly",
+        language: "wat",
+        about: "The function total of the merged module, optimized",
+        text: index.loop,
+      },
     ]),
   );
 

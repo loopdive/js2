@@ -32,7 +32,8 @@ visitor's browser, those that succeed included. A table has the size and the col
   behind them. No second linker and no second bridge.
 - `scripts/module-sandbox/`: compiles, checks and measures; the results are committed, as for `/packages/` (#9462).
 - `website/public/shared/`: the styles and helpers that `/packages/` had for itself, and the parts of a page under
-  `/demos/`. The page on Python modules uses them too.
+  `/demos/`, with syntax highlighting (`highlight.js`: JavaScript, TypeScript, Python, WebAssembly text). The page on
+  Python modules uses them too.
 
 Acceptance criteria:
 
