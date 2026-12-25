@@ -11,8 +11,8 @@
   you ask for it.
 - **What the IR path does not support yet is an error** that names it, its place in the
   source and `--no-ir`: `--target wasi`, source maps, WIT, `--link`, `--utf8-storage`, and
-  programs that use the web page, timers, Node's modules, functions of the host or a
-  generator function at the top of a module. A build that uses one of these needs
+  programs that use the web page, timers, Node's modules or functions of the
+  host. A build that uses one of these needs
   `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
 - **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
   - about 670 run a text through `eval` or `new Function`, which throws on the IR
