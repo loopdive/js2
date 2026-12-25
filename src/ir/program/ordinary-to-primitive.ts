@@ -24,7 +24,6 @@ import { irClosureMethodReference } from "../core/closure-invocation-callables.j
 import { realmCall, typeError, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { carried } from "./dynamic-value-types.js";
-import type { Arm } from "./dynamic-value-chains.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
 
 /** The builders OrdinaryToPrimitive is written with. */
@@ -54,11 +53,8 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * dispatcher could only abort for: the run-time abort itself, as a carrier answer.
    */
   readonly builtinOnly?: (result: IrValueId) => IrInstr[];
-  /**
-   * (#7574, #8631) Where the realm's root holds its conversion methods (the program holds the Object family): `method`,
-   * but the run-time abort where the realm does not know all of `callee`'s own properties.
-   */
-  readonly functionMethod?: (callee: IrValueId, key: IrValueId, method: Arm) => Arm;
+  /** (#7574) Whether the realm's root holds its conversion methods: the program holds the Object family. */
+  readonly rootHoldsMethods: boolean;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
    * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`): Object.prototype.toString of
@@ -100,9 +96,8 @@ export function ordinaryToPrimitive(
     const method = (s: IrValueId) => callIfCallable(b, name, object, key, next, s);
     const named = text(name, key);
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
-    // one. A root that holds its `toString` leaves an object's chain none to lack.
-    if (name !== "toString" || (b.functionMethod && kind !== "function")) return [...named, ...method(r)];
-    if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method)(r)];
+    // one. A root that holds its `toString` leaves a chain none to lack.
+    if (name !== "toString" || b.rootHoldsMethods) return [...named, ...method(r)];
     const held = b.fresh();
     const absent = kind === "object" ? rootToString : b.functionWithoutToString;
     return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
