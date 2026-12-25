@@ -97,6 +97,9 @@ const CASES: readonly (readonly [string, string])[] = [
   ["Math.max(1, 2) + Math.min(1, 2)", "6"],
   ["L.make(TypeError, 'made').message + (L.make(TypeError) instanceof TypeError)", "'madetrue'"],
   ["L.make(Date, 5).getTime() + L.make(Set, [1, 1]).size + L.make(Array, 3).length", "9"],
+  ["/(b)+c/.exec('abbc')[0] + L.expression.test('caa') + /x|y/i.test('Y')", "'bbctruetrue'"],
+  // A table of over 8,192 words, which code makes.
+  [`/${"abcdefghij".repeat(280)}/.test("${"abcdefghij".repeat(281)}")`, "true"],
   ["typeof L.make(Number, 2) + L.make(RegExp, 'a+').test('aa')", "'objecttrue'"],
   ["[1, 2].map(String).join('-')", "'1-2'"],
   ["unread + globalThis.unread + typeof unread", "'14number'"],
