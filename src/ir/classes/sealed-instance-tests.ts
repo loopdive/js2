@@ -1,0 +1,173 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9508) `value instanceof F` in a program with sealed instances. The language looks for `F.prototype` among the
+ * prototypes of the value. For a struct the class says it, where these hold:
+ *
+ * - F is one function of the program with a `prototype` of its own, always an object, and no `Symbol.hasInstance`.
+ * - `F.prototype` had its last store before the struct's first instance. So whenever there is an instance, it is the
+ *   object that the facts name.
+ * - On the way from the struct to that object, each prototype is one object that never gets another prototype.
+ *
+ * Every other value has the walk, unless none of the objects that `F.prototype` ever is can be among its prototypes.
+ */
+import type { ts } from "../../ts-api.js";
+import type { KnownTypes } from "../analysis/object-flow/known-types.js";
+import { isPrimitive, join, type Known, NONE, objectsOf, only } from "../analysis/object-flow/known.js";
+import { type AbstractObject, ANY, oneObject } from "../analysis/object-flow/objects.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import type { IrValueId } from "../core/nodes.js";
+import { comparesPrototypes } from "./general-uses.js";
+import { isOneOf } from "./sealed-calls.js";
+import type { SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { prototypeSlot } from "./sealed-members.js";
+import { BOOLEAN, type SealedShapes } from "./sealed-shapes.js";
+import { isInstance } from "./sealed-values.js";
+
+/** What the facts say about an `instanceof` whose right side is one known function. */
+export interface SealedInstanceTest {
+  /** The constructors whose instances all pass. */
+  readonly passing: readonly SealedConstructor[];
+  /** Whether no other struct gets there. */
+  readonly areAllStructs: boolean;
+  /** Whether another value gets there, and passes: `maybe` needs the walk. */
+  readonly others: "none" | "fail" | "maybe";
+}
+
+/** What is known at an `instanceof`; undefined where the walk finds no less. */
+export function sealedInstanceTests(
+  known: KnownTypes,
+  constructors: Pick<SealedConstructors, "of">,
+): (node: ts.BinaryExpression) => SealedInstanceTest | undefined {
+  const { flow } = known;
+  let outside: Known | undefined;
+  /** What code outside the file can use as a prototype. */
+  const fromOutside = (): Known =>
+    (outside ??= join(flow.outside.anyObject, only(...[...flow.objects()].filter(({ isHandedOut }) => isHandedOut))));
+
+  /** Whether one of `targets` can be among `prototypes` and all that these inherit from. */
+  const mayInherit = (prototypes: readonly Known[], targets: ReadonlySet<AbstractObject>): boolean => {
+    const seen = new Set<AbstractObject>();
+    const pending = [...prototypes];
+    for (const each of pending) {
+      const unseen = objectsOf(each).filter((object) => !seen.has(object));
+      if (unseen.some((object) => targets.has(object))) return true;
+      unseen.forEach((object) => seen.add(object));
+      pending.push(...unseen.flatMap(prototypesOf));
+      if (each.open || unseen.some(({ isHandedOut }) => isHandedOut)) pending.push(fromOutside());
+    }
+    return false;
+  };
+
+  return ({ left, right }) => {
+    const target = known.expression(right);
+    const fn = oneObject(target);
+    if (!fn || !comparesPrototypes(target, known) || !keepsOwnPrototype(fn)) return undefined;
+    const passes = (instance: AbstractObject): boolean => {
+      if (!constructors.of(instance) || fn.lastStore("prototype") >= instance.born) return false;
+      const prototype = flow.clock.at(instance.born, () => flow.read(target, "prototype", right));
+      return alwaysInherits(instance, oneObject(prototype));
+    };
+    const { types, open } = known.expression(left);
+    const objects = objectsOf({ types });
+    const passing = objects.filter(passes);
+    const others = objects.filter((object) => !passing.includes(object));
+    const mayPass =
+      [...types].some((type) => typeof type === "string" && !isPrimitive(type)) ||
+      mayInherit(
+        [...others.flatMap(prototypesOf), { types: NONE.types, open }],
+        new Set(objectsOf(fn.own("prototype"))),
+      );
+    const areOthers = open !== undefined || types.size > passing.length;
+    // Where no value gets there at all, nothing is known either.
+    if (passing.length === 0 && (mayPass || !areOthers)) return undefined;
+    return {
+      passing: passing.map((instance) => constructors.of(instance)!),
+      areAllStructs: !others.some((object) => constructors.of(object) || object.isIterable),
+      others: mayPass ? "maybe" : areOthers ? "fail" : "none",
+    };
+  };
+}
+
+/** Whether `fn` has a `prototype` of its own from the start, which only the stores that the file spells change. */
+function keepsOwnPrototype(fn: AbstractObject): boolean {
+  const { types, open } = fn.own("prototype");
+  const areObjects = !open && [...types].every((type) => typeof type !== "string");
+  const isInherited = [...fn.chain()].some(({ prototypes }) => prototypes.open !== undefined);
+  return areObjects && !isInherited && !fn.isHandedOut && fn.names() !== undefined;
+}
+
+/** Whether `prototype` is always above the object: each step finds one object, and no store can change the next one. */
+function alwaysInherits(object: AbstractObject, prototype: AbstractObject | undefined): boolean {
+  const seen = new Set<AbstractObject>();
+  let above = oneObject(object.prototypes);
+  while (above && above !== prototype && !seen.has(above)) {
+    seen.add(above);
+    const isSpelled = !above.isHandedOut && above.names() !== undefined;
+    above = isSpelled ? oneObject(above.prototypes) : undefined;
+  }
+  return above !== undefined && above === prototype;
+}
+
+/** What the object can inherit from: a store under a key that is not spelled can be one to `__proto__`. */
+const prototypesOf = (object: AbstractObject): Known[] => [
+  object.prototypes,
+  ...[...object.entries()].flatMap(([key, value]) => (key === ANY ? [value] : [])),
+];
+
+/** `value instanceof target`, both evaluated. `readPrototype` is the [[Get]] of `target.prototype`. */
+export type SealedInstanceTestLowering = (
+  expr: ts.BinaryExpression,
+  builder: IrFunctionBuilder,
+  value: IrValueId,
+  target: IrValueId,
+  readPrototype: () => IrValueId,
+) => IrValueId;
+
+export function sealedInstanceTestLowering(
+  tests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>,
+  shapes: SealedShapes,
+): SealedInstanceTestLowering {
+  return (expr, builder, value, target, readPrototype) => {
+    const test = tests.get(expr);
+    const walk = () => walkPrototypes(builder, shapes, value, target, readPrototype);
+    if (!test) return walk();
+    const { passing, areAllStructs, others } = test;
+    const answer = (value: boolean) => builder.emitConst({ kind: "bool", value }, BOOLEAN);
+    if (others === "none") return answer(true);
+    if (passing.length === 0) return answer(false);
+    const isPassing = areAllStructs
+      ? isInstance(builder, value, shapes.commonOf(passing).shape)
+      : isOneOf(builder, value, passing, shapes);
+    const otherwise = others === "maybe" ? walk : () => answer(false);
+    return builder.emitIfElseValue(isPassing, () => answer(true), otherwise, BOOLEAN);
+  };
+}
+
+/**
+ * The generic walk knows the prototypes from the first one on, so an instance's is compared here, after the walk that
+ * also refuses a `target` that is no constructor.
+ */
+function walkPrototypes(
+  builder: IrFunctionBuilder,
+  { header }: SealedShapes,
+  value: IrValueId,
+  target: IrValueId,
+  readPrototype: () => IrValueId,
+): IrValueId {
+  const generic = (operand: IrValueId) => builder.emitDynInstanceOf(operand, target);
+  const ofInstance = (): IrValueId => {
+    const prototype = prototypeSlot(builder, value, header);
+    const inherits = generic(prototype);
+    return builder.emitIfElseValue(
+      inherits,
+      () => inherits,
+      () =>
+        builder.emitDynEq(prototype, readPrototype(), {
+          loose: false,
+          negate: false,
+        }),
+      builder.typeOf(inherits),
+    );
+  };
+  return builder.emitIfElseValue(builder.emitClassInstanceOf(value, header), ofInstance, () => generic(value), BOOLEAN);
+}

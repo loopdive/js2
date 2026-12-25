@@ -19,6 +19,8 @@ const structs = {
   literals: [] as string[],
   calls: [] as string[],
   makers: [] as string[],
+  /** (#9508) What is known at each `instanceof`, by its text. */
+  tests: {} as Record<string, string>,
 };
 const { sealedFacts } = facts;
 vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
@@ -47,6 +49,12 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   }
   const calls = [real, ...real.bodies.values()].flatMap((view) => [...view.calls.keys()]);
   structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
+  structs.tests = Object.fromEntries(
+    [...real.instanceTests].map(([node, { passing, others }]) => [
+      node.getText(),
+      [...passing.map(({ layout }) => layout.name).sort(), others].join(),
+    ]),
+  );
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));
@@ -73,6 +81,7 @@ async function compiled(source: string, claims: Claims, emitWat = false) {
   structs.names = [];
   structs.literals = [];
   structs.calls = [];
+  structs.tests = {};
   const result = await compile(source + READER, { ...OPTIONS, emitWat } as never);
   expect(result.success, result.success ? "" : JSON.stringify(result.errors)).toBe(true);
   return result;
@@ -131,6 +140,12 @@ export async function checkCalls(source: string, calls: readonly string[]): Prom
   expect(await answerOf(source, "real")).toBe(expected);
   expect(structs.calls).toEqual([...calls].sort());
   expect(await answerOf(source, "no-calls")).toBe(expected);
+}
+
+/** The program answers as in the JS engine, and `tests` is what is known at its `instanceof`s, by their texts. */
+export async function checkInstanceTests(source: string, tests: Readonly<Record<string, string>>): Promise<void> {
+  expect(await answerOf(source, "real")).toBe(engineAnswerOf(source));
+  expect(structs.tests).toEqual(tests);
 }
 
 /** Each `new` of the program that runs its constructor with a direct call. */

@@ -19,6 +19,7 @@ import { hasDirectText } from "./sealed-addends.js";
 import { hasPlainBody, type SealedCallable, sealedCallables } from "./sealed-callables.js";
 import { codeOf } from "./sealed-classes.js";
 import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
+import { type SealedInstanceTest, sealedInstanceTests } from "./sealed-instance-tests.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
 
@@ -69,6 +70,8 @@ export interface SealedView {
   readonly calls: ReadonlyMap<ts.CallExpression, SealedCall>;
   /** The functions that `+` runs to turn an operand into text, where instances reach it. */
   readonly addends: ReadonlyMap<ts.Expression, readonly SealedTarget[]>;
+  /** (#9508) The `instanceof` that the class of a struct answers, or that has one answer. */
+  readonly instanceTests: ReadonlyMap<ts.BinaryExpression, SealedInstanceTest>;
   readonly arrays: SealedArrays;
   typeOf(expression: ts.Expression): FieldType;
   /** What the local holds, over all its stores. */
@@ -200,9 +203,11 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     return object && constructors.of(object);
   };
 
+  const instanceTestAt = sealedInstanceTests(known, constructors);
+
   const viewIn = (
     context: Context | undefined,
-    { accesses, constructions, literals, calls, addends }: Places,
+    { accesses, constructions, literals, calls, addends, instanceTests }: Places,
   ): SealedView => {
     const here =
       <K, V>(get: (of: K) => V) =>
@@ -215,6 +220,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
       literals: found(literals, here(makerAt)),
       calls: found(calls, here(callAt)),
       addends: found(addends, here(invocations.addend)),
+      instanceTests: found(instanceTests, here(instanceTestAt)),
       arrays: {
         exist: arrays.exist,
         madeAt: here((node) => (arrays.kindMadeAt(node) ? arrayAt(node) : undefined)),
