@@ -91,6 +91,7 @@ const ONE_BY_ONE: Record<string, string> = {
   "a sum of the element": "while (i < n && DATA[i] + 1 < key) i++;",
   "two arrays": "while (i < n && DATA[i] < OTHER[i]) i++;",
   "two comparisons": "while (i < n && DATA[i] < key && OTHER[i] < key) i++;",
+  "two comparisons of one element": "i = i & 31; while (i < n && i < 90 && DATA[i] < key && DATA[i] >= base) i++;",
   "either of two conditions": "while (i < n && (DATA[i] < key || i === base)) i++;",
   "another index that has to be in the buffer": "while (i < n && DATA[i] < key && OTHER[i + 5] >= -2147483648) i++;",
   "an index that has to be in a shorter one too": "while (i < n && DATA[i] < key && SHORT[i] >= -2147483648) i++;",
@@ -101,6 +102,14 @@ const ONE_BY_ONE: Record<string, string> = {
     "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = DATA[base] * 15 + 3000000000; while (i < end && DATA[first + i] < key) i = (i + 1) | 0;",
   "an index of 64 bits, where the bound lies past int32 on one of two ways":
     "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = base > 5 ? 3000000000 : key; while (i < end && DATA[first + i] < key) i = (i + 1) | 0;",
+  "an index of 64 bits, where the bound lies past int32 on the other of two ways":
+    "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = base > 5 ? key : 3000000000; while (i < end && DATA[first + i] < key) i = (i + 1) | 0;",
+  "an index of 64 bits, where the bound lies below int32 on one of two ways":
+    "i = (i - 2147483640) | 0; const first = n + 2147483640; const end = base > 5 ? -3000000000 : key; while (i > end && DATA[first + i] < key) i = (i - 1) | 0;",
+  "an index of 64 bits, where a number below the counter is what has a bound":
+    "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = base > 5 ? 2147483647 : key; while (i - 5 < end && DATA[first + i] < key) i = (i + 1) | 0;",
+  "an index of 64 bits, where the bound is minus a number":
+    "i = (i + 2147483640) | 0; const first = n - 2147483640; const end = -(key * -1e9); while (i < end && DATA[first + i] < key) i = (i + 1) | 0;",
   "an index of 64 bits, where a sum starts again at the other end of int32":
     "while (i < n && DATA[((i + 2147483640) | 0) - 2147483640] < key) i++;",
   "a start that each step adds one to":

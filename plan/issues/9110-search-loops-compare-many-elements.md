@@ -2,9 +2,9 @@
 id: 9110
 title: "A search for the place of a key compares one element at a time on linear memory"
 status: done
-completed: 2026-12-24
+completed: 2026-12-25
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: medium
 horizon: s
 complexity: M
@@ -49,8 +49,8 @@ the WebAssembly text of btree-index first: 4 elements at once gain nothing, 8 ga
 - `buffer.matches` is the new IR instruction, and `sequence.matches` the neutral one that it becomes.
   `src/backend/linear/element-matches.ts` is its code. WasmGC has no vector load from an array, so the pass runs for the
   linear backend only.
-- The pass runs behind `widenIntegers`, which gives an index its type, and before `branchOnOperands`, behind which a loop has no
-  condition any more.
+- The pass runs behind `widenIntegers`, which gives an index its type, and before `slotsToValues`, behind which the counter is no
+  slot any more.
 
 **Which loops.** The first version took every comparison, elements of 8 and 16 bits and two arrays too. It made scans of text slower
 (see below): there the runs are short and alike, the processor guesses their end right, and it then goes on without waiting for
@@ -65,18 +65,19 @@ such a scan. What is left needs one kind of vector.
 4. Code quality: recognising the loop, rewriting it and the vector code are three modules, and the rewriting helpers of #8964 are
    used rather than repeated.
 
-## Result (2026-12-24)
+## Result (2026-12-25)
 
 Time on linear memory compared with V8 running the same JavaScript, below 1.0 is faster than V8. Before is the branch of #9163.
 
 | Program | Before | Now |
 | --- | --- | --- |
-| btree-index | @B0 | @B1 |
+| btree-index | 1.00 | 0.93 |
 | quicksort of random numbers | 1.21 | 1.07 |
 | looking up random keys in nodes of 15 | 2.13 | 1.67 |
 | looking up the same keys in order | 2.40 | 2.47 |
 
-btree-index gains less than the 11 % of the trial by hand, so the first criterion asked for more than there is.
+btree-index gains 7 % (13 runs of each module in a process of its own), less than the 11 % of the trial by hand and than the 8 %
+that the first criterion asks for: other changes had made the rest of the program faster since.
 
 What a search costs depends on how long the runs are and whether the processor can guess where they end. Nanoseconds for each element
 passed, before and now:
@@ -98,10 +99,9 @@ passed, before and now:
 - Elements of 8 and 16 bits, `Float64Array`, and a comparison with a constant stay as they are.
 - WasmGC has no vector load from an array.
 
-
 ## Tests
 
-`tests/issue-9110-search-loops.test.ts`: 36 loops that compare 16 elements at once and 24 that do not, each against the JS engine
+`tests/issue-9110-search-loops.test.ts`: 37 loops that compare 16 elements at once and 31 that do not, each against the JS engine
 on both backends, from many places with failing elements at many others, and the four relations in both directions on the vector code itself.
 
 ## Review
@@ -112,4 +112,8 @@ A review with fresh context found wrong answers in the first version, all fixed 
 - A counter that starts again at the other end of int32 was followed by an index of 64 bits that does not.
 - Scans of text got up to eight times slower. They are not taken any more (see above).
 
-Of 18 deliberate mistakes tried afterwards, four passed the tests. There is a test for each of them now.
+After main was merged, the counter of the B-tree's lookup had 32 bits and its bound and index 64, and the loop was not recognised any
+more. `endsInInt32` accepts such a bound where it lies in int32 for certain, and one of the tests is that loop. A second review tried
+to break this part with 2,500 random searches on linear memory, 730 of them with vectors, and found no answer that differs from the JS engine's.
+
+Of 25 deliberate mistakes tried afterwards, nine passed the tests at first. There is a test for each of them now.

@@ -118,7 +118,7 @@ class SearchCondition {
     return { ...counting, ...comparison, bounds, computed };
   }
 
-  /** Whether the counter reaches a bound before the end of int32. */
+  /** Whether the steps end at the end of int32 at the latest. A missing element as the end is an integer below int32. */
   private endsInInt32({ less, greater, operands }: SearchBound): boolean {
     const goesUp = this.counting.step === 1;
     const isInFront = (end: IrValueId): boolean => {

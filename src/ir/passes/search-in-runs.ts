@@ -5,7 +5,7 @@
  * the loop ends. The condition of the loop then finds that out as before, so it needs no other way out.
  *
  * Only for a backend with `buffer.matches`. It follows the passes that choose the type of a number and precedes
- * `branchOnOperands`, behind which a loop has no condition any more.
+ * `slotsToValues`, behind which the counter is no slot any more.
  */
 import { MATCHED_ELEMENTS } from "../../wasm/model/neutral-instructions.js";
 import { searchLoopOf, type SearchBound, type SearchLoop } from "../analysis/search-loops.js";
