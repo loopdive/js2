@@ -11,6 +11,8 @@ const agree = (rows: Record<string, string>) => {
 
 describe("#9075 eval through a value", () => {
   agree({
+    "is not the value of a script's own let or const of its name": `
+      let eval; const isNaN = () => "mine"; function fn() { eval = 1; return isNaN(1); } print([fn(), eval + 1].join());`,
     "held in a global variable": `
       var s = eval; print([s("1 + 1"), s === eval].join());
       s("var made = 3"); print([made, this.made, s(5), s()].join());`,
