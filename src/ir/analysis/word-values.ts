@@ -108,7 +108,7 @@ export class WordValues {
     return this.divisorOf(rand) !== undefined || (this.isWord(rand) && this.operations.isInWord(rand));
   }
 
-  divisorOf(number: IrValueId): number | undefined {
+  divisorOf(number: IrValueId): IrValueId | undefined {
     return this.operations.divisorOf(number);
   }
 

@@ -7,9 +7,10 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
-import type { IrFunction, IrModule } from "../nodes.js";
+import { mapArray, type IrFunction, type IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { divideIntegers } from "../passes/divide-integers.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectConversion } from "../passes/project-conversion.js";
@@ -22,6 +23,7 @@ import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { mathToOperators } from "../passes/math-operators.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { readFlatStrings } from "../passes/read-flat-strings.js";
@@ -167,8 +169,13 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
-  const functions = planned.map((fn) => foldIntoArms(readFlatStrings(fn)));
-  const ranges = new ProgramRanges(functions);
+  const folded = planned.map((fn) => mathToOperators(foldIntoArms(readFlatStrings(fn))));
+  const foldedRanges = new ProgramRanges(folded);
+  const functions = mapArray(folded, (fn) => {
+    const divided = divideIntegers(fn, foldedRanges.rangesOf(fn));
+    return divided === fn ? fn : hygiene(divided);
+  });
+  const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);
   const ir = {
     ...inlined,
     ...tagged.module,

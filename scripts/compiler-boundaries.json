@@ -16589,6 +16589,22 @@
       "nextBoundary": "It only reads the core node module and becomes an ir-passes root with the first pass that uses it."
     },
     {
+      "path": "src/ir/passes/divide-integers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9224",
+      "nextBoundary": "The pass only reads clean analysis and core modules. It becomes an ir-passes root together with narrow-integers.ts, which follows it."
+    },
+    {
+      "path": "src/ir/passes/math-operators.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9224",
+      "nextBoundary": "The pass only reads core modules. It becomes an ir-passes root together with rewriting.ts."
+    },
+    {
       "path": "src/ir/passes/widen-integers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

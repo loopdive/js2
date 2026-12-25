@@ -43,7 +43,7 @@ const lowBits = (wide: IrValueId): Computation => ({ kind: "unary", op: "i32.wra
 
 class IntegerWidening {
   private readonly values: WideValues;
-  /** The i64 of a rounded number, which is the one of its operand. */
+  /** The i64 of a rounded number, which is the one of its operand, and what takes the place of a conversion to i64. */
   private readonly rename = new Map<IrValueId, IrValueId>();
   /** The i64 of each parameter that is needed as one, before a loop reads it. */
   private readonly start: IrInstr[] = [];
@@ -79,6 +79,8 @@ class IntegerWidening {
       out.push({ kind: "binary", op: "i64.lt_u", lhs: toWide(test.number), rhs, result, resultType, site });
     } else if (instr.kind === "slot.write" && values.isWideSlot(instr.slotIndex)) {
       out.push(mapDirectUses(instr, toWide));
+    } else if (instr.kind === "unary" && values.isWideConversion(instr)) {
+      this.rename.set(instr.result!, toWide(instr.rand));
     } else if (instr.result !== null && values.isWide(instr.result)) {
       this.defineWide(instr, instr.result, out);
     } else if (instr.kind === "unary" && values.isWide(instr.rand) && values.takesLowBits(instr)) {
@@ -187,7 +189,7 @@ class IntegerWidening {
 
   /** The f64 of an operand of `user`. */
   private numberOf(operand: IrValueId, user: User, out: IrInstr[]): IrValueId {
-    if (!this.values.isWide(operand)) return operand;
+    if (!this.values.isWide(operand)) return this.rename.get(operand) ?? operand;
     const wide = this.wideOf(operand, user, out);
     const number = this.fresh.answer({ kind: "unary", op: "f64.convert_i64_s", rand: wide }, F64, user, out);
     if (!this.values.canBeNaN(operand)) return number;

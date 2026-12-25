@@ -93,7 +93,8 @@ class IntegerNarrowing {
     const toWord = (value: IrValueId): IrValueId => this.wordOf(value, instr, out);
     if (values.isLeftOver(instr)) return;
     // Where a comparison has one answer only, constant folding takes the arm it decides.
-    const constant = instr.kind === "binary" ? this.ranges.constantOf(instr.result!) : undefined;
+    const constant =
+      instr.kind === "binary" && instr.op !== "i64.rem_s" ? this.ranges.constantOf(instr.result!) : undefined;
     if (constant !== undefined) {
       const { result, resultType, site } = instr;
       const kind = values.isF64(result!) ? "f64" : "i32";
@@ -186,7 +187,7 @@ class IntegerNarrowing {
     const divisor = this.values.divisorOf(value);
     if (divisor !== undefined) {
       const lhs = this.wordOf((def as IrInstrBinary).lhs, user, out);
-      const rhs = this.constant(divisor, user, out);
+      const rhs = this.wordOf(divisor, user, out);
       return this.answer({ kind: "binary", op: "i32.div_s", lhs, rhs }, user, out);
     }
     if (int32Range(this.ranges.rangeOf(value)))

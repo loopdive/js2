@@ -12,6 +12,8 @@ import {
   int32Range,
   keepingNaN,
   multiplyRanges,
+  rangeBetween,
+  safeRange,
   subtractRanges,
   withoutNaN,
   type IntegerRange,
@@ -24,6 +26,33 @@ const TRUTH: IntegerRange = { min: 0, max: 1 };
 
 type Range = IntegerRange | undefined;
 
+/** Of two truth values, `&&` answers the smaller one, and `||` the greater one. */
+function truthRange(answer: typeof Math.min, left: IntegerRange, right: IntegerRange): Range {
+  const areTruths = [left, right].every(({ min, max }) => min >= 0 && max <= 1);
+  return areTruths ? { min: answer(left.min, right.min), max: answer(left.max, right.max) } : undefined;
+}
+
+/**
+ * The integer that `rounding` makes of a quotient. f64 has rounded the quotient before, but one of two safe integers
+ * never to the next integer. Towards zero, a small negative one becomes `-0`.
+ */
+export function quotientRange(rounding: "f64.floor" | "f64.trunc", left: Range, right: Range): Range {
+  if (!safeRange(left) || !safeRange(right) || right!.min <= 0) return undefined;
+  if (rounding === "f64.trunc" && left!.min < 0) return undefined;
+  const { min, max } = left!;
+  return {
+    min: Math.floor(min / (min < 0 ? right!.min : right!.max)),
+    max: Math.floor(max / (max < 0 ? right!.max : right!.min)),
+  };
+}
+
+/** The remainder has the sign of the dividend, and stays below the divisor. */
+function remainderRange(left: IntegerRange, right: IntegerRange): Range {
+  if (right.min <= 0) return undefined;
+  const below = right.max - 1;
+  return rangeBetween(Math.max(Math.min(left.min, 0), -below), Math.min(Math.max(left.max, 0), below));
+}
+
 /** The result of a step or a sum in f64 or i32: an i32 one past int32 wraps, and has no range here. */
 const ARITHMETIC: ReadonlyMap<IrBinop, (left: IntegerRange, right: IntegerRange) => Range> = new Map([
   ["f64.add", addRanges],
@@ -32,6 +61,11 @@ const ARITHMETIC: ReadonlyMap<IrBinop, (left: IntegerRange, right: IntegerRange)
   ["i32.add", (left, right) => int32Range(addRanges(left, right))],
   ["i32.sub", (left, right) => int32Range(subtractRanges(left, right))],
   ["i32.mul", (left, right) => int32Range(multiplyRanges(left, right))],
+  ["i32.and", (left, right) => truthRange(Math.min, left, right)],
+  ["i32.or", (left, right) => truthRange(Math.max, left, right)],
+  ["i32.div_s", (left, right) => quotientRange("f64.trunc", left, right)],
+  ["i32.rem_s", remainderRange],
+  ["i64.rem_s", remainderRange],
 ]);
 
 /** Zero times a negative number is `-0`. A sum or a difference of integers never is. */
@@ -138,6 +172,8 @@ export function binaryRange(
   const bits = BITWISE.get(op)?.(withoutNaN(left), withoutNaN(right));
   // An i32 that holds a uint32 past int32 is a negative number.
   if (bits) return asVal(resultType!)?.kind === "i32" ? (int32Range(bits) ?? INT32) : bits;
+  // The sign of NaN is not known.
+  if (op === "f64.copysign") return withoutNaN(left)?.min! >= 0 && withoutNaN(right)?.min! >= 0 ? left : undefined;
   const arithmetic = ARITHMETIC.get(op);
   return left && right && arithmetic && keepingNaN([left, right], arithmetic);
 }
@@ -167,6 +203,11 @@ export function unaryRange(op: IrUnop, number: NumberRange | undefined): NumberR
       return operand ?? INT32;
     case "i32.trunc_sat_f64_s":
       return operand ? { min: saturated(operand.min), max: saturated(operand.max) } : INT32;
+    case "i64.trunc_f64_s":
+    case "f64.convert_i64_s":
+      return operand;
+    case "i32.wrap_i64":
+      return int32Range(operand) ?? INT32;
     case "f64.floor":
     case "f64.ceil":
     case "f64.trunc":

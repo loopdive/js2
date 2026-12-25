@@ -2,7 +2,6 @@
 /** The operations on numbers that the words of their operands decide, by what the operands can be (#8891). */
 import { numberComparisonOf, numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
-import { I32_MAX } from "./counter-bounds.js";
 import { int32Range, isWordRange, safeRange, uint32Range } from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
@@ -20,15 +19,15 @@ export class WordOperations {
   }
 
   /**
-   * The constant by which an int32 is divided. The number keeps the fraction; where a user takes the word, i32.div_s
-   * computes it. f64 rounds the quotient of two int32 to the nearest of numbers far closer together than 1 / divisor, so
-   * it never reaches the next integer, and both drop the fraction towards zero.
+   * The positive int32 by which an int32 is divided. The number keeps the fraction; where a user takes the word,
+   * i32.div_s computes it. f64 rounds the quotient of two int32 to the nearest of numbers far closer together than
+   * 1 / divisor, so it never reaches the next integer, and both drop the fraction towards zero.
    */
-  divisorOf(number: IrValueId): number | undefined {
+  divisorOf(number: IrValueId): IrValueId | undefined {
     const def = this.ranges.defs.get(number);
     if (def?.kind !== "binary" || def.op !== "f64.div" || !int32Range(this.ranges.rangeOf(def.lhs))) return undefined;
-    const divisor = this.ranges.constantOf(def.rhs);
-    return divisor !== undefined && divisor >= 2 && divisor <= I32_MAX ? divisor : undefined;
+    const divisor = int32Range(this.ranges.rangeOf(def.rhs));
+    return divisor && divisor.min > 0 ? def.rhs : undefined;
   }
 
   /** The operator that compares the words of two numbers as `instr` compares the numbers. */

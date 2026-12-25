@@ -33,9 +33,10 @@ import {
   type IntegerRange,
   type NumberRange,
 } from "./integer-range.js";
-import { binaryRange, HOLDS, INT32, intrinsicRange, unaryRange } from "./operator-ranges.js";
+import { binaryRange, HOLDS, INT32, intrinsicRange, quotientRange, unaryRange } from "./operator-ranges.js";
 import { isSameRange, RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { LoopGrowth, type KnownRanges } from "./loop-growth.js";
+import { roundedQuotientOf, type RoundedQuotient } from "./integer-divisions.js";
 import { slotSsaOf, type IrLoop, type SlotDef, type SlotGuard, type SlotMerge, type SlotSsa } from "./slot-ssa.js";
 import type { SlotTest } from "./slot-tests.js";
 
@@ -203,10 +204,10 @@ export class IntegerRanges {
   private rangeOfDefinition(def: IrInstr): Found | undefined {
     switch (def.kind) {
       case "const": {
-        if (def.value.kind !== "i32" && def.value.kind !== "f64") return null;
-        const { value } = def.value;
+        if (def.value.kind !== "i32" && def.value.kind !== "f64" && def.value.kind !== "i64") return null;
+        const value = Number(def.value.value);
         if (Number.isNaN(value)) return ONLY_NAN;
-        return Number.isSafeInteger(value) && !Object.is(value, -0) ? { min: value, max: value } : null;
+        return Number.isInteger(value) && !Object.is(value, -0) ? rangeBetween(value, value) : null;
       }
       case "vec.len":
       case "string.len":
@@ -217,6 +218,8 @@ export class IntegerRanges {
       case "call":
         return this.program.result(def);
       case "unary": {
+        const quotient = roundedQuotientOf(def, this.defs);
+        if (quotient) return this.rangeOfQuotient(quotient);
         const operand = this.found(def.rand);
         return operand === undefined ? undefined : (unaryRange(def.op, operand ?? undefined) ?? null);
       }
@@ -241,6 +244,12 @@ export class IntegerRanges {
       default:
         return null;
     }
+  }
+
+  private rangeOfQuotient({ rounding, lhs, rhs }: RoundedQuotient): Found | undefined {
+    const [left, right] = [this.found(lhs), this.found(rhs)];
+    if (left === undefined || right === undefined) return undefined;
+    return quotientRange(rounding, withoutNaN(left), withoutNaN(right)) ?? null;
   }
 
   /** The two tests of an index: `trunc(x) == x` holds for an integer, and `f64(i32(x)) == x` for an int32. */

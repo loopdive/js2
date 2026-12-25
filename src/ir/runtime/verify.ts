@@ -1631,6 +1631,7 @@ function binopResultKind(op: import("../core/nodes.js").IrBinop): ValType["kind"
     case "i32.sub":
     case "i32.mul":
     case "i32.div_s":
+    case "i32.rem_s":
       return "i32";
     case "i64.add":
     case "i64.sub":
