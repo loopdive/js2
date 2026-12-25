@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralModule } from "./helpers/neutral-programs.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
@@ -318,6 +319,7 @@ it(
     try {
       // String length needs its own path, so this read bypasses the common base selector.
       await run(`
+        ${ORDINARY_INSTANCES}
         var out = 0;
         function C() {
           ${Array.from({ length: 132 }, (_, i) => `this.f${i} = ${i};`).join("\n")}

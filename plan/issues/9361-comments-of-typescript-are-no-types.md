@@ -1,9 +1,10 @@
 ---
 id: 9361
 title: "A type in a JSDoc comment of a TypeScript file is no type"
-status: in-review
+status: done
 created: 2026-12-25
 updated: 2026-12-25
+completed: 2026-12-25
 priority: critical
 horizon: s
 feasibility: easy

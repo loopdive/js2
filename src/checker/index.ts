@@ -402,10 +402,7 @@ export interface AnalyzeOptions {
     checker: ts.TypeChecker,
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
-    isScript?: boolean,
   ) => readonly ProvenDeclaration[];
-  /** (#8948) True: the entry is a Script in spite of an `export`, so its `var`s are properties of the global object. */
-  scriptGoal?: boolean;
   /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
   typesAreHints?: boolean;
   /**
@@ -1302,9 +1299,7 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const { provenTypes, scriptGoal } = analyzeOptions ?? {};
-  const proven =
-    provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile, scriptGoal || undefined) ?? [];
+  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
   const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
