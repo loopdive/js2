@@ -18,7 +18,8 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
-import { forwardedOptions, refusedOptions, unsupported } from "./options.js";
+import { hostNeeds } from "./host-needs.js";
+import { forwardedOptions, type Lack, refusedOptions, unsupported } from "./options.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -32,16 +33,17 @@ function entryRow(file: string, message: string, severity: "error" | "warning"):
 }
 
 /** What the caller asked for and this path does not have. */
-function requestErrors({ files, entry }: IrPathProgram, options: CompileOptions): CompileError[] {
+function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[] {
   const reasons: string[] = [];
-  if (requestedCompileTarget(options) === "wasi") reasons.push("the target 'wasi'");
+  const target = requestedCompileTarget(options);
+  if (target === "wasi") reasons.push("the target 'wasi'");
+  // Its C ABI, input and output: only who names the path gets linear memory without them.
+  if (target === "linear" && !options.ir) reasons.push("all of the target 'linear'");
   if (Object.keys(files).some((name) => name.endsWith(".cts"))) reasons.push(".cts files");
   if (Object.values(files).some((text) => text.includes(VALUE_BRIDGE_PREFIX))) {
     reasons.push(`names with '${VALUE_BRIDGE_PREFIX}'`);
   }
-  return [...refusedOptions(options), ...reasons.map((reason) => unsupported(reason))].map((message) =>
-    entryRow(entry, message, "error"),
-  );
+  return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
 /** The checker's errors in the TypeScript sources, as the default path grades them. */
@@ -68,18 +70,22 @@ function programExports({ entryFile, checker }: MultiTypedAST, options: CompileO
     .filter((target) => options.hostBridge !== "off" || takesOnlyNumbers(target));
 }
 
-function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {
+function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): ts.Symbol[] {
   const module = checker.getSymbolAtLocation(entryFile);
   const names = new Set(kept.map(({ exportName }) => exportName));
   const isValue = (symbol: ts.Symbol): boolean => {
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     return (target.flags & ts.SymbolFlags.Value) !== 0;
   };
-  return (module ? checker.getExportsOfModule(module) : [])
-    .filter((symbol) => !names.has(symbol.name) && isValue(symbol))
-    .map(({ name }) =>
-      entryRow(entryFile.fileName, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
-    );
+  return (module ? checker.getExportsOfModule(module) : []).filter(
+    (symbol) => !names.has(symbol.name) && isValue(symbol),
+  );
+}
+
+/** What the checked program asks for beyond its answers: things of the host, and exports that take or return no data. */
+function programLacks(ast: MultiTypedAST, lost: readonly ts.Symbol[], options: CompileOptions): string[] {
+  const functions = options.hostBridge === "off" ? [] : lost.filter(({ flags }) => flags & ts.SymbolFlags.Function);
+  return [...hostNeeds(ast), ...functions.map(({ name }) => `the export '${name}'`)];
 }
 
 /** A file {@link addBridge} made, which has no place in the user's source. */
@@ -120,10 +126,20 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
-export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+/**
+ * The program compiled on the IR path. Where it is the default and nobody named it (`ir` left out), a request it lacks
+ * something for comes back as `lacks`, for the direct path to serve. An error in the program does not.
+ */
+export async function compileOnIrPath(
+  program: IrPathProgram,
+  options: CompileOptions,
+): Promise<CompileResult | { readonly lacks: readonly string[] }> {
   rejectRemovedOptions(options);
-  const refused = requestErrors(program, options);
-  if (refused.length > 0) return failResult(refused);
+  const refused = requestLacks(program, options);
+  if (refused.length > 0) {
+    if (!options.ir) return { lacks: refused.map(({ what }) => what) };
+    return failResult(refused.map((lack) => entryRow(program.entry, unsupported(lack), "error")));
+  }
   const { define } = options;
   const files = Object.fromEntries(
     Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
@@ -146,6 +162,9 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   if (ast.sourceFiles.some(fails)) return failResult(errors);
 
   const targets = programExports(ast, options);
+  const lost = lostExports(ast, targets);
+  const lacks = options.ir ? [] : programLacks(ast, lost, options);
+  if (lacks.length > 0) return { lacks };
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
   const result = await compileMulti(
@@ -164,7 +183,9 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     ...result,
     errors: [
       ...errors,
-      ...lostExports(ast, targets),
+      ...lost.map(({ name }) =>
+        entryRow(program.entry, `The IR path does not export '${name}', only functions that carry data.`, "warning"),
+      ),
       ...result.errors.map((error) => javaScript.locate(error)),
       ...unsupportedWarnings(result, program.entry),
     ],

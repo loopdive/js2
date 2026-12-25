@@ -169,16 +169,34 @@ is an allocate-and-exit arena with the smallest binary. `arena-reset` reclaims
 between primitive-only exported calls; aggregate or global escapes fall back,
 and explicit `__arena_reset` / `__arena_used` exports are kept.
 
-### `--ir`
+### `--ir`, `--no-ir`
 
-Compile on the IR path, the new compiler core. From JavaScript:
-`compile(source, { ir: true })`, also for `compileMulti`, `compileFiles` and
-`compileProject`. Off by default.
+There are two compiler paths. The **IR path** is the new compiler core and the
+default. The **direct path** is the older one. From JavaScript:
+`compile(source, { ir: false })` chooses the direct path, `{ ir: true }` insists on
+the IR path; also for `compileMulti`, `compileFiles` and `compileProject`.
 
-It gives JavaScript's answer for the everyday programs that the default path is
-known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
+Without the flag, a request that needs something the IR path lacks is compiled on
+the direct path. The command line prints a note and the result lists the reasons in
+`irPathLacks`. That holds for:
+
+- `--target wasi` and `--target linear`, and the options in the list below;
+- a program that uses the web page (`document`, `window`), timers, `Date.now()`,
+  `new Date()`, `performance` or `process`, unless it asks with `typeof` first;
+- a `declare function` the program calls, and an import of a module that is not
+  part of the program;
+- an exported function that takes or returns something other than data, such as a
+  callback.
+
+An error in the program is never a reason: it is reported, and the direct path is
+not tried. With `--ir` such a request is an error, or a warning about code that
+throws when it is reached.
+
+The IR path gives JavaScript's answer for the everyday programs that the direct path
+is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
 `JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
-as on the default path, on `--target standalone` and `--target linear`.
+through `wrapExports`, on `--target standalone` and `--target linear`. The raw
+exports of the instance hold only functions that take and return numbers.
 
 What it does not do yet:
 
@@ -192,18 +210,23 @@ What it does not do yet:
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It refuses `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
+- It lacks `--target wasi`, source maps, `--wit`, `--link`, `--utf8-storage` and
   `.cts` files. `--target linear` has no input or output.
-- It also refuses, by name, `--allocator` other than `bump`, `--package-linking`
+- It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
 - It checks types with fixed settings: of a `tsconfig.json` next to the files only
   `paths` and `baseUrl` are read, to find imported files.
 - Exported values that are no functions are left out, with a warning.
-- The module can be larger and slower. TypeScript types do not speed it up: code
-  with typed arrays took 9 times as long as on the default path in our test, and a
-  recursive number function 8 times.
-- `createIncrementalCompiler` and `compileToObject` ignore the option.
+- The module is larger and takes longer to compile: about 3 times the size and 2.4
+  times the time on nine playground examples.
+- TypeScript types do not speed it up: a loop over a `Float64Array` took 18 times as
+  long as on the direct path in our test, a recursive number function 4 times. Use
+  `--no-ir` for such code. Code without types tends to be faster than on the direct
+  path.
+- `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
+  direct path.
+- `eval` and `new Function` of a text made at run time throw.
 
 ### `--utf8-storage`
 

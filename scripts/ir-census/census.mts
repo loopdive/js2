@@ -28,6 +28,7 @@
  * `--jobs` child processes, one file at a time each; a file that exceeds
  * `--timeout-s` is recorded as `timeout` and its child is replaced.
  */
+import "../lib/direct-path.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -66,7 +67,8 @@ function parseArgs(argv: readonly string[]): Args {
   };
   const files = value("--files");
   const out = value("--out");
-  if (!files || !out) throw new Error("usage: census.mts --files <list> --out <jsonl> [--jobs N] [--run all|ir-only] [--tree <dir>]");
+  if (!files || !out)
+    throw new Error("usage: census.mts --files <list> --out <jsonl> [--jobs N] [--run all|ir-only] [--tree <dir>]");
   return {
     files: resolve(files),
     out: resolve(out),
@@ -164,7 +166,14 @@ async function measureFile(tools: Toolchain, file: string, run: RunMode): Promis
     return { file, status: "threw", error: errorText(error) };
   }
   if (!result.success) {
-    return { file, status: "compile_error", error: result.errors.map((e) => e.message).join("; ").slice(0, 300) };
+    return {
+      file,
+      status: "compile_error",
+      error: result.errors
+        .map((e) => e.message)
+        .join("; ")
+        .slice(0, 300),
+    };
   }
   const starts = harnessPartStarts(harness, meta, variant.strict, source);
   const executable = (result.irOutcomes ?? []).filter((outcome) => outcome.kind !== "non-executable");
@@ -181,7 +190,10 @@ async function measureFile(tools: Toolchain, file: string, run: RunMode): Promis
   };
   if (run === "none" || (run === "ir-only" && !row.irOnly)) return row;
   const verdict = await runner.runTest262File(abs, file.split("/")[0]!, undefined, "standalone");
-  return { ...row, standalone: { status: verdict.status, ...(verdict.error ? { error: errorText(verdict.error) } : {}) } };
+  return {
+    ...row,
+    standalone: { status: verdict.status, ...(verdict.error ? { error: errorText(verdict.error) } : {}) },
+  };
 }
 
 async function childMain(tree: string, run: RunMode): Promise<void> {
@@ -224,7 +236,9 @@ async function parentMain(args: Args): Promise<void> {
     finished += 1;
     if (finished % 100 === 0 || finished === total) {
       const rate = finished / ((Date.now() - started) / 1000);
-      console.error(`census: ${finished}/${total}, ${rate.toFixed(2)} files/s, eta ${Math.round((total - finished) / rate / 60)} min`);
+      console.error(
+        `census: ${finished}/${total}, ${rate.toFixed(2)} files/s, eta ${Math.round((total - finished) / rate / 60)} min`,
+      );
     }
   };
 
@@ -256,7 +270,11 @@ async function parentMain(args: Args): Promise<void> {
       const next = await Promise.race([rows!.next(), timeout]);
       clearTimeout(timer);
       if (next === "timeout" || next.done) {
-        record({ file, status: next === "timeout" ? "timeout" : "threw", error: next === "timeout" ? "census timeout" : "child exited" });
+        record({
+          file,
+          status: next === "timeout" ? "timeout" : "threw",
+          error: next === "timeout" ? "census timeout" : "child exited",
+        });
         stop();
         continue;
       }

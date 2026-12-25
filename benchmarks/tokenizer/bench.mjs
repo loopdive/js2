@@ -1,4 +1,5 @@
 // Compile the compile-friendly tokenizer standalone and race it against acorn.tokenizer.
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

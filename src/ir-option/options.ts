@@ -139,16 +139,22 @@ const RULES = Object.entries(OPTION_RULES) as [keyof CompileOptions, OptionRule]
 const isEmpty = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.length === 0);
 
 /** The sentence for whatever this path refuses. */
-export const unsupported = (what: string, instead?: string): string =>
+export const unsupported = ({ what, instead }: Lack): string =>
   [`The IR path does not support ${what} yet.`, instead].filter(Boolean).join(" ");
 
-/** One message for each option that asks for something this path does not have. */
-export function refusedOptions(options: CompileOptions): string[] {
+/** Something the caller asks for and this path does not have. */
+export interface Lack {
+  readonly what: string;
+  readonly instead?: string;
+}
+
+/** Each option that asks for something this path does not have. */
+export function refusedOptions(options: CompileOptions): Lack[] {
   return RULES.flatMap(([key, rule]) => {
     const value: unknown = options[key];
     if (typeof rule === "string" || isEmpty(value) || rule.accepted.includes(value)) return [];
     const asked = typeof value === "string" ? `'${key}' with the value "${value}"` : `'${key}'`;
-    return [unsupported(`the option ${asked}`, rule.instead)];
+    return [{ what: `the option ${asked}`, instead: rule.instead }];
   });
 }
 
