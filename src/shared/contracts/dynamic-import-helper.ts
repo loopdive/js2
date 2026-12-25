@@ -1,30 +1,51 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8894) The helper symbols of `import()` on the Prepared path (`modules/import-call-lowering.ts`). Each names one
- * source of the program by its place in the inventory: `importCallHelper(n, phase)(specifier, options)` answers the
- * promise of an `import()` of that phase the source holds, and `evaluateModuleHelper(n)()` runs that module's initializer once.
+ * The helper symbols of module evaluation on the Prepared path. Each names one source `n` of the program by its place in
+ * the inventory. (#8894, `modules/import-call-lowering.ts`)
+ *
+ * - `import`: `(specifier, options)` answers the promise of an `import()` of one phase that source holds.
+ * - `evaluate`: `()` runs that module's initializer once.
+ *
+ * (#9209, `modules/async-module-evaluation.ts`) In a program where a module that others import awaits:
+ *
+ * - `evaluateGraph`: `()` starts that module and those it needs, and answers the promise of its evaluation.
+ * - `start`: `()` starts that module alone, unless it has started.
+ * - `resume`: `()` runs the started module if nothing it waits for is left.
+ * - `watch`: `(promise)` completes the module once `promise`, that of its body, settles.
+ * - `advance`: `()` resumes every module that waits, and `started`: `()` counts the started ones, whatever the source.
  */
 /** (#9323) `import()`, `import.defer()` and `import.source()`. */
 export type ImportPhase = "evaluation" | "defer" | "source";
 
 const IMPORT_CALL = "__ir_dyn_import:";
-const EVALUATE_MODULE = "__ir_evaluate_module:";
+const PREFIXES = Object.freeze({
+  evaluate: "__ir_evaluate_module:",
+  evaluateGraph: "__ir_evaluate_graph:",
+  start: "__ir_start_module:",
+  resume: "__ir_resume_module:",
+  watch: "__ir_watch_module:",
+  advance: "__ir_advance_modules:",
+  started: "__ir_started_modules:",
+} as const);
+
+export type ModuleHelperKind = keyof typeof PREFIXES;
 
 export const importCallHelper = (source: number, phase: ImportPhase): string => `${IMPORT_CALL}${source}:${phase}`;
-export const evaluateModuleHelper = (source: number): string => `${EVALUATE_MODULE}${source}`;
+export const moduleHelper = (kind: ModuleHelperKind, source: number): string => `${PREFIXES[kind]}${source}`;
 
-/** What a symbol made by one of the two above names. */
-export function dynamicImportHelper(
+/** What a symbol {@link importCallHelper} or {@link moduleHelper} made names. */
+export function moduleHelperOf(
   symbol: string,
 ):
   | { readonly kind: "import"; readonly source: number; readonly phase: ImportPhase }
-  | { readonly kind: "evaluate"; readonly source: number }
+  | { readonly kind: ModuleHelperKind; readonly source: number }
   | undefined {
   if (symbol.startsWith(IMPORT_CALL)) {
     const [source, phase] = symbol.slice(IMPORT_CALL.length).split(":");
     return { kind: "import", source: Number(source), phase: phase as ImportPhase };
   }
-  if (symbol.startsWith(EVALUATE_MODULE))
-    return { kind: "evaluate", source: Number(symbol.slice(EVALUATE_MODULE.length)) };
+  for (const [kind, prefix] of Object.entries(PREFIXES))
+    if (symbol.startsWith(prefix))
+      return { kind: kind as ModuleHelperKind, source: Number(symbol.slice(prefix.length)) };
   return undefined;
 }

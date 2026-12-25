@@ -118,9 +118,9 @@ export interface IrModuleInitPlan {
     readonly unseeded: readonly string[];
     readonly pinned: readonly string[];
   };
-  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  /** (#8862) The source owns a global of the dynamic value, which a module-init sets to `undefined` first (`instantiatingUnit`). */
   readonly storesUndefined?: true;
-  /** (#8894) An `import()` may answer the module's namespace object, which its init makes. */
+  /** (#8894) An `import()` may answer the module's namespace object, so its init runs, if only to say that it has. */
   readonly importable?: true;
 }
 

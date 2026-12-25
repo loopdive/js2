@@ -46,7 +46,7 @@ import { buildSharedPropertyReadBase } from "../objects/property-read-base-helpe
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { ownRefusal, type AbortBodies } from "../control-flow/abort-bodies.js";
-import { isAsyncFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isGeneratorDeclaration } from "../async/generator-selection.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
 import type { IrUnitId } from "../identity.js";
 import {
@@ -318,8 +318,9 @@ function sourceDynamicResult(
   carries: Carries,
 ): IrType | undefined {
   if (!nativeContractLane(policy, declaration)) return undefined;
-  // (#8330) An async declaration's call answers its promise object, whatever its body returns.
-  if (isAsyncFunction(declaration)) return { kind: "dynamic" };
+  // (#8330, #9043) The call of an async declaration answers a promise and a generator's its generator object, whatever
+  // the body returns.
+  if (isAsyncFunction(declaration) || isGeneratorDeclaration(declaration)) return { kind: "dynamic" };
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
   const result = checker.getReturnTypeOfSignature(signature);
@@ -746,6 +747,7 @@ function declarationReceivers(
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
+  const evaluated = new Set(imports.asyncGraph?.modules);
   const declarationValues = functionObjects
     ? [...callsByName].flatMap(([part, calledByName]) =>
         declarationsReadAsValues(checker, part, {
@@ -755,6 +757,7 @@ function declarationReceivers(
           canHaveHome: (fn) => runsTopLevelCode(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
           exportedAsValue,
           namespaces: imports.importable,
+          evaluated,
         }),
       )
     : [];

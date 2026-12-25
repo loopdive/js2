@@ -5,6 +5,9 @@
  *
  * A module that only `import()` reaches is `deferred`: startup does not run it, the first import of it does
  * (`import-call-lowering.ts`). A module the entry imports too has run by then, since an import evaluates in a job.
+ *
+ * (#9209) Where a module awaits that another one imports, the graph has an order that only the run time knows: every
+ * module but the entry is then `deferred`, and the entry starts them (`async-module-evaluation.ts`).
  */
 import type { ImportPhase } from "../../shared/contracts/dynamic-import-helper.js";
 import { type ImportCall, importPhase, isImportExpression } from "../../shared/import-calls.js";
@@ -13,6 +16,8 @@ import { unsupportedUse } from "../../shared/contracts/unsupported-call.js";
 import { requestedType } from "../../shared/requested-module.js";
 import { ts } from "../../ts-api.js";
 import { isLibrarySource } from "../realm-library/program-parts.js";
+import { suspendsAtAwait } from "../async/generator-selection.js";
+import { type AsyncModuleGraph, asyncModuleGraph } from "./async-module-graph.js";
 import { evaluationOrder } from "./module-evaluation-order.js";
 import { importedModule, type ModuleOf, programModuleOf } from "./module-export-resolution.js";
 import { moduleRequests } from "../../shared/module-requests.js";
@@ -48,8 +53,10 @@ export interface DynamicImports {
   readonly sitesOf: ReadonlyMap<ts.SourceFile, ReadonlyMap<ImportPhase, ImportSites>>;
   /** Each module an `import()` answers the namespace of or evaluates: its namespace object holds its state. */
   readonly importable: ReadonlySet<ts.SourceFile>;
-  /** The modules startup does not run, which are those the entry does not request. */
+  /** The modules startup does not run, which are those the entry does not request, or without an order all but it. */
   readonly deferred: ReadonlySet<ts.SourceFile>;
+  /** (#9209) The evaluation of all modules, where one that others import awaits. */
+  readonly asyncGraph?: AsyncModuleGraph<ts.SourceFile>;
   /** The deferred modules an import of `module` evaluates, in order (§16.2.1.6.1.3.1), itself last. */
   evaluationOrder(module: ts.SourceFile): readonly ts.SourceFile[];
 }
@@ -76,14 +83,15 @@ export function programDynamicImports({
   entrySourceGoal,
 }: ProgramSources): DynamicImports {
   const calls = new Map(sourceFiles.map((source) => [source, importCalls(source)]));
-  if ([...calls.values()].every((held) => held.length === 0)) return NO_DYNAMIC_IMPORTS;
-  const moduleOf = programModuleOf(checker, sourceFiles);
   const modules = sourceFiles.filter(
     (source) =>
       ts.isExternalModule(source) &&
       !isLibrarySource(source) &&
       !(source === entrySource && entrySourceGoal === "script"),
   );
+  const awaits = modules.some((source) => source !== entrySource && source.statements.some(suspendsAtAwait));
+  if (!awaits && [...calls.values()].every((held) => held.length === 0)) return NO_DYNAMIC_IMPORTS;
+  const moduleOf = programModuleOf(checker, sourceFiles);
   const evaluating = new Map([...calls].map(([source, held]) => [source, inPhase(held, "evaluation")]));
   const named = new Map(
     [...evaluating].map(([source, held]) => [source, namedModules(source, held, modules, moduleOf)]),
@@ -111,15 +119,18 @@ export function programDynamicImports({
   const requests = moduleRequests(checker);
   const requested = (source: ts.SourceFile): readonly ts.SourceFile[] =>
     source.statements.flatMap((statement) => importedModule(moduleOf, requests, statement) ?? []);
-  const startup = new Set(evaluationOrder([entrySource], requested));
+  const roots = new Set([...modules.filter((source) => source === entrySource), ...imported]);
+  const asyncGraph = awaits ? asyncModuleGraph(roots, requested) : undefined;
+  const startup = new Set(awaits ? [entrySource] : evaluationOrder([entrySource], requested));
   const deferred = new Set(modules.filter((source) => !startup.has(source)));
   const importable = new Set(
-    evaluationOrder(imported, requested).filter((source) => imported.has(source) || deferred.has(source)),
+    evaluationOrder(roots, requested).filter((source) => imported.has(source) || deferred.has(source)),
   );
   return {
     sitesOf,
     importable,
     deferred,
+    ...(asyncGraph && { asyncGraph }),
     evaluationOrder: (module) => evaluationOrder([module], requested).filter((source) => deferred.has(source)),
   };
 }

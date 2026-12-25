@@ -591,7 +591,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
  * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
- * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
+ * access boxes the externref it holds without one) and (#9209) a new promise, (L0a) the carrier the realm's
+ * `js.object.get` or a promise's result answered, (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
@@ -616,12 +617,14 @@ export function carrierKindOf(
   if (
     feature === "js.object.create-default" ||
     feature === "js.object.create-null" ||
-    feature === "js.object.create-error"
+    feature === "js.object.create-error" ||
+    feature === "js.object.create-promise"
   )
     return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.promise-result" ||
     feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
