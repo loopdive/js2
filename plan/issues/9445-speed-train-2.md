@@ -15,6 +15,8 @@ area: ir
 goal: ir-full-coverage
 depends_on: [9423]
 related: [9110, 9133, 9150, 9165, 9173, 9178, 9205, 9224, 9277, 9305, 9309, 9320, 9373, 9383]
+import-cycles-allow:
+  - frontend->ir: 52 # 2026-12-25 (#9445): 45 on main with the Python import (#9504), 7 more by the C frontend (#9535), whose own grant counts from before
 ---
 
 # #9445: speed trains 2 and 3
