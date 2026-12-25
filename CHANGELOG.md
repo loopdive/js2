@@ -32,6 +32,8 @@
 - `--target wasi` on the IR path. The command starts with the exported `main`, writes
   `console.error` to the error stream, waits for timers, and ends with status 1 after an
   error or a rejected promise that nothing handles.
+- `process` and `node:fs` for `--target wasi` on the IR path: arguments, environment, exit
+  status, `stdin` as a stream, `stdout.write`, and reading and writing files.
 - Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
   path without `--target wasi`: the program returns to its host, which calls it again when
   the next timer is due.

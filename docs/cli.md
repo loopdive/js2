@@ -244,8 +244,9 @@ What it does not do yet:
   direct path.
 - `eval` and `new Function` throw, also with a literal text.
 - `Date.now()` and `new Date()` answer 0 without `--target wasi`, as on the direct path.
-- With `--target wasi` it lacks `process` and Node's modules, so it reads no input. A program
-  with timers is larger there: 440 KB, on the direct path 40 KB.
+- With `--target wasi` it has the part of `process` and `node:fs` that commands use for
+  input and output ([list](standalone-io.md#process-and-nodefs)) and no other module of
+  Node. A program with timers or input is larger there: 300 to 850 KB.
 
 With `--target wasi` both paths make a command. It runs the modules, then the exported
 `main` if that takes no arguments and returns nothing or a promise of nothing. On the IR

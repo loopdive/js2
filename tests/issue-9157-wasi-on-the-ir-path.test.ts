@@ -2,40 +2,8 @@
 //
 // (#9157) `target: "wasi"` on the IR path, as the package and the command line use it: a command starts with the
 // exported `main`, writes on both streams and ends with the status node ends the same program with.
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { setImmediate } from "node:timers/promises";
-import { WASI } from "node:wasi";
-import { afterAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-
-const folder = mkdtempSync(join(tmpdir(), "js2-ir-wasi-"));
-afterAll(() => rmSync(folder, { recursive: true, force: true }));
-
-let runs = 0;
-
-/** What the command writes on each stream, and its exit status; `use` has its exports in place of the start. */
-async function run(source: string, use?: (exports: Record<string, Function>) => void) {
-  // The compiler never waits, and a worker that never does either cannot report to vitest.
-  await setImmediate();
-  const result = await compile(source, { target: "wasi", ir: true });
-  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
-  const files = ["out", "err"].map((name) => join(folder, `${runs}.${name}`));
-  runs++;
-  const [stdout, stderr] = files.map((file) => openSync(file, "w"));
-  const wasi = new WASI({ version: "preview1", returnOnExit: true, stdout, stderr });
-  const instance = await WebAssembly.instantiate(
-    new WebAssembly.Module(result.binary as BufferSource),
-    wasi.getImportObject() as WebAssembly.Imports,
-  );
-  if (use) wasi.finalizeBindings(instance);
-  const status = use ? use(instance.exports as Record<string, Function>) : wasi.start(instance);
-  closeSync(stdout!);
-  closeSync(stderr!);
-  const [out, err] = files.map((file) => readFileSync(file, "utf8"));
-  return { out, err, status };
-}
+import { describe, expect, it } from "vitest";
+import { runWasiCommand } from "./helpers/wasi-command.js";
 
 describe("#9157 WASI on the IR path", () => {
   it.each<[what: string, source: string, out: string, err: string, status: number]>([
@@ -112,23 +80,25 @@ describe("#9157 WASI on the IR path", () => {
     ],
     ["leaves out a main with parameters", `export function main(n = 1): void { console.log(n); }`, "", "", 0],
   ])("%s", async (_what, source, out, err, status) => {
-    expect(await run(source)).toEqual({ out, err, status });
+    expect(await runWasiCommand(source)).toEqual({ out, err, status });
   });
 
   it("starts with the first call of an export, which waits for its timers", async () => {
     const source = `let calls = 0; console.log("top");
       export function next(by: number): number { setTimeout(() => console.log("timer", calls), 1); return (calls += by); }`;
-    const { out } = await run(source, ({ next, _start }) => {
-      expect([next!(2), next!(3)]).toEqual([2, 5]);
-      _start!();
+    const { out } = await runWasiCommand(source, {
+      use: ({ next, _start }) => {
+        expect([next!(2), next!(3)]).toEqual([2, 5]);
+        _start!();
+      },
     });
     expect(out).toBe("top\ntimer 2\ntimer 5\n");
   });
 
   it("answers for a program that runs nothing", async () => {
-    const { out } = await run("export function add(a: number, b: number): number { return a + b; }", ({ add }) =>
-      expect(add!(3, 4)).toBe(7),
-    );
+    const { out } = await runWasiCommand("export function add(a: number, b: number): number { return a + b; }", {
+      use: ({ add }) => expect(add!(3, 4)).toBe(7),
+    });
     expect(out).toBe("");
   });
 });

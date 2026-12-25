@@ -25,6 +25,7 @@ import { startsWithMain } from "./command-main.js";
 import { hostNeeds } from "./host-needs.js";
 import { forwardedOptions, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
+import { joinSystem, missesSystem, systemUse, type SystemUse } from "./system-program.js";
 import { suspendsAtAwait } from "../ir/async/generator-selection.js";
 
 export interface IrPathProgram {
@@ -52,10 +53,10 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
 }
 
 /** The checker's errors in the TypeScript sources, as the default path grades them; `setImmediate` is Node's, but here. */
-function typeErrors(ast: MultiTypedAST): CompileError[] {
+function typeErrors(ast: MultiTypedAST, system: SystemUse | undefined): CompileError[] {
   return ast.diagnostics
     .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
-    .filter((diagnostic) => !missesLibraryGlobal(TIME_LIBRARIES, diagnostic))
+    .filter((diagnostic) => !missesLibraryGlobal(TIME_LIBRARIES, diagnostic) && !(system && missesSystem(diagnostic)))
     .map((diagnostic) => {
       const { line, character } = diagnostic.file!.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
       return {
@@ -108,6 +109,7 @@ function programLacks(
   lost: readonly ts.Symbol[],
   bridged: boolean,
   options: CompileOptions,
+  system: SystemUse | undefined,
 ): string[] {
   const awaiting = ast.sourceFiles.filter(
     (source) => !source.isDeclarationFile && source.statements.some(suspendsAtAwait),
@@ -115,7 +117,7 @@ function programLacks(
   const isImported = (source: ts.SourceFile): boolean => bridged || source !== ast.entryFile;
   const functions = hasBridge(options) ? lost.filter(isFunction) : [];
   return [
-    ...hostNeeds(ast),
+    ...hostNeeds(ast, system),
     ...functions.map(({ name }) => `the export '${name}'`),
     ...(awaiting.some(isImported) ? ["'await' at the top level of a module that is imported or has exports"] : []),
   ];
@@ -206,22 +208,24 @@ export async function compileOnIrPath(
     },
     program.resolutions,
   );
-  const errors = typeErrors(ast);
+  const isCommand = isWasiCommand(options);
+  const system = isCommand ? systemUse(ast) : undefined;
+  const errors = typeErrors(ast, system);
   const fails = (source: ts.SourceFile): boolean =>
     isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
   if (ast.sourceFiles.some(fails)) return failResult(errors);
 
   const targets = programExports(ast, options);
-  const isCommand = isWasiCommand(options);
   const callsMain = isCommand && startsWithMain(ast);
   const lost = lostExports(ast, targets).filter(({ name }) => !(callsMain && name === "main"));
   // A module without a function for the outside starts by itself.
   const hasFunctions = targets.length > 0 || callsMain || lost.some(isFunction);
   const isModule = ts.isExternalModule(ast.entryFile);
   const bridged = isModule && hasFunctions;
-  const lacks = options.ir ? [] : programLacks(ast, lost, bridged, options);
+  const lacks = options.ir ? [] : programLacks(ast, lost, bridged, options, system);
   if (lacks.length > 0) return { lacks };
-  const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const plain = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const javaScript = system ? joinSystem(plain, system) : plain;
   const page = pageUse(ast);
   if (page) joinPage(javaScript, page);
   const runsLater = names(ast, RUNS_LATER);

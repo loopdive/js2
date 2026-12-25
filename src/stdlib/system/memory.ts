@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9287) The memory that the library of `process` and `node:fs` shares with a WASI host, and the errors of its calls. */
+
+/** The compiler puts the host's functions in place of calls of these (`system-calls.ts`). */
+export function __js2b_load(address: number): number {
+  return address;
+}
+export function __js2b_store(address: number, _byte: number): number {
+  return address;
+}
+
+/** Where the shared memory is; the compiler writes the number. */
+declare const SHARED: number;
+
+/** Results and structures of a call, in front of its bytes. */
+export const WORDS = SHARED;
+export const BYTES = SHARED + 256;
+export const BYTES_SIZE = 0xbf00;
+
+export function loadWord(address: number): number {
+  let word = 0;
+  for (let index = 3; index >= 0; index--) word = word * 256 + __js2b_load(address + index);
+  return word;
+}
+
+/** Stores `size` bytes of a whole number. */
+export function storeNumber(address: number, value: number, size = 4): void {
+  let rest = value;
+  for (let index = 0; index < size; index++) {
+    __js2b_store(address + index, rest % 256);
+    rest = Math.floor(rest / 256);
+  }
+}
+
+export const loadBytes = (address: number, length: number): Uint8Array => {
+  const bytes = new Uint8Array(length);
+  for (let index = 0; index < length; index++) bytes[index] = __js2b_load(address + index);
+  return bytes;
+};
+
+export const storeBytes = (address: number, bytes: ArrayLike<number>, from: number, length: number): void => {
+  for (let index = 0; index < length; index++) __js2b_store(address + index, +bytes[from + index]!);
+};
+
+export const ERROR = { again: 6, badDescriptor: 8, noEntry: 44 };
+
+/** The errors of WASI that a program meets, by number: node's code and text. */
+const ERRORS: Record<number, readonly [code: string, text: string]> = {
+  2: ["EACCES", "permission denied"],
+  6: ["EAGAIN", "resource temporarily unavailable"],
+  8: ["EBADF", "bad file descriptor"],
+  20: ["EEXIST", "file already exists"],
+  27: ["EINTR", "interrupted system call"],
+  28: ["EINVAL", "invalid argument"],
+  29: ["EIO", "i/o error"],
+  31: ["EISDIR", "illegal operation on a directory"],
+  44: ["ENOENT", "no such file or directory"],
+  51: ["ENOSPC", "no space left on device"],
+  54: ["ENOTDIR", "not a directory"],
+  63: ["EPERM", "operation not permitted"],
+  64: ["EPIPE", "broken pipe"],
+  // The host did not grant the program this.
+  76: ["EPERM", "operation not permitted"],
+};
+
+/** Throws node's error for the error number of a call; 0 is success. */
+export function check(errno: number, syscall: string, path?: string): void {
+  if (errno === 0) return;
+  const [code, text] = ERRORS[errno] ?? ["UNKNOWN", `unknown error ${errno}`];
+  const place = path === undefined ? "" : ` '${path}'`;
+  // Written one by one: `Object.assign` brings 100 KB of generic code.
+  const error = new Error(`${code}: ${text}, ${syscall}${place}`) as Error & Record<string, unknown>;
+  error.errno = -errno;
+  error.code = code;
+  error.syscall = syscall;
+  if (path !== undefined) error.path = path;
+  throw error;
+}

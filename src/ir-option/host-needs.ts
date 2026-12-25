@@ -12,6 +12,7 @@ import {
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
+import { isBareProcess, type SystemUse } from "./system-program.js";
 
 /** The names the program declares without a value: a `declare function` and its like. */
 function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
@@ -77,14 +78,16 @@ function isGuarded(name: ts.Identifier): boolean {
   return false;
 }
 
-/** Imports and re-exports whose module is not part of the program, but for those of types alone. */
-function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): string[] {
+/** Imports and re-exports whose module is not part of the program nor `system`'s, but for those of types alone. */
+function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: SystemUse | undefined): string[] {
   return file.statements.flatMap((statement) => {
     const names = ts.isImportDeclaration(statement) ? statement.importClause : statement;
     if (names === undefined || !(ts.isImportClause(names) || ts.isExportDeclaration(names)) || names.isTypeOnly)
       return [];
     const { moduleSpecifier } = statement as ts.ImportDeclaration | ts.ExportDeclaration;
     if (!moduleSpecifier) return [];
+    const isImport = ts.isImportDeclaration(statement);
+    if (isImport && system?.imports.get(file.fileName)?.has((moduleSpecifier as ts.StringLiteral).text)) return [];
     // A module that is only declared, as the checker declares Node's, has no code here.
     const module = checker.getSymbolAtLocation(moduleSpecifier);
     const inProgram = module?.declarations?.some((declaration) => ts.isSourceFile(declaration));
@@ -92,8 +95,8 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): string[] 
   });
 }
 
-/** The needs in words, each once. */
-export function hostNeeds({ sourceFiles, checker }: MultiTypedAST): string[] {
+/** The needs in words, each once, but for those that the library of a command's `system` serves. */
+export function hostNeeds({ sourceFiles, checker }: MultiTypedAST, system?: SystemUse): string[] {
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
@@ -108,17 +111,18 @@ export function hostNeeds({ sourceFiles, checker }: MultiTypedAST): string[] {
     if (known === undefined) candidates.set(name, (known = ambient.has(name) || isHostGlobal(name, checker)));
     return known;
   };
-  const needs = new Set<string>();
+  const needs = new Set<string>(system?.missing);
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
-      if (symbol !== "none" && !comesFromProgram(symbol) && !isGuarded(node)) needs.add(`'${node.text}'`);
+      if (symbol !== "none" && !(system && isBareProcess(node)) && !comesFromProgram(symbol) && !isGuarded(node))
+        needs.add(`'${node.text}'`);
     }
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
     if (file.isDeclarationFile) continue;
-    for (const module of missingModules(file, checker)) needs.add(module);
+    for (const module of missingModules(file, checker, system)) needs.add(module);
     visit(file);
   }
   return [...needs];

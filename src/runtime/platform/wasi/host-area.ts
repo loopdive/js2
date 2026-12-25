@@ -11,6 +11,9 @@ const EVENT_BYTES = 32;
 /** A chunk of output: more in one call saves no measurable time, less costs calls. */
 const CHUNK_BYTES = 1 << 12;
 
+/** (#9287) Room for the arguments and the environment, and for a chunk of a file, in the one page a command begins with. */
+const SYSTEM_BYTES = 0xc000;
+
 const vector = FIRST_ADDRESS;
 const word = vector + VECTOR_BYTES;
 const subscription = word + WORD_BYTES;
@@ -27,7 +30,10 @@ export const HOST_AREA = {
   event,
   /** The text on its way out. */
   bytes,
-  end: bytes + CHUNK_BYTES,
+  bytesEnd: bytes + CHUNK_BYTES,
+  /** What the library of `src/stdlib/system` shares with the host. */
+  system: bytes + CHUNK_BYTES,
+  end: bytes + CHUNK_BYTES + SYSTEM_BYTES,
 } as const;
 
 /** Writes what `value` leaves to `address`. */

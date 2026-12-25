@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9287) Reads and writes the bytes of an open file: a file, a pipe or a terminal, by its descriptor. */
+import { BYTES, BYTES_SIZE, ERROR, WORDS, check, loadBytes, loadWord, storeBytes, storeNumber } from "./memory.js";
+
+function __js2b_fd_read(descriptor: number, _vectors: number, _count: number, _size: number): number {
+  return descriptor;
+}
+function __js2b_fd_write(descriptor: number, _vectors: number, _count: number, _size: number): number {
+  return descriptor;
+}
+function __js2b_poll_oneoff(subscriptions: number, _events: number, _count: number, _size: number): number {
+  return subscriptions;
+}
+
+const [VECTOR, SIZE, SUBSCRIPTIONS, EVENTS] = [WORDS, WORDS + 8, WORDS + 16, WORDS + 112];
+const CLOCK = 0;
+export const READ = 1;
+export const WRITE = 2;
+
+function subscribe(index: number, kind: number): number {
+  const at = SUBSCRIPTIONS + 48 * index;
+  storeNumber(at, index, 8);
+  storeNumber(at + 8, kind);
+  return at + 16;
+}
+
+/** Waits until the descriptor is ready for `kind`, but for no longer than so many milliseconds; answers whether it is. */
+export function waitFor(descriptor: number, kind: number, milliseconds = Infinity): boolean {
+  storeNumber(subscribe(0, kind), descriptor);
+  const limited = milliseconds !== Infinity;
+  if (limited) {
+    const clock = subscribe(1, CLOCK);
+    // The monotonic clock; a time from now on.
+    storeNumber(clock, 1, 8);
+    storeNumber(clock + 8, milliseconds * 1e6, 8);
+    storeNumber(clock + 16, 0, 8);
+    storeNumber(clock + 24, 0, 8);
+  }
+  // A host that cannot wait for this descriptor lets the call itself decide.
+  if (__js2b_poll_oneoff(SUBSCRIPTIONS, EVENTS, limited ? 2 : 1, SIZE) !== 0) return true;
+  const count = loadWord(SIZE);
+  for (let index = 0; index < count; index++) if (loadWord(EVENTS + 32 * index) === 0) return true;
+  return false;
+}
+
+/** Up to `length` bytes, none at the end of the file. */
+export function readBytes(descriptor: number, length: number): Uint8Array {
+  if (length === 0) return new Uint8Array(0);
+  storeNumber(VECTOR, BYTES);
+  storeNumber(VECTOR + 4, Math.min(length, BYTES_SIZE));
+  let error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
+  while (error === ERROR.again) {
+    waitFor(descriptor, READ);
+    error = __js2b_fd_read(descriptor, VECTOR, 1, SIZE);
+  }
+  check(error, "read");
+  return loadBytes(BYTES, loadWord(SIZE));
+}
+
+/** Writes all of the bytes, waiting where the reader of a pipe is slow. */
+export function writeBytes(descriptor: number, bytes: ArrayLike<number>): void {
+  let from = 0;
+  do {
+    const length = Math.min(bytes.length - from, BYTES_SIZE);
+    storeBytes(BYTES, bytes, from, length);
+    storeNumber(VECTOR, BYTES);
+    storeNumber(VECTOR + 4, length);
+    const error = __js2b_fd_write(descriptor, VECTOR, 1, SIZE);
+    if (error === ERROR.again) waitFor(descriptor, WRITE);
+    else {
+      check(error, "write");
+      from += loadWord(SIZE);
+    }
+  } while (from < bytes.length);
+}
