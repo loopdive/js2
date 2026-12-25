@@ -83,8 +83,10 @@ Time on linear memory compared with V8 running the same JavaScript, median ratio
 
 The module of btree-index is 6,521 bytes instead of 6,898. A difference of 0.03 is noise.
 
-Measured again behind the fixes of the review and today's main: btree-index 0.99, sha256-merkle 0.65, raytracer 0.71 and nbody-sim
-1.04. lz77-codec is at 0.90, because main has a slowdown of its own there, which #9092 repairs.
+In the runs above all modules shared one process, where V8 took longer for the JavaScript of lz77-codec than it does alone. Measured
+again with each module and the JavaScript in processes of their own, behind the fixes of the review, #9055, #9133 and main of that day:
+btree-index 0.99, sha256-merkle 0.73, raytracer 0.70, nbody-sim 0.86 and lz77-codec 1.09. The counters of lz77-codec have no bound that
+this analysis knows, which is #9163.
 
 ## Tests
 
