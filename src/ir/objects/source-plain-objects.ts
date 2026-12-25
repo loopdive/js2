@@ -54,6 +54,7 @@ import {
   type ProgramObjects,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
+import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES, AGENT_ENTRY_NAMES } from "../../shared/contracts/test262-agent-entries.js";
 import {
   nativeObjectStaticCall,
@@ -324,10 +325,13 @@ const iteratesValue = (node: ts.Node): boolean => {
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
-/** What the Test262 host's entries that a program `named` say of its agents. */
-const agentFacts = (named: ReadonlySet<string>) => ({
+/** js2's private entries whose name alone changes what a program needs. */
+const TELLING_ENTRIES: ReadonlySet<string> = new Set([...AGENT_ENTRY_NAMES, TRACK_REJECTIONS_ENTRY]);
+/** What the ones that a program `named` say of its agents and its rejections. */
+const entryFacts = (named: ReadonlySet<string>) => ({
   schedulesAgents: named.has(AGENT_ENTRIES.scheduler),
   cannotBlock: named.has(AGENT_ENTRIES.cannotBlock),
+  tracksRejections: named.has(TRACK_REJECTIONS_ENTRY),
 });
 
 /** The statics that run GetIterator on their first argument, by the family of their constructor. */
@@ -714,7 +718,7 @@ export function programObjects(
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let resizableBuffers = false;
-  const agentEntries = new Set<string>();
+  const namedEntries = new Set<string>();
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -771,7 +775,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
     resizableBuffers ||= namesLengthOption(node);
-    if (ts.isIdentifier(node) && AGENT_ENTRY_NAMES.has(node.text)) agentEntries.add(node.text);
+    if (ts.isIdentifier(node) && TELLING_ENTRIES.has(node.text)) namedEntries.add(node.text);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -966,7 +970,7 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, ...agentFacts(agentEntries) }),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, ...entryFacts(namedEntries) }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),

@@ -364,6 +364,8 @@ export interface ProgramObjects {
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
   readonly schedulesAgents?: true;
+  /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
+  readonly tracksRejections?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }

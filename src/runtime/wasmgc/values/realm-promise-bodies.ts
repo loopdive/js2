@@ -133,13 +133,13 @@ export const buildPromiseRecordSet = (d: PromiseOperands): SourceObjectDefinitio
     { op: "sequence.set", type: d.vectorArrayTypeIdx },
   ]);
 
-/** (#8846) `(initial) -> head`: the record in the global `waiters`, which the first call sets to its `initial`. */
-export const buildAgentWaiters = (waiters: number): SourceObjectDefinition =>
+/** `(initial) -> record`: the record in the global `record`, which the first call sets to its `initial`. */
+export const buildRealmRecord = (record: number): SourceObjectDefinition =>
   definition([
-    { op: "global.get", index: waiters },
+    { op: "global.get", index: record },
     { op: "object.is_null" },
-    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "global.set", index: waiters }] },
-    { op: "global.get", index: waiters },
+    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "global.set", index: record }] },
+    { op: "global.get", index: record },
   ]);
 
 /** `(job)`: appends a job to the queue in the global `queue`, which it makes where there is none. */

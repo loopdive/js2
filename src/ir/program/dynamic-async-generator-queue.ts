@@ -8,7 +8,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callWith } from "./dynamic-promise-jobs.js";
-import { argumentOf, realmCall } from "./dynamic-realm-calls.js";
+import { argumentOf, setElement } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** The elements of a generator's record; `head` and `tail` are its first and last request, `head` null for none. */
@@ -33,10 +33,7 @@ export function fields(b: ObjectStaticBuilders, instr: IrInstr) {
     const [number, box] = [b.fresh(), b.fresh()];
     return { value: box, instrs: [numberConst(value, number), b.intrinsic(instr, "js.number.box", [number], box)] };
   };
-  const store = (record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
-    const position = b.fresh();
-    return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
-  };
+  const store = (record: IrValueId, index: number, value: IrValueId) => setElement(b, record, index, value);
   return {
     boxed,
     store,
