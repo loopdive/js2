@@ -41,6 +41,6 @@ Code quality: no second copy of the test or of the message; the two constructors
 
 Open, each stops by name as before:
 
-- `new` of a bound %TypedArray% and of a proxy of it, and `Reflect.construct(T, [], proxy)`.
+- `new` of a bound %TypedArray%, and `Reflect.construct(T, [], proxy)`.
 - %TypedArray% read as an inherited `["constructor"]` after `delete Int8Array.prototype["constructor"]`, in a program
   that names nothing else of `Object`.
