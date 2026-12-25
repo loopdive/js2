@@ -69,6 +69,10 @@ export class LlvmReader {
     return this.tokens[this.at]!;
   }
 
+  private nextIs(kind: TokenKind): boolean {
+    return this.next.kind === kind;
+  }
+
   take(): Token {
     return this.tokens[this.at++]!;
   }
@@ -203,7 +207,7 @@ export class LlvmReader {
     let byValue: LlvmType | undefined;
     while (this.next.kind === "word" && ATTRIBUTES.has(this.next.text)) {
       const { text } = this.take();
-      if (text === "align" && this.next.kind === "number") this.at++;
+      if (text === "align" && this.nextIs("number")) this.at++;
       else if (this.takes("(")) {
         if (text === "byval") byValue = this.type();
         while (!this.takes(")")) this.at++;

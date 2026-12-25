@@ -8,6 +8,7 @@ export function memoryInstruction(instr: IrMemoryInstr): Instr {
   switch (instr.kind) {
     case "memory.load":
     case "memory.store": {
+      if (instr.space) throw new Error(`WebAssembly has no memory of the kind ${instr.space}`);
       const { load, store, align } = MEMORY_ACCESSES[instr.access];
       return { op: instr.kind === "memory.load" ? load : store, align, offset: instr.offset };
     }

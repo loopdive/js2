@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Writes the instructions of a kernel as WGSL. */
+import type { MemorySpace } from "../../core/memory-access.js";
+import type { IrInstr, IrValueId } from "../../core/nodes.js";
+import { Jumps } from "./jumps.js";
+import { type Declaration, GPU_FUNCTIONS } from "./machine.js";
+import { Names, numberText, UnsupportedOnGpuError, type WgslType, wgslTypeOf } from "./names.js";
+import { binaryExpression, unaryExpression } from "./operators.js";
+
+type Of<K extends IrInstr["kind"]> = Extract<IrInstr, { kind: K }>;
+
+export class Statements {
+  readonly names = new Names();
+  readonly jumps = new Jumps();
+  readonly needs = new Set<Declaration>();
+  private readonly lines: string[] = [];
+
+  /** `atomic`: another instruction of the kernel changes the memory in one step, so each access has to say so. */
+  constructor(
+    private readonly slotTypes: readonly WgslType[],
+    private readonly atomic: boolean,
+  ) {}
+
+  get text(): string {
+    return this.lines.join("\n");
+  }
+
+  write(instructions: readonly IrInstr[]): void {
+    for (const instruction of instructions) this.instruction(instruction);
+  }
+
+  private define(id: IrValueId | null, text: string, type: WgslType): void {
+    if (id === null) return;
+    this.lines.push(`let v${id} = ${text};`);
+    this.names.set(id, `v${id}`, type);
+  }
+
+  private instruction(instruction: IrInstr): void {
+    const { names, lines } = this;
+    switch (instruction.kind) {
+      case "const":
+        this.constant(instruction);
+        return;
+      case "binary": {
+        const { text, type } = binaryExpression(names, instruction.op, instruction.lhs, instruction.rhs);
+        this.define(instruction.result, text, type);
+        return;
+      }
+      case "unary": {
+        const { text, type } = unaryExpression(names, instruction.op, instruction.rand);
+        this.define(instruction.result, text, type);
+        return;
+      }
+      case "select": {
+        const type = wgslTypeOf(instruction.resultType!);
+        const [whenTrue, whenFalse] = [names.as(instruction.whenTrue, type), names.as(instruction.whenFalse, type)];
+        this.define(
+          instruction.result,
+          `select(${whenFalse}, ${whenTrue}, ${names.as(instruction.condition, "bool")})`,
+          type,
+        );
+        return;
+      }
+      case "slot.read":
+        this.define(instruction.result, `s${instruction.slotIndex}`, this.slotTypes[instruction.slotIndex]!);
+        return;
+      case "slot.write": {
+        const { slotIndex, value } = instruction;
+        lines.push(`s${slotIndex} = ${names.as(value, this.slotTypes[slotIndex]!)};`);
+        return;
+      }
+      case "memory.load": {
+        const place = this.place(instruction.address, instruction.offset, instruction.space);
+        const word = this.atomic && !instruction.space ? `atomicLoad(&${place})` : place;
+        const type = accessedType(instruction.access);
+        this.define(instruction.result, type === "u32" ? word : `bitcast<${type}>(${word})`, type);
+        return;
+      }
+      case "memory.store": {
+        accessedType(instruction.access);
+        const place = this.place(instruction.address, instruction.offset, instruction.space);
+        const word = names.as(instruction.newValue, "u32");
+        lines.push(this.atomic && !instruction.space ? `atomicStore(&${place}, ${word});` : `${place} = ${word};`);
+        return;
+      }
+      case "call":
+        this.call(instruction);
+        return;
+      case "if.stmt":
+        lines.push(`if (${names.as(instruction.cond, "bool")}) {`);
+        this.write(instruction.then);
+        if (instruction.else.length) lines.push("} else {");
+        this.write(instruction.else);
+        lines.push("}");
+        return;
+      case "while.loop":
+        this.loop(instruction);
+        return;
+      case "labeled.block":
+        lines.push("switch (0i) { default: {");
+        this.nested(instruction.label, false, () => this.write(instruction.body), "} }");
+        return;
+      case "switch":
+        this.switch(instruction);
+        return;
+      case "br.label":
+        lines.push(this.jumps.jump(instruction.label, instruction.mode));
+        return;
+      case "early.return":
+        lines.push("return;");
+        return;
+      default:
+        throw new UnsupportedOnGpuError(`instruction ${instruction.kind}`);
+    }
+  }
+
+  private nested(label: Of<"br.label">["label"] | undefined, isLoop: boolean, write: () => void, end: string): void {
+    const behind = this.jumps.within(label, isLoop, write);
+    this.lines.push(end, ...behind);
+  }
+
+  private constant({ value, result }: Of<"const">): void {
+    if (value.kind === "f64" && Object.is(Math.fround(value.value), value.value))
+      this.names.set(result!, numberText("f32", value.value), "f32");
+    else if (value.kind === "i32" || value.kind === "f32")
+      this.names.set(result!, numberText(value.kind, value.value), value.kind);
+    else throw new UnsupportedOnGpuError(`constant of the type ${value.kind}`);
+  }
+
+  private place(address: IrValueId, offset: number, space: MemorySpace | undefined): string {
+    const behind = offset ? ` + ${offset}u` : "";
+    return `${space ? "group_memory" : "memory"}[(${this.names.as(address, "u32")}${behind}) >> 2u]`;
+  }
+
+  private call({ target, args, result }: Of<"call">): void {
+    const { binding } = target;
+    const known = binding.kind === "intrinsic" ? GPU_FUNCTIONS[binding.symbol.replace(/^gpu\./, "")] : undefined;
+    if (!known) throw new UnsupportedOnGpuError(`function ${target.name}`);
+    known.needs?.forEach((name) => this.needs.add(name));
+    const text = known.text(args.map((id, index) => this.names.as(id, known.parameters[index]!)));
+    if (known.result && result !== null) this.define(result, text, known.result);
+    else this.lines.push(known.result ? `_ = ${text};` : `${text};`);
+  }
+
+  private loop({ cond, condValue, body, loopLabel, postCond }: Of<"while.loop">): void {
+    if (postCond) throw new UnsupportedOnGpuError("loop with its condition at the end");
+    const [only] = cond;
+    const isEndless =
+      cond.length === 1 && only!.kind === "const" && only!.value.kind === "i32" && only!.value.value === 1;
+    this.lines.push("loop {");
+    const write = () => {
+      if (!isEndless) {
+        this.write(cond);
+        this.lines.push(`if (!${this.names.as(condValue, "bool")}) { break; }`);
+      }
+      this.write(body);
+    };
+    this.nested(loopLabel, true, write, "}");
+  }
+
+  private switch({ disc, tests, bodies, breakLabel }: Of<"switch">): void {
+    this.lines.push(`switch (${this.names.as(disc, "i32")}) {`);
+    const write = () => {
+      let together: string[] = [];
+      tests.forEach((test, index) => {
+        together.push(test === null ? "default" : numberText("i32", test));
+        const body = bodies[index]!;
+        // One without code goes on into the next.
+        if (body.length === 0 && index < tests.length - 1) return;
+        this.lines.push(`case ${together.join(", ")}: {`);
+        this.write(body);
+        this.lines.push("}");
+        together = [];
+      });
+    };
+    this.nested(breakLabel, false, write, "}");
+  }
+}
+
+/** The memory consists of words of 32 bits. */
+function accessedType(access: Of<"memory.load">["access"]): WgslType {
+  if (access === "int32") return "i32";
+  if (access === "float32") return "f32";
+  throw new UnsupportedOnGpuError(`access to memory as ${access}`);
+}

@@ -35,3 +35,9 @@ export type MemoryAccess = keyof typeof MEMORY_ACCESSES;
  * its programs, as C does with its types.
  */
 export type MemoryAlias = "same" | "any";
+
+/**
+ * Memory that is not the module's own. `group`: on a GPU, what the threads of a group share while they run. Its
+ * addresses begin at zero too, so the instruction has to say which memory it means.
+ */
+export type MemorySpace = "group";

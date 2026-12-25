@@ -78,10 +78,14 @@ export class Numbers {
     if (carrier === "f32") view.setUint32(0, Number(bits));
     else view.setBigUint64(0, bits);
     const value = carrier === "f32" ? view.getFloat32(0) : view.getFloat64(0);
-    if (!Number.isNaN(value)) return this.builder.emitConst({ kind: carrier, value }, irTypeOf(carrier));
+    if (!Number.isNaN(value)) return this.float(carrier, value);
     return carrier === "f32"
       ? this.unary("f32.reinterpret_i32", this.constant("i32", bits), "f32")
       : this.unary("f64.reinterpret_i64", this.constant("i64", bits), "f64");
+  }
+
+  float(kind: "f32" | "f64", value: number): IrValueId {
+    return this.builder.emitConst({ kind, value }, irTypeOf(kind));
   }
 
   word(value: number): IrValueId {
@@ -119,6 +123,11 @@ export class Numbers {
 
   select(condition: IrValueId, whenTrue: IrValueId, whenFalse: IrValueId, carrier: Carrier): IrValueId {
     return this.builder.emitSelect(condition, whenTrue, whenFalse, irTypeOf(carrier));
+  }
+
+  /** `select` for a number of a kind. */
+  pick(condition: IrValueId, whenTrue: IrValueId, whenFalse: IrValueId, kind: NumberKind): IrValueId {
+    return this.select(condition, whenTrue, whenFalse, carrierOf(kind));
   }
 
   not(condition: IrValueId): IrValueId {

@@ -67,7 +67,7 @@ import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
-import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias } from "./core/memory-access.js";
+import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias, type MemorySpace } from "./core/memory-access.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -1923,10 +1923,25 @@ export class IrFunctionBuilder {
   }
 
   /** Read a number `offset` bytes behind `address` in the memory that the program addresses itself. */
-  emitMemoryLoad(access: MemoryAccess, address: IrValueId, offset = 0, alias: MemoryAlias = "any"): IrValueId {
+  emitMemoryLoad(
+    access: MemoryAccess,
+    address: IrValueId,
+    offset = 0,
+    alias: MemoryAlias = "any",
+    space?: MemorySpace,
+  ): IrValueId {
     const resultType = irVal({ kind: MEMORY_ACCESSES[access].value });
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "memory.load", access, alias, address, offset, result, resultType });
+    this.pushInstr({
+      kind: "memory.load",
+      access,
+      alias,
+      ...(space && { space }),
+      address,
+      offset,
+      result,
+      resultType,
+    });
     return result;
   }
 
@@ -1936,8 +1951,19 @@ export class IrFunctionBuilder {
     newValue: IrValueId,
     offset = 0,
     alias: MemoryAlias = "any",
+    space?: MemorySpace,
   ): void {
-    this.pushInstr({ kind: "memory.store", access, alias, address, offset, newValue, result: null, resultType: null });
+    this.pushInstr({
+      kind: "memory.store",
+      access,
+      alias,
+      ...(space && { space }),
+      address,
+      offset,
+      newValue,
+      result: null,
+      resultType: null,
+    });
   }
 
   emitMemoryBulk(operation: "copy" | "fill", address: IrValueId, source: IrValueId, length: IrValueId): void {
