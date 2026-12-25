@@ -131,19 +131,16 @@ function clear(timer: unknown): void {
   if (timer instanceof Timeout) timer.close();
 }
 
-function define(name: string, value: unknown): void {
-  Object.defineProperty(globalThis, name, { value, writable: true, enumerable: true, configurable: true });
-}
-
-define("setTimeout", function setTimeout(callback: unknown, delay: unknown, ...args: unknown[]) {
+// Each global by its spelled key: a key that only the running program knows keeps code for every built-in it may name.
+globalThis.setTimeout = function setTimeout(callback: unknown, delay: unknown, ...args: unknown[]) {
   return start(callback, delay, args, false);
-});
-define("setInterval", function setInterval(callback: unknown, delay: unknown, ...args: unknown[]) {
+} as never;
+globalThis.setInterval = function setInterval(callback: unknown, delay: unknown, ...args: unknown[]) {
   return start(callback, delay, args, true);
-});
-define("clearTimeout", function clearTimeout(timer: unknown) {
+} as never;
+globalThis.clearTimeout = function clearTimeout(timer: unknown) {
   clear(timer);
-});
-define("clearInterval", function clearInterval(timer: unknown) {
+};
+globalThis.clearInterval = function clearInterval(timer: unknown) {
   clear(timer);
-});
+};

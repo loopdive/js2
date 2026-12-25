@@ -6,8 +6,9 @@
  * needs no ValidateTypedArray of the result; any other constructor is constructed and its result validated.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND, TYPED_ARRAY_ID } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, requireBrand } from "./dynamic-builtin-methods.js";
+import { REALM_BRAND } from "./builtin-prototype-keys.js";
+import { abstractConstructorTest } from "./dynamic-abstract-constructors.js";
+import { builtinMethodChain, requireBrand } from "./dynamic-builtin-methods.js";
 import { constructValue, whereConstructor } from "./dynamic-function-operations.js";
 import { requireInBounds } from "./dynamic-array-like.js";
 import { unlessBuiltinSpecies } from "./dynamic-array-species.js";
@@ -23,8 +24,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /** `otherwise`, unless `ctor` is %TypedArray%: then its [[Construct]]'s TypeError (§23.2.1.1). */
 function unlessAbstract(b: ObjectStaticBuilders, instr: IrInstr, ctor: IrValueId, otherwise: Arm): Arm {
-  const abstract: Arm = (r) => typeErrorAnswer(b, instr, "Abstract class TypedArray not directly constructable", r);
-  return builtinMethodChain(b, [() => identityTest(b, instr, TYPED_ARRAY_ID, ctor, abstract)], otherwise, CARRIER);
+  return builtinMethodChain(b, [() => abstractConstructorTest(b, instr, "TypedArray", ctor)], otherwise, CARRIER);
 }
 
 /** A length is unboxed. A subarray passes its buffer, boxed byte offset and, unless it follows it, boxed count. */

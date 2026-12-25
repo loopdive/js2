@@ -10,6 +10,22 @@ export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 /** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
 export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
 
+/** (#9300) The IR path lowers calls of these names as the realm's operations on the units of a string. */
+export const TEXT_CALLS = {
+  /** `(length) -> string`: a string that is still to be filled. */
+  create: `${VALUE_BRIDGE_PREFIX}new_text`,
+  /** `(string, index, number)`: stores the number's low 16 bits. */
+  put: `${VALUE_BRIDGE_PREFIX}put_unit`,
+  /** `(string, index) -> number`: NaN past the end. */
+  unitAt: `${VALUE_BRIDGE_PREFIX}unit_at`,
+} as const;
+
+/**
+ * (#9300) How many code units one number carries, the first one in its low 16 bits. A double holds 53 bits exactly, so
+ * no more fit; both sides write the three out.
+ */
+export const TEXT_PACK = 3;
+
 export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);
 }

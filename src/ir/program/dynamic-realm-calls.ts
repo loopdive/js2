@@ -228,6 +228,17 @@ export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrVal
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
+/** Element `index` of the record `record`, an argument vector of the realm's own, becomes `value`. */
+export function setElement(
+  b: { readonly fresh: () => IrValueId },
+  record: IrValueId,
+  index: number,
+  value: IrValueId,
+): IrInstr[] {
+  const position = b.fresh();
+  return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
+}
+
 /**
  * Call(`callee`, `thisArg`, list) into `result`, where list is `head`'s elements from `from` followed by `tail`'s
  * (null: none).
@@ -495,7 +506,7 @@ type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | Re
 export type RealmTypeErrorContract = "js.object.create-type-error";
 export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
 /** The realm contract that builds a RangeError. */
-const REALM_RANGE_ERROR = "js.object.create-range-error";
+export const REALM_RANGE_ERROR = "js.object.create-range-error";
 
 /**
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the

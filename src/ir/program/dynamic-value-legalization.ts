@@ -36,6 +36,7 @@ import {
   dynamicAsyncIteratorOrArrayLike,
   dynamicIterationArrayLike,
   dynamicIteratorLacksMethod,
+  dynamicSyncIteratorValue,
   dynamicSyncIteratorCall,
 } from "./dynamic-async-iterator-record.js";
 import {
@@ -46,6 +47,7 @@ import {
   IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE,
   IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
+  IR_DYN_SYNC_ITERATOR_VALUE,
   IR_DYN_SYNC_ITERATOR_CALL,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
@@ -136,6 +138,8 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
+import { trackRejections } from "./dynamic-host-callbacks.js";
+import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -176,6 +180,7 @@ import {
 } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { protoAccessorOf } from "./dynamic-proto-accessor.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
@@ -191,7 +196,8 @@ import {
   superConstructList,
 } from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
-import { constructListFunction, constructSpread } from "./dynamic-reflect.js";
+import { constructListFunction } from "./dynamic-proxy-invocation.js";
+import { constructSpread } from "./dynamic-reflect.js";
 import {
   ARGUMENT_ARRAY_HELPER,
   BIGINT_LITERAL_HELPER,
@@ -357,6 +363,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_ITERATOR_ANSWER, dynamicAsyncIteratorAnswer],
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
+  [IR_DYN_SYNC_ITERATOR_VALUE, dynamicSyncIteratorValue],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
   [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
   [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
@@ -366,6 +373,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_ARRAY_HELPER, realmArray],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
+  [TRACK_REJECTIONS_ENTRY, trackRejections],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],
@@ -538,6 +546,7 @@ export function legalizeDynamicValues(
         typedArrayElementWrite(objectStatics, ...args),
     }),
     ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
+    protoAccessor: protoAccessorOf((): ObjectStaticBuilders => objectStatics),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).

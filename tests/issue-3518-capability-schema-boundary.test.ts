@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { classify } from "../scripts/check-compiler-boundaries.mjs";
 
 const repository = resolve(import.meta.dirname, "..");
 const checker = resolve(repository, "scripts/check-compiler-boundaries.mjs");
@@ -99,7 +100,7 @@ function fixture() {
     allowedEdges: structuredClone(productionPolicy.allowedEdges),
     files: [
       ...Array.from(active, ([layer, path]) => ({ path, layer, state: "clean" })),
-      { ...productionPolicy.files.find((file) => file.path === oldCatalog)! },
+      { ...classify(productionPolicy, oldCatalog) },
     ],
     nonModules: [],
     externalPackages: [],

@@ -47,7 +47,7 @@ TypeScript functions.
 - `src/ir-option/javascript-program.ts` makes the JavaScript form of the program and leads the places of errors back to the
   TypeScript source.
 - Promise jobs ran only when the program's start ended. The bridge calls one reserved name that the IR lowers as the run
-  of the realm's job queue (`src/ir/realm/run-realm-jobs.ts`).
+  of the realm's job queue (`src/ir/realm/bridge-calls.ts`).
 - A function that cannot be compiled becomes a warning. A run that reaches an unsupported operation throws an error that
   says so.
 

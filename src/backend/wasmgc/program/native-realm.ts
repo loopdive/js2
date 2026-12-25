@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
@@ -346,8 +347,10 @@ function current(tx: PhysicalModuleReservations, pack: NativeRealmReservations):
   if (owner.phase === "failed") fail("failed composition has no completion authority");
   assertNativeRealmRequirementsIssued(pack.requirements);
   assertNativeStringValueReservationInput(owner.input);
-  assertFoundationVectors(owner.input, owner.vectorPlan);
   if (owner.input.realmRequirements !== pack.requirements) fail("substituted realm input identity");
+  // The rest asks again about the parts that this compile reserved itself (#7380).
+  if (!preparedValidationEnabled()) return owner;
+  assertFoundationVectors(owner.input, owner.vectorPlan);
   requireNativeVectorTypeReservations(tx, owner.vectors, owner.vectorPlan);
   nativeInvocationSubstrateReservationInventory(tx, pack.substrate);
   requireNativeBuiltinFunctionRequests(tx, pack.requests);
@@ -1063,6 +1066,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.promises?.globals ?? []),
     ...(k.collections?.globals ?? []),
     ...(k.joinStack?.globals ?? []),
+    ...(buffers?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -1161,6 +1165,7 @@ export function fillNativeRealmResources(
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
         bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
+        storage: k.storage,
         values: pack.strings.number!.values,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);

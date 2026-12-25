@@ -4,7 +4,7 @@ title: "Compile time of the Prepared path: where the seconds go, and the cures i
 status: in-progress
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -98,9 +98,10 @@ shows equal module bytes on the proving programs. No cache without an owner and 
 through `settledChecks` (`src/shared/contracts/settled-verdict.ts`).
 
 - [x] 1: #8539, facts of a prepared function and program once per immutable input
-- [ ] 2: emission checks that repeat a proof
+- [x] 2: #8542 and #8657, checks that repeat a proof; #9187, snapshots and checks between the passes; #9210, the
+  self-checks of the requirement packs
 - [ ] 3: second full copies
 - [ ] 4: demand collections and hygiene; here also `irValueTypes` (`src/ir/analysis/value-types.ts`), a near copy of
   `nativeAsyncCallableValueTypes` that skips the async state bodies, and its private map in `nativeStringsReachCarrier`
 - [ ] 5: `runtimeCensus`
-- [ ] 6: Unicode class ranges
+- [x] 6: #9187, Unicode class ranges in one pass

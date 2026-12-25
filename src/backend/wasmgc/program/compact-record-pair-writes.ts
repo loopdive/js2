@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get, localTee as tee, nullableRef } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -70,7 +71,7 @@ export function replaceCompactRecordPairs(
       const positionA = layout?.indexOf(keyA.index) ?? -1;
       const positionB = layout?.indexOf(keyB.index) ?? -1;
       // Leave positions that can require a tail lookup to the shared helper.
-      if (positionA < 0 || positionB < 0 || positionA >= lastInline || positionB >= lastInline) {
+      if (positionA < 0 || positionB < 0 || positionA >= lastInline || positionB >= lastInline || forcesMiss()) {
         out.push(op);
         continue;
       }

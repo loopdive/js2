@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
+import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   InvocationContextSlots,
@@ -101,7 +101,8 @@ function booleanTests(mod: ClosedProjection) {
     const boxed = out.at(-1);
     if (!boxed || !calls(op, check) || !calls(boxed, box)) return false;
     out.pop();
-    out.push({ op: "i32.eqz", sourcePos: boxed.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
+    for (const { [SOURCE_POS]: position } of [boxed, op])
+      out.push(atPosition<NeutralInstr>({ op: "i32.eqz" }, position));
     return true;
   };
 }

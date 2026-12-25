@@ -4,7 +4,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import { orThrow } from "./dynamic-define-property.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { tagSourceIds } from "./dynamic-object-tag.js";
-import { namedKey, objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
+import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { whereSourceClosure } from "./dynamic-function-operations.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -12,15 +12,24 @@ import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
 
-/** Validate the new prototype before dispatch, including on a proxy and for primitive Object targets. */
-export function withPrototype(b: ObjectStaticBuilders, instr: IrInstr, proto: IrValueId, valid: Arm): Arm {
+/**
+ * Validate the new prototype before dispatch, including on a proxy and for primitive Object targets: `invalid` for one
+ * that is neither an object nor null, by default the TypeError.
+ */
+export function withPrototype(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proto: IrValueId,
+  valid: Arm,
+  invalid: Arm = (s) => typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, s),
+): Arm {
   return (r) =>
     b.answeringProxies.splitKinds(
       instr,
       proto,
       (k) => IS_OBJECT[k] || k === "null",
       valid,
-      () => (s) => typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, s),
+      () => invalid,
       r,
       CARRIER,
     );
@@ -37,23 +46,6 @@ function unlessTagSource(b: ObjectStaticBuilders, instr: IrInstr, target: IrValu
     b.abortAs(instr, "a prototype change of a built-in object whose @@toStringTag is taken to be its own", r, BOOLEAN),
   );
   return (r) => [...source.instrs, b.branch(source.cond, source.answer, change, r, BOOLEAN)];
-}
-
-/**
- * (#9020) `change` of the link of the source function `target`, but the abort for a class, which its read-only
- * `prototype` tells: the trampoline of a derived one holds the heritage that `super(…)` constructs
- * (`classes/derived-constructors.ts`).
- */
-function unlessClass(b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, change: Arm): Arm {
-  return (r) => {
-    const [prototype, isClass] = [namedKey(b, "prototype"), b.fresh()];
-    const unsupported: Arm = (s) => b.abortAs(instr, "a prototype change of a class", s, BOOLEAN);
-    return [
-      ...prototype.instrs,
-      realmCall("js.object.owns-read-only", [target, prototype.key], isClass),
-      b.branch(isClass, unsupported, change, r, BOOLEAN),
-    ];
-  };
 }
 
 /** The abort of a change the realm cannot store. */
@@ -153,7 +145,7 @@ export function ordinarySetPrototype(
   const ofFunction = whereSourceClosure(
     b,
     target,
-    unlessCurrent(whereExtensible(unlessClass(b, instr, target, link(FUNCTION_LINK)))),
+    unlessCurrent(whereExtensible(link(FUNCTION_LINK))),
     unsupported,
     BOOLEAN,
   );
@@ -165,6 +157,17 @@ export function ordinarySetPrototype(
   );
 }
 
+/**
+ * [[SetPrototypeOf]] of the object `target`, a TypeError where it answers false: the step `Object.setPrototypeOf` and
+ * (#9372) the root's `__proto__` setter share. The answer is `target`.
+ */
+export const setPrototypeOrThrow = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  proto: IrValueId,
+): Arm => orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
+
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */
 export function objectSetPrototype(
   b: ObjectStaticBuilders,
@@ -174,7 +177,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set = orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
+  const set = setPrototypeOrThrow(b, instr, target, proto);
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,
