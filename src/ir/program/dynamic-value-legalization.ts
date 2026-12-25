@@ -100,6 +100,7 @@ import {
   dynamicPropertyKey,
   dynamicReferenceKey,
   objectStaticOfHelper,
+  sharedCreateIndex,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
@@ -117,6 +118,7 @@ import {
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
+  CREATE_INDEX_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -184,6 +186,7 @@ import {
   derivedResult,
   superBuiltinFunction,
   superConstruct,
+  superConstructList,
 } from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
 import { constructListFunction, constructSpread } from "./dynamic-reflect.js";
@@ -202,6 +205,7 @@ import {
   COPY_DATA_PROPERTIES_HELPER,
   EVALUATED_KEY_HELPER,
   SUPER_CONSTRUCT_HELPER,
+  SUPER_CONSTRUCT_LIST_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
   builtinOfHelper,
@@ -380,6 +384,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
+  [SUPER_CONSTRUCT_LIST_HELPER, superConstructList],
   [SUPER_BUILTIN_HELPER, superBuiltinFunction],
   [DERIVED_RESULT_HELPER, derivedResult],
   [IS_OBJECT_HELPER, dynamicIsObject],
@@ -392,6 +397,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],

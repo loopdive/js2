@@ -17,7 +17,7 @@ import { projectConversion } from "../passes/project-conversion.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { sinkBoxedNumbers } from "../passes/sink-boxed-numbers.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
-import { splitNumberJoins } from "../passes/split-number-joins.js";
+import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { type StringConcatManyPolicy, stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
@@ -79,7 +79,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     validate,
     beforeInlining: stage("before inlining", (fn) => {
       const forwarded = nativeNumbers
-        ? forwardBoxedNumbers(splitNumberJoins(projectConversion(fn, "js.number.unbox")))
+        ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox")))
         : fn;
       return validate(
         hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded),
