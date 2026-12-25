@@ -132,10 +132,10 @@ it("groups ordinary data operations without moving effects or losing strict writ
     }
     var o = { origin:3, destination:6, type:7, value:8 };
     copy(o);
-    var out = String(o.destination) + ':' + replace(o, 9, 10) + ':' + o.type + ':' + o.value;
+    var out = String(o.destination) + ':' + replace(o, 'nine', 10) + ':' + o.type + ':' + o.value;
     out += ':' + replaceWithEffect(o, function() { out += ':effect'; return 11; }, 12);
     o.type = null;
-    out += ':' + replace(o, 11, 12) + ':' + o.type + ':' + o.value;
+    out += ':' + replace(o, 11, 'twelve') + ':' + o.type + ':' + o.value;
     Object.defineProperty(o, 'value', { writable:false });
     try { replace(o, 13, 14); } catch (e) { out += ':' + e.name + ':' + o.type + ':' + o.value; }
     Object.defineProperty(o, 'origin', { get:function () { this.destination = 20; return 21; } });
@@ -379,7 +379,7 @@ it("reads live String.prototype methods and preserves the receiver and evaluatio
     Object.defineProperty(other, "charCodeAt", {
       value: function (n) { return this === other ? n + 4 : -1; },
     });
-    out += ':' + invoke(other);
+    out += ':' + invoke(other) + ':' + typeof take(other);
     Object.defineProperty(String.prototype, "charCodeAt", {
       configurable:true, writable:true, value:function(n) {
         return typeof this === "string" ? n + 20 : -1;

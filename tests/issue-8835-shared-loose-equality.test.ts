@@ -112,7 +112,7 @@ if (!o.m()) throw 1;`);
       const wat = await emitted(`function first(a, b) { return a == b; }
 function second(a, b) { return a != b; }
 function nullish(a) { return a == null || undefined == a; }
-if (!first(1, "1") || second({}, 1) === false || !nullish(null)) throw 1;`);
+if (!first(1, "1") || first({}, 1) || !second({}, 1) || second("1", 1) || !nullish(null) || nullish(1)) throw 1;`);
       expect(watFunctionNames(wat).filter((name) => name === SHARED)).toEqual([SHARED]);
       const calls = (name: string) => watCallTargets(wat, watFunction(wat, name)).filter((target) => target === SHARED);
       expect(calls("first")).toHaveLength(1);
