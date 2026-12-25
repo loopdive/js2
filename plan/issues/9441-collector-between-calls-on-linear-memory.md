@@ -1,0 +1,102 @@
+---
+id: 9441
+title: "Linear memory: free what a program no longer keeps from one call of the host to the next"
+status: done
+sprint: current
+created: 2026-12-25
+updated: 2026-12-25
+completed: 2026-12-25
+priority: high
+horizon: m
+complexity: M
+feasibility: medium
+reasoning_effort: high
+task_type: performance
+area: backend
+language_feature: objects
+es_edition: multi
+goal: performance
+parent: 8529
+related: [8513, 8531, 9183, 9205, 9352]
+depends_on: [8513, 9205, 9352]
+assignee: "ttraenkler/claude-memory-release"
+origin: "Project lead, 2026-12-25: free memory by proof at compile time, and build a collector in only where a program needs one."
+---
+
+# #9441 — A collector for what stays between two calls
+
+## Problem
+
+A call from the host gives back all it allocated, or nothing (#8513). A program that keeps one object per call therefore
+keeps the garbage of every call. Measured on main e2e8a41cca, 2026-12-25, x64 cloud box, Node 22.24:
+
+- A small server (parses a request, keeps a session and a log of fixed length) stops after 256,903 requests at 4,278 MB.
+  About 0.35 MB of that is in use.
+- Octane's splay grows by 2.35 MB per run.
+
+## Which objects die where
+
+Measured the same day with every allocation, write and frame of a program recorded. Percent of the allocated bytes:
+
+| Program | die in their function or its pass | die in a caller | die later in the call | outlive the call |
+|---|---:|---:|---:|---:|
+| Acorn parses itself | 19 | 0 | 81 | 0 |
+| raytrace | 75 | 9 | 17 | 0 |
+| deltablue | 45 | 0 | 55 | 0 |
+| richards | 25 | 0 | 71 | 4 |
+| splay | 20 | 0 | 4 | 76 |
+| js-yaml | 45 | 33 | 23 | 0 |
+| server, one request | 80 | 9 | 3 | 8 |
+
+Hardly anything outlives a call, but what does blocks everything else. That is the first thing to solve. The other columns
+are for locals and regions, in issues of their own.
+
+Counting references was not chosen: one parse of Acorn writes 764,968 references for 127,102 objects, and each write would
+pay. Between two calls no function is active, so a collector finds every reference without help from the compiled code.
+
+## Implementation Plan
+
+All in `src/backend/linear/`.
+
+- `collector.ts` (new): copies what the globals and the static objects lead to behind the top of the heap, moves the
+  copies down to where the heap begins and clears the rest. It runs before a call, when the heap has doubled since the last
+  time and grown by 8 MB at least. Static objects do not move.
+- `kept-objects.ts` (new): whether a call can leave an object behind that a later one sees. If not, the module gets
+  neither the collector nor the test of a region: its memory goes with the call, also with one that throws.
+- `type-switch.ts` (new): one jump by the type number of a block, for the two functions that depend on the type.
+- `bump-allocator.ts`: the test for room and the growth of the memory become functions that `__alloc` and the collector
+  share.
+- A module that hands references to its host gets no collector: an address the host holds must stay what it is.
+
+Acceptance criteria: the server runs in level memory; Acorn is not slower; a program that keeps nothing is neither slower
+nor larger; WasmGC output does not change; no code in functions of the program itself, only in the entries a host calls.
+
+## Result
+
+| | main | with the collector |
+|---|---:|---:|
+| Server, 200,000 requests, memory | 3,339 MB | 42 MB |
+| Server, time per request | 15.1 to 15.4 µs | 14.3 to 14.4 µs |
+| Acorn parses itself, median of 110, five processes | 29.4 to 29.9 ms | 29.0 to 29.7 ms |
+| Acorn's module after `wasm-opt -O3` | 1,824,857 bytes | 1,840,470 bytes |
+| 781 programs of `prepared-proving-programs.json`, sum | 4,616,575 bytes | 4,616,160 bytes |
+
+- Of the 781 programs 4 get the collector and grow by 743 to 1,629 bytes. 24 keep nothing and shrink by 222 or 228 bytes.
+  The others allocate nothing in a call.
+- splay keeps a tree of about 93 MB. One collection takes 275 to 300 ms there, once in about 79 runs of 2.3 ms.
+  Without it the program stops when the 4 GB are full.
+
+### Checked
+
+- `tests/issue-9441-linear-collector.test.ts`: 4,000 random calls on globals, closures, classes, maps, sets, iterators,
+  generators, cycles and kept exceptions agree with JavaScript.
+- The same tests, those of #8513, #8531 and #9183, all programs of `scripts/prepared-backend-parity.mts` (781 the same, 24
+  refused, 0 different) and Acorn's corpus (23 of 23 trees) also pass with a collector that runs before almost every call.
+- Broken on purpose, once without the elements of sequences and once without one field: the tests fail.
+
+## Limits, and what comes next
+
+- Nothing is collected inside of a call. A call that never ends needs the same for the passes of a loop.
+- The heap needs room for a copy of all it holds, so nothing is collected above 2 GB.
+- #9205 brings lists of free blocks: `__collect` has to empty them once both are on main.
+- An exception still leaves the memory of its call to the collector.

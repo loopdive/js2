@@ -17,11 +17,13 @@ import { physicalFunctionIndex, physicalFunctionType } from "../../wasm/physical
 import { AllocatingCode } from "./allocating-code.js";
 import { BumpAllocator } from "./bump-allocator.js";
 import { CallGraph } from "./call-graph.js";
+import { Collector } from "./collector.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
+import { keepsObjects } from "./kept-objects.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { pagesOf } from "./memory-image.js";
@@ -89,6 +91,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   };
   readonly #image: StaticImage;
   readonly #allocator: BumpAllocator;
+  /** Whether nothing that a call of the host allocates is there in the next one. */
+  readonly #keepsNothing: boolean;
+  /** Undefined where nothing is kept, or where a host may hold an address, which must stay what it is. */
+  readonly #collector: Collector | undefined;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
@@ -96,7 +102,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
-    this.types = new DeclaredTypes(program.types, hasNumericInterface(program));
+    const closed = hasNumericInterface(program);
+    this.types = new DeclaredTypes(program.types, closed);
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
@@ -106,6 +113,9 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const roots = this.#globals.filter(({ mutable }) => mutable);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
     const calls = new CallGraph(program);
+    this.#keepsNothing = closed && !keepsObjects(program, this.types, calls);
+    if (closed && !this.#keepsNothing)
+      this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image.end);
     this.allocating = new AllocatingCode(program, this.types, calls);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
@@ -150,6 +160,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const image = heap.image(room);
     if (!image) return undefined;
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
+    for (const [index, value] of this.#collector?.startingAt(image.length) ?? []) globals.set(index, value);
     return { image, globals };
   }
 
@@ -157,7 +168,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func" || !this.#allocator.used) return desc;
-    return { ...desc, index: this.regions.entry(this.callee(desc.index)) };
+    const callee = this.callee(desc.index);
+    const index = this.#keepsNothing
+      ? this.regions.entryKeepingNothing(callee)
+      : this.regions.entry(callee, this.#collector?.beforeCall() ?? []);
+    return { ...desc, index };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {

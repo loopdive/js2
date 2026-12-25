@@ -1,0 +1,208 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9441) Linear memory frees what a program no longer keeps from one call to the next, and has no collector for a
+// program that keeps nothing.
+import binaryen from "binaryen";
+import { describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import type { ValType } from "../src/wasm/model/instructions.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
+import {
+  constant,
+  EMPTY,
+  type Exports,
+  I32,
+  INPUT,
+  instantiate,
+  lower,
+  nullable,
+  reserveBodies,
+  reserveRecord,
+  run,
+} from "./helpers/neutral-programs.js";
+
+const ANY: ValType = { kind: "anyref" };
+const MEGABYTE = 2 ** 20;
+type WithMemory = Exports & { memory: WebAssembly.Memory };
+
+/** A list of boxes in a global and `waste`, which leaves a sequence of as many zeros behind as its input says. */
+function chain(tx: PhysicalModuleReservations): void {
+  const box = reserveRecord(tx, "box", [I32, ANY]);
+  const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
+  const [last, wasted] = [box, zeros].map((type, index) =>
+    tx.reserveGlobal(`global${index}`, `global${index}`, nullable(type), true),
+  );
+  const read: NeutralInstr = { op: "global.get", index: 0 };
+  const field = (index: number): NeutralInstr => ({ op: "record.get", type: box, field: index });
+  const fill = reserveBodies(tx, {
+    keep: [INPUT, read, { op: "record.new", type: box }, { op: "global.set", index: 0 }, INPUT],
+    waste: [INPUT, { op: "sequence.new_default", type: zeros }, { op: "global.set", index: 1 }, INPUT],
+    newest: [read, field(0)],
+    second: [read, field(1), { op: "object.as", type: box }, field(0)],
+  });
+  tx.freezeReservations();
+  tx.fillGlobal(last!, [{ op: "object.null", type: box }]);
+  tx.fillGlobal(wasted!, [{ op: "object.null", type: zeros }]);
+  fill();
+}
+
+describe("#9441 what a program keeps", () => {
+  it.each([
+    ["1 MB", 1, 64],
+    ["600 MB, more in all than there are addresses", 600, 4096],
+  ])("moves down when pieces of %s before it are freed", (_, megabytes, limit) => {
+    const { keep, waste, newest, second, memory } = run("linear", chain) as WithMemory;
+    for (const n of [1, 2]) {
+      keep!(n);
+      for (let i = 0; i < Math.max(4, 100 / megabytes); i++) waste!((megabytes * MEGABYTE) / 4);
+    }
+    waste!(0);
+    expect([newest!(0), second!(0)]).toEqual([2, 1]);
+    expect(memory.buffer.byteLength).toBeLessThan(limit * MEGABYTE);
+  });
+});
+
+describe("#9441 the collector is left out", () => {
+  const functionsOf = (build: (tx: PhysicalModuleReservations) => void): string[] =>
+    lower("linear", build).functions.map(({ name }) => name);
+  /** Boxes that refer to boxes, a constant box in a global, and `body` as the function a host calls. */
+  const boxes =
+    (body: (box: number, constantBox: NeutralInstr) => NeutralInstr[], callable = true) =>
+    (tx: PhysicalModuleReservations): void => {
+      const box = reserveRecord(tx, "box", [I32, ANY]);
+      const held = tx.reserveGlobal("held", "held", nullable(box), false);
+      const kept = tx.reserveGlobal("kept", "kept", nullable(box), true);
+      const code = [...body(box, { op: "global.get", index: 0 }), INPUT];
+      const harmless: NeutralInstr[] = [...newBox(box), { op: "drop" }, INPUT];
+      const fill = reserveBodies(tx, { called: callable ? code : harmless });
+      const other = tx.reserveFunction("other", "other", { params: [I32], results: [I32] });
+      tx.freezeReservations();
+      tx.fillGlobal(held, [constant(7), { op: "object.null" }, { op: "record.new", type: box }]);
+      tx.fillGlobal(kept, [{ op: "object.null", type: box }]);
+      fill();
+      tx.fillFunction(other, { locals: [], body: callable ? harmless : code });
+    };
+  const newBox = (type: number): NeutralInstr[] => [INPUT, { op: "object.null" }, { op: "record.new", type }];
+  const setNext = (type: number): NeutralInstr => ({ op: "record.set", type, field: 1 });
+  const keepInGlobal = (box: number): NeutralInstr[] => [...newBox(box), { op: "global.set", index: 1 }];
+
+  it.each<[string, boolean, ReturnType<typeof boxes>]>([
+    ["puts a new object into a global", true, boxes(keepInGlobal)],
+    ["puts one into an old object", true, boxes((box, old) => [old, ...newBox(box), setNext(box)])],
+    [
+      "puts a number into an old object",
+      false,
+      boxes((box, old) => [...newBox(box), { op: "drop" }, old, INPUT, { op: "record.set", type: box, field: 0 }]),
+    ],
+    ["puts none anywhere", false, boxes((box) => [...newBox(box), { op: "drop" }])],
+    ["cannot reach the function that keeps one", false, boxes(keepInGlobal, false)],
+  ])("unless a call %s", (_, collects, build) => {
+    expect(functionsOf(build).includes("__collect")).toBe(collects);
+  });
+
+  it("and the memory goes with the call, also with one that throws", () => {
+    const { called, memory } = run("linear", (tx) => {
+      const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
+      tx.reserveTag("tag", { params: [], results: [] }, { kind: "defined", name: "tag" });
+      const allocate: NeutralInstr[] = [
+        constant(MEGABYTE),
+        { op: "sequence.new_default", type: zeros },
+        { op: "drop" },
+      ];
+      const thrown: NeutralInstr = { op: "if", blockType: EMPTY, then: [{ op: "throw", tagIdx: 0 }] };
+      const fill = reserveBodies(tx, { called: [...allocate, INPUT, thrown, INPUT] });
+      tx.freezeReservations();
+      fill();
+    }) as WithMemory;
+    called!(0);
+    const size = memory.buffer.byteLength;
+    for (let i = 0; i < 50; i++) expect(() => called!(1)).toThrow(WebAssembly.Exception);
+    expect(called!(0)).toBe(0);
+    expect(memory.buffer.byteLength).toBe(size);
+  });
+});
+
+async function compiled(source: string, names: readonly string[]): Promise<WithMemory> {
+  const program = typedEntryProgram(
+    source,
+    names.map((name) => ({ name, arity: 1 })),
+  );
+  const built = await compilePreparedBenchmark(program, { target: "linear" });
+  if (!built.ok) throw new Error(built.error);
+  const module = binaryen.readBinary(built.binary);
+  module.addMemoryExport("0", "memory");
+  const binary = module.emitBinary();
+  module.dispose();
+  return instantiate(binary) as WithMemory;
+}
+
+/** Each way an object can stay between two calls, and `waste`, whose garbage makes the heap grow until it is collected. */
+const SOURCE = `
+  function digits(n) { return "" + n; }
+  class Shape { constructor(n) { this.n = n; this.seen = 0; } size() { this.seen = this.seen + 1; return this.n + this.seen; } }
+  class Named extends Shape { constructor(n) { super(n); this.name = "shape" + digits(n); } size() { return super.size() + this.name.length; } }
+  const state = { text: "", number: 0.5, list: [[]], shape: new Shape(1), error: null, any: undefined };
+  const byName = new Map(), members = new Set(), table = {}, first = { next: null, n: 0 };
+  first.next = first;
+  let wasted = [], next = counter(0), cursor = [1, 2, 3].values(), steps = generate(0);
+  function counter(n) { let held = { n: n }; return function () { held = { n: held.n + 1 }; return held.n; }; }
+  function* generate(n) { const held = [n]; while (true) { held.push(held.length); yield held.length + n; } }
+  function waste(n) { wasted = []; for (let i = 0; i < n * 100; i++) wasted.push(digits(i)); return wasted.length; }
+  function text(n) { state.text = (n % 7 ? state.text : "") + digits(n) + "-"; return state.text.length; }
+  function number(n) { state.number = n + 0.25; return state.number; }
+  function list(n) { state.list[n % 9] = [digits(n), n, [n + 0.5, state.list[0]]]; return state.list.length; }
+  function shape(n) { state.shape = n % 2 ? new Shape(n) : new Named(n); return state.shape.size(); }
+  function map(n) { byName.set("k" + digits(n % 30), { n: n }); if (n % 3 === 0) byName.delete("k" + digits(n % 11)); return byName.size; }
+  function set(n) { members.add(digits(n % 50)); return members.size; }
+  function key(n) { table["k" + digits(n % 30)] = [n, digits(n)]; return n; }
+  function cycle(n) { const cell = { next: first.next, n: n }; first.next = cell; if (n % 6 === 0) first.next = first; return n; }
+  function restart(n) { next = counter(n); steps = generate(n); cursor = [n, n + 1, n + 2, n + 3].values(); return n; }
+  function step(n) { const at = cursor.next(); return next() * 1000 + steps.next().value + (at.done ? 0 : at.value); }
+  function fail(n) { state.any = { n: n, text: digits(n) }; throw state.any; }
+  function caught(n) { try { fail(n); } catch (error) { state.error = error; } return n; }
+  function digest(n) {
+    let sum = state.text.length + state.number + state.shape.size();
+    for (let i = 0; i < state.text.length; i++) sum = (sum * 3 + state.text.charCodeAt(i)) % 1000003;
+    for (let i = 0; i < state.list.length; i++) { const each = state.list[i]; if (each && each.length) sum = (sum * 3 + each[0].length * each[1] + each[2][0]) % 1000003; }
+    for (let i = 0; i < 30; i++) {
+      const named = "k" + digits(i), at = byName.get(named), pair = table[named];
+      sum = (sum * 3 + (at ? at.n : 1) + (pair ? pair[0] * pair[1].length : 2) + (members.has(digits(i)) ? 5 : 0)) % 1000003;
+    }
+    let steps = 0;
+    for (let at = first.next; at !== first; at = at.next) { steps++; sum = (sum * 3 + at.n) % 1000003; }
+    if (state.error) sum = sum + state.error.n * state.error.text.length;
+    return sum + steps + (wasted.length ? wasted[wasted.length - 1].length : 0);
+  }`;
+const NAMES = "waste text number list shape map set key cycle restart step fail caught digest".split(" ");
+
+describe("#9441 random calls agree with JavaScript", () => {
+  it("whatever stays between them", { timeout: 120_000 }, async () => {
+    const actual = await compiled(`${SOURCE}\nexport { ${NAMES.join(", ")} };`, NAMES);
+    const expected = new Function(`${SOURCE} return { ${NAMES.join(", ")} };`)() as Exports;
+    let seed = 1;
+    const next = (limit: number): number => (seed = (seed * 48271) % 0x7fffffff) % limit;
+    const call = (exports: Exports, name: string, n: number): unknown => {
+      try {
+        return exports[name]!(n);
+      } catch (error) {
+        if (error instanceof WebAssembly.RuntimeError) throw error;
+        return "throws";
+      }
+    };
+    for (let i = 0; i < 4000; i++) {
+      const [name, n] = [NAMES[next(NAMES.length)]!, next(200)];
+      for (const [called, input] of [
+        [name, n],
+        ["digest", 0],
+      ] as const)
+        expect([i, called, input, call(actual, called, input)]).toEqual([
+          i,
+          called,
+          input,
+          call(expected, called, input),
+        ]);
+    }
+    expect(actual.memory.buffer.byteLength).toBeLessThan(80 * MEGABYTE);
+  });
+});

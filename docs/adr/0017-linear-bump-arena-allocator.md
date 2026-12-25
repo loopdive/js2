@@ -89,3 +89,13 @@ lie inside each other; the call from the host is the outermost. Freeing a single
 A loop whose memory had to stay closes its region and opens the next one only after twice as many bytes as before, 16 KB at
 first and 256 MB at most. Bytes count from one run of the loop to the next. A region that gives something back brings the
 wait down to 16 KB again.
+
+## Amendment 2026-12-25 (#9441): one collector, only for programs that keep objects
+
+The need deferred above has come: a server that keeps one object per request ran out of memory. The strategy is one
+tracing collector, not reference counts, and it is not pluggable.
+
+- It copies what is in use, and only between two calls from the host. No function is active then, so compiled code neither
+  counts references nor describes its variables, and pays nothing.
+- A module whose calls provably keep no object, and one that hands references to its host, gets none.
+- Regions stay the first choice: they free memory at a known place and need no search.

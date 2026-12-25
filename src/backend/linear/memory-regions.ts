@@ -69,7 +69,7 @@ const SEARCHED = 8;
 const readGlobal = (index: number): Instr => ({ op: "global.get", index });
 const writeGlobal = (index: number): Instr => ({ op: "global.set", index });
 
-type Variable = "innermost" | "start" | "newestInGlobal";
+type Variable = "innermost" | "start" | "newestInGlobal" | "callStart";
 
 export class MemoryRegions {
   readonly #sink: ModuleSink;
@@ -368,14 +368,39 @@ export class MemoryRegions {
     return call(this.#sink.helper("__region_note_write", [I32, I32], [], [I32, I32], body));
   }
 
-  /** The function a host calls instead of `callee`. The program itself calls `callee`, so no such call is inside another. */
-  entry(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
+  /**
+   * The function a host calls instead of `callee` in a program that keeps no object from one call to the next: all that
+   * the call allocated goes when it ends. An exception may have ended the last call, whose memory goes now.
+   */
+  entryKeepingNothing(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
+    const { params, results } = callee.signature;
+    const { top } = this.#allocator;
+    const start = this.#read("callStart");
+    const thrown = this.#variables.has("innermost")
+      ? [i32(0), this.#write("innermost"), i32(0), this.#write("start")]
+      : [];
+    return this.#sink.helper(`__entry_${callee.index}`, params, results, [], () => [
+      ...[start, when([...this.#allocator.release([start]), ...thrown])],
+      ...[top, this.#write("callStart")],
+      ...params.map((_, index) => get(index)),
+      call(callee.index),
+      ...[top, start, op("i32.ne"), when(this.#allocator.release([start]))],
+      ...[i32(0), this.#write("callStart")],
+    ]);
+  }
+
+  /**
+   * The function a host calls instead of `callee`. The program itself calls `callee`, so no such call is inside another.
+   * `before` runs while no region is open.
+   */
+  entry(callee: { readonly index: number; readonly signature: FuncTypeDef }, before: readonly Instr[]): number {
     const { params, results } = callee.signature;
     const held = results.map((type, index) => ({ type, read: get(params.length + index) }));
     const region = params.length + results.length;
     const locals = [...results.map((type) => this.#types.carrier(type)), I32];
     const { top } = this.#allocator;
     return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
+      ...before,
       // An exception may have ended the last call.
       i32(0),
       this.#write("innermost"),
