@@ -60,6 +60,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { declarePlace, I32, i32 } from "./arrays/place-loops.js";
 import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
@@ -10197,6 +10198,11 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     return;
   }
 
+  if (iterableT.kind === "vec" && cx.resolver?.numberVectors?.isVector(stmt.expression)) {
+    lowerForOfNumbers(stmt, cx, iterableV);
+    return;
+  }
+
   // 2. Resolve the loop-variable name. The selector enforces a single
   //    Identifier-named decl in `(const|let)` form. Shared between vec
   //    and iter-host arms.
@@ -11336,6 +11342,21 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
         cx.builder.emitBinary("f64.add", cx.builder.emitSlotRead(indexSlot), one, f64),
       );
     },
+  });
+}
+
+/** (#9562) The loop over a number vector: it asks for the length before each step, as the iterator of an array does. */
+function lowerForOfNumbers(stmt: ts.ForOfStatement, cx: LowerCtx, vector: IrValueId): void {
+  const { builder: b } = cx;
+  const head = forOfHeadStore(stmt, cx);
+  const place = declarePlace(b, "__forof_i", i32(b, 0));
+  lowerLoopFrame(stmt, cx, {
+    cond: () => b.emitBinary("i32.lt_s", b.emitSlotRead(place), b.emitVecLenI32(vector), IR_BOOL),
+    step: (bodyCx) => {
+      head(b.emitVecGet(vector, b.emitSlotRead(place), irVal({ kind: "f64" }), IN_BOUNDS), bodyCx);
+      lowerStmt(stmt.statement, bodyCx);
+    },
+    update: () => b.emitSlotWrite(place, b.emitBinary("i32.add", b.emitSlotRead(place), i32(b, 1), I32)),
   });
 }
 
@@ -13669,6 +13690,8 @@ function additiveLaneOf(cx: LowerCtx): AdditiveLane {
  */
 function additiveOperandProof(node: ts.Expression, cx: LowerCtx): AdditiveProof | null {
   if (addsAsCarrier(node, cx)) return "dynamic";
+  // (#9562) What `pop` answers may be `undefined` for the checker.
+  if (cx.resolver?.numberVectors?.readsNumber(node)) return "number";
   if (nativeStaticRegExpBuilt(peelParensExpr(node), cx.resolver)) return "regexp";
   const proof = proveAdditiveOperand(node, cx);
   return proof === "no-checker" ? null : proof;

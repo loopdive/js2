@@ -12,7 +12,7 @@ import { enclosingFunction, enclosingFunctionBody } from "../functions/function-
 import { functionBodyAlwaysTerminates } from "../functions/function-body-shape.js";
 import { everyReturn } from "../functions/function-returns.js";
 import { type InPlaceCall, inPlaceCall } from "../functions/in-place-callback.js";
-import { someVectorUse, type VectorGroup } from "./number-vector-elements.js";
+import { someVectorUse, type VectorGroup } from "./vector-uses.js";
 
 /** What the proof of the vectors knows. */
 export interface VectorProof {

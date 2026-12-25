@@ -12,6 +12,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import type { Change } from "../analysis/index-bounds/changes.js";
 import { GREATEST_LENGTH, type Length, type Quantity, ZERO } from "../analysis/index-bounds/claims.js";
 import { type IndexProof, indexProof } from "../analysis/index-bounds/proof.js";
+import type { IntegerRange } from "../analysis/integer-range.js";
 import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { leastPushes } from "../arrays/array-length-proof.js";
@@ -31,6 +32,8 @@ export interface VectorIndexProgram {
   /** (#9302) Another function, or another name in this one, may lengthen the vector. None shortens it. */
   readonly isShared: (vector: ts.Expression) => boolean;
   readonly isNumber: (value: ts.Expression) => boolean;
+  /** (#9562) The range of an integer that is an element of a vector. */
+  readonly elementRange: (read: ts.Expression) => IntegerRange | undefined;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
   /** The functions all of whose calls the source spells. */
@@ -40,6 +43,8 @@ export interface VectorIndexProgram {
 export interface VectorIndexProof {
   /** The index of `access` is an integer, not negative and at most the vector's length and `slack` more. */
   readonly isWithin: (access: ts.ElementAccessExpression, slack: number) => boolean;
+  /** (#9562) The value, computed where `vector` is in scope, is an integer and not negative. */
+  readonly isNatural: (value: ts.Expression, vector: ts.Expression) => boolean;
   /** It is an integer from 0 to `most`. */
   readonly isUpTo: (access: ts.ElementAccessExpression, most: number) => boolean;
   /**
@@ -55,7 +60,7 @@ export interface VectorIndexProof {
 }
 
 export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof {
-  const { oracle, allocationOf, isShared, isNumber, otherWrites, isPristineGlobal, calls } = program;
+  const { oracle, allocationOf, isShared, isNumber, otherWrites, isPristineGlobal, calls, elementRange } = program;
   const variables = new Map<ts.Declaration, Quantity>();
   const lengths = new Map<ts.Declaration, Length>();
   const changes = new Map<Quantity, readonly Change[] | undefined>();
@@ -112,7 +117,7 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
   const proof: IndexProof = indexProof({
     leastGrowth,
     quantityOf: (expression) => quantityOf(skipOuterExpressions(expression)),
-    rangeOf: (expression) => staticIntegerRange({ oracle }, expression),
+    rangeOf: (expression) => staticIntegerRange({ oracle }, expression) ?? elementRange(expression),
     mathMethodOf: ({ expression }) => {
       if (!ts.isPropertyAccessExpression(expression) || !ts.isIdentifier(expression.expression)) return undefined;
       return expression.expression.text === "Math" && isPristineGlobal(expression.expression)
@@ -147,6 +152,10 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
     isUpTo: (access, most) => {
       const length = lengthOf(access.expression);
       return length !== undefined && proof.isWithin(access, length, ZERO, most);
+    },
+    isNatural: (value, vector) => {
+      const length = lengthOf(vector);
+      return length !== undefined && proof.isNatural(value, length);
     },
     isShortAfter: (code, allocation, counter, slack) =>
       proof.isShortAfter(code, lengthBehind(allocation), counter ? variable(counter) : ZERO, slack),

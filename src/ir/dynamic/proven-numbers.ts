@@ -61,6 +61,8 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
   const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
   const computesNumber = (node: ts.Expression): boolean => {
+    // What `pop` answers may be `undefined` in its type, whoever asks for it.
+    if (ts.isCallExpression(node) && readsNumber(node)) return true;
     if (!isNumberFact(oracle.typeFactOf(node))) return false;
     if (readsNumber(node)) return true;
     if (isMemberRead(node)) return false;

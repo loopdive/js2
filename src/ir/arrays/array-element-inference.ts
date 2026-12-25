@@ -100,6 +100,8 @@ export interface ProvenVectorUses {
   readonly comesFromFunction: (place: ts.ParameterDeclaration | ts.CallExpression) => boolean;
   /** (#9302) The value goes to such a place. */
   readonly goesToFunction: (value: ts.Expression) => boolean;
+  /** (#9562) A loop takes the elements of the value, one after the other, and nothing else does. */
+  readonly isIterated: (value: ts.Expression) => boolean;
   /** (#9377) `node` allocates an array of its own that no literal spells. */
   readonly isAllocation: (node: ts.Node) => node is SizedArray;
 }
@@ -109,6 +111,7 @@ const NO_PROVEN_USES: ProvenVectorUses = {
   isInPlace: () => false,
   comesFromFunction: () => false,
   goesToFunction: () => false,
+  isIterated: () => false,
   isAllocation: (node): node is SizedArray => false,
 };
 
@@ -662,7 +665,7 @@ function isValueIdentifier(identifier: ts.Identifier): boolean {
 
 function isSafeAliasUse(
   expression: ts.Expression,
-  { methodOf, goesToFunction }: Pick<ProvenVectorUses, "methodOf" | "goesToFunction">,
+  { methodOf, goesToFunction, isIterated }: Pick<ProvenVectorUses, "methodOf" | "goesToFunction" | "isIterated">,
 ): boolean {
   let current: ts.Expression = expression;
   for (;;) {
@@ -699,6 +702,7 @@ function isSafeAliasUse(
       );
     }
     // (#8537) A call for its effect alone: `a.reverse();`.
-    return (ts.isExpressionStatement(parent) && ts.isCallExpression(current)) || goesToFunction(current);
+    if (ts.isExpressionStatement(parent) && ts.isCallExpression(current)) return true;
+    return goesToFunction(current) || isIterated(current);
   }
 }

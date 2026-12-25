@@ -51,6 +51,8 @@ export interface IndexProof {
    * long, is evaluated.
    */
   readonly isWithin: IsWithin;
+  /** (#9562) The value, computed where the array that is `length` long is in scope, is an integer and not negative. */
+  readonly isNatural: (value: ts.Expression, length: Length) => boolean;
   /** (#9393) Whenever `code` has completed normally, the array that is `length` long has at most `most + slack` elements. */
   readonly isShortAfter: (code: ts.Node, length: Length, most: Quantity, slack: number) => boolean;
 }
@@ -74,6 +76,7 @@ export function indexProof(program: IndexProgram): IndexProof {
   };
   return {
     isWithin: (access, length, greatest, slack) => proofOf(length).isWithin(access, greatest, slack),
+    isNatural: (value, length) => proofOf(length).isNatural(value),
     isShortAfter: (code, length, most, slack) => proofOf(length).isShortAfter(code, most, slack),
   };
 }
@@ -85,11 +88,13 @@ function proofFor(
   length: Length,
 ): {
   readonly isWithin: (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean;
+  readonly isNatural: (value: ts.Expression) => boolean;
   readonly isShortAfter: (code: ts.Node, most: Quantity, slack: number) => boolean;
 } {
   const { argumentsOf, changesOf, leastGrowth, usesOf } = program;
   const linears = linearValues(usesOf(length), program.quantityOf, changesOf);
   const values = valueClaims(program, linears, length, () => ++valueClaimsAsked <= MOST_VALUES);
+  let isAnswering = false;
   let steps = 0;
   let valueClaimsAsked = 0;
   let depth = 0;
@@ -355,23 +360,25 @@ function proofFor(
 
   /** One question of a proof. What one did not find, another may: it stands behind other claims at the loops. */
   const answers = (asked: () => boolean): boolean => {
+    // (#9562) An index that is an element of another vector may lead back here. Such a question finds nothing.
+    if (isAnswering) return false;
+    isAnswering = true;
     steps = 0;
     valueClaimsAsked = 0;
     refuted.clear();
-    return asked();
+    const answer = asked();
+    isAnswering = false;
+    return answer;
   };
+  const isNatural = (value: ts.Expression): boolean =>
+    answers(() => isAtLeast(operandOf(value), ZERO, 0)) && answers(() => isInteger(operandOf(value)));
   const isWithin = (access: ts.ElementAccessExpression, greatest: Quantity, slack: number): boolean => {
     const store = isStoreTarget(access) ? outermostParenthesized(access).parent : access;
+    const index = access.argumentExpression;
     // The value to store is evaluated after the index.
-    if (isShortenedIn(store)) return false;
-    const index = operandOf(access.argumentExpression);
-    return (
-      answers(() => isAtMost(index, greatest, slack)) &&
-      answers(() => isAtLeast(index, ZERO, 0)) &&
-      answers(() => isInteger(index))
-    );
+    return !isShortenedIn(store) && answers(() => isAtMost(operandOf(index), greatest, slack)) && isNatural(index);
   };
   const isShortAfter = (code: ts.Node, most: Quantity, slack: number): boolean =>
     answers(() => holdsAfter(code, { kind: "order", least: length, greatest: most, slack }));
-  return { isWithin, isShortAfter };
+  return { isWithin, isNatural, isShortAfter };
 }

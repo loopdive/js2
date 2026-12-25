@@ -219,9 +219,9 @@ export function valueClaims(
     const node = skipOuterExpressions(value);
     const literal = numericLiteralValue(node);
     if (literal !== undefined) return Number.isInteger(literal);
+    if (rangeOf(node)) return true;
     const quantity = quantityOf(node);
     if (quantity) return holds({ kind: "integer", variable: quantity });
-    if (rangeOf(node)) return true;
     const isWhole = (part: ts.Expression): boolean => isInteger(part, holds);
     if (ts.isConditionalExpression(node)) return isWhole(node.whenTrue) && isWhole(node.whenFalse);
     if (ts.isPrefixUnaryExpression(node))
@@ -288,7 +288,7 @@ function isWholeOrPart(value: ts.Expression, isWhole: (part: ts.Expression) => b
 }
 
 /** The values that a bitwise operator can answer, with a literal perhaps, whatever its other operand is. */
-function bitwiseRange(node: ts.BinaryExpression): IntegerRange | undefined {
+export function bitwiseRange(node: ts.BinaryExpression): IntegerRange | undefined {
   const kind = operatorOf(node);
   if (!isBitwiseOperator(kind)) return undefined;
   const operand = numericLiteralValue(node.right);
