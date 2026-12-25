@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { LiteralStringEqualitySlots, TypeDef } from "../../../wasm/model/module-records.js";
+import { recordTruthinessCarrier } from "./truthiness-profile.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";
-import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
+import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import type { NativeNumberFormatStringLayoutPlan } from "./native-number-format.js";
+import { declareNativeDecimalResources } from "../resources/native-decimal-binary64.js";
 import { preparedStringLenProvider } from "../../../ir/runtime/intrinsic-preparation.js";
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeRealmRequirements } from "../../../ir/program/native-realm-requirements.js";
@@ -279,6 +282,12 @@ export function selectNativeLiteralDemand(
   }
 }
 
+/** (#9065) A function takes or returns a string, also where no instruction makes or reads one. */
+const hasStringSignature = ({ owners }: NativeStringValueDemands): boolean =>
+  owners.some(({ projectedFunction: { params, resultTypes } }) =>
+    [...params.map(({ type }) => type), ...resultTypes].some(({ kind }) => kind === "string"),
+  );
+
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
   demands: NativeStringValueDemands,
@@ -321,7 +330,7 @@ export function planNativeStringValuePhysical(
   const literals: { value: string; encoding?: IrStringEncoding }[] = [];
   const uses: { demandIndex: number; cacheKey: string }[] = [];
   const literalIndex = new Map<IrUnitId, Map<string, number[]>>();
-  const references: { reference: IrGlobalRef | IrFuncRef; key: string }[] = [];
+  const referenceKeys = new Map<IrBindingId, string>();
   for (const [index, demand] of demands.literals.entries()) {
     if (!isProjected(demands, demand.occurrence)) continue;
     if (demand.kind === "extern.regex")
@@ -340,14 +349,10 @@ export function planNativeStringValuePhysical(
     if (ref) {
       if (ref.binding.kind !== "support")
         return located(demands, demand.occurrence, "existing literal reference is not native support storage");
-      if (
-        references.some(
-          (row) =>
-            preparedIrDataMismatch(row.reference.binding, ref.binding) === undefined && row.key !== selection.key,
-        )
-      )
+      const { bindingId } = ref.binding;
+      if ((referenceKeys.get(bindingId) ?? selection.key) !== selection.key)
         return located(demands, demand.occurrence, "existing literal reference has contradictory selections");
-      references.push({ reference: ref, key: selection.key });
+      referenceKeys.set(bindingId, selection.key);
     }
     const literal = demandTuple(demands, index);
     let ownerLiterals = literalIndex.get(literal.ownerUnitId);
@@ -366,7 +371,8 @@ export function planNativeStringValuePhysical(
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
   // What `preparedNativeStringResolver` lowers onto the plan's resources.
-  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  const usesStrings =
+    uses.length > 0 || outputRequirements.binaryConcat || equality || lengths || hasStringSignature(demands);
   if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
@@ -416,7 +422,7 @@ export function planNativeStringValuePhysical(
       ? [declareNativeStringFlattenResources(key + ":flatten", key, options.utf8Storage)]
       : []),
     ...(equality ? [declareNativeStringEqualityResources(key + ":equality", key)] : []),
-    ...(values ? [declareNativeStringNumberResources(), values] : []),
+    ...(values ? [declareNativeStringNumberResources(), declareNativeDecimalResources(key), values] : []),
     ...(booleans && booleanType ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, booleans)] : []),
     ...(dynamicValues ? [declareNativeDynamicValueResources(key + ":dynamic", dynamicValues, key)] : []),
     ...(output ? [output] : []),
@@ -647,8 +653,10 @@ export function reserveNativeStringValueResources(
   if (equality) fn(equality.equals);
   if (number) {
     fn(number.scanner.toNumber);
-    type(number.scanner.powerArray);
-    global(number.scanner.powerGlobal);
+    const { types, powers, functions } = number.scanner.decimal;
+    Object.values(types).forEach(type);
+    global(powers);
+    Object.values(functions).forEach(fn);
     type(number.values.types.anyValue);
     global(number.values.globals.undefined);
     type(number.values.types.boxedNumber);
@@ -705,15 +713,20 @@ export function nativeStringValueReservationInventory(
   return ownerFor(pack).rows;
 }
 /**
- * `realm`, where the program has one: its closure wrapper root (the source closures', if any), which the function test
- * reads, and (#7732) its BigInt carriers, which the dynamic value's BigInt arms read.
+ * The realm supplies native object roots for equality and the function test, plus BigInt carriers.
  */
 export function fillNativeStringValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
   realm:
-    | { readonly closures: { readonly root: TypeReservation }; readonly bigints: NativeBigIntReservations }
+    | {
+        readonly closures: { readonly root: TypeReservation };
+        readonly ordinaryObject: TypeReservation;
+        readonly bigints: NativeBigIntReservations;
+      }
     | undefined,
+  module?: { types: TypeDef[]; literalStringEquality?: LiteralStringEqualitySlots },
+  options?: { readonly mapTruthinessSites?: boolean },
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -728,10 +741,33 @@ export function fillNativeStringValueResources(
     if (pack.number.booleanBoxes) fillNativeBooleanBoxResources(tx, pack.number.booleanBoxes);
     if (pack.number.booleans) fillNativeBooleanResources(tx, pack.number.booleans);
     if (pack.number.dynamicValues)
-      fillNativeDynamicValueResources(tx, pack.number.dynamicValues, realm?.closures.root, realm?.bigints);
+      fillNativeDynamicValueResources(
+        tx,
+        pack.number.dynamicValues,
+        realm?.closures.root,
+        realm?.bigints,
+        realm?.ordinaryObject,
+      );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);
+  if (module) {
+    const strictEq = pack.number?.dynamicValues?.strictEq;
+    if (owner.input.plan.dynamicValues?.strictEqStrings && strictEq && pack.equality) {
+      module.literalStringEquality = {
+        strictEq: strictEq.handle,
+        equals: pack.equality.equals.handle,
+        string: pack.strings.layout.anyStrTypeIdx,
+        hashedString: pack.strings.layout.hashedStrTypeIdx,
+      };
+    }
+    if (options?.mapTruthinessSites && pack.number?.dynamicValues?.toBoolean)
+      recordTruthinessCarrier(module.types, {
+        check: pack.number.dynamicValues.toBoolean.handle,
+        boxedBoolean: pack.number.values.types.boxedBoolean.typeIndex,
+        ordinaryObject: realm?.ordinaryObject.typeIndex,
+      });
+  }
   owner.filled = true;
 }
 export function publishNativeStringValueOutput(

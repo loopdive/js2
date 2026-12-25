@@ -7,6 +7,9 @@ export const VALUE_BRIDGE_PREFIX = "__js2b_";
 /** `<this><public name>`: the form of an untyped function that takes and returns numbers; it gets the public name. */
 export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 
+/** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
+export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
+
 export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);
 }

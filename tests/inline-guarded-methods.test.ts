@@ -1,0 +1,264 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { expect, it } from "vitest";
+import { inlineGuardedMethods, type InlinedGuardSite } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
+import type { ValType } from "../src/ir/types.js";
+import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+
+const i32: ValType = { kind: "i32" };
+const any: ValType = { kind: "anyref" };
+const number = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const direct = new Map([[2, { entry: 0, receiver: 0, call: 11 }]]);
+
+function fixture() {
+  const mod = neutralModule();
+  mod.types.push(
+    { kind: "struct", name: "tag", fields: [{ name: "tag", type: i32, mutable: false }] },
+    { kind: "func", params: [i32], results: [i32] },
+    { kind: "func", params: [any, any, i32], results: [i32] },
+  );
+  mod.globals.push({ name: "count", type: i32, mutable: true, init: [number(0)] });
+  mod.exports.push({ name: "count", desc: { kind: "global", index: 0 } });
+  function add(name: string, typeIdx: number, body: NeutralInstr[]) {
+    mod.functions.push({ name, typeIdx, body, locals: [], exported: false });
+  }
+  add("selected", 1, [get(0), number(2), { op: "i32.mul" }]);
+  add("fallback", 1, [get(0), number(10), { op: "i32.add" }]);
+  add("arbitrary", 2, [
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        get(1),
+        { op: "object.is", type: 0 },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+        get(1),
+        { op: "object.as", type: 0 },
+        { op: "record.get", type: 0, field: 0 },
+        number(1),
+        { op: "i32.ne" },
+        { op: "br_if", depth: 0 },
+        get(2),
+        call(0),
+        { op: "return" },
+      ],
+    },
+    get(2),
+    call(1),
+  ]);
+  add("effect", 1, [
+    { op: "global.get", index: 0 },
+    number(1),
+    { op: "i32.add" },
+    { op: "global.set", index: 0 },
+    get(0),
+  ]);
+  add("caller", 1, [
+    number(100),
+    {
+      op: "block",
+      blockType: { kind: "val", type: i32 },
+      body: [
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        get(0),
+        {
+          op: "if",
+          blockType: { kind: "val", type: any },
+          then: [get(0), { op: "record.new", type: 0 }],
+          else: [{ op: "object.null", type: COMPARABLE_OBJECT }],
+        },
+        number(3),
+        call(3),
+        call(2),
+      ],
+    },
+    { op: "i32.add" },
+  ]);
+  mod.exports.push({ name: "caller", desc: { kind: "func", index: 4 } });
+  return mod;
+}
+
+it("embeds the checked hit and both misses without replaying argument effects or returning from the caller", () => {
+  const mod = fixture();
+  const after = inlineGuardedMethods(mod, direct);
+  const calls: number[] = [];
+  walkInstructions(after.functions[4]!.body, (op) => {
+    if (op.op === "call") calls.push(op.funcIdx);
+  });
+  expect(calls).toEqual([3, 0, 1]);
+  expect(mod.functions[4]!.locals).toHaveLength(0);
+  for (const current of [mod, after]) {
+    const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(current)));
+    const e = new WebAssembly.Instance(wasm).exports;
+    const run = e.caller as (tag: number) => number;
+    expect([run(1), run(2), run(0)]).toEqual([106, 113, 113]);
+    expect((e.count as WebAssembly.Global).value).toBe(3);
+  }
+});
+
+it("counts a shared buffer at each static site and refuses unproven exits and unrelated calls", () => {
+  const mod = fixture();
+  const caller = mod.functions[4]!;
+  const shared = caller.body[1]!;
+  const group: NeutralInstr = {
+    op: "block",
+    blockType: { kind: "val", type: i32 },
+    body: [shared, { op: "drop" }, shared],
+  };
+  caller.body = [group, { op: "drop" }, group, { op: "drop" }, shared];
+  expect(inlineGuardedMethods(mod, direct)).toBe(mod);
+  const other = fixture();
+  expect(inlineGuardedMethods(other, new Map())).toBe(other);
+  const hit = other.functions[2]!.body[0]!;
+  if (hit.op !== "block") throw new Error("Missing guard");
+  hit.body.splice(12, 0, { op: "br", depth: 1 });
+  expect(inlineGuardedMethods(other, direct)).toBe(other);
+});
+
+it("authenticates only the physical hit of a registered extended wrapper with matching guarded heat", () => {
+  const mod = fixture();
+  const guard = mod.functions[2]!.body[0];
+  const caller = mod.functions[4]!.body[1];
+  if (guard?.op !== "block" || caller?.op !== "block") throw new Error("Missing guard fixture");
+  // The target's nominal tag is distinct from its private typed entry.
+  const source = mod.functions.push({ ...mod.functions[0]!, name: "original" }) - 1;
+  guard.body[7] = number(source);
+  mod.functions[1]!.typeIdx = 2;
+  mod.functions[1]!.body[0] = get(2);
+  mod.functions[2]!.body.splice(1, 0, get(0), get(1));
+  mod.invocationContext = {
+    globals: [0, 0, 0],
+    adapters: [],
+    sourceMethods: {
+      targets: [{ handle: source, unitId: "callee", arity: 1, allocation: 0, self: 0 }],
+      dispatchers: [{ handle: 1, arity: 1 }],
+      undefinedGlobal: 0,
+    },
+  };
+  const profile = { unitId: "caller", value: 17 };
+  caller.body[caller.body.length - 1] = { op: "call", funcIdx: 2, prototypeMethod: "test", callTargetProfile: profile };
+  const normal = new Map([[3, { entry: 0, receiver: 0, call: 11 }]]);
+  const rows = new Map([
+    ["callee", { hits: 90000, inline: { arity: 1, irCost: 20, escapingParameters: 0, reusableEdgeDescriptors: 0 } }],
+  ]);
+  const heat = new Map([["caller", new Map([[17, rows]])]]);
+  const variants = new Map([[2, 0]]);
+  const proofs = new WeakMap<NeutralInstr, InlinedGuardSite>();
+  const run = () => inlineGuardedMethods(mod, normal, proofs, variants, heat);
+  const selected = run();
+  const calls: number[] = [];
+  walkInstructions(selected.functions[4]!.body, (op) => {
+    if (op.op !== "call") return;
+    calls.push(op.funcIdx);
+    if (op.funcIdx === 0) expect(proofs.get(op)).toEqual({ source, typedEntry: 0, arity: 1, profile });
+    else expect(proofs.has(op)).toBe(false);
+  });
+  expect(calls).toEqual([3, 0, 1]);
+  expect(proofs.has(guard.body[11]!)).toBe(false);
+  for (const version of [mod, selected]) {
+    const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(version)));
+    const e = new WebAssembly.Instance(wasm).exports;
+    const invoke = e.caller as (tag: number) => number;
+    expect([invoke(source), invoke(2), invoke(0)]).toEqual([106, 113, 113]);
+    expect((e.count as WebAssembly.Global).value).toBe(3);
+  }
+  const unchanged = () => expect(run().functions[4]).toBe(mod.functions[4]);
+  variants.set(2, 1);
+  unchanged();
+  variants.set(2, 0);
+  rows.get("callee")!.inline.arity = 0;
+  unchanged();
+  rows.get("callee")!.inline.arity = 1;
+  profile.value = 18;
+  unchanged();
+  profile.value = 17;
+  guard.body[7] = number(2);
+  unchanged();
+});
+
+it("keeps typed expansion bounded when ordinary guard capacity is saturated and ignores cold copies", () => {
+  const mod = fixture();
+  const wrapper = mod.functions[2]!;
+  // A three-operand dispatcher makes the actual JS arity one.
+  mod.functions[1]!.typeIdx = 2;
+  mod.functions[1]!.body[0] = get(2);
+  wrapper.body.splice(1, 0, get(0), get(1));
+  mod.invocationContext = {
+    globals: [0, 0, 0],
+    adapters: [],
+    sourceMethods: {
+      targets: [{ handle: 1, unitId: "callee", arity: 1, allocation: 0, self: 0 }],
+      dispatchers: [{ handle: 1, arity: 1 }],
+      undefinedGlobal: 0,
+    },
+  };
+  const callers = mod.functions[4]!.body;
+  callers.length = 0;
+  const normal = new Map<number, { entry: number; receiver: number; call: number }>();
+  const typed = new Map<number, number>();
+  const append = (funcIdx: number, value?: number) =>
+    callers.push(
+      { op: "object.null", type: COMPARABLE_OBJECT },
+      get(0),
+      { op: "record.new", type: 0 },
+      number(3),
+      {
+        op: "call",
+        funcIdx,
+        ...(value === undefined ? {} : { prototypeMethod: "test", callTargetProfile: { unitId: "caller", value } }),
+      },
+      { op: "drop" },
+    );
+  // Each bridge costs 13 hit ops + 5 body ops + 3 operands = 21.
+  // 195 ordinary expansions leave one unit, insufficient for another.
+  for (let i = 0; i < 196; i++) {
+    const id = mod.functions.push({ ...wrapper }) - 1;
+    normal.set(id, { entry: 0, receiver: 0, call: 11 });
+    append(id);
+  }
+  for (let i = 0; i < 8; i++) {
+    const id = mod.functions.push({ ...wrapper }) - 1;
+    typed.set(id, 0);
+    // Cold copies alone exceed the fanout cap. None should be charged.
+    for (let j = 0; j < 5; j++) append(id, 16);
+    append(id, 17);
+  }
+  callers.push(number(9));
+  const rows = (hits: number) =>
+    new Map([
+      ["callee", { hits, inline: { arity: 1, irCost: 20, escapingParameters: 0, reusableEdgeDescriptors: 0 } }],
+    ]);
+  const heat = new Map([
+    [
+      "caller",
+      new Map([
+        [16, rows(4095)],
+        [17, rows(4096)],
+      ]),
+    ],
+  ]);
+  const proofs = new WeakMap<NeutralInstr, InlinedGuardSite>();
+  const after = inlineGuardedMethods(mod, normal, proofs, typed, heat);
+  const remaining: number[] = [];
+  let forwarded = 0;
+  walkInstructions(after.functions[4]!.body, (op) => {
+    if (op.op !== "call") return;
+    if (normal.has(op.funcIdx) || typed.has(op.funcIdx)) remaining.push(op.funcIdx);
+    if (proofs.has(op)) {
+      expect(proofs.get(op)?.profile.value).toBe(17);
+      forwarded++;
+    }
+  });
+  expect(remaining.filter((id) => normal.has(id))).toEqual([[...normal.keys()].at(-1)]);
+  expect(remaining.filter((id) => typed.has(id))).toHaveLength(8 * 5 + 1);
+  expect(forwarded).toBe(7);
+  const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(after)));
+  const e = new WebAssembly.Instance(wasm).exports;
+  expect((e.caller as (tag: number) => number)(1)).toBe(9);
+});

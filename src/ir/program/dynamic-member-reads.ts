@@ -17,9 +17,13 @@ import {
   realmStringKeys,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { objectOperation } from "./dynamic-object-operations.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { realmCall, TO_OBJECT, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { symbolDescription } from "./dynamic-symbol.js";
-import { article, type CarrierKind } from "./dynamic-value-kinds.js";
+import { holdsObject } from "./dynamic-value-chains.js";
+import { article, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER } from "./dynamic-value-types.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
@@ -54,6 +58,28 @@ export const readsWithoutPrototype = (b: Pick<PrimitiveBases, "objects">, kind: 
  */
 export const primitiveBase = (b: PrimitiveBases, kind: CarrierKind): string | undefined =>
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
+
+/**
+ * (#9025) Whether the one [[Get]] of a read off any kind, from {@link sharedReadBase}, answers `name` off a primitive of
+ * `kind`: not where {@link primitiveRead} answers a method of a prototype that the program does not hold.
+ */
+export const sharesRead = (b: PrimitiveBases, kind: CarrierKind, name: string): boolean =>
+  !readsWithoutPrototype(b, kind, name) &&
+  (primitiveBase(b, kind) !== undefined || nativeObjectPrototypeMethod(name) === undefined);
+
+/**
+ * (#9025) The object the one [[Get]] of a read off any kind starts on for a primitive of `kind`. Where the program can
+ * obtain no prototype of the primitive, no key that {@link sharesRead} admits is on its chain, so the read must miss:
+ * naming the root here would bring its family into a realm that the rest of the legalization took to hold none.
+ */
+export function sharedReadBase(
+  b: PrimitiveBases & Pick<MemberAccessBuilders, "realmIntrinsic">,
+  kind: CarrierKind,
+  r: IrValueId,
+): IrInstr[] {
+  const held = primitiveBase(b, kind);
+  return held === undefined ? [realmCall("js.object.create-null", [], r)] : b.realmIntrinsic(held, r);
+}
 
 /** A [[Get]] of `key` with `recv`, a value of `kind`, as the receiver. */
 interface PropertyGet {
@@ -127,5 +153,34 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
   return [
     ...b.realmIntrinsic(prototype, base),
     ...objectRead(b, { ...access, base, prototype }, r, (why, s) => b.abort(instr, why, s)),
+  ];
+}
+
+/**
+ * GetV (§7.3.2) of the property `name`, whose key is `key`, on `value`: an object, or one of the kinds `primitives`,
+ * which reads through its realm object ({@link primitiveRead}); `undefined` and `null` are a TypeError.
+ */
+export function getV(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  { key, name }: { readonly key: IrValueId; readonly name: string },
+  primitives: readonly CarrierKind[],
+  result: IrValueId,
+): IrInstr[] {
+  const object = holdsObject(b, instr, value);
+  const primitive = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    MEMBER_ACCESS_ARM[kind] === "type-error"
+      ? typeErrorAnswer(b, instr, TO_OBJECT, r)
+      : primitiveRead(b.memberAccess, instr, { recv: value, key, kind, name }, r);
+  return [
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      (r) => [objectOperation(b, "get", [value, key, value], r)],
+      (r) => b.kindChain(instr, value, r, primitive, primitives, CARRIER),
+      result,
+      CARRIER,
+    ),
   ];
 }

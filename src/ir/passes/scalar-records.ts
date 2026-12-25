@@ -20,16 +20,8 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import { KIND_QUESTIONS } from "../core/intrinsics.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-
-/** Questions about the kind of a value that an ordinary object answers with no. */
-const KIND_QUESTIONS: ReadonlySet<string> = new Set([
-  "js.value.is_string",
-  "js.value.is_number",
-  "js.value.is_boolean",
-  "js.value.is_function",
-  "js.extern.is_undefined",
-]);
 
 interface RecordLiteral {
   /** The object and its plain copies, with the instruction that makes each. */

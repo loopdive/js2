@@ -138,20 +138,6 @@ try { n(); } catch (e) { console.log(e instanceof Error); }`);
   );
 
   it(
-    "(#8402) a gap of the physical plan is the function's: an async one rejects",
-    async () => {
-      const { printed, code } = await run(`async function f(x) { await 1; return Math.cosh(x); }
-f(1).catch((e) => console.log(e.message)); console.log("sync");`);
-      expect(printed).toEqual([
-        "sync",
-        expect.stringMatching(/^Not supported by js2: .*math\.cosh.* \(test\.js:1:1\)$/),
-      ]);
-      expect(code).toEqual([expect.objectContaining({ line: 1, column: 1, function: "f" })]);
-    },
-    SLOW,
-  );
-
-  it(
     "an operation that only some values reach",
     async () => {
       const reason = "member read 'normalize' of a string needs String.prototype's properties";

@@ -304,7 +304,7 @@ describe("#7354 D1 — the legalization pass", () => {
         kind: "if",
         then: [
           { kind: "intrinsic", id: "js.number.unbox", args: [0] },
-          { kind: "binary", op: "f64.eq", lhs: 1 },
+          { kind: "binary", op: "f64.eq", rhs: 1 },
         ],
         else: [{ kind: "const", value: { kind: "bool", value: false } }],
         result: 3,
@@ -440,6 +440,7 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       strictEq: false,
       strictEqStrings: false,
       stringCompare: false,
+      i31Difference: false,
       toBoolean: false,
       undefinedValue: false,
       isUndefined: true,

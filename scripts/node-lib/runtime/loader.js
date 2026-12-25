@@ -4,9 +4,10 @@
  * Node's loader of its own modules, reduced to what `requireBuiltin` and `compileForInternalLoader` of
  * `lib/internal/bootstrap/realm.js` do. That file itself needs the bindings `builtins` and `module_wrap`.
  *
- * `library` holds the functions of the modules (`builtins`) and of js2's bindings (`bindings`) by name. What the program
- * asks for and js2 does not provide goes to `library.gaps` before the error is thrown: a program can catch the error, and
- * the build can still say that it happened. The state is a parameter for the reason `commonjs.js` gives.
+ * `library` holds the functions of the modules (`builtins`), of js2's own in place of one (`standIns`) and of js2's
+ * bindings (`bindings`) by name. What the program asks for and js2 does not provide goes to `library.gaps` before the
+ * error is thrown: a program can catch the error, and the build can still say that it happened. The state is a
+ * parameter for the reason `commonjs.js` gives.
  */
 function missing(library, what) {
   library.gaps.push(what);
@@ -44,12 +45,17 @@ function loadBuiltin(library, id) {
   const known = library.modules[id];
   if (known !== undefined && (known.loaded || known.loading)) return known.exports;
   const compiled = library.builtins[id];
-  if (compiled === undefined) missing(library, `the module '${id}'`);
+  const standIn = library.standIns[id];
+  if (compiled === undefined && standIn === undefined) missing(library, `the module '${id}'`);
   const module = known ?? { filename: `${id}.js`, id, exports: {}, loaded: false, loading: false };
   library.modules[id] = module;
   module.loading = true;
   try {
-    compiled(module.exports, library.require, module, library.process, library.internalBinding, library.primordials);
+    if (compiled === undefined) runPart(library, id, standIn, module);
+    else
+      compiled(module.exports, library.require, module, library.process, library.internalBinding, library.primordials);
+    // Node does this before a program starts (`internal/process/pre_execution.js`).
+    if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(library.process.env.NODE_DEBUG);
     module.loaded = true;
   } finally {
     module.loading = false;

@@ -18,9 +18,10 @@ import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
 /** (#8955) Call the tag with the site's template object, which `home` holds from the site's first run on. */
 export function lowerPreparedTemplate(
   expr: ts.TaggedTemplateExpression,
-  home: IrGlobalRef,
+  home: IrGlobalRef | undefined,
   host: FunctionObjectLoweringHost,
 ): IrValueId | undefined {
+  if (home === undefined) return;
   const tag = skipTransparentExpressions(expr.tag);
   const member = ts.isPropertyAccessExpression(tag);
   if (member && (tag.expression.kind === ts.SyntaxKind.SuperKeyword || !ts.isIdentifier(tag.name))) return;

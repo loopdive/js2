@@ -50,7 +50,7 @@ it.each([
   "keeps refusal for %s",
   async (stmt) => {
     const bodies = await abortBodies("var f; function g(x){" + stmt + "} var out=g(1);", runnerOptions());
-    expect(bodies).toEqual([expect.stringContaining("for-of default may observe an uninitialized binding")]);
+    expect(bodies).toEqual([expect.stringContaining("loop head default may observe an uninitialized binding")]);
   },
   180000,
 );
