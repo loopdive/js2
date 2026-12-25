@@ -41,8 +41,7 @@ And without a file of their own: `toLocaleString`, `localeCompare` and `toLocale
 2. **Languages**: done with #9586. A program gets the languages whose tags its strings spell, English always.
 3. **`Segmenter`** on packed tables of the Unicode properties, beside `src/stdlib/intl`: done with #9519.
 4. **Methods of `Locale`** from the CLDR tables for weeks, calendars and hour cycles: done with #9517.
-5. **Agreement** of `Number.prototype.toLocaleString` and the others: they call the library where the program has it.
-
+5. **Agreement** of `toLocaleString`, `localeCompare` and the others with `Intl`, also for Temporal: done with #9594.
 6. **Two differences to node in `DateTimeFormat`**, allowed by ECMA-402 but unexpected: `formatRange` with `{ month: "long", day: "numeric" }`
    over years shows no year, and `{ era, month, day }` adds one.
 7. **Types** for our own modules in `third_party/formatjs` (`intl-collator`, `timeZones.js`, `defineService.js`): no check reads them today.

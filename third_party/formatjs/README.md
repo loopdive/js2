@@ -29,6 +29,8 @@ A changed copy of the parts of [FormatJS](https://github.com/formatjs/formatjs) 
 - A number that is given as text does not keep its trailing zeros. They are a proposal, not part of ECMA-402.
 - The fields of a date are written without `NumberFormat`: a program with dates alone has 37 % less code.
 - `DurationFormat` reads the text of a duration (`"PT1H2M"`) with the parser of `src/stdlib/temporal`, so also in a program without Temporal.
+- `locale-methods` has `toLocaleString`, `localeCompare` and the other methods of the language that take a locale (#9594).
+- An offset of zero (`+00:00`) has the names of Greenwich Mean Time.
 - No use of `parseInt`, `normalize` and regular expressions built at run time.
 
 ## New data or another language

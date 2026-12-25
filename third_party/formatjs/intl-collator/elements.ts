@@ -1,7 +1,7 @@
 // js2: a part of FormatJS's compare.ts, the collation elements of a text.
 import readDigitZeros from '#data/decimal-digit-zeros.json'
 import {append, appendAll, stringToCodePoints} from '#packages/intl-collator/lists.js'
-import {combiningClass} from '#packages/intl-collator/normalize.js'
+import {combiningClass} from '#packages/intl-collator/combining-class.js'
 import {
   type CollationElement,
   type Mapping,
