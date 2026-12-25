@@ -2683,6 +2683,22 @@
       "nextBoundary": "Frontend switch case-test admission shared by the selector and from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/function-objects/function-stage.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9188",
+      "nextBoundary": "Moves with the program middle end, whose allocation registry and GVN counters it carries over."
+    },
+    {
+      "path": "src/ir/function-objects/relocatable-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9188",
+      "nextBoundary": "Moves with function-stage.ts, its only reader."
+    },
+    {
       "path": "src/ir/functions/counted-arguments.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3057,6 +3073,14 @@
       "destination": "ir-core",
       "owner": "7686",
       "nextBoundary": "The Prepared-lane carrier join of a conditional's lowered arms, called from from-ast's lowerConditionalBranches; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/prepared-program/function-passes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-program",
+      "owner": "9188",
+      "nextBoundary": "Moves with program-middleend-ir.ts, whose passes over one function it holds."
     },
     {
       "path": "src/ir/prepared-program/program-source-direct-calls.ts",
@@ -3643,6 +3667,14 @@
       "destination": "compiler",
       "owner": "3518-coordinator",
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/cli-function-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9188",
+      "nextBoundary": "Move with src/cli.ts: the store contract it implements lies beside the stages of src/ir/function-objects."
     },
     {
       "path": "src/cli.ts",
@@ -8928,6 +8960,22 @@
       "nextBoundary": "The console library of a program (#7172); moves with realm-library-supply.ts."
     },
     {
+      "path": "src/compiler/library-links.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9366",
+      "nextBoundary": "What a program on a compiled library can reach (#9366); moves with program-library.ts."
+    },
+    {
+      "path": "src/compiler/run-time-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9366",
+      "nextBoundary": "Whether a program picks a built-in by a value (#9366); holds the TypeScript graph, moves with console-uses.ts."
+    },
+    {
       "path": "src/compiler/console-uses.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -9186,6 +9234,30 @@
       "path": "src/shared/contracts/native-output.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/cli-cache-directory.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Move with src/cli.ts."
+    },
+    {
+      "path": "src/ir-option/compiled-library-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis the library is compiled through (#8759)."
+    },
+    {
+      "path": "src/ir-option/on-compiled-console.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "9263",
+      "nextBoundary": "Moves with src/ir-option/compile.ts, whose compile it calls."
     }
   ]
 }

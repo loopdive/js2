@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import { openCacheDirectory } from "./cli-cache-directory.js";
+import { openFunctionStore } from "./cli-function-store.js";
 import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
@@ -43,6 +45,7 @@ const { compile, compileProject, entryHasRelativeImports, formatCompileExplanati
   await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
+const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
 /** (#8110) A flag of the JS host mode, which left main with #8057, is a usage error naming its branch. */
 function exitJsHostModeRemoved(flag: string): never {
@@ -157,6 +160,14 @@ Options:
   --cache-dir <dir> Where --package-linking caches compiled npm provider
                     modules. Default: the nearest node_modules/.cache/js2wasm,
                     else the OS user cache directory (never the source tree).
+                    With --ir it also keeps the optimized functions of this
+                    build, and later builds link them instead of making them
+                    again. The output is the same with and without it.
+                    The exception is --ir with -O0: a program that prints
+                    objects is linked to a compiled console library, which
+                    the first such build makes in about a minute. Later
+                    builds take half the time. The file has about 3 MB and
+                    there is no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -541,6 +552,15 @@ const compileOptions = {
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
 
+if (ir && packageCacheDir) {
+  useFunctionStore(openFunctionStore(packageCacheDir));
+  // (#9263) A development build, whose size does not count, goes on finished libraries. They are WasmGC without a text.
+  if (optimize === false && target !== "linear" && !watOnly && !explainMode) {
+    const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
+    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+  }
+}
+
 // #2771 — a single-file `compile()` reads exactly ONE file and strips every
 // import, so an entry that imports a relative `./helper` module leaves those
 // bindings unresolved (they lower to bogus `env.*` host imports the WASI gate
@@ -695,8 +715,13 @@ if (emitWasm) {
 
 if (emitWat) {
   const watPath = resolve(dir, `${name}.wat`);
-  writeFileSync(watPath, result.wat);
-  console.log(`${watPath}  (${result.wat.length} chars)`);
+  if (result.wat) {
+    writeFileSync(watPath, result.wat);
+    console.log(`${watPath}  (${result.wat.length} chars)`);
+  } else {
+    rmSync(watPath, { force: true }); // An earlier build's would not be this module's.
+    console.log(`${watPath}  not written: a module on a compiled library has no text form`);
+  }
 }
 
 if (emitDts) {

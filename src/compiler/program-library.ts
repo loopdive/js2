@@ -10,9 +10,10 @@ import type { WasmModule } from "../ir/types.js";
 import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
+import { shareLocals } from "../wasm/physical/shared-locals.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { shareLocals } from "../wasm/physical/shared-locals.js";
+import { type LibraryLinks, linksOf, reachedFunctions } from "./library-links.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
@@ -20,13 +21,16 @@ export interface CompiledLibrary {
   readonly prefix: PhysicalModulePrefix;
   /** The library's own module, without the custom section. */
   readonly module: Uint8Array;
+  readonly links: LibraryLinks;
+  /** Whether a program holds only the functions it can reach: neither it nor the library picks a built-in by a value. */
+  readonly onlyReached?: boolean;
   /** The names it defines on the global object, where the one who supplies it knows them. */
   readonly globals?: readonly string[];
 }
 
 const SECTION_NAME = "js2.library";
 /** Changes with the meaning of the section. */
-const FORMAT = 1;
+const FORMAT = 2;
 
 export function presentLibrary({
   prefix,
@@ -34,20 +38,32 @@ export function presentLibrary({
 }: Extract<IrLibraryDriverResult, { kind: "library" }>): CompiledLibrary {
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
-  return { prefix, module: emitBinary(gcProgram(shareLocals(neutralProgram(output)))) };
+  const finished = gcProgram(shareLocals(neutralProgram(output)));
+  return { prefix, module: emitBinary(finished), links: linksOf(prefix, finished) };
 }
 
 /** The module of a program on `library`: the library's entries, and after them the program's. */
-export function emitOnLibrary(program: WasmModule, { prefix, module }: CompiledLibrary): Uint8Array {
+export function emitOnLibrary(program: WasmModule, library: CompiledLibrary): Uint8Array {
+  const { prefix, module, links, onlyReached } = library;
   const count = (kind: PrefixResource["kind"]) => prefix.resources.filter((resource) => resource.kind === kind).length;
-  const rest = emitBinary(program, {
-    types: prefix.types.length,
-    functions: count("function"),
-    tags: count("tag"),
-    globals: count("global"),
-    declaredFuncRefs: prefix.declaredFuncRefs.length,
-  });
-  return appendModule(module, rest);
+  const reached = onlyReached ? reachedFunctions(program, links) : undefined;
+  // A function that is left out has no body in the module and no name.
+  const functions = reached
+    ? program.functions.map((fn, index) =>
+        index >= links.functions.length || reached.has(index) ? fn : { ...fn, name: "" },
+      )
+    : program.functions;
+  const rest = emitBinary(
+    { ...program, functions },
+    {
+      types: prefix.types.length,
+      functions: count("function"),
+      tags: count("tag"),
+      globals: count("global"),
+      declaredFuncRefs: prefix.declaredFuncRefs.length,
+    },
+  );
+  return appendModule(module, rest, reached);
 }
 
 /** The custom section: a line with the format and the digest of all the rest, then the prefix. */
@@ -55,8 +71,8 @@ const HEAD = /^(\d+) ([0-9a-f]+)\n/;
 
 const digestOf = (module: Uint8Array, prefix: string): string => bytesDigest(module) + fnv1a64(prefix);
 
-export function encodeLibrary({ prefix, module }: CompiledLibrary): Uint8Array {
-  const text = JSON.stringify(prefix);
+export function encodeLibrary({ prefix, module, links }: CompiledLibrary): Uint8Array {
+  const text = JSON.stringify({ prefix, links });
   const record = `${FORMAT} ${digestOf(module, text)}\n${text}`;
   return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(record));
 }
@@ -72,5 +88,5 @@ export function decodeLibrary(stored: Uint8Array): CompiledLibrary {
   const module = stored.slice(0, section.start);
   const prefix = record.slice(head!.length);
   if (digest !== digestOf(module, prefix)) throw new Error("the compiled library is damaged");
-  return { prefix: JSON.parse(prefix) as PhysicalModulePrefix, module };
+  return { ...(JSON.parse(prefix) as Pick<CompiledLibrary, "prefix" | "links">), module };
 }

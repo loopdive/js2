@@ -11,7 +11,11 @@ import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFails
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
-import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
+import {
+  compileMulti,
+  requiredPreparedUnsupportedCode,
+  type Test262CompileOptions,
+} from "../test262/test262-prepared-entry.js";
 import { mayImportNodeModule } from "../node-library/shipped-modules.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
@@ -27,6 +31,7 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { startsWithMain } from "./command-main.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
+import { compileOnConsole } from "./on-compiled-console.js";
 import { otherResults } from "./result-types.js";
 import { joinSystem, missesSystem, systemUse, type SystemUse } from "./system-program.js";
 
@@ -314,20 +319,23 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
     : javaScript.entry;
   if (hasBridgeEntry ? runsLater || names(ast, QUEUES_JOBS) : runsLater && !isCommand)
     javaScript.files[entry] += JOBS_EXPORTS;
-  const result = await compileMulti(
-    javaScript.files,
-    entry,
-    {
-      allowJs: true,
-      ...forwardedOptions(options),
-      ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
-      wholeProgram: { kind: "prepared-program-required", version: 1 },
-      unsupportedCode: "throw",
-      exceptionKindExport: true,
-      hostServices: true,
-    },
-    (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
-  );
+  const compileWith = (more: Partial<Test262CompileOptions>) =>
+    compileMulti(
+      javaScript.files,
+      entry,
+      {
+        allowJs: true,
+        ...forwardedOptions(options),
+        ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        unsupportedCode: "throw",
+        exceptionKindExport: true,
+        hostServices: true,
+        ...more,
+      },
+      (place) => (isValueBridgeFile(place.file) ? {} : locate(place)),
+    );
+  const result = await compileOnConsole(ast, compileWith);
   const compiled: CompileResult = {
     ...result,
     sourceMap: result.sourceMap && userSourceMap(result.sourceMap, given.files, locate),
