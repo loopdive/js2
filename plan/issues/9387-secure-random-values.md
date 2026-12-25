@@ -28,7 +28,7 @@ related: [4569, 8918, 9346]
 One question to the host, `HOST_RANDOM` (`src/shared/contracts/host-random.ts`): `() -> f64`, 32 random bits. It takes the
 way of the clocks (#9195, #8920), so there is no new mechanism:
 
-- `src/ir/realm/bridge-calls.ts` lowers the library's call; `native-random.ts` has the body of a program that no host
+- `src/ir/realm/compiler-calls.ts` lowers the library's call; `native-random.ts` has the body of a program that no host
   answers: NaN, which the library reports as an error, like any other answer that is no 32 bits. There is no fallback to
   `Math.random` (#4569).
 - `runtime/platform/embedder/host-services.ts`: the import `env.__random_bits`; `src/runtime/random-host.ts` answers it
