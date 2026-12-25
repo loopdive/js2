@@ -18,19 +18,11 @@ export function isRecord(value: Holder): boolean {
 
 export const tagOf = (value: Holder): string => Object.prototype.toString.call(value).slice(8, -1);
 
-export const isError = (value: Holder): boolean => tagOf(value) === "Error" || tagOf(value) === "DOMException";
+const ERRORS = new Set(["Error", "DOMException"]);
+const BYTES = new Set(["ArrayBuffer", "Uint8Array"]);
 
-/** The bytes of a buffer, a character each. */
-export function textOfBytes(value: Holder): string | undefined {
-  const tag = tagOf(value);
-  if (tag !== "ArrayBuffer" && tag !== "Uint8Array") return undefined;
-  const bytes = tag === "ArrayBuffer" ? new Uint8Array(value as ArrayBuffer) : (value as Uint8Array);
-  return Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
-}
+export const isError = (value: Holder): boolean => ERRORS.has(tagOf(value));
 
-export function bytesOf(text: string, tag: string): ArrayBuffer | Uint8Array {
-  const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
-  return tag === "ArrayBuffer" ? bytes.buffer : bytes;
-}
+export const isBytes = (value: Holder): value is ArrayBuffer | Uint8Array => BYTES.has(tagOf(value));
 
 export const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
