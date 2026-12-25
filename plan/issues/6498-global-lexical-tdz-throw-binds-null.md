@@ -1,10 +1,11 @@
 ---
 id: 6498
 title: "A global-lexical TDZ ReferenceError caught by the script's own `try/catch` binds `null` — both lanes"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-17
-updated: 2026-09-17
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -78,3 +79,7 @@ minutes and should be fixed first.
 - [ ] Re-check `const/global-closure-get-before-initialization.js` in the
       linked lane afterwards — if the null payload was the cause, the
       `rethrowing null value` trap goes with it.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/6498.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

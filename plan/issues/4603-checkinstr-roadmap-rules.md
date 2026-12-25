@@ -1,7 +1,9 @@
 ---
 id: 4603
 title: "checkInstr roadmap: implement type rules for the 17 rule-worth-adding kinds"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 created: 2026-08-21
 # id 4603 reserved via claim-issue.mjs --allocate --allow-unscanned on 2026-08-21 (gh CLI offline; pr_scan=degraded). MCP open-PR scan at reservation: open PRs 4681/4682 introduce no issue ids near 4603; book's highest reservation was 4601.
@@ -178,3 +180,7 @@ after; and several vitest workers died to a V8 heap-limit OOM (~510 MB), which
 re-run file-by-file until only **one** equivalence file
 (`multi-file-compilation.test.ts`) remained uncoverable on this container — it
 OOMs on its own with a single worker. So 215 of 216 files were measured.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `02d8f86e4b` (2026-08-21).

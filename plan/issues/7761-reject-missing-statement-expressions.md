@@ -1,10 +1,11 @@
 ---
 id: 7761
 title: "Reject missing statement expressions after parser recovery"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -49,3 +50,7 @@ rejection path. Keep TS1109 recovery for shapes outside these rules. An omitted
 - Five positive script witnesses execute on V8 and Required Prepared standalone,
   including HTML comment open and close markers. The witness binaries are
   identical before and after in Prepared, JS-host and direct standalone.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `19c0d91cb5` (2026-12-07).

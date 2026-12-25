@@ -1,10 +1,11 @@
 ---
 id: 6433
 title: "`ArrayBuffer.isView(new DataView(...))` answers false on the JS-host lane"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-09-12
-updated: 2026-09-12
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -97,3 +98,7 @@ load-bearing part.
 ## Dispatch
 
 Model: **fable** — a carrier-representation change on the host lane (buffer ≠ view identity) that touches ~8 runtime consumers, the #3097 canonical-buffer mirror and the module-init marshal census, with a test262 aliasing constraint on both sides; re-tag `horizon: m`.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

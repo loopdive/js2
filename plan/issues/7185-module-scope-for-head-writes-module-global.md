@@ -1,10 +1,11 @@
 ---
 id: 7185
 title: "Module-scope for-in / for-of pattern heads store into a __module_init local, not the module global"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -56,3 +57,7 @@ global, such as from a function, sees the initializer:
   - Each row is right on 4/4 cells.
   - Byte identity holds for loops whose head is a function local.
   - **Quality:** the head store has one code path for both scopes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7185.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).
