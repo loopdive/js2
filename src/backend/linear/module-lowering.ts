@@ -128,8 +128,8 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches);
     const calls = new CallGraph(program);
-    const keepsNothing = closed && !nested && !keepsObjects(program, this.types, calls);
-    if (closed && !keepsNothing)
+    const keeps = nested || keepsObjects(program, this.types, calls);
+    if (closed && keeps)
       this.#collector = new Collector(
         this,
         this.types,
@@ -147,7 +147,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       this.regions,
       this.#allocator,
       program.exports.map(({ name }) => name),
-      { keepsNothing, collector: this.#collector, nested },
+      this.#collector ? { collector: this.#collector, nested } : closed ? "nothing" : "fixed",
     );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator, free);
     this.scans = new SequenceScans(this, this.layouts);

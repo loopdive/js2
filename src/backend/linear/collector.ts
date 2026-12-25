@@ -26,6 +26,11 @@ type ModuleVariable = Pick<LoweredGlobal, "type" | "index">;
 
 /** The heap doubles before the collector looks at it again, and it grows by this many bytes at least. */
 const LEAST_GROWTH = 1 << 23;
+/**
+ * The next collection comes before this address where it can. From 2 GB on the 4 GB have no room for the copies, and
+ * the calls until then need some, too.
+ */
+const LAST_LIMIT = 0x78000000;
 /** In place of a type's number: the block has moved, and the other word of its header is the new address. */
 const MOVED = 0;
 
@@ -48,7 +53,7 @@ function copyBlock(to: number, from: number, bytes: number): Instr[] {
   return [get(bytes), i32(FEW_BYTES), op("i32.gt_u"), when(all, [words])];
 }
 
-const address = (name: string, mutable: boolean, start: number): GlobalDef => ({
+const addressGlobal = (name: string, mutable: boolean, start: number): GlobalDef => ({
   name,
   type: I32,
   mutable,
@@ -98,8 +103,8 @@ export class Collector {
   /** `[] -> []`, where a call of the host begins. It collects nothing while one of the globals `busy` is not zero. */
   beforeCall(busy: readonly number[]): Instr[] {
     this.#heap ??= {
-      base: this.#sink.addGlobal(address("__heap_base", false, this.#static.end)),
-      limit: this.#sink.addGlobal(address("__heap_limit", true, firstLimit(this.#static.end))),
+      base: this.#sink.addGlobal(addressGlobal("__heap_base", false, this.#static.end)),
+      limit: this.#sink.addGlobal(addressGlobal("__heap_limit", true, firstLimit(this.#static.end))),
     };
     const { base, limit } = this.#heap;
     const collect = this.#collect({ op: "global.get", index: base }, limit);
@@ -143,8 +148,17 @@ export class Collector {
   /** `[] -> [address]`: the last one where there is no other. */
   #nextLimit(): Instr[] {
     const { top } = this.#allocator;
-    const growth = [top, i32(LEAST_GROWTH), top, i32(LEAST_GROWTH), op("i32.gt_u"), op("select")];
-    return [...[top, ...growth, op("i32.add"), i32(-1)], ...[top, i32(0), op("i32.ge_s"), op("select")]];
+    const [end, growth] = [0, 1];
+    const either = (other: readonly Instr[], comparison: "i32.lt_s" | "i32.gt_s"): Instr[] => [
+      ...[get(growth), ...other, get(growth), ...other, op(comparison), op("select")],
+    ];
+    const body = (): Instr[] => [
+      ...[get(end), i32(0), op("i32.lt_s"), when([i32(-1), op("return")])],
+      ...[i32(LAST_LIMIT), get(end), op("i32.sub"), set(growth)],
+      ...[...either([get(end)], "i32.lt_s"), set(growth)],
+      ...[get(end), ...either([i32(LEAST_GROWTH)], "i32.gt_s"), op("i32.add")],
+    ];
+    return [top, call(this.#sink.helper("__next_limit", [I32], [I32], [I32], body))];
   }
 
   /** `[reference] -> [reference]`: where the object is in the end. It is copied when it has not been. */

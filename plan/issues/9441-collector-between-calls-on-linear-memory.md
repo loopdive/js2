@@ -127,8 +127,17 @@ After the merge of PR 9356 (bb68c2e119, 2026-12-25), which brings the lists of f
   256 KB, and the tests of #8381, #8513, #8531, #9024, #9183, #9352 and #9469 pass. One test of #9205 wants less than 100 MB
   and gets 125 MB; it fails on PR 9356 alone, too (112 MB, since PR 9336). Times and sizes above are from before this merge.
 
+A second review with fresh context (2026-12-25) wrote random programs with weak maps, iterators, views and more, which agree
+with JavaScript also with a collection before almost every call. It found, now fixed and tested: with more than 1 GB in use
+the next collection came only after 2 GB, where none can run any more, and a program with a variable `__calls_waiting` did not
+compile.
+
 ## Limits, and what comes next
 
+- One call that takes the heap above 2 GB ends the collections for good, even if it keeps little: the copies have no room.
+- If the page's import throws, which it does only on a full stack or for an error it cannot describe, the call counts as
+  waiting forever and nothing is collected any more. The program then runs as without a collector.
+- An embedder's clock must not call the program (`host-time.ts`).
 - Nothing is collected inside of a call. A call that never ends needs the same for the passes of a loop.
 - The heap needs room for a copy of all it holds, so nothing is collected above 2 GB. The addresses a program
   takes reach about five times what is in use (1.5 GB for 300 MB), less when that is much; 900 MB in use work.

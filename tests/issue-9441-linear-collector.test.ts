@@ -63,6 +63,45 @@ describe("#9441 what a program keeps", () => {
     expect(memory.buffer.byteLength).toBeLessThan(limit * MEGABYTE);
   });
 
+  it("of more than 1 GB still lets other memory go", () => {
+    const { hold, waste, last } = run("linear", (tx) => {
+      const numbers = tx.reserveType("numbers", {
+        kind: "array",
+        name: "numbers",
+        element: { kind: "f64" },
+        mutable: true,
+      }).typeIndex;
+      const globals = ["held", "wasted"].map((name) => tx.reserveGlobal(name, name, nullable(numbers), true));
+      const keep = (index: number): NeutralInstr[] => [
+        ...[
+          INPUT,
+          { op: "f64.convert_i32_s" } as const,
+          INPUT,
+          { op: "sequence.new", type: numbers } as const,
+          { op: "global.set", index } as const,
+          INPUT,
+        ],
+      ];
+      const fill = reserveBodies(tx, {
+        hold: keep(0),
+        waste: keep(1),
+        last: [
+          { op: "global.get", index: 0 },
+          INPUT,
+          { op: "sequence.get", type: numbers },
+          { op: "i32.trunc_sat_f64_s" },
+        ],
+      });
+      tx.freezeReservations();
+      for (const global of globals) tx.fillGlobal(global, [{ op: "object.null", type: numbers }]);
+      fill();
+    });
+    const held = 140 * MEGABYTE;
+    hold!(held);
+    for (let i = 0; i < 32; i++) waste!(12 * MEGABYTE);
+    expect(last!(held - 1)).toBe(held);
+  });
+
   it("is not what only a cache refers to", () => {
     const { remember, waste, forgotten } = run("linear", (tx) => {
       const zeros = tx.reserveType("zeros", { kind: "array", name: "zeros", element: I32, mutable: true }).typeIndex;
@@ -362,6 +401,8 @@ describe("#9441 random calls agree with JavaScript", () => {
 describe("#9441 values that cross the exports", () => {
   const PROGRAM = `
 const newest = new Map();
+var __calls_waiting = 1; // The compiler counts under a name that no program can use.
+export function count() { return ++__calls_waiting; }
 const button = document.createElement("button");
 document.body.appendChild(button);
 export function keep(key, value) { newest.set(key, value); return newest.size; }
@@ -396,6 +437,7 @@ export function waitFor(n: number): number { return wait("n" + n).length; }
       expect(api.waitFor!(round)).toBe(names(`n${round}`).length);
       check();
     }
+    expect(api.count!()).toBe(2);
     // They were 750 MB in all.
     expect(bytes()).toBeLessThan(200 * MEGABYTE);
   });

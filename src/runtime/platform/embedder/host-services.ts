@@ -94,7 +94,8 @@ const agentTime = (now: number, module: Module): Instr[] => [
   { op: "f64.sub" },
 ];
 
-/** Around a call that lets the page call the program, where the module counts them. The page answers its errors, too. */
+/** Around a call that lets the page call the program, where the module counts them. The page answers errors
+ * too. Should it throw one nonetheless, such as on a full stack, then the call counts as waiting and nothing moves again. */
 function countingCalls({ globals }: Module): { readonly enter: Instr[]; readonly leave: Instr[] } {
   const index = position(globals, CALLS_WAITING);
   if (index === undefined) return { enter: [], leave: [] };

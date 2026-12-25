@@ -21,11 +21,10 @@ export interface Callee {
   readonly signature: FuncTypeDef;
 }
 
-/** What is there from one call of the host to the next (#9441). */
-export interface BetweenCalls {
-  /** Nothing that a call allocated. */
-  readonly keepsNothing: boolean;
-  readonly collector: Collector | undefined;
+/** What a call allocated and the next one finds (#9441): nothing, objects that must stay in place, or others. */
+export type BetweenCalls = "nothing" | "fixed" | MovingObjects;
+interface MovingObjects {
+  readonly collector: Collector;
   /** The host may call the program while another call waits for it, whose variables the collector cannot see. */
   readonly nested: boolean;
 }
@@ -35,13 +34,13 @@ export class HostRegions {
   readonly #types: DeclaredTypes;
   readonly #regions: MemoryRegions;
   readonly #allocator: BumpAllocator;
-  readonly #between: BetweenCalls;
+  readonly #collector: Collector | undefined;
   /** The global with the region around several calls, or 0; undefined in a module that has none. */
   readonly #around: number | undefined;
   /** The globals that are not zero while something refers to objects that the collector does not know of. */
-  readonly #busy: readonly number[];
+  readonly #busy: number[] = [];
   /** The global with the top of the heap when the call began, or 0, in a program that keeps nothing. */
-  #callStart: number | undefined;
+  readonly #callStart: number | undefined;
 
   /** `exported`: the names of the module's exports. */
   constructor(
@@ -56,11 +55,13 @@ export class HostRegions {
     this.#types = types;
     this.#regions = regions;
     this.#allocator = allocator;
-    this.#between = between;
-    const counter = (name: string): number => sink.addGlobal({ name, type: I32, mutable: true, init: [i32(0)] });
-    if (exported.includes(VALUES_BEGIN)) this.#around = counter("__region_around_calls");
-    const waiting = between.nested && between.collector ? counter(CALLS_WAITING) : undefined;
-    this.#busy = [this.#around, waiting].filter((index) => index !== undefined);
+    const zeroGlobal = (name: string): number => sink.addGlobal({ name, type: I32, mutable: true, init: [i32(0)] });
+    if (exported.includes(VALUES_BEGIN)) this.#around = zeroGlobal("__region_around_calls");
+    if (between === "nothing") this.#callStart = zeroGlobal("__call_start");
+    if (typeof between === "string") return;
+    this.#collector = between.collector;
+    if (this.#around !== undefined) this.#busy.push(this.#around);
+    if (between.nested) this.#busy.push(zeroGlobal(CALLS_WAITING));
   }
 
   /** The function a host calls as `name`. The program itself calls `callee`. */
@@ -68,12 +69,12 @@ export class HostRegions {
     const around = this.#around;
     if (around !== undefined && name === VALUES_BEGIN) return this.#begin(callee, around);
     if (around !== undefined && name === VALUES_END) return this.#end(callee, around);
-    return this.#between.keepsNothing ? this.#callKeepingNothing(callee) : this.#call(callee);
+    return this.#callStart === undefined ? this.#call(callee) : this.#callKeepingNothing(callee, this.#callStart);
   }
 
   /** `[] -> []`, before any region begins. */
   #collect(): Instr[] {
-    return this.#between.collector?.beforeCall(this.#busy) ?? [];
+    return this.#collector?.beforeCall(this.#busy) ?? [];
   }
 
   /** `[] -> [results]`: calls `callee` with the parameters of the function around it. */
@@ -93,12 +94,11 @@ export class HostRegions {
    * All that the call allocated goes when it ends. An exception may have ended the last call, whose memory goes now. No
    * region of a loop is open between two calls, but the last one may have left its loop without a word.
    */
-  #callKeepingNothing(callee: Callee): number {
+  #callKeepingNothing(callee: Callee, callStart: number): number {
     const { params, results } = callee.signature;
     const { top } = this.#allocator;
-    this.#callStart ??= this.#sink.addGlobal({ name: "__call_start", type: I32, mutable: true, init: [i32(0)] });
-    const start: Instr = { op: "global.get", index: this.#callStart };
-    const setStart: Instr = { op: "global.set", index: this.#callStart };
+    const start: Instr = { op: "global.get", index: callStart };
+    const setStart: Instr = { op: "global.set", index: callStart };
     return this.#sink.helper(`__entry_${callee.index}`, params, results, [], () => [
       ...[start, when(this.#allocator.release([start])), ...this.#regions.forget()],
       ...[top, setStart],
