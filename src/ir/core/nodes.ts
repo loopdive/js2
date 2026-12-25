@@ -19,6 +19,7 @@ import type { RareArm } from "../../wasm/model/instructions.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
+import { nestedBuffers, nestedInstrs } from "./nested-instrs.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
 // sanctioned core->dialect import; `scripts/check-ir-dialect.mjs` fails the
 // build on any other. Type-only, so the core<->dialect cycle has no runtime edge.
@@ -2131,47 +2132,21 @@ export interface IrModule extends IrModuleDeclarations {
 // carries is one row of `IR_INSTR_FIELDS`, which the compiler checks for gaps.
 // ---------------------------------------------------------------------------
 
-type FieldsOf<T> = { readonly [name: string]: T };
-
-type InstrBuffer = readonly IrInstr[];
-const NO_BUFFERS: readonly InstrBuffer[] = [];
-
-/**
- * The nested `IrInstr[]` buffers carried directly by `instr` (NOT recursively — see `forEachInstrDeep` for the deep
- * walk).
- *
- * Buffer order is the lowering/evaluation order (cond before body before
- * update; then before else; body/catch/finally) so callers that care about
- * order (def registration) get it for free.
- */
-function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
-  const names = bufferFields(instr.kind);
-  // Most instructions hold no buffer, and every pass walks this way.
-  if (names.length === 0) return NO_BUFFERS;
-  const buffers: InstrBuffer[] = [];
-  for (const name of names) {
-    const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
-    if (field === undefined) continue;
-    if (isBufferList(name, field)) buffers.push(...field);
-    else buffers.push("body" in field ? field.body : field);
-  }
-  return buffers;
-}
-
 /** Invoke `fn` once per buffer of {@link nestedBuffers}. */
-export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: InstrBuffer) => void): void {
+export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInstr[]) => void): void {
   for (const buffer of nestedBuffers(instr)) fn(buffer);
 }
 
 /**
- * Visit `instr` and every instruction nested within its buffers, recursively
- * (pre-order: the containing instr before its buffer contents). The single
- * deep-walk primitive shared by the verifier (def registration) and the
- * alloc-discipline pass (allocation retirement).
+ * Visit `instr` and every instruction nested within its buffers (pre-order: the containing instr before its buffer
+ * contents). The one deep walk that every analysis goes through.
+ *
+ * About a hundred questions are asked of each function, so a nest is unfolded once. That holds because nobody changes
+ * an instruction or a buffer that has been walked: a pass builds new ones.
  */
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
-  for (const buffer of nestedBuffers(instr)) for (const sub of buffer) forEachInstrDeep(sub, visit);
+  if (bufferFields(instr.kind).length > 0) for (const nested of nestedInstrs(instr)) visit(nested);
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
@@ -2219,7 +2194,7 @@ export function mapNestedBuffers(
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
   for (const name of operandFields(instr.kind)) {
-    const operand = (instr as unknown as FieldsOf<OperandValue>)[name];
+    const operand = (instr as unknown as Record<string, OperandValue>)[name];
     if (typeof operand === "number") uses.push(operand);
     else if (operand) for (const use of operand) uses.push(use);
   }
