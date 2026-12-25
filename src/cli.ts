@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
 import type { BuildPreference } from "./shared/contracts/build-preference.js";
@@ -155,9 +155,9 @@ Options:
   --no-host-imports Strict dual-mode: reject JS-host 'env' imports not on
                     the allowlist (#1524). Implied by --target wasi.
   --allow-host-imports
-                    Escape hatch: disable strict dual-mode for a WASI build
-                    (debug-only). Useful when temporarily mixing host + WASI
-                    imports while migrating to standalone mode.
+                    Write the module although it needs a Node module that your
+                    JavaScript code has to provide. For a WASI build, also
+                    disables strict dual-mode (debug-only).
   --define K=V      Substitute identifier path K with literal V before parsing.
                     Repeatable. Example:
                       --define process.env.NODE_ENV='"production"'
@@ -549,10 +549,12 @@ if (toleratedErrors.length > 0) {
 // them (anything referencing Uint8Array/Date/Map/… pulls in the whole ambient
 // global surface), and those imports are dropped and dead-code-eliminated — they
 // never reach the .wasm. The authoritative check is the emit-time leak scan
-// (assertNoLeakedHostImports, severity "error"), which only fires if a host
+// (reportLeakedHostImports, severity "error"), which only fires if a host
 // import actually survives into the binary. So collapse these into a one-line
 // summary by default; --verbose restores the full per-import listing.
 const isAllowlistWarning = (msg: string): boolean => msg.includes("not on the dual-mode allowlist");
+// (#9006) What survived into the module is listed in one line below, from the module itself.
+const LEAK_CODES: ReadonlySet<unknown> = new Set(["host-import-leak", "missing-node-module"]);
 let suppressedAllowlist = 0;
 // #2603 follow-up — collapse identical warning messages to a single line. A Node
 // global / builtin used N times (e.g. `process` without `--emulate node`)
@@ -560,7 +562,7 @@ let suppressedAllowlist = 0;
 // text (first-seen order preserved), appending a count when it repeated.
 const warnCounts = new Map<string, number>();
 for (const e of result.errors) {
-  if (e.severity !== "warning") continue;
+  if (e.severity !== "warning" || (LEAK_CODES.has(e.code) && !verbose)) continue;
   if (!verbose && isAllowlistWarning(e.message)) {
     suppressedAllowlist++;
     continue;
@@ -616,11 +618,20 @@ if (explainMode !== undefined) {
   process.exit(0);
 }
 
+// (#9006) The CLI has no JavaScript embedder: a module that asks for Node could not start.
+const missingNode = strictNoHostImports === false ? [] : result.errors.filter((e) => e.code === "missing-node-module");
+if (missingNode.length > 0) {
+  for (const { message } of missingNode) console.error(`${absInput}: error: ${message}`);
+  console.error("Nothing was written. Pass --allow-host-imports if your JavaScript code provides the imports.");
+  process.exit(1);
+}
+
 if (watOnly) {
   process.stdout.write(result.wat);
   process.exit(0);
 }
 
+mkdirSync(dir, { recursive: true });
 let emittedWasmPath: string | undefined;
 if (emitWasm) {
   const wasmPath = resolve(dir, `${name}.wasm`);
@@ -661,6 +672,11 @@ if (emitWit && result.wit) {
 // "the wasm_stack_switching feature is not supported on this compiler
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
-if (!quiet && emittedWasmPath) {
+const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))
+  .filter(({ module }) => module !== "wasi_snapshot_preview1" && !linkedNamespaces.has(module))
+  .map(({ module, name }) => `${module}.${name}`);
+if (toProvide.length > 0) {
+  console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
+} else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }
