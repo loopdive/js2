@@ -856,10 +856,13 @@ function operands(
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     ...(lookup.arrays && { arrays: { ...lookup.arrays.types, expose: lookup.arrays.expose.handle } }),
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
+    flatStringType: lookup.strings.layout.nativeStrTypeIdx,
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,
     hashKey: dd.storageDependencies.lookup.hash.handle,
+    objInsertIdx: dd.storage.insert.handle,
+    objGrowIdx: dd.storage.grow.handle,
     findOwn: pack.functions.findOwn.handle,
     defineData: owner.dependencies.descriptors.defineData.handle,
     defineAccessor: owner.dependencies.descriptors.defineAccessor.handle,
