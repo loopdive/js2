@@ -72,7 +72,12 @@ import {
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
-import { holdsFamily, iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
+import {
+  holdsFamily,
+  iteratesByProtocol,
+  type LegalizationProgram,
+  type ProgramObjects,
+} from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
@@ -985,11 +990,7 @@ export function programDynamicContracts(
             (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
           ),
           isolatedSymbolBinding,
-          heldRealmObject: (name) => {
-            const object = realmObjectOf(name);
-            if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
-            return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
-          },
+          heldRealmObject: (name) => heldRealmObject(objects, name),
           holdsBigInts: () => objects.realmFamilies.has("bigint"),
           mayBeBigInt: provenance.mayBeBigInt,
           mayAnswerBigInt: provenance.mayAnswerBigInt,
@@ -1046,6 +1047,13 @@ export function programDynamicContracts(
       return legalized;
     },
   };
+}
+
+/** The identity `name` has as an object of the realm, if the program holds its family. */
+function heldRealmObject({ realmFamilies }: ProgramObjects, name: string): ReturnType<typeof heldGlobalFunction> {
+  const object = realmObjectOf(name);
+  if (object) return realmFamilies.has(object.family) ? object.id : undefined;
+  return realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
 }
 
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
