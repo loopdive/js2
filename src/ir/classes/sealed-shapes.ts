@@ -84,7 +84,7 @@ export interface SealedShape extends StructShape {
 export interface SealedShapes {
   readonly header: IrClassShape;
   readonly of: ReadonlyMap<SealedConstructor, SealedShape>;
-  /** The arrays of a kind (`proven-array-sites.ts`). */
+  /** The arrays of a kind (`proven-array-forms.ts`). */
   arrayOf(kind: ArrayKind): StructShape;
   storageOf(type: FieldType): SlotStorage;
   /** The closest class of all the constructors, with the slots that all of them have in the same place. */
@@ -184,12 +184,17 @@ export function sealedShapes(
     HEADER,
   ]);
   const arrayId = (ordinal: number): IrClassId => createDerivedIrClassId({ parentId, role: "sealed-array", ordinal });
-  const kinds = Object.entries(ELEMENT_TYPES) as [ElementKind, IrType][];
-  const arrays = {
-    growing: new Map(kinds.map(([kind, type], at) => [kind, growingArrayShape(arrayId(at), type, header)])),
-    fixed: new Map(kinds.map(([kind, type], at) => [kind, fixedArrayShape(arrayId(kinds.length + at), type)])),
+  const growingArrays = {
+    number: growingArrayShape(arrayId(0), ELEMENT_TYPES.number, header),
+    value: growingArrayShape(arrayId(1), ELEMENT_TYPES.value, header),
   };
-  const arrayOf = ({ elements, form }: ArrayKind): StructShape => arrays[form].get(elements)!;
+  const fixedArrays = {
+    number: fixedArrayShape(arrayId(2), ELEMENT_TYPES.number),
+    value: fixedArrayShape(arrayId(3), ELEMENT_TYPES.value),
+    int32: fixedArrayShape(arrayId(4), ELEMENT_TYPES.int32),
+  };
+  const arrayOf = (kind: ArrayKind): StructShape =>
+    kind.form === "fixed" ? fixedArrays[kind.elements] : growingArrays[kind.elements];
 
   const families = sealedFamilies(facts);
   const classIds = new Map<SealedConstructor | SealedFamily, IrClassId>([

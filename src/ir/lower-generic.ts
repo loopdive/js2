@@ -54,7 +54,7 @@ import {
 } from "./lowering/string-builder.js";
 import type { TypeConverter } from "./backend/contract.js";
 import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.js";
-import type { IrVecLowering } from "./backend/handles.js";
+import type { IrVecLayout } from "./backend/handles.js";
 import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
 import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
 import { emittedCount, placeEmitted } from "./lowering/instruction-positions.js";
@@ -783,7 +783,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
-  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLowering | null => {
+  const resolveVecType = (type: IrType, alloc?: AllocSiteId): IrVecLayout | null => {
     if (type.kind === "vec") {
       const elementValType = lowerIrTypeToValType(type.elementType, resolver, func.name);
       if (type.layout) {

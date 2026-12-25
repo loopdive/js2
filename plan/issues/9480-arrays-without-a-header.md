@@ -54,8 +54,8 @@ For deltablue, #9411 measured 194 → 168 µs with a trap in place of the code f
 2. **Representation**, `src/ir/classes/sealed-shapes.ts`: a class shape can say that its instance is a sequence of elements instead of
    a struct. So a fixed array goes through fields, parameters, results, locals and tests on the paths that references to
    instances have, and `vec.*` reads it. No second kind of reference. Undefined beside null has no such instance: that place stays dynamic.
-3. **Operations**, `src/ir/classes/proven-array-sites.ts`: reading is one class for both forms; the growing form adds the second array and
-   the changes.
+3. **Operations**, `src/ir/classes/proven-array-forms.ts`, called by the sites in `proven-array-sites.ts`: reading is one
+   class for both forms; the growing form adds the second array and the changes.
 4. **`length` of a growing array** asks the second array by one call of the runtime instead of the code of a dynamic read.
 
 - **Quality criterion:** element kind and form are parameters of one path; no lowering is copied; no module above 400 lines.
@@ -88,9 +88,9 @@ Wasm-opt O4, node 22.24, µs CPU per run, base 59d2455fcb and this branch in alt
 
 ### Refactored
 
-`proven-array-sites.ts` was 388 lines with the operations and the sites in one: `proven-array-forms.ts` has the two forms and what makes
-them, and the sites are 85 lines. `tests/helpers/sealed-claims.ts` imported a function that a merge had renamed, so #9117's random programs
-failed on the base; they pass again.
+`proven-array-sites.ts` was 388 lines with the operations and the sites in one. Now it has the sites, `proven-array-forms.ts` the two forms,
+`proven-array-keys.ts` the keys and lengths, and `proven-array-making.ts` what makes an array. `tests/helpers/sealed-claims.ts`
+imported a function that a merge had renamed, so #9117's random programs failed on the base; they pass again.
 
 ### Left out
 
@@ -98,3 +98,23 @@ failed on the base; they pass again.
 - int32 in growing arrays (crypto's digits): a hole has no int32 to stand for it, and crypto fills its digits from the end, which makes holes.
 - `[]` counts as an array of any values, so it does not share a place with arrays of numbers.
 - The slow path of a store into a growing array is still a dynamic store at its place.
+
+## Review (2026-12-25)
+
+An independent review found no wrong result of the change. Its points, and what was done:
+
+| Point | Done |
+| --- | --- |
+| The sites build the element conversions a second time | `ProvenArray.elements` is public and the sites take it from there. A method call converts its arguments before it reads the array, so it makes the conversions and hands them to `growingArray`: the other order changed the code of every `push`. |
+| `provenArray` and `growingArray` repeat each other | `provenArray` finds instance and elements once and picks the class. |
+| `proven-array-forms.ts` has several concerns | Split, see "Refactored". The test for a length that the vector can have was there twice and is one function. |
+| `ArrayKind` allows a growing array of int32 | It is a union without that member. The shape for it, which nothing used, is gone. |
+| `IrVecLowering` has false fields for a bare array | `IrVecLayout` is the union of `IrVecLowering`, as it was before this issue, and `IrBareVecLowering`. The resolvers still give the first, so their callers did not change. Storing and `set_length` do not take the second. |
+| A bare array gets a scratch local that nothing uses | Only a vector gets one. Later passes had dropped it, so modules do not change. |
+| Repeated types in `proven-array-elements.ts` | `ElementConversions`. |
+| Stale comments, order of imports, a ternary as a statement, two functions named `isSameKind` | Corrected; the one for arrays is `isSameArrayKind`. |
+| The random programs have their own generator of numbers | They use `tests/helpers/seeded-pick.ts`. |
+| The verifier knows nothing of shapes with `elements` | `src/ir/runtime/vector-verification.ts`: such a shape has no fields, parameters or parent; only `vec.new_fixed` makes an instance, without room for more; `vec.get` gives its element type; `vec.set`, `vec.set_length`, `class.new`, `class.get` and `class.set` are refused. The other rules of `vec.*` moved there from `verify.ts`, which is shorter now. |
+| The test took about 160 s | About 40 s on the shared box. All rows run in one program, where each has its own copy of the helpers, and one random program has 32 scenarios. The claims are checked for each row and for eight more seeds, which needs no compiled module. |
+
+The modules of Octane's splay, crypto, navier-stokes, raytrace and deltablue are the same, byte for byte, before and after these changes.

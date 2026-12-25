@@ -3,7 +3,7 @@
  * `vec.*`: length, element read and write, `set_length`, and fixed-size literals of a lowered array.
  */
 import { asVal, type IrInstr, type IrType } from "../nodes.js";
-import type { IrVecLowering } from "../backend/handles.js";
+import type { IrBareVecLowering, IrVecLayout } from "../backend/handles.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { lowerIrTypeToValType } from "./value-types.js";
@@ -36,7 +36,7 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
     }
     case "vec.set": {
       const vec = resolveVecType(typeOf(instr.vec));
-      if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for vec.set (${func.name})`);
+      if (!vec || vec.isBare) throw new Error(`ir/lower: resolver cannot lower vec for vec.set (${func.name})`);
       emitValue(instr.vec, out);
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
@@ -52,7 +52,7 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
     }
     case "vec.set_length": {
       const vec = resolveVecType(typeOf(instr.vec));
-      if (!vec) throw new Error(`ir/lower: resolver cannot lower vec for vec.set_length (${func.name})`);
+      if (!vec || vec.isBare) throw new Error(`ir/lower: resolver cannot lower vec for vec.set_length (${func.name})`);
       emitValue(instr.vec, out);
       emitValue(instr.length, out);
       emitter.emitVecSetLength(vec, out);
@@ -72,7 +72,7 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       // wrap in the vec struct via a scratch local for the (length, data)
       // field order.
       for (const el of instr.elements) emitValue(el, out);
-      const dataScratch = ensureVecDataScratch(vec.arrayTypeIdx);
+      const dataScratch = vec.isBare ? undefined : ensureVecDataScratch(vec.arrayTypeIdx);
       emitter.emitVecNewFixed(vec, instr.elements.length, instr.capacity ?? instr.elements.length, dataScratch, out);
       return;
     }
@@ -82,15 +82,16 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
 }
 
 /** (#9480) The array that a class instance is whose shape has `elements`. */
-export function bareArrayLowering(type: IrType, resolver: IrLowerResolver, funcName: string): IrVecLowering | null {
+export function bareArrayLowering(type: IrType, resolver: IrLowerResolver, funcName: string): IrBareVecLowering | null {
   if (type.kind !== "class" || !type.shape.elements) return null;
-  const { typeIdx } = resolver.resolveClassRecord!(type.shape);
-  const elementValType = lowerIrTypeToValType(type.shape.elements, resolver, funcName);
-  const fields = { vecStructTypeIdx: typeIdx, lengthFieldIdx: 0, dataFieldIdx: 0 };
-  return { ...fields, arrayTypeIdx: typeIdx, elementValType, isBare: true };
+  return {
+    isBare: true,
+    arrayTypeIdx: resolver.resolveClassRecord!(type.shape).typeIdx,
+    elementValType: lowerIrTypeToValType(type.shape.elements, resolver, funcName),
+  };
 }
 
 /** (#9091) The element of a Float32Array is a JavaScript number outside of it. */
-function isFloat32Number({ elementValType }: IrVecLowering, value: IrType | null): boolean {
+function isFloat32Number({ elementValType }: IrVecLayout, value: IrType | null): boolean {
   return elementValType.kind === "f32" && value !== null && asVal(value)?.kind === "f64";
 }

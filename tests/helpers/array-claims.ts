@@ -6,7 +6,7 @@
 import { compileFunction, createContext } from "node:vm";
 import { analyzeMultiSource } from "../../src/checker/index.ts";
 import { knownTypes } from "../../src/ir/analysis/object-flow/known-types.ts";
-import { type ArrayKind, isSameKind, provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
+import { type ArrayKind, isSameArrayKind, provenArrays } from "../../src/ir/analysis/object-flow/proven-arrays.ts";
 import { ts } from "../../src/ts-api.ts";
 import { insert, type Mark } from "./sealed-claims.ts";
 
@@ -102,7 +102,7 @@ export function checkArrays(source: string, driver = ""): CheckedArrays {
       const own = made.get(value);
       const isReceiver = ts.isAccessExpression(node.parent);
       const said = kind || isReceiver ? [kind] : kinds;
-      const isAsSaid = own ? said.some((each) => each && isSameKind(each, own)) : !kind;
+      const isAsSaid = own ? said.some((each) => each && isSameArrayKind(each, own)) : !kind;
       if (!isAsSaid && !(value === null || value === undefined)) wrong.add(place(node));
       return value;
     },

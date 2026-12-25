@@ -44,11 +44,11 @@ export interface SealedConstruction {
 }
 
 /** (#9115) What is known of a value that is one of the arrays of `proven-arrays.ts`, or null or undefined. */
-export interface SealedArray extends ArrayKind {
+export type SealedArray = ArrayKind & {
   /** What a read under any index gives. */
   readonly element: FieldType;
   readonly mayBeNullish: boolean;
-}
+};
 
 export interface SealedArrays {
   /** Whether the program has such arrays. */

@@ -2,17 +2,17 @@
 /** (#9115, #9151) The accesses of proven arrays and the calls of their methods, site by site (`proven-array-forms.ts`). */
 import ts from "typescript";
 import type { IrFunctionBuilder } from "../builder.js";
-import { type IrValueId } from "../core/nodes.js";
-
+import type { IrValueId } from "../core/nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { arrayElements } from "./proven-array-elements.js";
 import { throwIfNullish } from "./present-values.js";
+import { arrayElements } from "./proven-array-elements.js";
+import { growingArray, provenArray } from "./proven-array-forms.js";
+import { elementKey, isNumberAlone, lengthKey } from "./proven-array-keys.js";
 import { receiverOf, type SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
-import { type SealedShapes } from "./sealed-shapes.js";
+import type { SealedShapes } from "./sealed-shapes.js";
 import { boxed, nullishTest, numberOf } from "./sealed-values.js";
-import { elementKey, growingArray, isNumberAlone, lengthKey, provenArray } from "./proven-array-forms.js";
 
 /** An access where every value besides null and undefined is such an array: `a[key]`, or `a.length`. */
 export class ProvenArrayMember implements MemberSite {
@@ -37,15 +37,14 @@ export class ProvenArrayMember implements MemberSite {
   }
 
   read(builder: IrFunctionBuilder, receiver: IrValueId, key?: IrValueId): IrValueId {
-    const { array: known, shapes } = this;
     const present = this.#arrayAt(
       builder,
       receiver,
       () => void builder.emitDynMemberGet(receiver, this.#genericKey(builder, key)),
     );
-    const array = provenArray(builder, present, known, shapes);
+    const array = provenArray(builder, present, this.array, this.shapes);
     if (this.#isLength) return array.length();
-    const elements = arrayElements(builder, known, shapes);
+    const { elements } = array;
     const own = () => array.read(elementKey(builder, key!));
     if (isNumberAlone(builder, key!) || builder.numberContent(key!) !== undefined) return elements.from(own());
     // Nothing is stored under null.
@@ -63,7 +62,7 @@ export class ProvenArrayMember implements MemberSite {
     );
     const array = growingArray(builder, present, this.array, this.shapes);
     if (this.#isLength) array.setLength(numberOf(builder, value, false));
-    else array.write(elementKey(builder, key!), arrayElements(builder, this.array, this.shapes).into(value));
+    else array.write(elementKey(builder, key!), array.elements.into(value));
   }
 }
 
@@ -80,6 +79,6 @@ export function lowerArrayCall(
   const receiver = receiverOf(call.expression as ts.PropertyAccessExpression, known, builder, source);
   const elements = arrayElements(builder, known, shapes);
   const given = call.arguments.map((argument) => elements.into(source.value(argument)));
-  const array = growingArray(builder, receiver, known, shapes);
+  const array = growingArray(builder, receiver, known, shapes, elements);
   return known.method === "push" ? array.push(given) : elements.from(array.pop());
 }

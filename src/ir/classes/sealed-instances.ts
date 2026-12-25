@@ -12,7 +12,7 @@ import type { IrGlobalRef } from "../core/value-references.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { literalPrototype } from "../objects/literal-descriptors.js";
-import { type ArraySource, makeProvenArray } from "./proven-array-forms.js";
+import { type ArraySource, makeProvenArray } from "./proven-array-making.js";
 import { lowerArrayCall, ProvenArrayMember } from "./proven-array-sites.js";
 import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addends.js";
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";

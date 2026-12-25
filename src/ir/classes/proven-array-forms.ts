@@ -7,32 +7,32 @@
  *   for every other key: a negative or fractional one, NaN, undefined, and an index so large that the vector would waste
  *   memory. That second array exists only after a store under such a key, or of such a length.
  *
- * What the vector holds of an element is the business of `proven-array-elements.ts`.
+ * What the vector holds of an element is the business of `proven-array-elements.ts`, and which keys it has that of
+ * `proven-array-keys.ts`.
  */
-import ts from "typescript";
-import { emitIsExactIndex } from "../arrays/array-element-lowering.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType, irVec } from "../core/types.js";
-import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
-import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { irVecOperationSymbol } from "../core/vector-runtime.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
-import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
-import type { RareArm } from "../../wasm/model/instructions.js";
-
+import { type ArrayElements, arrayElements, setElement } from "./proven-array-elements.js";
+import {
+  type ElementKey,
+  indexBelow,
+  lengthInVector,
+  lengthKey,
+  number,
+  numberKey,
+  VECTOR_LIMIT,
+  word,
+} from "./proven-array-keys.js";
 import type { SealedArray } from "./sealed-facts.js";
-import { CARRIER, ELEMENTS_SLOT, F64, I32, OPTIONAL_NUMBER, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
-import { boxed, emptyContent, fromContent, intoContent, numberOf, provenInstance, unboxed } from "./sealed-values.js";
+import { CARRIER, ELEMENTS_SLOT, F64, I32, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
+import { boxed, provenInstance, unboxed } from "./sealed-values.js";
 
-/** Longer arrays keep the elements behind this index in the second array: 64 MiB of holes are the most a write makes. */
-const VECTOR_LIMIT = 1 << 23;
-
-const word = (builder: IrFunctionBuilder, value: number): IrValueId => builder.emitConst({ kind: "i32", value }, I32);
-
-const number = (builder: IrFunctionBuilder, value: number): IrValueId => builder.emitConst({ kind: "f64", value }, F64);
-
-const when = (
+export const when = (
   builder: IrFunctionBuilder,
   cond: IrValueId,
   then: () => void,
@@ -41,56 +41,12 @@ const when = (
 ): void =>
   builder.emitIfStmt({ cond, then: builder.collectBodyInstrs(then), else: builder.collectBodyInstrs(orElse), rare });
 
-/** `key` as a word, and a test whether that is the index the key names and lies below `end`. */
-function indexBelow(builder: IrFunctionBuilder, key: IrValueId, end: (index: IrValueId) => IrValueId) {
-  const index = builder.emitUnary("i32.trunc_sat_f64_s", key, I32);
-  if (builder.wordOf(key) !== undefined) return { index, isBelow: end(index) };
-  return { index, isBelow: builder.emitBinary("i32.and", emitIsExactIndex(index, key, builder), end(index), I32) };
-}
-
-/** The key of an access: as a number, which a hole stands for undefined in, and as a value for the generic operations. */
-interface ElementKey {
-  readonly number: IrValueId;
-  readonly generic: () => IrValueId;
-}
-
-/**
- * The generic operations run rarely. As a value that may be undefined, the key gives them one call and not the code for an
- * integer index beside it, which would make every loop around an access several times as long.
- */
-function numberKey(builder: IrFunctionBuilder, key: IrValueId): ElementKey {
-  const generic = () => fromContent(builder, intoContent(builder, key, OPTIONAL_NUMBER), OPTIONAL_NUMBER);
-  return { number: key, generic };
-}
-
-export const isNumberAlone = (builder: IrFunctionBuilder, value: IrValueId): boolean =>
-  builder.typeOf(builder.boxOperand(value) ?? value).kind !== "dynamic";
-
-/** The site's `value` as a key, which is a number or undefined. */
-export function elementKey(builder: IrFunctionBuilder, value: IrValueId): ElementKey {
-  if (isNumberAlone(builder, value)) return numberKey(builder, numberOf(builder, value, false));
-  const content = intoContent(builder, value, OPTIONAL_NUMBER);
-  return { number: content, generic: () => fromContent(builder, content, OPTIONAL_NUMBER) };
-}
-
-export const lengthKey = (builder: IrFunctionBuilder): IrValueId =>
-  builder.emitBox(builder.emitStringConst("length"), irDynamic(JS_TAG_IDS.String));
-
-/** Grows the vector where it has no such index yet. */
-const setElement = (
-  builder: IrFunctionBuilder,
-  { type, stored }: ArrayElements,
-  vector: IrValueId,
-  index: IrValueId,
-  content: IrValueId,
-): void => void builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(type)), [vector, index, stored(content)], null);
-
 /** An array that has its elements in `vector`. */
 class ProvenArray {
   constructor(
     protected readonly builder: IrFunctionBuilder,
     protected readonly vector: IrValueId,
-    protected readonly elements: ArrayElements,
+    readonly elements: ArrayElements,
   ) {}
 
   /** The content of the element under `key`. */
@@ -197,9 +153,7 @@ class GrowingArray extends ProvenArray {
   /** The [[Set]] of `length`, a number. The second array throws for one that is no length. */
   setLength(length: IrValueId): void {
     const { builder, elements } = this;
-    const { index, isBelow } = indexBelow(builder, length, (at) =>
-      builder.emitBinary("i32.le_u", at, word(builder, VECTOR_LIMIT), I32),
-    );
+    const { index, isBelow } = lengthInVector(builder, length);
     const inOthers = () =>
       void builder.emitDynMemberSet(this.#others(), lengthKey(builder), boxed(builder, length), false);
     const own = () => {
@@ -272,70 +226,23 @@ class GrowingArray extends ProvenArray {
   }
 }
 
-const instanceAt = (builder: IrFunctionBuilder, value: IrValueId, array: SealedArray, shapes: SealedShapes) =>
-  provenInstance(builder, value, shapes.arrayOf(array).shape);
-
-/** `value`, which is a growing one of the `array`s. */
-export const growingArray = (builder: IrFunctionBuilder, value: IrValueId, array: SealedArray, shapes: SealedShapes) =>
-  new GrowingArray(builder, instanceAt(builder, value, array, shapes), arrayElements(builder, array, shapes));
-
-/** `value`, which is one of the `array`s, for reading. */
-export const provenArray = (
+/** `value`, which is a growing one of the `array`s. A caller that converts values before it has the array gives `elements`. */
+export const growingArray = (
   builder: IrFunctionBuilder,
   value: IrValueId,
   array: SealedArray,
   shapes: SealedShapes,
-): ProvenArray =>
-  array.form === "growing"
-    ? growingArray(builder, value, array, shapes)
-    : new ProvenArray(builder, instanceAt(builder, value, array, shapes), arrayElements(builder, array, shapes));
+  elements = arrayElements(builder, array, shapes),
+): GrowingArray => new GrowingArray(builder, provenInstance(builder, value, shapes.arrayOf(array).shape), elements);
 
-/** What the lowering of the code around it supplies. */
-export interface ArraySource {
-  /** An element or a length. */
-  lower(element: ts.Expression): IrValueId;
-  /** The call or `new` as an ordinary one, whose length no vector has: it may be no length, or undefined, an element. */
-  makeOrdinary(length: IrValueId): IrValueId;
-}
-
-/** The array that a literal, `new Array(…)` or `Array(…)` makes. */
-export function makeProvenArray(
+/** `value`, which is one of the `array`s, for reading. */
+export function provenArray(
   builder: IrFunctionBuilder,
-  node: ts.Expression,
+  value: IrValueId,
   array: SealedArray,
   shapes: SealedShapes,
-  source: ArraySource,
-): IrValueId {
-  const { shape } = shapes.arrayOf(array);
-  const elements = arrayElements(builder, array, shapes);
-  const { type, hole, into, stored } = elements;
-  const held = (contents: readonly IrValueId[], as: IrType) => builder.emitVecNewFixed(contents.map(stored), type, as);
-  const make = (contents: readonly IrValueId[], others: (made: IrValueId) => IrValueId): IrValueId => {
-    const made = held(contents, irVec(type));
-    // No null prototype: that is the mark of an instance that stands for undefined.
-    const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
-    return builder.emitBox(builder.emitClassNew(shape, [prototype, made, others(made)]), irDynamic());
-  };
-  const noOthers = () => emptyContent(builder, { kind: "object", type: CARRIER });
-  if (ts.isArrayLiteralExpression(node)) {
-    const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.lower(element)));
-    const contents = node.elements.map(each);
-    if (array.form === "growing") return make(contents, noOthers);
-    return builder.emitBox(held(contents, { kind: "class", shape }), irDynamic());
-  }
-  const [argument] = (node as ts.NewExpression | ts.CallExpression).arguments ?? [];
-  if (!argument) return make([], noOthers);
-  const length = source.lower(argument);
-  const { index, isBelow } = indexBelow(builder, numberOf(builder, length, true), (at) =>
-    builder.emitBinary("i32.le_u", at, word(builder, VECTOR_LIMIT), I32),
-  );
-  const ordinary = () => builder.emitCoerceToExternref(source.makeOrdinary(boxed(builder, length)));
-  return make([], (made) => {
-    const fill = () => {
-      const last = builder.emitBinary("i32.sub", index, word(builder, 1), I32);
-      when(builder, index, () => setElement(builder, elements, made, last, hole()));
-      return noOthers();
-    };
-    return builder.emitIfElseValue(isBelow, fill, ordinary, CARRIER);
-  });
+): ProvenArray {
+  const Form = array.form === "growing" ? GrowingArray : ProvenArray;
+  const instance = provenInstance(builder, value, shapes.arrayOf(array).shape);
+  return new Form(builder, instance, arrayElements(builder, array, shapes));
 }

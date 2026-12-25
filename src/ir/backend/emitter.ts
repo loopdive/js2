@@ -50,16 +50,19 @@ import type {
   IrObjectStructLowering,
   IrRefCellLowering,
   IrUnionLowering,
+  IrVecLayout,
   IrVecLowering,
   LinearVecLowering,
 } from "./handles.js";
 import type { StringBackendEmitter } from "./string-contract.js";
 
 // #1714: the vec primitives accept either backend's vec-layout handle. WasmGc
-// uses IrVecLowering (typeIdx-based); Linear uses LinearVecLowering
+// uses IrVecLayout (typeIdx-based); Linear uses LinearVecLowering
 // (offset-based). Each emitter narrows to its own shape. This is the
 // "widen to a handle union" option from the #1713 spec section 7.
-type VecLayout = IrVecLowering | LinearVecLowering;
+type VecLayout = IrVecLayout | LinearVecLowering;
+/** (#9480) A bare array takes no change. */
+type MutableVecLayout = IrVecLowering | LinearVecLowering;
 
 /**
  * Backend-neutral scalar operations used while expanding composite JS
@@ -124,7 +127,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * `valueScratchLocal` is an element-typed local available to backends whose
    * address calculation must temporarily move the topmost value.
    */
-  emitElemSet(layout: VecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
+  emitElemSet(layout: MutableVecLayout, valueScratchLocal: number, out: S, inBounds?: true): void;
   /**
    * (#8886) The array of a number buffer + i32 index on stack -> element, zero-extended from a packed one. A backend
    * without number buffers has neither method.
@@ -133,7 +136,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
   emitBufferSet?(array: number, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
-  emitVecSetLength(layout: VecLayout, out: S): void;
+  emitVecSetLength(layout: MutableVecLayout, out: S): void;
   /**
    * #1804 — N element values on the stack (e0 deepest … eN top) -> a fully
    * built vec ref. When `capacity === N`, WasmGC uses `array.new_fixed`;
@@ -141,9 +144,15 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * Logical length remains N in both cases. Linear uses
    * `[header][len=N][cap=capacity][e0…eN]`.
    * `dataScratchLocal` is a function-local index of the array's ValType,
-   * allocated lazily by `lower.ts`.
+   * allocated lazily by `lower.ts`. A bare array needs none.
    */
-  emitVecNewFixed(layout: VecLayout, count: number, capacity: number, dataScratchLocal: number, out: S): void;
+  emitVecNewFixed(
+    layout: VecLayout,
+    count: number,
+    capacity: number,
+    dataScratchLocal: number | undefined,
+    out: S,
+  ): void;
 
   // ---- scalars / locals / globals / control flow (Phase-1 stage 1) ----
   /** Emit a `const` IR instr's literal op(s). Delegates to the shared free fn. */

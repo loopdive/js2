@@ -17,12 +17,9 @@ import type { AbstractObject } from "./objects.js";
 export type ElementKind = "int32" | "number" | "value";
 
 /** (#9480) `fixed`: a literal makes the array, and nothing changes it after that. */
-export type ArrayForm = "fixed" | "growing";
-
-export interface ArrayKind {
-  readonly elements: ElementKind;
-  readonly form: ArrayForm;
-}
+export type ArrayKind =
+  | { readonly form: "fixed"; readonly elements: ElementKind }
+  | { readonly form: "growing"; readonly elements: Exclude<ElementKind, "int32"> };
 
 /** The methods that such an array answers. */
 const METHODS = { "Array.prototype.push": "push", "Array.prototype.pop": "pop" } as const;
@@ -90,7 +87,7 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
   const kindOf = ({ types, open }: Known): ArrayKind | undefined => {
     const present = [...types].filter((type) => !isNullish(type));
     const [kind, ...others] = present.map((type) => (typeof type === "string" ? undefined : accepted.get(type)));
-    return !open && others.every((other) => other && kind && isSameKind(kind, other)) ? kind : undefined;
+    return !open && others.every((other) => other && kind && isSameArrayKind(kind, other)) ? kind : undefined;
   };
   // The code of one place makes one kind of array, and an access finds one kind.
   for (let isSettled = false; !isSettled; ) {
@@ -102,7 +99,10 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
       const isOnlyArrays =
         !value.open && [...value.types].every((type) => isNullish(type) || arrays.includes(type as AbstractObject));
       const kind = isOnlyArrays ? commonKind(arrays.map((array) => accepted.get(array)!)) : undefined;
-      for (const array of arrays) kind ? accepted.set(array, kind) : refuse(array);
+      for (const array of arrays) {
+        if (kind) accepted.set(array, kind);
+        else refuse(array);
+      }
     };
     for (const objects of madeAt.values()) agree({ types: new Set(objects) });
     uses.receivers.forEach(agree);
@@ -119,7 +119,7 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
     return !open && types.has(object) && [...types].every((type) => typeof type !== "string");
   }
 
-  function kindHeldBy(array: AbstractObject): ElementKind | undefined {
+  function kindHeldBy(array: AbstractObject): "number" | "value" | undefined {
     if (array.isHandedOut || array.enumerated) return undefined;
     const { types, open } = array.indexed();
     if (open) return undefined;
@@ -140,7 +140,7 @@ export function provenArrays(source: ts.SourceFile, known: KnownTypes): ProvenAr
   }
 }
 
-export const isSameKind = (one: ArrayKind, other: ArrayKind): boolean =>
+export const isSameArrayKind = (one: ArrayKind, other: ArrayKind): boolean =>
   one.elements === other.elements && one.form === other.form;
 
 /** What can stand for arrays of all the kinds. */
@@ -148,7 +148,7 @@ function commonKind(kinds: readonly ArrayKind[]): ArrayKind | undefined {
   const form = kinds.some((kind) => kind.form === "growing") ? "growing" : "fixed";
   const held = new Set(kinds.map(({ elements }) => elements));
   if (held.has("value")) return held.size === 1 ? { elements: "value", form } : undefined;
-  return { elements: held.size === 1 && form === "fixed" ? kinds[0]!.elements : "number", form };
+  return form === "fixed" && held.size === 1 ? kinds[0] : { elements: "number", form };
 }
 
 /** Whether every element of the literal's array is there, and an int32. */

@@ -81,16 +81,25 @@ async function compiled(source: string, claims: Claims, emitWat = false) {
 export const binaryOf = async (source: string, claims: Claims): Promise<Uint8Array> =>
   (await compiled(source, claims)).binary;
 
-/** The text of the program's function `name`. */
-export async function textOf(source: string, name: string): Promise<string> {
-  const { wat } = await compiled(source, "real", true);
+function functionIn(wat: string, name: string): string {
   const start = wat.indexOf(`(func $${name} `);
   return wat.slice(start, wat.indexOf("\n  (func", start + 1));
 }
 
+/** The text of the program's function `name`. */
+export const textOf = async (source: string, name: string): Promise<string> =>
+  functionIn((await compiled(source, "real", true)).wat, name);
+
+/** What the compiled `test()` gives, and the text of the program's function `name`. */
+export async function answerAndTextOf(source: string, name: string): Promise<{ answer: string; text: string }> {
+  const { binary, wat } = await compiled(source, "real", true);
+  return { answer: await answerIn(binary), text: functionIn(wat, name) };
+}
+
+const answerOf = async (source: string, claims: Claims): Promise<string> => answerIn(await binaryOf(source, claims));
+
 /** What the compiled `test()` gives. */
-async function answerOf(source: string, claims: Claims): Promise<string> {
-  const binary = await binaryOf(source, claims);
+async function answerIn(binary: Uint8Array): Promise<string> {
   const { exports } = (await WebAssembly.instantiate(binary as BufferSource, {})).instance;
   const unit = exports.unit as (i: number) => number;
   let answer = "";

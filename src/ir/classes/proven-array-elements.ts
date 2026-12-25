@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9115, #9151) What the vector of a proven array (`proven-array-sites.ts`) holds for each element.
+ * (#9115, #9151, #9480) What a proven array (`proven-array-forms.ts`) holds for each element, in its vector or alone.
  *
  * - An array of numbers holds an f64, and `HOLE_F64_BITS` for undefined and for a hole. (#9480) A fixed one of int32 has
  *   neither. Outside it, both kinds of element are the same.
@@ -8,11 +8,13 @@
  *   starts with. The value null itself is the dynamic undefined there. So the reference to an instance goes in and out
  *   as it is.
  */
+import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
+import { irVecElemSetSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedArray } from "./sealed-facts.js";
 import { ELEMENT_TYPES, F64, I32, OPTIONAL_NUMBER, type ReferenceStorage, type SealedShapes } from "./sealed-shapes.js";
 import {
@@ -38,9 +40,12 @@ export interface ArrayElements {
   readonly loaded: (element: IrValueId) => IrValueId;
 }
 
+/** What each kind of element supplies; the type in the vector goes by the kind (`ELEMENT_TYPES`). */
+type ElementConversions = Omit<ArrayElements, "type">;
+
 const same = (value: IrValueId): IrValueId => value;
 
-const numbers = (builder: IrFunctionBuilder): Omit<ArrayElements, "type"> => ({
+const numbers = (builder: IrFunctionBuilder): ElementConversions => ({
   content: F64,
   hole: () => emptyContent(builder, OPTIONAL_NUMBER),
   into: (value) => intoContent(builder, value, OPTIONAL_NUMBER),
@@ -49,7 +54,7 @@ const numbers = (builder: IrFunctionBuilder): Omit<ArrayElements, "type"> => ({
   loaded: same,
 });
 
-const int32s = (builder: IrFunctionBuilder): Omit<ArrayElements, "type"> => ({
+const int32s = (builder: IrFunctionBuilder): ElementConversions => ({
   ...numbers(builder),
   stored: (content) => builder.emitUnary("i32.trunc_sat_f64_s", content, I32),
   loaded: (element) => builder.emitUnary("f64.convert_i32_s", element, F64),
@@ -60,7 +65,7 @@ const isPresent = (type: IrType): boolean =>
   type.kind === "string" || (type.kind === "val" && (type.val.kind === "f64" || type.val.kind === "i32"));
 
 /** `null` and `undefined` change places. */
-function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: SealedShapes) {
+function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: SealedShapes): ElementConversions {
   const holdsNull = element.nullable === "null" || element.nullable === "both";
   const storage = storageOf({ ...element, nullable: holdsNull ? "both" : "undefined" });
   const ofNull = () => emitNull(builder);
@@ -81,7 +86,7 @@ function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: S
   return {
     content: irDynamic(),
     hole: ofNull,
-    into(value: IrValueId) {
+    into(value) {
       const reference = referenceIn(builder, value);
       if (reference !== undefined) return builder.emitBox(reference, irDynamic());
       const known = fromReference(builder, value, {
@@ -95,13 +100,13 @@ function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: S
       const defined = () => (holdsNull ? where(dynamic, JS_TAG_IDS.Null, ofUndefined, () => dynamic) : dynamic);
       return where(dynamic, JS_TAG_IDS.Undefined, ofNull, defined);
     },
-    from(content: IrValueId) {
+    from(content) {
       if (storage.kind === "reference") return fromContent(builder, referenceOf(content, storage), storage);
       const present = () => (holdsNull ? where(content, JS_TAG_IDS.Undefined, ofNull, () => content) : content);
       return where(content, JS_TAG_IDS.Null, ofUndefined, present);
     },
-    stored: (content: IrValueId) => builder.emitCoerceToExternref(content),
-    loaded: (element: IrValueId) => builder.emitBox(element, irDynamic()),
+    stored: (content) => builder.emitCoerceToExternref(content),
+    loaded: (element) => builder.emitBox(element, irDynamic()),
   };
 }
 
@@ -114,3 +119,12 @@ export function arrayElements(
   if (elements === "value") return { type, ...values(builder, element, shapes) };
   return { type, ...(elements === "int32" ? int32s : numbers)(builder) };
 }
+
+/** Grows the vector where it has no such index yet. */
+export const setElement = (
+  builder: IrFunctionBuilder,
+  { type, stored }: ArrayElements,
+  vector: IrValueId,
+  index: IrValueId,
+  content: IrValueId,
+): void => void builder.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(type)), [vector, index, stored(content)], null);
