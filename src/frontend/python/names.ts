@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The names that statements assign, by the text alone: once for each place that does. */
 import type { Statement } from "./syntax.js";
+import { nameOf } from "./typed-subset.js";
 
 export interface AssignedNames {
   /** Those of `global` statements. */
@@ -25,7 +26,7 @@ export function assignedNames(statements: readonly Statement[]): AssignedNames {
         statement.otherwise.forEach(visit);
         return;
       case "for":
-        locals.push(statement.target);
+        locals.push(nameOf(statement.target));
         statement.body.forEach(visit);
         return;
       case "while":

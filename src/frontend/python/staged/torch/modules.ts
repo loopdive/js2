@@ -1,0 +1,218 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** `torch.nn`: the modules a model is made of. */
+export const MODULES = `import math
+
+import torch
+from torch import Tensor
+from torch.nn import functional
+from torch.nn import init
+
+
+class Parameter(Tensor):
+    def __init__(self, data, requires_grad=True):
+        super().__init__(data.shape, data.dtype, data._address, data._strides)
+        self.requires_grad = requires_grad
+
+
+class Module:
+    training = True
+
+    def __call__(self, *args, **keywords):
+        return self.forward(*args, **keywords)
+
+    def register_buffer(self, name, tensor, persistent=True):
+        setattr(self, name, tensor)
+
+    def register_parameter(self, name, parameter):
+        setattr(self, name, parameter)
+
+    def add_module(self, name, module):
+        setattr(self, name, module)
+
+    def _own(self, kind):
+        return [(name, value) for name, value in self.__dict__.items() if isinstance(value, kind)]
+
+    def named_children(self):
+        return self._own(Module)
+
+    def children(self):
+        return [module for _, module in self.named_children()]
+
+    def named_modules(self, prefix=""):
+        found = [(prefix, self)]
+        for name, module in self.named_children():
+            found += module.named_modules(prefix + ("." if prefix else "") + name)
+        return found
+
+    def modules(self):
+        return [module for _, module in self.named_modules()]
+
+    def _named_tensors(self, kind, once):
+        found = []
+        for prefix, module in self.named_modules():
+            for name, value in module._own(kind):
+                if not (once and any(value is other for _, other in found)):
+                    found.append((prefix + ("." if prefix else "") + name, value))
+        return found
+
+    def named_parameters(self, prefix="", recurse=True):
+        return self._named_tensors(Parameter, True)
+
+    def parameters(self, recurse=True):
+        return [parameter for _, parameter in self.named_parameters()]
+
+    def state_dict(self):
+        return dict(self._named_tensors(Tensor, False))
+
+    def load_state_dict(self, state, strict=True):
+        own = self.state_dict()
+        assert not strict or set(own.keys()) == set(state.keys()), "the names in the state do not fit the module"
+        for name, value in state.items():
+            if name in own:
+                own[name].copy_(value)
+
+    def apply(self, function):
+        for module in self.children():
+            module.apply(function)
+        function(self)
+        return self
+
+    def train(self, mode=True):
+        for module in self.modules():
+            module.training = mode
+        return self
+
+    def eval(self):
+        return self.train(False)
+
+    def to(self, *_, **__):
+        return self
+
+    def cpu(self):
+        return self
+
+    def requires_grad_(self, requires_grad=True):
+        return self
+
+
+class ModuleList(Module):
+    def __init__(self, modules=()):
+        super().__init__()
+        self._count = 0
+        for module in modules:
+            self.append(module)
+
+    def append(self, module):
+        setattr(self, str(self._count), module)
+        self._count += 1
+        return self
+
+    def __len__(self):
+        return self._count
+
+    def __iter__(self):
+        return iter(self.children())
+
+    def __getitem__(self, index):
+        return self.children()[index]
+
+
+class Sequential(ModuleList):
+    def __init__(self, *modules):
+        super().__init__(modules)
+
+    def forward(self, input):
+        for module in self:
+            input = module(input)
+        return input
+
+
+class ModuleDict(Module):
+    def __init__(self, modules=None):
+        super().__init__()
+        for name, module in (modules or {}).items():
+            setattr(self, name, module)
+
+    def __getitem__(self, name):
+        return getattr(self, name)
+
+    def __contains__(self, name):
+        return hasattr(self, name)
+
+
+class Linear(Module):
+    def __init__(self, in_features, out_features, bias=True, device=None, dtype=None):
+        super().__init__()
+        self.in_features = in_features
+        self.out_features = out_features
+        self.weight = Parameter(torch.empty(out_features, in_features))
+        self.bias = Parameter(torch.empty(out_features)) if bias else None
+        bound = 1 / math.sqrt(in_features)
+        init.uniform_(self.weight, -bound, bound)
+        if bias:
+            init.uniform_(self.bias, -bound, bound)
+
+    def forward(self, input):
+        return functional.linear(input, self.weight, self.bias)
+
+
+class Embedding(Module):
+    def __init__(self, num_embeddings, embedding_dim, device=None, dtype=None):
+        super().__init__()
+        self.num_embeddings = num_embeddings
+        self.embedding_dim = embedding_dim
+        self.weight = Parameter(torch.empty(num_embeddings, embedding_dim))
+        init.normal_(self.weight)
+
+    def forward(self, input):
+        return functional.embedding(input, self.weight)
+
+
+class LayerNorm(Module):
+    def __init__(self, normalized_shape, eps=1e-5, elementwise_affine=True, bias=True):
+        super().__init__()
+        self.normalized_shape = normalized_shape if isinstance(normalized_shape, tuple) else (normalized_shape,)
+        self.eps = eps
+        self.weight = Parameter(torch.ones(self.normalized_shape)) if elementwise_affine else None
+        self.bias = Parameter(torch.zeros(self.normalized_shape)) if elementwise_affine and bias else None
+
+    def forward(self, input):
+        return functional.layer_norm(input, self.normalized_shape, self.weight, self.bias, self.eps)
+
+
+class Dropout(Module):
+    def __init__(self, p=0.5, inplace=False):
+        super().__init__()
+        self.p = p
+
+    def forward(self, input):
+        return functional.dropout(input, self.p, self.training)
+
+
+class Identity(Module):
+    def forward(self, input):
+        return input
+
+
+class GELU(Module):
+    def __init__(self, approximate="none"):
+        super().__init__()
+        self.approximate = approximate
+
+    def forward(self, input):
+        return functional.gelu(input, self.approximate)
+
+
+class ReLU(Module):
+    def forward(self, input):
+        return functional.relu(input)
+
+
+class Softmax(Module):
+    def __init__(self, dim=None):
+        super().__init__()
+        self.dim = dim
+
+    def forward(self, input):
+        return functional.softmax(input, self.dim)
+`;

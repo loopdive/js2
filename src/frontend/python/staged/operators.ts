@@ -1,0 +1,173 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** Truth, comparisons and operators between any two values. */
+import { refuse } from "../diagnostics.js";
+import type { ArithmeticOperator, ComparisonOperator, Node } from "../syntax.js";
+import { raise } from "./errors.js";
+import type { Evaluator } from "./evaluator.js";
+import { keyName } from "./functions.js";
+import { calculated, compared } from "./scalars.js";
+import {
+  bool,
+  int,
+  isConstant,
+  isNumber,
+  isSame,
+  isScalar,
+  ListObject,
+  type Scalar,
+  tuple,
+  typeName,
+  type Value,
+} from "./values.js";
+
+const SPECIAL: Readonly<Record<ArithmeticOperator, string>> = {
+  "+": "add",
+  "-": "sub",
+  "*": "mul",
+  "/": "truediv",
+  "//": "floordiv",
+  "%": "mod",
+  "**": "pow",
+  "@": "matmul",
+};
+const COMPARISON: Readonly<Partial<Record<ComparisonOperator, readonly [string, string]>>> = {
+  "==": ["__eq__", "__eq__"],
+  "!=": ["__ne__", "__ne__"],
+  "<": ["__lt__", "__gt__"],
+  "<=": ["__le__", "__ge__"],
+  ">": ["__gt__", "__lt__"],
+  ">=": ["__ge__", "__le__"],
+};
+
+export function operated(run: Evaluator, operator: ArithmeticOperator, left: Value, right: Value, at: Node): Value {
+  const scalar = calculated(run.residual, operator, left, right, at);
+  if (scalar) return scalar;
+  if (operator === "+" && left.kind === "tuple" && right.kind === "tuple")
+    return tuple([...left.items, ...right.items]);
+  if (operator === "+" && left.kind === "list" && right.kind === "list")
+    return new ListObject([...left.items, ...right.items]);
+  if (operator === "*" && (left.kind === "tuple" || left.kind === "list") && right.kind === "int") {
+    const items = Array.from({ length: Math.max(0, right.value) }, () => left.items).flat();
+    return left.kind === "tuple" ? tuple(items) : new ListObject(items);
+  }
+  if (operator === "%" && typeName(left) === "str") return run.callMethod(left, "%", [right], at);
+  const name = SPECIAL[operator];
+  return (
+    run.special(left, `__${name}__`, [right], at) ??
+    run.special(right, `__r${name}__`, [left], at) ??
+    refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at)
+  );
+}
+
+export function comparison(run: Evaluator, operator: ComparisonOperator, left: Value, right: Value, at: Node): Value {
+  const isNegated = operator === "!=" || operator === "is not" || operator === "not in";
+  if (operator === "is" || operator === "is not") return bool(isSame(left, right) !== isNegated);
+  if (operator === "in" || operator === "not in") return negatedIf(run, isNegated, contains(run, right, left, at));
+  const scalar = compared(run.residual, operator, left, right);
+  if (scalar) return scalar;
+  const [own, reflected] = COMPARISON[operator]!;
+  const special = run.special(left, own, [right], at) ?? run.special(right, reflected, [left], at);
+  if (special) return special;
+  if (operator !== "==" && operator !== "!=")
+    return refuse(`'${operator}' between ${typeName(left)} and ${typeName(right)} is not supported`, at);
+  return negatedIf(run, isNegated, equal(run, left, right, at));
+}
+
+const negatedIf = (run: Evaluator, isNegated: boolean, value: Scalar): Scalar =>
+  isNegated ? negation(run, value) : value;
+
+/** `==` for values whose class says nothing about it. */
+function equal(run: Evaluator, left: Value, right: Value, at: Node): Scalar {
+  if ((left.kind !== "tuple" && left.kind !== "list") || right.kind !== left.kind) {
+    if (left.kind === "dict" || left.kind === "set") refuse(`'==' of a ${left.kind} is not supported`, at);
+    return bool(isSame(left, right));
+  }
+  const { items } = right;
+  if (left.items.length !== items.length) return bool(false);
+  return left.items.reduce<Scalar>(
+    (all, item, index) => both(run, all, () => truth(run, comparison(run, "==", item, items[index]!, at), at)),
+    bool(true),
+  );
+}
+
+/** `left and right` for truth values; `right` has no effects. */
+export function both(run: Evaluator, left: Scalar, right: () => Scalar): Scalar {
+  if (left.kind === "bool") return left.value ? right() : left;
+  const other = right();
+  if (other.kind === "bool") return other.value ? left : other;
+  const { residual } = run;
+  return residual.hold("bool", residual.make({ kind: "and", left: residual.of(left), right: residual.of(other) }));
+}
+
+export function negation(run: Evaluator, value: Scalar): Scalar {
+  if (value.kind === "bool") return bool(!value.value);
+  const { residual } = run;
+  return residual.hold("bool", residual.make({ kind: "not", operand: residual.of(value) }));
+}
+
+function contains(run: Evaluator, container: Value, value: Value, at: Node): Scalar {
+  if (container.kind === "dict" || container.kind === "set") return bool(container.cells.has(keyName(value, at)));
+  if (container.kind === "str" && value.kind === "str") return bool(container.value.includes(value.value));
+  if (container.kind !== "tuple" && container.kind !== "list")
+    return refuse(`'in' a ${typeName(container)} is not supported`, at);
+  return bool(
+    container.items.some((item) => {
+      const found = truth(run, comparison(run, "==", item, value, at), at);
+      return found.kind === "bool"
+        ? found.value
+        : refuse("'in' with values known only at run time is not supported", at);
+    }),
+  );
+}
+
+/** The truth of `value`, of the type `bool`. */
+export function truth(run: Evaluator, value: Value, at: Node): Scalar {
+  if (value.kind === "dynamic" && !isScalar(value)) return truth(run, lengthOf(run, value, at), at);
+  if (isScalar(value) && typeName(value) === "bool") return value;
+  if (isConstant(value)) return bool(Boolean(value.value));
+  if (isNumber(value)) return compared(run.residual, "!=", value, int(0))!;
+  if (isScalar(value)) return truth(run, lengthOf(run, value, at), at);
+  if (value.kind === "none") return bool(false);
+  if (value.kind === "instance") {
+    const own = run.special(value, "__bool__", [], at) ?? run.special(value, "__len__", [], at);
+    return own ? truth(run, own, at) : bool(true);
+  }
+  return "items" in value || value.kind === "dict" || value.kind === "set"
+    ? truth(run, lengthOf(run, value, at), at)
+    : bool(true);
+}
+
+export function lengthOf(run: Evaluator, value: Value, at: Node): Scalar {
+  switch (value.kind) {
+    case "str":
+      return int([...value.value].length);
+    case "tuple":
+    case "list":
+      return int(value.items.length);
+    case "dict":
+    case "set":
+      return int(value.cells.size);
+    case "range":
+      return rangeLength(run, value, at);
+    case "dynamic":
+      if (value.type === "int" || value.type === "float" || value.type === "bool") break;
+      return run.residual.once(`len(${value.name})`, () =>
+        run.residual.hold("int", run.residual.call("len", [run.residual.of(value)])),
+      );
+    case "instance": {
+      const own = run.special(value, "__len__", [], at);
+      if (own && isScalar(own)) return own;
+    }
+  }
+  return raise("TypeError", `object of type '${typeName(value)}' has no len()`, at);
+}
+
+function rangeLength(run: Evaluator, { start, stop, step }: Extract<Value, { kind: "range" }>, at: Node): Scalar {
+  if (start.kind === "int" && stop.kind === "int" && step.kind === "int")
+    return int(Math.max(0, Math.ceil((stop.value - start.value) / step.value)));
+  if (step.kind !== "int" || step.value !== 1) return refuse("the length of this range is not supported", at);
+  const difference = calculated(run.residual, "-", stop, start, at)!;
+  return difference.kind === "int"
+    ? int(Math.max(0, difference.value))
+    : run.residual.hold("int", run.residual.call("max", [run.residual.of(difference), run.residual.of(int(0))]));
+}
