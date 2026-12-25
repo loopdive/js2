@@ -3,11 +3,11 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
-import { importCallHelper } from "../../shared/contracts/dynamic-import-helper.js";
-import { moduleTypeOf } from "../../shared/contracts/typed-module.js";
+import { importCallHelper, moduleHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { importPhase } from "../../shared/import-calls.js";
-import { type DynamicImports, type ImportTarget, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
-import { type ImportCallPlan, liftDynamicImport } from "../modules/import-call-lowering.js";
+import { type DynamicImports, isImportCall, unsupportedUseAt } from "../modules/dynamic-imports.js";
+import { liftModuleHelper } from "../modules/import-call-lowering.js";
+import { asyncModuleInit, importCallPlan, sourceIndex } from "./program-module-plans.js";
 import type { SealedProgram } from "../classes/sealed-program.js";
 import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import {
@@ -181,12 +181,6 @@ const startupSourcesOf = ({ identity, literalCode, imports }: SourceUnitLowering
         !imports.deferred.has(source),
     );
 
-/** The unit that stores the hoisted `undefined` of a dynamic global of the program. */
-export const storingUnit =
-  ({ identity, instantiatingUnit }: SourceUnitLowering) =>
-  (global: { readonly identity: { readonly sourceId: IrSourceId } }): IrUnitId | undefined =>
-    instantiatingUnit(identity.sourceFileBySourceId.get(global.identity.sourceId)!);
-
 /** `unit`'s body lowered from its AST, and its functions legalized. */
 export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
   const { identity, nativeFamily } = lowering;
@@ -202,6 +196,34 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   );
   abortBodies.report(result.functions, sourceFunctionOf(identity, result.lowered.liftedUnitProvenance));
   return result;
+}
+
+/**
+ * The top-level `let` or `const` of the Script `source` that `node` names where a lib declaration hides it, which it can
+ * even when its own declaration has a source symbol.
+ */
+function hiddenScriptLexical(
+  { input, globalByDeclaration }: SourceUnitLowering,
+  source: ts.SourceFile,
+  node: ts.Identifier,
+  declarations: readonly (ts.Declaration | undefined)[],
+): SourceUnitLowering["globals"][number] | undefined {
+  if (
+    input.policy.target === "host" ||
+    !(source.flags & ts.NodeFlags.JavaScriptFile) ||
+    ts.isExternalModule(source) ||
+    source !== node.getSourceFile() ||
+    !declarations.some(Boolean) ||
+    declarations.some((declaration) => declaration && !declaration.getSourceFile().isDeclarationFile) ||
+    isNonReferenceName(node)
+  )
+    return undefined;
+  const matches = source.statements.flatMap((statement) =>
+    ts.isVariableStatement(statement) && statement.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
+      ? statement.declarationList.declarations.filter(({ name }) => ts.isIdentifier(name) && name.text === node.text)
+      : [],
+  );
+  return matches.length === 1 ? globalByDeclaration.get(matches[0]!) : undefined;
 }
 
 function lowerUnitOnce(
@@ -239,30 +261,10 @@ function lowerUnitOnce(
       : shorthand
         ? [symbol?.valueDeclaration, ...(symbol?.declarations ?? [])]
         : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
-    // A lib declaration can hide a script lexical even when its own declaration has a source symbol.
-    const scriptLexical = () => {
-      if (
-        input.policy.target === "host" ||
-        !(source.flags & ts.NodeFlags.JavaScriptFile) ||
-        imported ||
-        ts.isExternalModule(source) ||
-        source !== node.getSourceFile() ||
-        !declarations.some(Boolean) ||
-        declarations.some((d) => d && !d.getSourceFile().isDeclarationFile) ||
-        isNonReferenceName(node)
-      )
-        return;
-      const matches = source.statements.flatMap((stmt) =>
-        ts.isVariableStatement(stmt) && stmt.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
-          ? stmt.declarationList.declarations.filter((d) => ts.isIdentifier(d.name) && d.name.text === node.text)
-          : [],
-      );
-      return matches.length === 1 ? lowering.globalByDeclaration.get(matches[0]!) : undefined;
-    };
     const global =
       lowering.blockFunctionVars?.resolve(node, symbol) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
-      scriptLexical();
+      (imported ? undefined : hiddenScriptLexical(lowering, source, node, declarations));
     if (!global) return undefined;
     if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
@@ -314,6 +316,7 @@ function lowerUnitOnce(
     moduleInitImportMetas: () =>
       input.sourceFiles.filter(instantiates).flatMap((module) => importMetaHome(module) ?? []),
     importedNamespace: () => homeOf(source),
+    asyncModuleInit: () => asyncModuleInit(lowering, source, unit.id),
     literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
@@ -351,9 +354,13 @@ function lowerUnitOnce(
     importCall: (call) => {
       const unsupported = unsupportedUseAt(call);
       if (unsupported !== undefined) demoteToLegacy("body-shape-rejected", unsupported);
-      return isImportCall(call) && lowering.imports.sitesOf.has(source)
-        ? irRuntimeFuncRef(importCallHelper(sourceIndex(identity, source), importPhase(call)))
-        : undefined;
+      if (!isImportCall(call) || !lowering.imports.sitesOf.has(source)) return undefined;
+      const evaluated = lowering.imports.evaluated.get(call);
+      return irRuntimeFuncRef(
+        evaluated
+          ? moduleHelper("namespace", sourceIndex(identity, evaluated))
+          : importCallHelper(sourceIndex(identity, source), importPhase(call)),
+      );
     },
     literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
@@ -558,37 +565,10 @@ export function liftSourceSharedFunctions(
   const owners = refusalOwners(lowering, lowering.abortBodies, []);
   const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
   const plan = importCallPlan(lowering);
-  const liftImport = (symbol: string) => liftDynamicImport(host, symbol, plan);
+  const liftImport = (symbol: string) => liftModuleHelper(host, symbol, plan);
   return {
     functions: liftSharedFunctions(functions, host, legalize, liftImport),
     provenance: host.liftedUnitProvenance,
-  };
-}
-
-const sourceIndex = ({ inventory, sourceIdBySourceFile }: SourceUnitLowering["identity"], source: ts.SourceFile) =>
-  inventory.sources.findIndex(({ id }) => id === sourceIdBySourceFile.get(source));
-
-/** (#8894) The program's modules as its `import()` functions reach them. The refusals admit none without a namespace. */
-function importCallPlan({ identity, imports, globalByDeclaration }: SourceUnitLowering): ImportCallPlan {
-  const sourceAt = (index: number) => identity.sourceFileBySourceId.get(identity.inventory.sources[index]!.id)!;
-  const namespaceOf = (module: ts.SourceFile) => globalByDeclaration.get(module)!.binding;
-  return {
-    importsOf: (source, phase) => {
-      const { targets, unloadable, takeOptions } = imports.sitesOf.get(sourceAt(source))!.get(phase)!;
-      const names = ({ module, specifiers }: ImportTarget) => ({ specifiers, type: moduleTypeOf(module.fileName) });
-      const modules = targets.map((target) => ({
-        ...names(target),
-        namespace: namespaceOf(target.module),
-        evaluates: imports.evaluationOrder(target.module).map((evaluated) => sourceIndex(identity, evaluated)),
-      }));
-      return { modules, unloadable: unloadable.map(names), takeOptions };
-    },
-    deferredModule: (source) => {
-      const module = sourceAt(source);
-      const unitId = identity.moduleInitUnitIdBySourceFile.get(module)!;
-      const initializer = irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName });
-      return { initializer, namespace: namespaceOf(module) };
-    },
   };
 }
 

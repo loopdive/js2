@@ -6,6 +6,8 @@ import { i32Const as n, ifEmpty, localGet as get, localSet as set, nullableRef }
 export const SMALL_INDEX_KEY_COUNT = 16;
 /** How many whole numbers from 0 keep their text once it was asked for: counters and small keys repeat. */
 export const KEPT_INDEX_TEXT_COUNT = 1024;
+/** The global with those texts. */
+export const KEPT_INDEX_TEXTS = "__index_texts";
 
 interface IndexKeyCache {
   readonly arrayType: TypeHandle;

@@ -16,6 +16,7 @@ import { argumentTexts } from "./function-site-texts.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const CALLEE = `${WRITTEN_NAME_PREFIX}function`;
+const TEXT = `${WRITTEN_NAME_PREFIX}text`;
 
 /** Undefined where `site` is no such call of the built-in `Function`. */
 export function convertedFunctionCall(
@@ -27,16 +28,20 @@ export function convertedFunctionCall(
   if (!isBuiltInFunction(site.expression, isBuiltin) || passed.some(ts.isSpreadElement)) return undefined;
   const constants = constantTexts(passed) ?? argumentTexts(site, true);
   if (constants) return make(constants);
-  const names = (of: string) => passed.map((_, index) => `${WRITTEN_NAME_PREFIX}${of}_${index}`);
-  const [values, texts] = [names("value"), names("text")];
+  const numbered = (name: string) => passed.map((_, index) => `${name}_${index}`);
+  const [values, texts] = [numbered(`${WRITTEN_NAME_PREFIX}value`), numbered(TEXT)];
+  const areTexts = (expected: readonly string[]) =>
+    texts.map((text, index) => `${text} === ${JSON.stringify(expected[index])}`).join(" && ");
   const guess = guessedTexts(passed, site);
-  const made = [...knownFunctionPieces(site), ...(guess ? [guess] : [])].map((expected) => {
-    const isExpected = texts.map((text, index) => `${text} === ${JSON.stringify(expected[index])}`).join(" && ");
-    return `${isExpected} ? ${make(expected)} : `;
-  });
-  const otherwise = `((${CALLEE}) => ${CALLEE}(${texts.join(", ")}))(Function)`;
-  const convert = `((${texts.join(", ")}) => ${made.join("")}${otherwise})`;
+  const known = knownFunctionPieces(site).map((expected) => `if (${areTexts(expected)}) return ${make(expected)};\n`);
+  const guessed = guess ? `${areTexts(guess)} ? ${make(guess)} : ` : "";
+  const otherwise = `${guessed}((${CALLEE}) => ${CALLEE}(${texts.join(", ")}))(Function)`;
+  const convert = `((${texts.join(", ")}) => ${known.length ? `{\n${known.join("")}return ${otherwise};\n}` : otherwise})`;
   const converted = values.map((value) => `\`\${${value}}\``).join(", ");
   const given = passed.map((argument) => argument.getText()).join(", ");
   return `((${values.join(", ")}) => ${convert}(${converted}))(${given})`;
 }
+
+/** Whether `site` is the call that {@link convertedFunctionCall} wrote for a text of `knownFunctionPieces`. */
+export const isKnownTextCall = (site: ts.Node): boolean =>
+  ts.findAncestor(site, ts.isIfStatement)?.expression.getText().startsWith(TEXT) === true;
