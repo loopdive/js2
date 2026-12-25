@@ -1303,7 +1303,8 @@ function landsInCarrier(
     return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
   if (destructuredValue(value)) return true;
   // (#9119) A default has a contextual type where its function has one (`Object.assign((o = {}) => …, …)`).
-  if (ts.isParameter(parent)) return carries(parent.name as ts.Identifier);
+  // (#9237) So has the initializer of a local whose type `checker/element-locals.ts` declares.
+  if (ts.isParameter(parent) || ts.isVariableDeclaration(parent)) return carries(parent.name as ts.Identifier);
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
     // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.
