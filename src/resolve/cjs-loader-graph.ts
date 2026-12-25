@@ -18,6 +18,7 @@ import {
   evaluatedCommonJs,
   jsonLoader,
   loadedCommonJs,
+  type RequireUses,
   requiredSpecifiers,
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
@@ -159,32 +160,36 @@ class CjsLoaderGraph {
   /** The text of an ES module whose own `require` calls loaders. */
   private linkCreated(created: CreatedRequire, filePath: string, { imports, loads }: LoadedFile): string {
     const linked = new Map<string, string>();
-    for (const specifier of created.specifiers) {
-      const target = this.resolver.resolveRequire(specifier, filePath);
-      if (target !== null && this.load(target)) {
-        linked.set(specifier, createdRequireOf(specifier));
-        imports.set(createdRequireOf(specifier), this.requireTarget(target)!);
-        loads.push({ target, leading: false });
-      } else if (shippedModule(specifier) !== undefined) linked.set(specifier, specifier);
+    for (const [specifier, target] of this.requiredModules(created, filePath)) {
+      linked.set(specifier, target === null ? specifier : createdRequireOf(specifier));
+      if (target === null) continue;
+      imports.set(createdRequireOf(specifier), this.requireTarget(target)!);
+      loads.push({ target, leading: false });
     }
     return created.link(linked);
   }
 
+  /** What the graph has of the modules a file requires: its file, or null for one that `joinNodeModules` adds. */
+  private requiredModules(uses: RequireUses, filePath: string): ReadonlyMap<string, string | null> {
+    const modules = new Map<string, string | null>();
+    for (const specifier of requiredSpecifiers(uses)) {
+      const target = this.resolver.resolveRequire(specifier, filePath);
+      if (target !== null && this.load(target)) modules.set(specifier, target);
+      else if (shippedModule(specifier) !== undefined) modules.set(specifier, null);
+    }
+    return modules;
+  }
+
   private linkRequires(filePath: string, file: LoadedFile): void {
     const { source, imports, linked, loads } = file;
-    const targets = new Map<string, string>();
-    for (const specifier of requiredSpecifiers(wrapperNames(source))) {
-      const target = this.resolver.resolveRequire(specifier, filePath);
-      if (target !== null && this.load(target)) targets.set(specifier, target);
-      // `joinNodeModules` gives the import its module.
-      else if (shippedModule(specifier) !== undefined) linked.add(specifier);
-    }
-    const leading = leadingCode(source, (specifier) => targets.has(specifier) || linked.has(specifier));
+    const modules = this.requiredModules(wrapperNames(source), filePath);
+    for (const [specifier, target] of modules) if (target === null) linked.add(specifier);
+    const leading = leadingCode(source, (specifier) => modules.has(specifier));
     file.isTimeless = leading.isWholeFile;
     // The leading ones first: ES modules are evaluated in the order of their imports.
-    for (const specifier of new Set([...leading.specifiers, ...targets.keys()])) {
-      if (!targets.has(specifier)) continue;
-      const target = targets.get(specifier)!;
+    for (const specifier of new Set([...leading.specifiers, ...modules.keys()])) {
+      const target = modules.get(specifier);
+      if (!target) continue;
       imports.set(specifier, this.requireTarget(target)!);
       linked.add(specifier);
       loads.push({ target, leading: leading.specifiers.has(specifier) });

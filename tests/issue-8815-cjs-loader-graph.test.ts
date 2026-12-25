@@ -201,6 +201,16 @@ function shadowed(load) { return load("./b.mjs"); }`,
     "a.js": "exports.a = 'a';",
     "b.mjs": "export const b = {};",
   },
+  "what an ES module imports runs before what its created require loads (#9551)": {
+    ...main(
+      `import "./x1.js";\nimport "./x2.js";\nimport log from "./log.js";\nimport module from "node:module";\nconst load = module.createRequire(import.meta.url);`,
+      `[load("./x2.js"), load("./y.js"), log.join("")].join()`,
+    ),
+    ...LOG,
+    "x1.js": "require('./log').push('1');",
+    "x2.js": "require('./log').push('2');\nmodule.exports = 2;",
+    "y.js": "require('./log').push('y');\nmodule.exports = require('./x2.js') + 1;",
+  },
   "JSON that is not valid throws where it is required": {
     ...main(`import a from "./a.js";`, `a`),
     "a.js": "try { module.exports = require('./bad.json').a; } catch (error) { module.exports = error.name; }",
@@ -414,6 +424,23 @@ module.exports = () => [new B() instanceof A, windows, process.version.split("."
     });
     const { graph, key } = graphOf(root, "main.mjs");
     expect(runGraphInNode(graph, key)).toBe("b");
+  });
+
+  it("links what a created require loads that is no constant, passed on, exported or called at once (#9551)", () => {
+    const root = writeTree({
+      ...main(
+        `import { createRequire } from "node:module";\nimport { load as other } from "./other.mjs";
+let load = createRequire(import.meta.url);\nconst first = load("./a.js").a;\nload = (id) => "mine " + id;
+const held = typeof load === "function" ? createRequire(import.meta.url) : undefined;
+const call = (f, id) => f(id);\nconst passed = createRequire(import.meta.url);`,
+        `[first, load("./a.js"), held("./a.js").a, call(passed, held.name && "./a.js").a, createRequire(import.meta.url)("./a.js").a, other("./a.js").a].join()`,
+      ),
+      "a.js": "exports.a = 'a';",
+      "other.mjs":
+        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('./a.js');\nexport { load };",
+    });
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(runGraphInNode(graph, key)).toBe(runInNode(join(root, "main.mjs")));
   });
 
   it("takes no file of the machine for a module, in a file that passes require on (#9094)", () => {

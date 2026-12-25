@@ -9,57 +9,72 @@
 // A call of it loads its module through the loaders of `cjs-module-loader.ts`, as a CommonJS file's `require` does.
 // `createRequire` for any other place stays a call of Node's function.
 
-import { Aborts, applyEdits, freshName, replacement, requireEdit, requireFunction } from "./cjs-module-loader.js";
-import { literalArgument, type RequireCall } from "./cjs-wrapper-names.js";
+import {
+  Aborts,
+  applyEdits,
+  freshName,
+  linkRequireCalls,
+  replacement,
+  requireFunction,
+  type RequireUses,
+} from "./cjs-module-loader.js";
+import {
+  memberName,
+  memberUse,
+  passedSpecifier,
+  requireCall,
+  type RequireCall,
+  type UnsupportedUse,
+} from "./cjs-wrapper-names.js";
 import { lexicalVariableDeclarationOf, nameBoundBelow } from "./ir/analysis/ast-scope.js";
-import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { isNonReferenceName } from "./shared/binding-writes.js";
 import { isImportMeta } from "./shared/new-target-reads.js";
 import { ts } from "./ts-api.js";
 
-/** The local names of `createRequire` that the file imports. */
-function importedNames(source: ts.SourceFile): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const bindings = statement.importClause?.namedBindings;
-    if (!/^(node:)?module$/.test(statement.moduleSpecifier.text) || !bindings || !ts.isNamedImports(bindings)) continue;
-    for (const { name, propertyName } of bindings.elements)
-      if ((propertyName ?? name).text === "createRequire") names.add(name.text);
+/** The local names under which the file imports `createRequire`, and those of the module that has it. */
+function creatorNames(source: ts.SourceFile): { functions: ReadonlySet<string>; modules: ReadonlySet<string> } {
+  const functions = new Set<string>();
+  const modules = new Set<string>();
+  for (const { importClause, moduleSpecifier } of source.statements.filter(ts.isImportDeclaration)) {
+    if (!importClause || !/^(node:)?module$/.test((moduleSpecifier as ts.StringLiteral).text)) continue;
+    const { name: defaultName, namedBindings } = importClause;
+    if (defaultName) modules.add(defaultName.text);
+    if (!namedBindings) continue;
+    if (ts.isNamespaceImport(namedBindings)) modules.add(namedBindings.name.text);
+    else
+      for (const { name, propertyName } of namedBindings.elements)
+        if ((propertyName ?? name).text === "createRequire") functions.add(name.text);
   }
-  return names;
+  return { functions, modules };
 }
 
-const isConst = ({ name, parent }: ts.VariableDeclaration): boolean =>
-  ts.isIdentifier(name) && (parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
-
+/** Whether `node` is `import.meta.url` or `import.meta.filename`. */
 const isOwnAddress = (node: ts.Expression | undefined): boolean =>
   node !== undefined &&
-  ts.isPropertyAccessExpression(node) &&
-  node.name.text === "url" &&
-  isImportMeta(node.expression);
+  isImportMeta((node as ts.Expression & { expression?: ts.Expression }).expression ?? node) &&
+  /^(url|filename)$/.test(memberName(node) ?? "");
 
-export class CreatedRequire {
+/** Whether only this file's uses of the constant's name see its value. */
+function isPrivateConst(node: ts.Node): boolean {
+  if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return false;
+  const isConst = (node.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+  return isConst && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export);
+}
+
+export class CreatedRequire implements RequireUses {
   /** The file's calls of `createRequire(import.meta.url)`. */
   private readonly creations = new Set<ts.Expression>();
-  /** The calls, by a literal name, of a `const` that holds nothing but such a function. */
-  private readonly requires: RequireCall[] = [];
+  /** The calls, by a literal name, of such a function: of the call that makes it, or of a constant that holds it. */
+  readonly requires: RequireCall[] = [];
   /** Such a function has another use, so it can be called with any name and asked for its members. */
-  private isPassed = false;
+  passesRequire = false;
+  readonly passedSpecifiers = new Set<string>();
+  private readonly unsupported: UnsupportedUse[] = [];
 
   private constructor(private readonly source: ts.SourceFile) {
-    const creators = importedNames(source);
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && isOwnAddress(node.arguments[0])) {
-        const { text } = node.expression;
-        if (creators.has(text) && !nameBoundBelow(node, text, source)) this.creations.add(node);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-    if (this.creations.size === 0) return;
-    this.isPassed = [...this.creations].some(({ parent }) => !ts.isVariableDeclaration(parent) || !isConst(parent));
-    this.readUses(source);
+    this.readCreations();
+    for (const creation of this.creations) if (!isPrivateConst(creation.parent)) this.readUse(creation);
+    if (this.creations.size > 0) this.readNames(source);
   }
 
   /** What `source`, an ES module, does with a `require` it creates; undefined if it creates none. */
@@ -69,46 +84,57 @@ export class CreatedRequire {
     return created.creations.size > 0 ? created : undefined;
   }
 
-  get specifiers(): ReadonlySet<string> {
-    return new Set(this.requires.map(({ specifier }) => specifier));
+  private readCreations(): void {
+    const { functions, modules } = creatorNames(this.source);
+    const isCreator = (callee: ts.Expression): boolean => {
+      const isMember = ts.isPropertyAccessExpression(callee) && callee.name.text === "createRequire";
+      const name = isMember ? callee.expression : callee;
+      if (!ts.isIdentifier(name) || !(isMember ? modules : functions).has(name.text)) return false;
+      return !nameBoundBelow(name, name.text, this.source);
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && isOwnAddress(node.arguments[0]) && isCreator(node.expression))
+        this.creations.add(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(this.source);
   }
 
-  private readUses(node: ts.Node): void {
-    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
-      const made = lexicalVariableDeclarationOf(node)?.initializer;
-      if (made && this.creations.has(made)) this.readUse(node);
+  private readNames(node: ts.Node): void {
+    if (ts.isIdentifier(node) && (!isNonReferenceName(node) || ts.isExportSpecifier(node.parent))) {
+      const declaration = lexicalVariableDeclarationOf(node);
+      const made = declaration?.initializer;
+      if (made && this.creations.has(made) && isPrivateConst(declaration)) this.readUse(node);
     }
-    ts.forEachChild(node, (child) => this.readUses(child));
+    const passed = passedSpecifier(node);
+    if (passed !== undefined) this.passedSpecifiers.add(passed);
+    ts.forEachChild(node, (child) => this.readNames(child));
   }
 
-  private readUse(name: ts.Identifier): void {
-    const { parent } = name;
-    const specifier = ts.isCallExpression(parent) && parent.expression === name ? literalArgument(parent) : undefined;
-    if (specifier === undefined) this.isPassed = true;
-    else this.requires.push({ specifier, call: parent as ts.CallExpression });
+  private readUse(use: ts.Expression): void {
+    const call = requireCall(use);
+    const member = memberName(use.parent);
+    if (call) this.requires.push(call);
+    else if (member !== undefined && ts.isIdentifier(use) && (use.parent as ts.AccessExpression).expression === use)
+      this.unsupported.push(memberUse(use, `require.${member}`));
+    else this.passesRequire = true;
   }
 
   /** The file's text with its calls linked. `linked`: a specifier to the one under which the file imports its loader. */
   link(linked: ReadonlyMap<string, string>): string {
-    const { source, requires, isPassed } = this;
+    const { source, requires } = this;
     const aborts = new Aborts(source);
-    const dependency = freshName(source, "__cjs_dep");
-    const loaders = new Map([...linked.keys()].map((specifier, index) => [specifier, `${dependency}${index}`]));
     const require = freshName(source, "__cjs_require");
-    const uses = { requires, passesRequire: isPassed, passedSpecifiers: new Set<string>() };
-    const requireText = requireFunction(require, uses, loaders, aborts);
-    const members = isPassed ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
-    const imports = [...linked].map(
-      ([specifier, loader]) =>
-        `import { ${LOADER_EXPORT} as ${loaders.get(specifier)!} } from ${JSON.stringify(loader)};\n`,
-    );
-    const edits = [
-      ...[...this.creations].map((creation) => replacement(creation, require)),
-      ...requires.map(({ specifier, call }) =>
-        loaders.has(specifier) ? requireEdit(call, loaders.get(specifier)!) : replacement(call.expression, require),
-      ),
-    ];
-    const text = applyEdits(source.text, edits).replace(/^#!/, "//");
-    return `${imports.join("")}${[...aborts.functions.values()].join("")}${requireText}${members}${text}`;
+    const { loaders, imports, edits } = linkRequireCalls(source, requires, linked, require);
+    const called = new Set<ts.Expression>(requires.map(({ call }) => call.expression));
+    const text = applyEdits(source.text, [
+      ...edits,
+      ...[...this.creations].filter((made) => !called.has(made)).map((made) => replacement(made, require)),
+      ...this.unsupported.map((use) => aborts.edit(use)),
+    ]);
+    const requireText = requireFunction(require, this, loaders, aborts);
+    const members = this.passesRequire ? `${require}.resolve = ${aborts.name("require.resolve")};\n` : "";
+    // The loaders last: ES modules are evaluated in the order of their imports, and the file's own come first.
+    return `${[...aborts.functions.values()].join("")}${requireText}${members}${text}\n${imports.join("")}`;
   }
 }

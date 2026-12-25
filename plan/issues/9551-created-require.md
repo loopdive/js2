@@ -25,12 +25,13 @@ binding" (2026-12-25, 448 files). The call of `createRequire` itself reads `impo
 
 ## Implementation Plan
 
-- `src/cjs-created-require.ts` (new): finds the calls of `createRequire(import.meta.url)` in an ES module and the calls
-  of the constants that hold their result, and links those to the loaders that a CommonJS file's `require` calls.
-- `src/cjs-module-loader.ts`: `requireFunction` takes the name and only what it reads, so both kinds of file share it, as
-  they share the edits and the aborts.
-- `src/resolve/cjs-loader-graph.ts`: the loader of `./x` is imported as `cjs:require:./x`, because the module may import
-  `./x` too, which is another module of the graph.
+- `src/cjs-created-require.ts` (new): finds the calls of `createRequire(import.meta.url)` in an ES module and what the
+  file does with their results, in the form a CommonJS file's uses of `require` have (`RequireUses`). Of a constant only
+  the file sees, every call by a literal name is linked to its loader; any other holder keeps a function `require`.
+- `src/cjs-module-loader.ts`: `linkRequireCalls` and `requireFunction` serve both kinds of file.
+- `src/resolve/cjs-loader-graph.ts`: `requiredModules` finds the modules for both. The loader of `./x` is imported as
+  `cjs:require:./x`, because the module may import `./x` too, which is another module of the graph. The loaders are
+  imported after the file's own imports: ES modules are evaluated in the order of their imports.
 
 ### Acceptance
 
@@ -41,4 +42,8 @@ binding" (2026-12-25, 448 files). The call of `createRequire` itself reads `impo
 
 ## Left out
 
-`createRequire` of another file, and a `require` that is passed on and called with a name: the program ends there by name.
+- `createRequire` of another file.
+- A name that is computed, or that reaches a held `require` other than as the first argument of a call of a name.
+- `require.resolve`, `.cache` and the other members: the program ends there by name.
+- `createRequire` read as a value (`createRequire ? … : …`): there is no such function in a compiled program, so it is
+  refused.
