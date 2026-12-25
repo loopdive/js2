@@ -325,6 +325,8 @@ function builtinGlobalFacts(
       !symbol.declarations?.length ||
       !symbol.declarations.every(
         (d) =>
+          // A lib's `process` beside the program's `globalThis.process = …`: neither binds the name.
+          d.getSourceFile().isDeclarationFile ||
           isGlobalPropertyWrite(d, id.text) ||
           (ts.isFunctionDeclaration(d) &&
             !!d.name &&
