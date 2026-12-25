@@ -57,6 +57,7 @@ const LIBRARY = `
     symbol: Symbol("s"),
     text: "shared",
     record: () => ({ a: 1, "b c": [1, 2] }),
+    parse: (text) => JSON.parse(text),
   };
 `;
 
@@ -96,6 +97,8 @@ const CASES: readonly (readonly [string, string])[] = [
   ["Object.create(null).made", "'library'"],
   ["(5n).own + Symbol('k').toString()", "'bigsymbol'"],
   ["(() => { const a = [1, 2]; a.push(3); return a.length + a[2] })()", "6"],
+  // (#9623) The library's parser starts with the names of the program, which the library's module does not hold.
+  [`(() => { const o = L.parse('{"mine":1,"shared":2,"\\\\u006dine":3}'); return o.mine + o.shared })()`, "5"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;
