@@ -13,6 +13,7 @@ import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { operandPlace } from "./call-operands.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
@@ -295,62 +296,17 @@ export function guardedBridge(block: Block, types: ReturnType<typeof indexPhysic
   return field?.mutable === false && field.type.kind === "i32";
 }
 
-// Walk backward over single-result expressions only. An unsupported producer
-// loses the edge. Nothing is evaluated here or moved across a call or branch.
+/** The local that operand `fromEnd` of the instruction at `ops[at]` reads (`operandPlace`), and where. */
 export function operand(
   ops: NeutralInstr[],
   at: number,
-  remaining: number,
+  fromEnd: number,
   signature: Signature,
   target: (o: NeutralInstr) => number | undefined,
 ) {
-  for (let i = at - 1; i >= 0 && i >= at - 96; i--) {
-    const op = ops[i]!;
-    if (remaining === 1) return op.op === "local.get" ? { local: op.index, at: i } : undefined;
-    switch (op.op) {
-      case "local.get":
-      case "global.get":
-      case "i32.const":
-      case "f64.const":
-      case "i64.const":
-      case "object.null":
-        remaining--;
-        break;
-      case "record.get":
-      case "local.tee":
-      case "object.as":
-      case "object.is":
-      case "object.is_null":
-      case "object.non_null":
-      case "integer.box":
-      case "i32.eqz":
-      case "f64.convert_i32_s":
-        break;
-      case "sequence.get":
-      case "i32.and":
-      case "i32.ne":
-      case "i32.eq":
-      case "i32.add":
-        remaining++;
-        break;
-      case "if":
-        if (op.blockType.kind !== "val") return;
-        break;
-      case "block":
-        if (op.blockType.kind !== "val") return;
-        remaining--;
-        break;
-      case "call": {
-        const id = target(op);
-        const sig = id === undefined ? undefined : signature(id);
-        if (sig?.results.length !== 1) return;
-        remaining += sig.params.length - 1;
-        break;
-      }
-      default:
-        return;
-    }
-  }
+  const place = operandPlace(ops, at, fromEnd, signature, target);
+  const read = place === undefined ? undefined : ops[place];
+  return place !== undefined && read?.op === "local.get" ? { local: read.index, at: place } : undefined;
 }
 
 // Preserve a copied receiver only where the copy dominates. A shared

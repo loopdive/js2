@@ -3,7 +3,8 @@
 
 const REPLACED = ["\\b", "\\t", "\\n", "\\x0B", "\\f", "\\r"];
 /** The two hexadecimal digits of `byte`. */
-export const byteText = (byte: number): string => (byte < 16 ? "0" : "") + byte.toString(16);
+const HEX_DIGITS = "0123456789abcdef";
+export const byteText = (byte: number): string => HEX_DIGITS.charAt(byte >> 4) + HEX_DIGITS.charAt(byte & 15);
 const escaped = (code: number): string =>
   code === 92 ? "\\\\" : code >= 8 && code <= 13 ? REPLACED[code - 8] : `\\x${byteText(code).toUpperCase()}`;
 const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
@@ -19,7 +20,8 @@ export function escapeText(text: string, quote: number): string {
     if (code === quote) written = `\\${text[i]}`;
     else if (code < 32 || code === 92 || (code > 126 && code < 160)) written = escaped(code);
     else if (isHighSurrogate(code) && isLowSurrogate(text.charCodeAt(i + 1))) i++;
-    else if (isHighSurrogate(code) || isLowSurrogate(code)) written = `\\u${code.toString(16)}`;
+    else if (isHighSurrogate(code) || isLowSurrogate(code))
+      written = `\\u${byteText(code >> 8)}${byteText(code & 255)}`;
     if (written === undefined) continue;
     result += text.slice(start, i) + written;
     start = i + 1;
