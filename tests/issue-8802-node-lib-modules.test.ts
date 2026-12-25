@@ -8,6 +8,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import vm from "node:vm";
 import { types as nodeTypes } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -335,6 +336,26 @@ describe("#8802 js2's bindings", () => {
       for (const offset of [-9, -3, 0, 1, 4, 8, 99]) {
         const real = forward ? bytes.indexOf("cab", offset) : bytes.lastIndexOf("cab", offset);
         expect(buffer.indexOfString(view, "cab", offset, 1, forward, view.length)).toBe(real);
+      }
+  });
+
+  it("decodes characters that a chunk cuts, in every encoding, as Node's string_decoder does", () => {
+    const files = { a: `internalBinding('buffer'); module.exports = internalBinding('string_decoder');` };
+    const { decode, flush, encodings, kSize, kEncodingField, kMissingBytes } = load(files, "a").require("a");
+    const bytes = [0x61, 0x80, 0xc2, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0xd8, 0x3d, 0xde, 0xff, 0x00];
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % n;
+    for (const encoding of ["utf8", "utf16le", "base64", "base64url", "hex", "latin1", "ascii"] as const)
+      for (let round = 0; round < 200; round++) {
+        const node = new StringDecoder(encoding);
+        const state = Buffer.alloc(kSize);
+        state[kEncodingField] = encodings.indexOf(encoding);
+        for (let chunks = 1 + random(5); chunks > 0; chunks--) {
+          const chunk = Buffer.from(Array.from({ length: random(7) }, () => bytes[random(bytes.length)]!));
+          expect(decode(state, chunk)).toBe(node.write(chunk));
+          expect(state[kMissingBytes]).toBe((node as unknown as { lastNeed: number }).lastNeed);
+        }
+        expect(flush(state)).toBe(node.end());
       }
   });
 });
