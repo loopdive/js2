@@ -6,11 +6,11 @@
     "jsInCore": 0
   },
   "counts": {
-    "total": 106,
-    "neutral": 60,
+    "total": 107,
+    "neutral": 61,
     "js": 43,
     "unresolved": 3,
-    "core": 63,
+    "core": 64,
     "dialect": 43,
     "jsInCore": 0,
     "residuals": 8
@@ -569,6 +569,13 @@
       "declaredAt": "src/ir/core/nodes.ts#IrInstrObjectSet",
       "why": "Static field write by name. The JS `[[Set]]` path is `dyn.member_set`, which is in the dialect.",
       "evidence": ["src/ir/core/nodes.ts#f4cfaf82cb78", "src/ir/core/dialect/js.ts#9b1a67fe2db2"]
+    },
+    "object.temporary": {
+      "verdict": "neutral",
+      "where": "core",
+      "declaredAt": "src/ir/core/nodes.ts#IrInstrObjectTemporary",
+      "why": "Says how long an object lives, for a backend that manages memory itself. It reads nothing and runs nothing.",
+      "evidence": ["src/ir/core/nodes.ts#9cfb04a6992d"]
     },
     "raw.wasm": {
       "verdict": "neutral",
