@@ -15,20 +15,35 @@ import { ts } from "../../../ts-api.js";
 import { finallyBlocksOf, type JumpKind, jumpsTo, leavesEarly } from "../../control-flow/jumps.js";
 import { isInside } from "../loop-shape.js";
 import { beforeAllocation, beforeGrowth, type Change, changedIn } from "./changes.js";
-import { type Claim, followsFrom, isAboutTheSame, isEvident, type Quantity, quantitiesOf, ZERO } from "./claims.js";
+import {
+  type Claim,
+  followsFrom,
+  isAboutTheSame,
+  isEvident,
+  type Length,
+  type Quantity,
+  quantitiesOf,
+  slackBefore,
+  ZERO,
+} from "./claims.js";
 import { followsFromCondition } from "./conditions.js";
 import { conditionOf, headOf, isLoopOverValues, leavesInArm, runsInOrder, startsWith } from "./control-flow.js";
-import { operands } from "./operands.js";
+import { changesOfProducts, linearValues } from "./linear.js";
+import { type Operand, operands } from "./operands.js";
 import { valueClaims, type ValueSources } from "./values.js";
 
 export interface IndexProgram extends ValueSources {
   /** Everything that may change the quantity, `undefined` if that is not known. */
   readonly changesOf: (quantity: Quantity) => readonly Change[] | undefined;
+  /** (#9337) What the calls of its function pass for a parameter, `undefined` if some call is not known. */
+  readonly argumentsOf: (declaration: ts.Declaration) => readonly ts.Expression[] | undefined;
+  /** The code that uses the array which is `length` long. */
+  readonly usesOf: (length: Length) => ts.Node;
   /** How many elements `loop` surely adds to the array that is `length` long, unless it takes some away. */
-  readonly leastGrowth: (loop: ts.IterationStatement, length: Quantity) => number;
+  readonly leastGrowth: (loop: ts.IterationStatement, length: Length) => number;
 }
 
-type IsWithin = (access: ts.ElementAccessExpression, length: Quantity, greatest: Quantity, slack: number) => boolean;
+type IsWithin = (access: ts.ElementAccessExpression, length: Length, greatest: Quantity, slack: number) => boolean;
 
 export interface IndexProof {
   /**
@@ -46,11 +61,12 @@ const MOST_DEPTH = 200;
 const MOST_ROUNDS = 3;
 
 export function indexProof(program: IndexProgram): IndexProof {
-  const isQuantityChangedIn = changedIn(program.changesOf);
-  const proofs = new Map<Quantity, ReturnType<typeof proofFor>>();
+  const changesOf = changesOfProducts(program.changesOf);
+  const isQuantityChangedIn = changedIn(changesOf);
+  const proofs = new Map<Length, ReturnType<typeof proofFor>>();
   return {
     isWithin(access, length, greatest, slack) {
-      if (!proofs.has(length)) proofs.set(length, proofFor(program, isQuantityChangedIn, length));
+      if (!proofs.has(length)) proofs.set(length, proofFor({ ...program, changesOf }, isQuantityChangedIn, length));
       return proofs.get(length)!(access, greatest, slack);
     },
   };
@@ -60,10 +76,11 @@ export function indexProof(program: IndexProgram): IndexProof {
 function proofFor(
   program: IndexProgram,
   isQuantityChangedIn: ReturnType<typeof changedIn>,
-  length: Quantity,
+  length: Length,
 ): (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean {
-  const values = valueClaims(program, length);
-  const { changesOf, leastGrowth } = program;
+  const { argumentsOf, changesOf, leastGrowth, usesOf } = program;
+  const linears = linearValues(usesOf(length), program.quantityOf, changesOf);
+  const values = valueClaims(program, linears, length);
   let steps = 0;
   let depth = 0;
   const deeper = (asked: () => boolean): boolean => {
@@ -73,8 +90,8 @@ function proofFor(
     depth--;
     return answer;
   };
-  /** The claims that count as proven at the head of a loop while the loop is looked at. */
-  const assumed = new Map<ts.IterationStatement, Claim[]>();
+  /** The claims that count as proven at the head of a loop or function while its other ways in are looked at. */
+  const assumed = new Map<ts.IterationStatement | ts.FunctionLikeDeclaration, Claim[]>();
 
   /** The claims that the current proof did not find to hold before a node. */
   const refuted = new Map<ts.Node, Claim[]>();
@@ -110,6 +127,7 @@ function proofFor(
       return at > 0 ? holdsAfter(declarations[at - 1]!, claim) : holdsBefore(parent, claim);
     }
     if (startsWith(parent, node)) return holdsBefore(parent, claim);
+    if (ts.isFunctionDeclaration(parent)) return holdsAtStart(parent, claim);
     if (!runsInOrder(parent)) return false;
     // The operands before this one have been evaluated.
     const isChangedBefore = ts.forEachChild(parent, (part) => part.pos < node.pos && isChangedIn(part, claim));
@@ -139,7 +157,7 @@ function proofFor(
   const holdsBehind = (condition: ts.Expression, isMet: boolean, claim: Claim): boolean =>
     isEvident(claim) ||
     (!isChangedIn(condition, claim) &&
-      (followsFromCondition(values, condition, isMet, claim, operandOf(condition).holds) ||
+      (followsFromCondition(values, linears, condition, isMet, claim, operandOf(condition).holds) ||
         holdsBefore(condition, claim)));
 
   const holdsInLoop = (node: ts.Node, loop: ts.IterationStatement, claim: Claim): boolean => {
@@ -161,19 +179,35 @@ function proofFor(
     isLoopOverValues(loop) &&
     (isChangedIn(loop.initializer, claim) ||
       quantitiesOf(claim).some(
-        (quantity) => quantity.kind !== "zero" && isInside(quantity.declaration, loop.initializer),
+        (quantity) => "declaration" in quantity && isInside(quantity.declaration, loop.initializer),
       ));
 
+  /** (#9337) What holds for a parameter when `fn` starts, holds for what each call passes. */
+  const holdsAtStart = (fn: ts.FunctionDeclaration, claim: Claim): boolean => {
+    const [parameter, ...others] = quantitiesOf(claim).filter((quantity) => quantity !== ZERO);
+    if (parameter?.kind !== "variable" || others.length > 0 || parameter.declaration.parent !== fn) return false;
+    const passed = argumentsOf(parameter.declaration);
+    const holdsFor = (argument: ts.Expression): boolean =>
+      holdsForValue(operandOf(argument, argument.parent), parameter, claim);
+    return passed !== undefined && provenWithItself(fn, claim, () => passed.every(holdsFor));
+  };
+
   /** Whenever the loop's condition, or a body without one, is about to run. */
-  const holdsAtHead = (loop: ts.IterationStatement, claim: Claim): boolean => {
-    if (isEvident(claim)) return true;
+  const holdsAtHead = (loop: ts.IterationStatement, claim: Claim): boolean =>
+    isEvident(claim) || provenWithItself(loop, claim, () => holdsOnEntry(loop, claim) && holdsAfterEach(loop, claim));
+  /** Whether `claim` is proven at the head of `loop`, where it counts as proven for every earlier time it was reached. */
+  const provenWithItself = (
+    loop: ts.IterationStatement | ts.FunctionLikeDeclaration,
+    claim: Claim,
+    proof: () => boolean,
+  ): boolean => {
     const known = assumed.get(loop) ?? [];
     const alike = known.filter((other) => isAboutTheSame(claim, other));
     if (alike.some((other) => followsFrom(claim, other))) return true;
     // Each time round the claim got stricter.
     if (alike.length === MOST_ROUNDS) return false;
     assumed.set(loop, [...known, claim]);
-    const holds = holdsOnEntry(loop, claim) && holdsAfterEach(loop, claim);
+    const holds = proof();
     assumed.set(loop, known);
     return holds;
   };
@@ -246,22 +280,27 @@ function proofFor(
     return isLeftByCondition && holdsAtJumps(loop, ts.SyntaxKind.BreakStatement, claim);
   };
 
-  const holdsAfterChange = (changed: Quantity, change: Change, claim: Claim): boolean => {
-    const { node } = change;
-    if (claim.kind === "integer") {
-      if (change.kind === "step") return holdsAfterParts(node, claim);
-      return change.kind === "value" && isInteger(storedBy(change));
-    }
+  /** What `claim` says of `changed`, once that holds `value`. */
+  const holdsForValue = (value: Operand, changed: Quantity, claim: Claim): boolean => {
+    if (claim.kind === "integer") return isInteger(value);
     const { least, greatest, slack } = claim;
     if (least === greatest) return false;
-    const isGreatest = greatest === changed;
+    return greatest === changed ? isAtLeast(value, least, slack) : isAtMost(value, greatest, slack);
+  };
+  const holdsAfterChange = (changed: Quantity, change: Change, claim: Claim): boolean => {
+    const { node } = change;
+    if (change.kind === "value") return holdsForValue(storedBy(change), changed, claim);
+    if (claim.kind === "integer") return change.kind === "step" && holdsAfterParts(node, claim);
+    const { least, greatest, slack } = claim;
+    if (least === greatest) return false;
     switch (change.kind) {
       case "unknown":
         return false;
-      case "value":
-        return isGreatest ? isAtLeast(storedBy(change), least, slack) : isAtMost(storedBy(change), greatest, slack);
       case "step":
-        return holdsAfterParts(node, beforeGrowth(claim, changed, { least: change.by, most: change.by }));
+        return holdsAfterParts(node, {
+          ...claim,
+          slack: slackBefore(slack, least === changed ? change.by : -change.by),
+        });
       case "resizes":
         return holdsAfterParts(node, beforeGrowth(claim, changed, change));
       case "allocates":
@@ -269,7 +308,7 @@ function proofFor(
       case "stores": {
         // The length becomes `index + 1` if it was less.
         const index = operandOf(change.index, node);
-        return isGreatest
+        return greatest === changed
           ? isAtLeast(index, least, slack + 1) || holdsAfterParts(node, claim)
           : isAtMost(index, greatest, slack - 1) && holdsAfterParts(node, claim);
       }

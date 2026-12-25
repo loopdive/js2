@@ -2,7 +2,8 @@
 /** (#9238) What a condition says about variables and lengths where it was met, or where it failed. */
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
 import { ts } from "../../../ts-api.js";
-import { type Claim, type Holds, type Quantity, ZERO } from "./claims.js";
+import { type Claim, type Holds, type Linear, type Quantity, slackBefore } from "./claims.js";
+import type { LinearValues } from "./linear.js";
 import type { ValueClaims } from "./values.js";
 
 /** `less < more`, or `less <= more`. */
@@ -49,7 +50,8 @@ function* comparisonsOf(condition: ts.Expression, isMet: boolean): Iterable<Comp
 
 /** Whether `claim` follows from `condition`, which was `isMet`. `holds` answers for the place before the condition. */
 export function followsFromCondition(
-  { linear, isAtMost, isAtLeast, isInteger }: ValueClaims,
+  { isAtMost, isAtLeast, isInteger }: ValueClaims,
+  { linearsOf }: LinearValues,
   condition: ts.Expression,
   isMet: boolean,
   claim: Claim,
@@ -58,26 +60,30 @@ export function followsFromCondition(
   if (claim.kind === "integer") return false;
   const { least, greatest, slack } = claim;
   const isWhole = (quantity: Quantity): boolean =>
-    quantity.kind !== "variable" || holds({ kind: "integer", variable: quantity });
+    quantity.kind === "product"
+      ? quantity.factors.every((factor) => isWhole(factor.quantity))
+      : quantity.kind !== "variable" || holds({ kind: "integer", variable: quantity });
   const follows = ({ less, more, isStrict, isMet }: Comparison): boolean => {
-    const below = linear(less) ?? linearOfSquare(less);
-    if (below?.quantity === least && (isMet || isInteger(more, holds))) {
-      const step = isStrict && isWhole(least) && isWhole(greatest) ? 1 : 0;
-      if (isAtMost(more, greatest, slack + below.offset + step, holds)) return true;
+    const strictStep = isStrict && !Number.isInteger(slack) ? 0.5 : 0;
+    const below = [...linearsOf(less), ...rootOf(less)].find(({ quantity }) => quantity === least);
+    if (below && (isMet || isInteger(more, holds))) {
+      const areWhole = isWhole(least) && isWhole(greatest);
+      const most = areWhole ? Math.floor(slack) + (isStrict ? 1 : 0.5) : slack + strictStep;
+      if (isAtMost(more, greatest, areWhole ? most + below.offset : slackBefore(most, -below.offset), holds))
+        return true;
     }
-    const above = linear(more);
-    if (above?.quantity !== greatest || !(isMet || isInteger(less, holds))) return false;
-    const step = isStrict && isInteger(less, holds) && isWhole(greatest) ? 1 : 0;
-    return isAtLeast(less, least, slack - above.offset + step, holds);
+    const above = linearsOf(more).find(({ quantity }) => quantity === greatest);
+    if (!above || !(isMet || isInteger(less, holds))) return false;
+    const step = isStrict && isInteger(less, holds) && isWhole(greatest) ? 1 : strictStep;
+    return isAtLeast(less, least, slackBefore(slack + step, above.offset), holds);
   };
   /** `i * i` is no smaller than the integer `i`. */
-  const linearOfSquare = (value: ts.Expression) => {
-    const node = skipOuterExpressions(value);
-    if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.AsteriskToken) return undefined;
-    const [left, right] = [linear(node.left), linear(node.right)];
-    const isSquare = left && left.quantity === right?.quantity && left.offset === 0 && right.offset === 0;
-    return isSquare && left.quantity !== ZERO && isWhole(left.quantity) ? left : undefined;
-  };
+  const rootOf = (square: ts.Expression): readonly Linear[] =>
+    linearsOf(square).flatMap(({ quantity }) => {
+      const [root, other] = quantity.kind === "product" && quantity.factors.length === 2 ? quantity.factors : [];
+      const isSquare = root && root.quantity === other!.quantity && root.offset === 0 && other!.offset === 0;
+      return isSquare && isWhole(root.quantity) ? [root] : [];
+    });
   for (const comparison of comparisonsOf(condition, isMet)) if (follows(comparison)) return true;
   return false;
 }

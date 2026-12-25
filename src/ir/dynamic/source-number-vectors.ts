@@ -176,6 +176,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isNumber: (value) => isNumber(value),
     otherWrites,
     isPristineGlobal,
+    calls,
   });
   const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
