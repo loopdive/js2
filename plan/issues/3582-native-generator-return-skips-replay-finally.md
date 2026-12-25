@@ -1,9 +1,10 @@
 ---
 id: 3582
 title: "Native generator: `return v` inside try/finally SKIPS the finally (silent wrong answer, standalone/wasi)"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-07-24
-updated: 2026-07-24
+updated: 2026-12-25
 priority: high
 feasibility: medium
 task_type: bug
@@ -125,3 +126,7 @@ Extend `tests/issue-2864-standalone-generator-carrier.test.ts` (or a new
 asserted. test262: `test/language/statements/return/**` and
 `test/language/statements/generators/**` shapes that pair `return` with
 `finally`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3582.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

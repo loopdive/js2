@@ -1,9 +1,10 @@
 ---
 id: 7502
 title: "Array destructuring defaults: wrong answers left after #7473"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -67,3 +68,7 @@ Notes per sub-cause, from the #7473 investigation:
 - Every row answers like node on both targets.
 - Pin tests that fail on main.
 - JS-environment output byte-identical except for programs with these shapes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7502.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with `3e95fe7f06` (2026-11-28).

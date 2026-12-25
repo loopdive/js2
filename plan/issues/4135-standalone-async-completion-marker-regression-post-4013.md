@@ -1,10 +1,11 @@
 ---
 id: 4135
 title: "REGRESSION (#4013): 264 standalone async tests stop signalling completion — 121 were passing; 119 of those 121 use no dynamic code"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-03
-updated: 2026-08-03
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -126,3 +127,7 @@ grep -c 'async completion marker not observed' test262-standalone-current.jsonl 
 ```
 
 Bisect by fetching the same file at the baselines commits in the table above.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25; covered by `test262/test/language/statements/for-await-of/async-gen-dstr-const-async-obj-ptrn-rest-getter.js` (8 rows still miss the completion marker, down from 274).

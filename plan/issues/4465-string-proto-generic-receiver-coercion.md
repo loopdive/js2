@@ -1,11 +1,12 @@
 ---
 id: 4465
 title: "ES5 standalone: String.prototype generic-method family — non-string receivers and argument-coercion order (34-row bucket)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 assignee: ttraenkler/dev-4465
 created: 2026-08-15
-updated: 2026-08-15
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -292,3 +293,7 @@ constructor) — 6 rows. Owner: runtime-eval / core-semantics.
 
 Row accounting: 5 fixed + R1 5 + R2 4 + R3 1 + R4 1 + R5 1 + R6 1 + R7 1 +
 R8 2 + G5 6 = 27 residual + 5 fixed + the 2 R8 rows counted once = 34.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `c005390767` (2026-08-15).

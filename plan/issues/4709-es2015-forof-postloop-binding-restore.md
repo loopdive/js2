@@ -1,10 +1,11 @@
 ---
 id: 4709
 title: "ES2015 for-of restores the outer lexical head binding after the loop"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -142,3 +143,7 @@ After merging upstream/main at `21c94b707` (merge commit
 `9dfe9b256`), the same focused Vitest file passed 3/3, the five-row Test262
 set above passed 5/5, TypeScript type-checking passed, and targeted Biome
 lint passed.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4974 (`e0464b46b2`, 2026-08-26); the test262 file it names passes in the standalone baseline of 2026-12-25.

@@ -1,10 +1,11 @@
 ---
 id: 3979
 title: "Calling a function stored in a MIXED-type array literal silently returns `null` instead of invoking it"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-12
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -106,3 +107,7 @@ enough for the selected Lodash QUnit registry. The literal tuple forms above
 remain broken: both `[1, () => 7][1]()` and `[[1, () => 7]][0][1]()` return 0
 instead of 7. The regression file records those two as explicit expected
 failures; this issue is not resolved by the npm-suite integration work.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3979.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `b4183bbb0c` (2026-08-04).

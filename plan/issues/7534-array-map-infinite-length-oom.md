@@ -1,10 +1,11 @@
 ---
 id: 7534
 title: "Array.prototype.map on `{ length: \"Infinity\" }` exhausts the heap instead of throwing a catchable RangeError"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -146,3 +147,7 @@ diff --git a/tests/test-1022-regression.test.ts b/tests/test-1022-regression.tes
    });
  });
 ```
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7467 (`28f36ca99f`, 2026-11-27); 13 of the 13 test262 files it names pass in the standalone baseline of 2026-12-25.

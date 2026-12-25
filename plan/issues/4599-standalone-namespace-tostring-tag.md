@@ -1,10 +1,11 @@
 ---
 id: 4599
 title: "STANDALONE: `String(Math)` / `Object.prototype.toString.call(Math)` answer `[object Object]`, want `[object Math]` — a working identity-tag fix exists but is gated on unifying __to_primitive's hardcoded constant with the real classifier"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-21
-updated: 2026-08-21
+updated: 2026-12-25
 priority: low
 horizon: m
 feasibility: medium
@@ -56,3 +57,7 @@ A patch of the classifier half existed at
 NOT durable) — re-derivable from the description above: identity test against
 the `__builtin_Math`/`__builtin_JSON` singletons in the §20.1.3.6 chain, ahead
 of the plain-`$Object` arm.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4599.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

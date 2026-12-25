@@ -1,11 +1,11 @@
 ---
 id: 4208
 title: "Operator abstract-ops are lowered from the STATIC type: ToNumber / ToPrimitive / Type() are skipped for string, wrapper and `{valueOf}` operands — 59 ES5 files, `1 === true` answers true"
-status: in-progress
+status: ready
 completed_slice: "S1, S2, the first S3/S7 OrdinaryToPrimitive slice, and S4 wrapper loose equality — 2026-08-13"
 sprint: current
 created: 2026-08-07
-updated: 2026-08-13
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -687,3 +687,7 @@ S3/S5/S6/S7 operator families.
 - `pnpm run typecheck`: pass.
 - `pnpm run check:ir-fallbacks`: pass; no unintended, post-claim, or
   module-level fallback increase.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-13. The open points above are unchanged.
