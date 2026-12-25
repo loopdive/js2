@@ -1333,6 +1333,7 @@ export function requireCompletedNativeRuntimeSlots(
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
           set,
+          define: intrinsicIndex("js.object.define-element-data"),
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
