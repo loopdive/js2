@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
-import type { CompileOptions } from "../index.js";
-import { usesIrPath } from "../ir-option/default-path.js";
-import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../resolve.js";
-import { resolveCjsLoaderGraph } from "./cjs-loader-graph.js";
+import type { CompileOptions } from "./index.js";
+import { usesIrPath } from "./ir-option/default-path.js";
+import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
+import { resolveCjsLoaderGraph } from "./resolve/cjs-loader-graph.js";
 
 /**
  * The files of a project, read from disk by following its imports; `failures` names those that are wrong. (#9350) For the

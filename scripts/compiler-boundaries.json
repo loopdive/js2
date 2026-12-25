@@ -20137,7 +20137,7 @@
       "nextBoundary": "Resolver-time module graph (#8815); moves with src/cjs-rewrite.ts and src/resolve.ts when the frontend/orchestration split lands."
     },
     {
-      "path": "src/resolve/project.ts",
+      "path": "src/project-resolution.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",

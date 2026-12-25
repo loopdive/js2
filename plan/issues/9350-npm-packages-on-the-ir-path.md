@@ -39,7 +39,7 @@ files:
 
 ## Implementation Plan
 
-- `src/resolve/project.ts` (new, taken out of `src/index.ts`): the project graph of either path; the IR path asks
+- `src/project-resolution.ts` (new, taken out of `src/index.ts`): the project graph of either path; the IR path asks
   `resolveCjsLoaderGraph`, except with `resolve.consumerDrivenBarrels`, which only `resolveAllImports` applies.
 - `src/resolve/cjs-loader-graph.ts`: a `require` in an ES module or a TypeScript file goes through the existing
   `rewriteCjsRequire`; a CommonJS entry of a project stays the module whose exports the program has. A JSON file is a
