@@ -1,11 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
-import { TIMER_LIBRARY } from "../compiler/timer-library.js";
+import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
+import { intlLibrary } from "../compiler/intl-library.js";
+import { joinWebLibrary } from "../compiler/web-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   type DemandedLibraries,
   demandedLibraries,
+  parsedDynamicCode,
   markLibrarySources,
+  missesLibraryGlobal,
   type RealmLibrarySupply,
   type SourceSupply,
   withLibrarySources,
@@ -626,7 +630,10 @@ function present(
     markLibrarySources(ast.sourceFiles, analysis.libraries);
     // The places of a text that evals were written into are its own.
     if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
-    return withoutDiagnostics(markedAsWritten(ast, analysis.writtenOver), isPrivateChainDiagnostic);
+    return withoutDiagnostics(
+      markedAsWritten(ast, analysis.writtenOver),
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(analysis.libraries, diagnostic),
+    );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
   const { files: parserFiles, ast: suppliedAst } = linkedGraph(
@@ -699,23 +706,27 @@ function presentWithTexts(
       "identifier uses the reserved dynamic-function prefix",
     );
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (demanded: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
-    const { sources, compiled } = demanded;
-    joins(sources);
-    const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
-    const programAst = sources.length ? analyze(programFiles) : analyzedAst;
+  const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
+    const libraries = joinWebLibrary(sources);
+    joins(libraries);
+    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
     );
   };
   // The libraries are JavaScript.
-  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts);
-  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library, and (#8759)
-  // no source library joins a program on a compiled one.
-  const inspection = options.allowJs && !demanded.compiled ? consoleLibrary(analyzedAst) : undefined;
-  if (inspection === undefined) return compileWith(demanded);
-  if (holdsNodeLibrary(analyzedAst)) return compileWith({ sources: [...demanded.sources, inspection] });
+  const dynamicCode = parsedDynamicCode(codeTexts);
+  const supplies = options.allowJs
+    ? [...GLOBAL_LIBRARIES, intlLibrary(analyzedAst, dynamicCode.map(({ code }) => code)), ...(options.realmLibraries ?? [])]
+    : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, dynamicCode);
+  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library. (#8759) No
+  // source library joins a program on a compiled one, (#9338) which then needs that one's text.
+  const beside = demanded.compiled ? demanded.asSources : demanded.sources;
+  const inspection = options.allowJs && beside ? consoleLibrary(analyzedAst) : undefined;
+  if (!beside || !inspection) return compileWith(demanded);
+  if (holdsNodeLibrary(analyzedAst)) return compileWith({ sources: [...beside, inspection] });
   const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
   try {
     const result = compileWith(demanded, aborts.meet);
@@ -723,7 +734,7 @@ function presentWithTexts(
   } catch (error) {
     if (!aborts.met) throw error;
   }
-  const inspecting = compileWith({ sources: [...demanded.sources, inspection] });
+  const inspecting = compileWith({ sources: [...beside, inspection] });
   return inspecting.success ? inspecting : compileWith(demanded);
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */

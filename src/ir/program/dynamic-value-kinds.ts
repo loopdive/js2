@@ -384,6 +384,10 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
+  readonly isCommand?: true;
+  /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
+  readonly yieldsToHost?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }
@@ -403,8 +407,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
- * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
+ * `Promise`, whose resolving functions the program calls as values, or (#8347) may build an argument list from an array-like
  * (`argumentLists`), which the dispatcher's list loop reads through the caller, (#8361) makes a lazy iterator, whose
  * `next` only the caller runs, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]] and (#8254) a revocation
  * function.
@@ -416,7 +419,6 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   holdsDisposableStacks(objects.realmFamilies) ||
-  objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.realmFamilies.has("lazyIterator") ||
   objects.argumentLists === true;

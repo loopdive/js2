@@ -42,7 +42,8 @@ import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-pro
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
-import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
+import { irUnitFuncRef } from "../core/callable-bindings.js";
+import { forInPlanOf } from "./source-for-in-plans.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -76,7 +77,6 @@ import {
   unchangedGlobalMember,
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
-import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
 import {
   holdsFamily,
   iteratesByProtocol,
@@ -109,7 +109,6 @@ import {
   stripParens,
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
-import { PREPARED_FOR_IN_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { scriptVarEntries } from "../realm-library/demand.js";
@@ -174,24 +173,6 @@ const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "jso
 const needsSharedFunctions = ({ sitesOf }: DynamicImports, { held, costs }: ProgramFacts): boolean =>
   sitesOf.size > 0 ||
   REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects: held, catches: costs.catches }, family));
-/**
- * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
- * per-visit liveness.
- */
-const FOR_IN_PLAN = Object.freeze({
-  keys: irIntrinsicFuncRef("js.object.for-in-keys"),
-  len: irIntrinsicFuncRef("js.object.key-list-length"),
-  get: irIntrinsicFuncRef("js.object.key-list-get"),
-  has: irIntrinsicFuncRef("js.object.has"),
-});
-/** (#9343) The object to walk of a receiver typed as a string, for which `programObjects` holds the String object. */
-const STRING_FOR_IN = Object.freeze({ object: irRuntimeFuncRef(PREPARED_FOR_IN_OBJECT) });
-/** (#9116) {@link FOR_IN_PLAN} where a proxy may be on the receiver's prototype chain. */
-const PROXY_FOR_IN_PLAN = Object.freeze({
-  ...FOR_IN_PLAN,
-  keys: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-keys")),
-  has: irRuntimeFuncRef(SHARED_OBJECT_OPERATION.helperOf("for-in-visits")),
-});
 
 /** Canonical any identity excludes TypeScript's separate error-any recovery type. */
 export function checkerAny(checker: ts.TypeChecker, node: ts.Node): IrType | undefined {
@@ -264,12 +245,6 @@ function ofUntypedParameter(checker: ts.TypeChecker, pattern: ts.ArrayBindingPat
   // An optional callback has a union with `undefined` as its type, which has no signatures of its own.
   return !contextual || !checker.getNonNullableType(contextual).getCallSignatures().length;
 }
-
-/** (#7377) The contracts of a for-in over `receiver`. */
-const forInPlanOf = (checker: ts.TypeChecker, proxies: boolean) => (receiver: ts.Expression) => ({
-  ...(proxies ? PROXY_FOR_IN_PLAN : FOR_IN_PLAN),
-  ...(mayBeString(checker.getTypeAtLocation(receiver)) ? STRING_FOR_IN : {}),
-});
 
 /** (#8496) `programObjects`' `onlyRegExpPatterns`. */
 const onlyRegExpPatternsOf =
@@ -599,7 +574,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
-    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
+    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`source-for-in-plans.ts`). */
     readonly dynamicForInPlan?: ReturnType<typeof forInPlanOf>;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
@@ -667,10 +642,21 @@ export interface DynamicSourceInput {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   /** (#7354 U) What the code that cannot be lowered does (`IrProgramSourceInput.unlowerableBodies`). */
   readonly unlowerableBodies?: Pick<AbortBodies, "throwsErrors">;
+  /** (#9157) The program runs as a command of its host. */
+  readonly isCommand?: boolean;
+  /** (#9257) The program returns to its host instead of waiting for a timer. */
+  readonly yieldsToHost?: boolean;
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
   };
 }
+
+/** Whether the program's unsupported code throws errors, and how it ends and waits. */
+const failuresOf = ({ unlowerableBodies, isCommand, yieldsToHost }: DynamicSourceInput) => ({
+  throwsErrors: unlowerableBodies?.throwsErrors,
+  isCommand,
+  yieldsToHost,
+});
 
 /**
  * The units that can own the program's shared functions (`shared-functions.ts`). A re-export-only entry has no
@@ -951,7 +937,7 @@ export function programDynamicContracts(
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
-      throwsErrors: input.unlowerableBodies?.throwsErrors,
+      ...failuresOf(input),
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
     wholeRuntime,
@@ -1110,7 +1096,10 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
       return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
     },
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
-    dynamicForInPlan: forInPlanOf(checker, objects.realmFamilies.has("proxy")),
+    dynamicForInPlan: forInPlanOf(
+      (node) => mayBeString(checker.getTypeAtLocation(node)),
+      objects.realmFamilies.has("proxy"),
+    ),
   }) satisfies ProgramDynamicContracts["resolver"];
 
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */

@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8920) What every environment needs to answer a finished closed program's questions with functions of the host. */
-import { inLiveShiftRange } from "../../wasm/physical/function-handles.js";
+import { commitDefinedFuncOrdinal, inLiveShiftRange, mintDefinedFunc } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
 import type { FuncHandle, ValType } from "../../wasm/model/instructions.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
-import type { Import, WasmFunction } from "../../wasm/model/module-records.js";
+import type { FuncTypeDef, Import, WasmFunction } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
+
+/** The export that starts a program whose instance does not. */
+export const START_UP = "__module_init";
 
 export interface HostFunction {
   readonly module: string;
@@ -48,6 +51,20 @@ export function importHostFunctions(module: PhysicalModuleStorage, hosts: readon
   return imports;
 }
 
+/** Adds a function to the module and answers its index. */
+export function defineFunction(
+  module: PhysicalModuleStorage,
+  name: string,
+  { params, results }: Pick<FuncTypeDef, "params" | "results">,
+  { locals, body }: Pick<WasmFunction, "locals" | "body">,
+): FuncHandle {
+  const handle = mintDefinedFunc(module);
+  commitDefinedFuncOrdinal(module, handle);
+  const typeIdx = module.types.push({ kind: "func", params, results }) - 1;
+  module.functions.push({ name, typeIdx, locals, body, exported: false });
+  return handle;
+}
+
 /** Gives the program's own function at `position` another body; nothing where the program has no such function. */
 export function replaceBody(
   { functions }: PhysicalModuleStorage,
@@ -68,8 +85,11 @@ export function position(
   return found[0];
 }
 
+/** Of a module, whatever its instructions. */
+type Functions = { readonly functions: readonly { readonly name: string }[] };
+
 /** Where the program's function for a contract of `host-time.ts` is. The realm it belongs to starts its name. */
-export const contractPosition = ({ functions }: PhysicalModuleStorage, contract: string): number | undefined =>
+export const contractPosition = ({ functions }: Functions, contract: string): number | undefined =>
   position(functions, contract, (name) => name.endsWith(`:${contract}`));
 
 /** The same for a program that still uses that function. */

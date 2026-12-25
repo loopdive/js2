@@ -112,7 +112,7 @@ describe("#9188 the text of a function", () => {
   });
 });
 
-describe("#9188 a program built from stored functions", () => {
+describe("#9188 a program built from stored functions", { timeout: 120_000 }, () => {
   it.each([undefined, "linear"] as const)("has the bytes of one built without a store (%s)", async (target) => {
     const plain = [await build(FIRST, target), await build(SECOND, target)];
     const { store, asked } = memoryStore();

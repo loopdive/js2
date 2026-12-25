@@ -58,7 +58,7 @@ import {
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
 import { TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
-import { AGENT_ENTRIES, AGENT_ENTRY_NAMES } from "../../shared/contracts/test262-agent-entries.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -96,6 +96,7 @@ import {
   type RealmFamily,
   type RealmObject,
   MAX_BYTE_LENGTH_KEY,
+  holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
 import { MAP_GROUP_BY, SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
@@ -354,15 +355,6 @@ const iteratesValue = (node: ts.Node): boolean => {
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
-/** js2's private entries whose name alone changes what a program needs. */
-const TELLING_ENTRIES: ReadonlySet<string> = new Set([...AGENT_ENTRY_NAMES, TRACK_REJECTIONS_ENTRY]);
-/** What the ones that a program `named` say of its agents and its rejections. */
-const entryFacts = (named: ReadonlySet<string>) => ({
-  schedulesAgents: named.has(AGENT_ENTRIES.scheduler),
-  cannotBlock: named.has(AGENT_ENTRIES.cannotBlock),
-  tracksRejections: named.has(TRACK_REJECTIONS_ENTRY),
-});
-
 /** The statics that run GetIterator on their first argument, by the family of their constructor. */
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   array: ["from", "fromAsync"],
@@ -488,6 +480,10 @@ export interface ProgramLane {
   readonly moduleNamespaces?: boolean;
   /** (#9021) Code that is not supported throws an Error. */
   readonly throwsErrors?: boolean;
+  /** (#9157) `ProgramObjects.isCommand`. */
+  readonly isCommand?: boolean;
+  /** (#9257) The program returns to its host instead of waiting: `ProgramObjects.yieldsToHost` where it has waiters. */
+  readonly yieldsToHost?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
   readonly mayReadIteratorMember?: (name: ts.Node) => boolean;
   /** (#9167) The wrappers of the primitives a value may be; without it all of them. */
@@ -689,6 +685,21 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
   NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
   !namesOwnKey(node.name, declaresMember);
 
+/** What the `identifiers` and `families` of a program say about how its agent runs. */
+const entryFacts = (
+  identifiers: ReadonlySet<string>,
+  families: ReadonlySet<RealmFamily>,
+  { isCommand = false, moduleNamespaces = false, yieldsToHost = false }: ProgramLane,
+) =>
+  whereTrue({
+    isCommand,
+    moduleNamespaces,
+    schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
+    cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
+    tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
+    yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
+  });
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -734,7 +745,7 @@ export function programObjects(
   const borrowsForString = () => borrowsArrayMethodForString(sourceFiles, lane.iteratesAsString);
   let computedRead = false;
   let resizableBuffers = false;
-  const namedEntries = new Set<string>();
+  const identifiers = new Set<string>();
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -781,7 +792,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
     resizableBuffers ||= namesLengthOption(node);
-    if (ts.isIdentifier(node) && TELLING_ENTRIES.has(node.text)) namedEntries.add(node.text);
+    if (ts.isIdentifier(node)) identifiers.add(node.text);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -985,11 +996,10 @@ export function programObjects(
       globalNames: globalNames === "all",
       queriesOwnKeys: listsOwnKeys || copiesProperties,
       redefinesRootProto,
-      ...entryFacts(namedEntries),
-      moduleNamespaces: lane.moduleNamespaces === true,
       rawJson: methodNames.rawJson(),
       recompilesRegExp: methodNames.recompilesRegExp(),
     }),
+    ...entryFacts(identifiers, realmFamilies, lane),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),
     ...newTargets.held(),

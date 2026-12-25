@@ -116,7 +116,12 @@ import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { rejectRemovedOptions, resolveCompileTargetProfile } from "./target-profile.js";
+import {
+  defersTopLevelInit,
+  preparedBackendTarget,
+  rejectRemovedOptions,
+  resolveCompileTargetProfile,
+} from "./target-profile.js";
 import { needsConsolePrelude } from "./compiler/console-prelude.js";
 import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
