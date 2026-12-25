@@ -160,7 +160,7 @@ const spellsErrorFunction = (node: ts.Identifier | ts.StringLiteralLike): boolea
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
-/** (#8903) A write of `o.__proto__` runs the root's setter, as a read runs its getter. */
+/** (#8903) A write of `o.__proto__` runs the root's setter, as a read runs its getter: the root holds both. */
 const accessesProto = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
   node.text === PROTO_KEY && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
 
@@ -385,8 +385,10 @@ function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]
   return operand !== undefined && stringTyped?.(operand) === true;
 }
 
+const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
+
 /**
- * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
+ * (#8588) An Annex B HTML method name or one of {@link PLAIN_KEY_METHODS} is common as a plain key: the member `name` names, written
  * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
  */
 function namesOwnKey(
@@ -395,7 +397,7 @@ function namesOwnKey(
 ): boolean {
   const access = name.parent;
   return (
-    (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
+    (isStringHtmlMethod(name.text) || PLAIN_KEY_METHODS.includes(name.text)) &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isStoreOnlyTarget(access) || declaresMember?.(name) === true)
@@ -637,7 +639,7 @@ function reserveObjectFamilies(
 ): void {
   // (#8213) A global function's value may be reached through an alias of the global object.
   if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
-    realmFamilies.add("function");
+    realmFamilies.add("function").add("globalFunction");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   for (const [family, ...implied] of IMPLIED_FAMILIES)
@@ -800,7 +802,9 @@ export function programObjects(
     }
     const written = writtenFamily(node, globals);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsHeldGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
+    // A written "function" is a global function read as a value.
+    if (written === "function" || readsHeldGlobalFunction(node, globals.isPristineGlobal))
+      realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
@@ -888,10 +892,7 @@ export function programObjects(
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.
-  // (#8903) It holds `__proto__`'s halves too.
-  const accessesPrototype = methods.reads(PROTO_KEY);
-  setsPrototypeOf ||= accessesPrototype;
-  if (rootless || derivedClasses || accessesPrototype) realmFamilies.add("object");
+  if (rootless || derivedClasses || methods.reads(PROTO_KEY)) realmFamilies.add("object");
   reserveImplicitFamilies(realmFamilies, lane, (name) => memberNames.has(name) || methods.reads(name));
   if (mathOwnProperties) realmFamilies.add("math");
   reserveObjectFamilies(realmFamilies, realmObjects, memberNames, globalObject);
@@ -973,7 +974,8 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     // A key built at run time names it too, where an object that has it can be read by one.
-    setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
+    setsPrototypeOf:
+      setsPrototypeOf || methods.reads(PROTO_KEY) || (computedRead && (escapes || realmFamilies.has("reflect"))),
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }

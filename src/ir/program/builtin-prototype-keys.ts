@@ -201,6 +201,10 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
+/** Whether a realm holds `name` of `Object.prototype` as a method, which its global object then answers to a bare name. */
+export const isObjectPrototypeMethod = (name: string): boolean =>
+  nativeObjectPrototypeMethod(name) !== undefined || objectPrototypeConversion(name) !== undefined;
+
 export { realmMethodId };
 export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
 /** (#8624) `name` as the name of a String.prototype method the realm runs, if it is one. */
@@ -317,7 +321,7 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * has an async function. (#8586) `keyedPromise`: the keyed Promise combinators' element functions', held where a Promise
  * program names one of those.
  * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator. (#8572)
- * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}). (#8361) `lazyIterator`: the
+ * `globalFunction`: the global functions held as values ({@link heldGlobalFunction}, `GLOBAL_FUNCTION_IDS`). (#8361) `lazyIterator`: the
  * iterators made over others, held where an iterator program names a method making one ({@link isLazyIteratorName}).
  */
 export type RealmFamily =
@@ -387,7 +391,7 @@ export const ITERATOR_OBJECT_FAMILIES = {
   RegExpString: "regexpStringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
-const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
+export const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
 /** (#8361) Whether `name` is that of a method making an iterator over others. */
 export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
 /** (#9039) Whether a program holds the iterator method `name` only where it may read an iterator's. */
@@ -521,6 +525,10 @@ export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyNames, "function" | "proxy">>;
 export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
   ctor.family !== "function" && ctor.family !== "proxy";
+/** (#9028) One that code constructs with another newTarget only where the source names it: any value may be a TypedArray's. */
+export type NamedConstructor = RealmConstructor<Exclude<HeritageConstructor["family"], "typedArray" | "bigintArray">>;
+export const isNamedConstructor = (ctor: RealmConstructor): ctor is NamedConstructor =>
+  isHeritageConstructor(ctor) && !isTypedArrayFamily(ctor.family);
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),

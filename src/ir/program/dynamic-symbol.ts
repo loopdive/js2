@@ -414,10 +414,11 @@ export const symbolToPrimitive: Algorithm = (b, { instr, receiver, detached }, r
 
 /**
  * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or
- * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable.
+ * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable;
+ * (#9020) so may a function that is given that built-in as its prototype.
  */
 export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
-  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
+  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true || b.program.objects.setsPrototypeOf;
 
 /**
  * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
@@ -441,6 +442,15 @@ export const readSpecies =
       ),
     ];
   };
+
+/** {@link readSpecies} of a caller that constructs a species that is a proxy by its [[Construct]]. */
+export const readProxySpecies = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  ctor: IrValueId,
+  absent: Arm,
+  present: (species: IrValueId) => Arm,
+): Arm => readSpecies({ ...b, splitKinds: b.answeringProxies.splitKinds }, instr, ctor, absent, present);
 
 /** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
 export function exoticToPrimitive(

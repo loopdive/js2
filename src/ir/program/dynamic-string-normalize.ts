@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8903) §22.1.3.15 String.prototype.normalize, for the strings whose every normalization form is known here. */
+/** (#9164, #8903) §22.1.3.15 String.prototype.normalize, for the strings whose every normalization form is known here. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -40,7 +40,7 @@ export function normalize(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         b.branch(
           unchanged,
           (s) => [carried(text, s)],
-          (s) => b.abort(instr, "String.prototype.normalize of a string a normalization form may change", s),
+          (s) => b.abort(instr, "normalize of a text the form may change: the realm has no tables", s),
           r,
           CARRIER,
         ),
