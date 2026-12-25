@@ -73,11 +73,6 @@ function padISOYear(year: number): string {
   return (year < 0 ? "-" : "+") + toZeroPaddedDecimalString(abs(year), 6);
 }
 
-/** CreateMonthCode for a month that is not a leap month. */
-export function createMonthCode(month: number): string {
-  return `M${toZeroPaddedDecimalString(month, 2)}`;
-}
-
 /** The ISO 8601 form of the year and month of a date. */
 function isoYearMonthToString(date: ISODate): string {
   return `${padISOYear(date.year)}-${toZeroPaddedDecimalString(date.month, 2)}`;

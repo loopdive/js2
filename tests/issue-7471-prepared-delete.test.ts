@@ -129,20 +129,10 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
     expect(await runPrepared(source, { ...preparedOptions(), inferModuleStrictArguments: true })).toBe("threw");
   }, 180_000);
 
-  // A string's own `length` and indices need the String exotic the realm lacks; a receiver that may also hold
-  // `undefined` answers that kind, so the string's arm is the run-time abort.
+  // A receiver that may hold more than a function ends at the run-time abort in the function's arm. (#9215 answers a
+  // string's own `length` and indices.)
   it.each([
-    [
-      "a string's length",
-      'var s = "ab"; var x = delete s.length;',
-      "member delete 'length' of a string needs its own length and index properties",
-    ],
-    [
-      "a string's index",
-      'var s = "ab"; var x = delete s["0"];',
-      "member delete '0' of a string needs its own length and index properties",
-    ],
-    // (#7489) The same for a function's own `arguments` on a receiver that may also be an object.
+    // (#7489) A function's own `arguments` on a receiver that may also be an object.
     [
       "a function's own arguments",
       "function f() {} var o = {}; if (o) o = f; var x = delete o.arguments;",
