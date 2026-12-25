@@ -21,13 +21,13 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
+import { MEASUREMENT_WORKFLOW, PRODUCER_JOB } from "./test262-ir-site-refresh.mjs";
 
 export const IR_ARTIFACTS = {
   full: "test262-ir-standalone-measurement",
   edition: "test262-ir-standalone-edition-measurement",
   linear: "test262-ir-linear-measurement",
 };
-const PRODUCER_JOB = "merge complete IR standalone measurement";
 const RESULTS = "benchmarks/results";
 /**
  * What earlier deploys read from the retained artifacts, by artifact id (#9060). An artifact never
@@ -58,11 +58,14 @@ function listAll(api, path, field) {
   }
 }
 
-/** The completed Test262 Sharded run of this repository whose one IR producer job succeeded, or undefined. */
+/**
+ * The completed Test262 Sharded run of this repository whose one IR producer job succeeded, or undefined.
+ * `path` identifies the workflow; `name` is the run's title, which a linear measurement sets itself.
+ */
 function producingRun(api, repository, runId) {
   const execution = api(`repos/${repository}/actions/runs/${runId}`);
   if (
-    execution.name !== "Test262 Sharded" ||
+    execution.path !== `.github/workflows/${MEASUREMENT_WORKFLOW}` ||
     execution.status !== "completed" ||
     execution.head_repository?.full_name !== repository
   )
@@ -262,6 +265,8 @@ function dailyMeasurements(context, kind) {
     seen[artifact.id] = measurement.summary;
     measurements.push({ ...measurement.files, ...measurement.summary, position });
   }
+  if (kind.publishesFiles && artifacts.length > 0 && measurements.length === 0)
+    context.warn(`None of the ${artifacts.length} ${kind.name} artifacts on main was published`);
   return measurements;
 }
 

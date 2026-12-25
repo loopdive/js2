@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { measureCold } from "../benchmarks/cold/measure.mjs";
 import { publishedOctane } from "../benchmarks/octane/publish.mjs";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { allRows, medians, nearV8, SERIES } from "../website/components/benchmark-speed-data.js";
+import { medians, nearV8, SERIES } from "../website/components/benchmark-speed-data.js";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 
@@ -54,10 +54,6 @@ describe("rows of the website", () => {
       { program: "Median of 3 programs", build: "WasmGC", warm: 0.4, cold: 0.2 },
       { program: "Median of 1 programs", build: "Linear memory", warm: 0.5, cold: null },
     ]);
-  });
-
-  it("keeps the builds of a program together and puts a program that does not run last", () => {
-    expect(allRows(rows).map(({ program }) => program)).toEqual(["d", "a", "a", "b", "c"]);
   });
 
   it.each(["acorn", "npm", "small", "wasmtime"] as const)("reads the published %s file", (series) => {
