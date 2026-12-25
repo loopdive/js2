@@ -42,6 +42,8 @@ import {
   IS_OBJECT,
   article,
   isSymbolKind,
+  objectKinds,
+  propertyKeyKinds,
   type CarrierKind,
   type ProgramObjects,
 } from "./dynamic-value-kinds.js";
@@ -66,7 +68,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
-import { SHARED_MEMBER_ACCESS } from "./dynamic-shared-member-access.js";
+import { SHARED_MEMBER_ACCESS, type SharedMemberAccess } from "./dynamic-shared-member-access.js";
 import { sharedCall } from "./shared-function-family.js";
 import {
   constantIndex,
@@ -281,8 +283,12 @@ export function constantOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, 
   return definition?.kind === "dyn.undefined" ? definition : boxedOperandOf(definitions, carrier);
 }
 
-/** (#7561) The string a constant call argument holds: a once-boxed constant, or its carrier. */
-export function constantArgumentOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): string | undefined {
+/** (#7561) The string a constant call argument converts to where it is one, or where the call passes none. */
+export function constantArgumentOf(
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  value: IrValueId | undefined,
+): string | undefined {
+  if (value === undefined) return "undefined";
   const text = constantOperandOf(definitions, value);
   return text?.kind === "string.const" ? text.value : undefined;
 }
@@ -635,17 +641,14 @@ const wellKnownKeyOf = (b: MemberAccessBuilders, { key, wellKnown }: MemberSite)
 const writtenMemberAccess = (b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] =>
   memberAccess(b, site, computedAccess(b, site), result);
 
-/** (#8863) The modes with a shared function. A read with a Receiver of its own, an answered write and a delete are rare. */
-type SharedMode =
-  | Extract<AccessMode, { kind: "read" }>
-  | { readonly kind: "write"; readonly failure: "ignore" | "throw" };
-const SHARED_MODES: readonly SharedMode[] = [
-  { kind: "read" },
-  { kind: "write", failure: "throw" },
-  { kind: "write", failure: "ignore" },
-];
-const sharedHelperOf = (mode: SharedMode): string =>
-  SHARED_MEMBER_ACCESS.helperOf(mode.kind === "read" ? "get" : `set_${mode.failure}`);
+/** (#8863) The access each shared function makes, by its operands after the object and the key. */
+const SHARED_MODES: Readonly<Record<SharedMemberAccess, (...operands: IrValueId[]) => AccessMode>> = {
+  get: () => ({ kind: "read" }),
+  set_throw: (value) => ({ kind: "write", value, failure: "throw" }),
+  set_ignore: (value) => ({ kind: "write", value, failure: "ignore" }),
+  get_from: (receiver) => ({ kind: "read", receiver }),
+  set_from: (value, receiver) => ({ kind: "write", value, failure: "answer", receiver }),
+};
 
 /**
  * Whether the shared functions take the operands of `site`. The site itself writes the access with a well-known symbol,
@@ -687,27 +690,32 @@ function elementOr(b: MemberAccessBuilders, site: MemberSite, other: Arm, result
  */
 export function computedMemberAccess(b: MemberAccessBuilders, site: MemberSite, result: IrValueId): IrInstr[] {
   const { instr, recv, key, mode } = site;
-  const call = (shared: SharedMode, ...value: IrValueId[]) => {
-    const other: Arm = (r) => [sharedCall(instr, sharedHelperOf(shared), [recv, key, ...value], r, b.carrier)];
+  const call = (shared: SharedMemberAccess, ...value: IrValueId[]) => {
+    const helper = SHARED_MEMBER_ACCESS.helperOf(shared);
+    const other: Arm = (r) => [sharedCall(instr, helper, [recv, key, ...value], r, b.carrier)];
     return b.kindsOf(key).length === 1 ? elementOr(b, site, other, result) : other(result);
   };
   if (sharesOperands(b, site)) {
-    if (mode.kind === "read" && mode.receiver === undefined) return call(mode);
-    if (mode.kind === "write" && mode.failure !== "answer")
-      return call({ kind: "write", failure: mode.failure }, mode.value);
+    if (mode.kind === "read" && mode.receiver === undefined) return call("get");
+    if (mode.kind === "write" && mode.failure !== "answer") return call(`set_${mode.failure}`, mode.value);
   }
   return writtenMemberAccess(b, site, result);
 }
 
 /** The bodies of the shared accesses, by helper symbol. */
-export const MEMBER_ACCESS_ALGORITHMS = SHARED_MODES.map(
+export const MEMBER_ACCESS_ALGORITHMS = SHARED_MEMBER_ACCESS.members.map(
   (shared) =>
     [
-      sharedHelperOf(shared),
+      SHARED_MEMBER_ACCESS.helperOf(shared),
       ({ memberAccess: b }: { readonly memberAccess: MemberAccessBuilders }, instr: Call): IrInstr[] => {
-        const [recv, key, value] = instr.args as [IrValueId, IrValueId, IrValueId?];
-        const mode: AccessMode = shared.kind === "read" ? shared : { ...shared, value: value! };
+        const [recv, key, ...operands] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
+        const mode = SHARED_MODES[shared](...operands);
         const site = { instr, recv, key, mode };
+        // Of `super[key]`, whose [[Prototype]] is known to be no null here and whose key is converted.
+        if (mode.kind !== "delete" && mode.receiver !== undefined) {
+          b.kinds.learn(recv, objectKinds(b.admitted));
+          b.kinds.learn(key, propertyKeyKinds(b.admitted));
+        }
         return elementOr(b, site, (r) => writtenMemberAccess(b, site, r), instr.result!);
       },
     ] as const,
@@ -965,12 +973,10 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
     if (wellKnown !== undefined) return bySymbol(site.key, wellKnown)(r);
     /**
      * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
-     * else answered where the chain holds it, else absent.
+     * else the ordinary access, whose miss answers `undefined`, creates the property or deletes nothing.
      */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
-      const found = b.fresh();
-      const absent = (t: IrValueId) => (mode.kind === "read" ? [unread(t)] : access({ key }, t));
-      const readOrWrite = (t: IrValueId) => {
+      const ordinarily = (t: IrValueId) => {
         if (kind !== "function") return access({ key }, t);
         const ordinary = (u: IrValueId) => access({ key }, u);
         const functionArguments = (u: IrValueId) =>
@@ -979,12 +985,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
             : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType);
         return onStringKey(b, instr, key, "arguments", functionArguments, ordinary, t, resultType);
       };
-      const held = (t: IrValueId) => [
-        realmCall("js.object.has", [recv, key], found),
-        b.branch(found, readOrWrite, absent, t, resultType),
-      ];
       const slow: Arm = (t) =>
-        unlessUnpinned(b, recv, key, mode.kind, held, (u) => abort(UNPINNED_KEY, u), t, resultType);
+        unlessUnpinned(b, recv, key, mode.kind, ordinarily, (u) => abort(UNPINNED_KEY, u), t, resultType);
       if (mode.kind !== "read" || kind !== "object") return slow(s);
       // The key has already been converted. A miss cannot repeat coercion
       // or skip the unheld check, a getter, or an inherited lookup.
