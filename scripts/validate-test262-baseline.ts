@@ -50,6 +50,7 @@
 //   1 — at least one sampled row diverged (pass→non-pass, or fail→pass); drift suspected
 //   2 — internal error (missing files, etc.)
 
+import "./lib/direct-path.mjs";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
