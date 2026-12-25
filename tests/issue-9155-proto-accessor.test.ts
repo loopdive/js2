@@ -59,6 +59,7 @@ print(new B().__proto__ === B.prototype); print(new B().__proto__.__proto__ === 
 var p; ({ __proto__: p } = {}); print(p === Object.prototype); var { __proto__: q } = []; print(q === Array.prototype);
 print(f(1) === Number.prototype); print(f(f.call) === Function.prototype); print(f(TypeError) === Error);
 print(f(Error.prototype) === Object.prototype); print(f(Object.create(null)));
+function w(v) { v.__proto__ = null; return Object.getPrototypeOf(v) === null; } print(w(function () {}));
 var a = [1, 2]; a.__proto__ = { get first() { return this[0]; } }; print(a.first + a.length + String(Array.isArray(a)));
 try { for (var x of a) print(x); } catch (e) { print(e instanceof TypeError); }`,
   ],

@@ -43,8 +43,7 @@ property, because its two functions had no implementation. Of the 97 test262 fil
 Acceptance criteria: the files that name `__proto__` win and none is lost; a program that does not name it is
 byte-identical; no second [[GetPrototypeOf]] or [[SetPrototypeOf]]; no branch left for the missing accessor.
 
-Not covered: a prototype change of a function is the existing abort of `Object.setPrototypeOf`; a key the program builds
-(`"__pro" + "to__"`) is the existing abort of a computed key the realm may lack.
+Not covered: a key the program builds (`"__pro" + "to__"`) is the existing abort of a computed key the realm may lack.
 
 ## Result
 

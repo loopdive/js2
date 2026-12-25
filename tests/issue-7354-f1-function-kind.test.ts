@@ -4,7 +4,7 @@
 // and the run-time abort of a ToPrimitive that would call a function (slice F2 calls it). Each accepted program runs
 // twice: with node's answer (returns) and with a wrong one (throws).
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -85,17 +85,6 @@ describe("#7354 F1 — the function kind", () => {
       const source = prefix + " if((" + expr + ") !== ";
       return agrees(source + JSON.stringify(want) + ") throw 1;", source + "'wrong') throw 1;");
     },
-    SLOW,
-  );
-
-  it.each([
-    ["a value that may be a function", "function w(v) { v.__proto__ = null; } w(function () {});"],
-    ["a function", "function g() {} g.__proto__ = null;"],
-  ])(
-    // (#9155) The setter runs, and stops where Object.setPrototypeOf does.
-    "ends a __proto__ write on %s at the abort of a function's prototype change",
-    (_label, source) =>
-      abortsAtRunTime(source, runnerOptions(), "a prototype change of or to an object that is no ordinary one"),
     SLOW,
   );
 
