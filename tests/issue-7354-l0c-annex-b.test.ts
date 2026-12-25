@@ -60,10 +60,9 @@ describe("#7354 L0c — Annex B block functions", () => {
     );
   });
 
-  it("ends at the run-time abort for a strict block function read outside its block, never a wrong value", async () => {
-    await abortsAtRunTime(
-      "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar r = t();",
-      runnerOptions(),
+  it("keeps a strict block function inside its block", async () => {
+    await agrees(
+      "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar out = t();",
     );
   });
 

@@ -17,11 +17,12 @@ import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { withDeclaredTypes } from "./declared-types.js";
 import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
-import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";
+import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
+import { separateWrittenDefaultExport } from "./written-default-export.js";
 
 // All Node builtin access goes through the environment adapter (#1096).
 // This module no longer probes `typeof window` / `typeof process` directly
@@ -396,8 +397,8 @@ export interface AnalyzeOptions {
     sources: readonly ts.SourceFile[],
     entry: ts.SourceFile,
   ) => readonly ProvenDeclaration[];
-  /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
-  fixedWidthTypes?: boolean;
+  /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
+  typesAreHints?: boolean;
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -1209,7 +1210,7 @@ export function analyzeMultiSource(
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
         const goal = moduleGoal instanceof Set && moduleGoal.has(name) ? asModule(languageVersion) : languageVersion;
-        return parseUserSource(name, userContent, goal, true, multiFileScriptKind(name));
+        return separateWrittenDefaultExport(parseUserSource(name, userContent, goal, true, multiFileScriptKind(name)));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1271,11 +1272,13 @@ export function analyzeMultiSource(
   // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
-  const { program, refusals: fixedWidthRefusals } = analyzeOptions?.fixedWidthTypes
-    ? withFixedWidthTypes(written, compilerHost, ({ fileName, languageVersion }) =>
-        prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
-      )
-    : { program: written, refusals: [] };
+  // A file with a syntax error is not compiled, and its parse has holes.
+  const { program, refusals: fixedWidthRefusals } =
+    analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
+      ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
+          prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
+        )
+      : { program: written, refusals: [] };
 
   const entrySourceFile = program.getSourceFile(normalizedEntry)!;
 

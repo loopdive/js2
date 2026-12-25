@@ -2,6 +2,8 @@
 export { reserveExceptionReader } from "./native-exception-kind.js";
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
+import type { GlobalVariableSlots } from "./global-variable-cells.js";
+import { globalVariableSlots } from "./global-variable-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -318,6 +320,7 @@ const owners = new WeakMap<NativeRealmReservations, Owner>();
 function assertFoundationVectors(input: NativeStringValueReservationInput, plan: NativeVectorResourcePlan): void {
   const { program, projection } = input.demands;
   const expected = deriveNativeVectorResourcePlan({
+    wholeRuntime: program.wholeRuntime === true,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -400,7 +403,6 @@ function beginRealm(
   // through the dispatcher is the run-time abort, whatever its catalog implementation
   // (`NativeBuiltinFunctionBehavior`).
   const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
-  const { ownMisses } = requirements.description;
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
       call = row?.callable;
@@ -433,7 +435,6 @@ function beginRealm(
       aliases: row.aliases,
       ...(properties.length > 0 ? { properties } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
-      ...(row.identityOnly && ownMisses?.[id] ? { ownMisses: ownMisses[id] } : {}),
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
     };
   });
@@ -1237,6 +1238,7 @@ export interface EmittedNativeRealmSlots {
   readonly numericCarriers?: NativeNumberSlots;
   readonly receiverLayout?: NativeReceiverSlots;
   readonly builtinSingletons?: BuiltinSingletonReadSlots;
+  readonly globalVariables?: GlobalVariableSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */
   readonly functions: readonly { readonly index: number; readonly key: string }[];
   readonly types: ReadonlySet<number>;
@@ -1332,6 +1334,7 @@ export function requireCompletedNativeRuntimeSlots(
           replace: intrinsicIndex("js.object.try-replace-data-pair"),
           fieldRead: intrinsicIndex("js.object.try-element-field-read"),
           set,
+          define: intrinsicIndex("js.object.define-element-data"),
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
@@ -1450,6 +1453,7 @@ export function requireCompletedNativeRuntimeSlots(
           initializers: intrinsicIndices(recordInitializers),
         },
       }),
+    globalVariables: k && globalVariableSlots(tx, pack, k, intrinsicIndex),
     ...(values && {
       numericCarriers: {
         ...(k &&

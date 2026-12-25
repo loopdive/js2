@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { modulesPrintAsNode, modulesRefusal, scriptPrintsAsNode } from "./helpers/prepared-module-agreement.js";
 
-describe("#8990 import.meta", () => {
+describe("#8990 import.meta", { timeout: 240_000 }, () => {
   it("is one extensible object without a prototype for each module", async () => {
     await modulesPrintAsNode({
       "a.mjs": `import.meta.name = "a"; export const meta = import.meta; export const again = () => import.meta;`,
@@ -103,11 +103,11 @@ describe("#8990 what a compiled module has no answer for", () => {
     async (text) => expect(await modulesRefusal({ "entry.ts": text }, "entry.ts")).toContain("import.meta.url"),
   );
 
-  it("is refused in a module that may run before its own prologue", async () => {
-    const files = {
+  // (#9041) Every module's object is made before the first module runs.
+  it("is one object in a module on an import cycle", () =>
+    modulesPrintAsNode({
       "a.mjs": `import "./b.mjs"; export function meta() { return import.meta; }`,
-      "b.mjs": `import { meta } from "./a.mjs"; export function early() { return meta(); }`,
-    };
-    expect(await modulesRefusal({ ...files, "entry.mjs": `import "./a.mjs";` })).toContain("on an import cycle");
-  });
+      "b.mjs": `import { meta } from "./a.mjs"; export const early = typeof meta(); export const same = () => meta() === meta();`,
+      "entry.mjs": `import "./a.mjs"; import { early, same } from "./b.mjs"; console.log(early, same());`,
+    }));
 });

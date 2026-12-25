@@ -17,10 +17,12 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
+  isObjectPrototypeMethod,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -115,6 +117,7 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { withErrorExtensions } from "../../runtime/contracts/realm-error-stack.js";
+import { unstoredOwnKeys } from "../../runtime/contracts/realm-own-misses.js";
 import {
   ERROR_ID,
   ERROR_IS_ERROR_ID,
@@ -137,7 +140,11 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
-import { OWN_KEY_LIST_CONTRACTS, WHOLE_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
+import {
+  ORDINARY_OBJECT_RUNTIME_FEATURES,
+  OWN_KEY_LIST_CONTRACTS,
+  WHOLE_KEY_LIST_CONTRACTS,
+} from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -177,8 +184,6 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
-  /** (#8812) The string keys the program names on a constructor held in part that it does not own, by catalog id. */
-  readonly ownMisses?: Readonly<Record<string, readonly string[]>>;
   /** (#8718) The held global object's own keys at the start. */
   readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
@@ -354,6 +359,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.define-element-data",
   "js.object.reflect-array-length",
 ]);
 /**
@@ -513,10 +519,11 @@ const familyIntrinsics = (names: readonly string[]): readonly string[] =>
 const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /**
  * (#7934) `Symbol`, its prototype and the prototype's native methods and `description` getter, which every Symbol's
- * member access reads through; (#7732) `BigInt`, its prototype and the prototype's native methods, without the statics.
+ * member access reads through, without (#8994) the @@toPrimitive only a Symbol object's conversion calls; (#7732) `BigInt`,
+ * its prototype and the prototype's native methods, without the statics.
  */
 const PRIMITIVE_FAMILY_BASE = {
-  Symbol: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+  Symbol: [...familyIntrinsics(["Symbol"]).filter((id) => id !== SYMBOL_TO_PRIMITIVE_ID), SYMBOL_DESCRIPTION_GETTER_ID],
   BigInt: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
 };
 /** (#8752) What an object made of a Symbol or a BigInt inherits. */
@@ -831,6 +838,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       STRING_ITERATOR_ID,
       HAS_INSTANCE_ID,
+      SYMBOL_TO_PRIMITIVE_ID,
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
     ],
     contracts: new Set<string>(),
@@ -1131,10 +1139,11 @@ export const seedsAccessors = (
 ): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
- * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string
- * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
- * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
- * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
+ * complete initial string keys (#7816, which its own-miss guard compares) and (#9158) likewise a partly held
+ * constructor's, each property's string key and string value, skipping a property whose value the realm does not hold
+ * (#7354 A1). A superset of what the kernel seeds (`familyProperties`): any held row's id counts as held, since
+ * reserving a text the kernel never reads is harmless while a missing one fails the fill. The realm's literal plan and
+ * the public builtin declaration read this one set.
  */
 export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
   const held = holdsValue(new Set(rows.map((row) => row.id)));
@@ -1143,6 +1152,7 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
       rows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
         ...(row.initialStringKeys ?? []),
+        ...((row.identityOnly && row.callable && unstoredOwnKeys(row.id)) || []),
         ...row.properties
           .filter(held)
           .flatMap((property) => [
@@ -1152,13 +1162,6 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
       ]),
     ),
   ];
-}
-/** (#8812) The {@link NativeObjectAccessUse.ownMisses} of `uses`, each key once, by constructor. */
-function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
-  const keys = new Map<string, Set<string>>();
-  for (const { ownMisses = [], constantKey } of uses)
-    for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
-  return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
 }
 /** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
 const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
@@ -1172,6 +1175,7 @@ function globalObjectKeys(
   startup: readonly IrModuleInitPlan[],
   uses: NativeObjectAccessRequirements["uses"],
   held: Set<string>,
+  whole: boolean,
 ): GlobalObjectKeys | undefined {
   // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
   // by its constant key.
@@ -1181,11 +1185,11 @@ function globalObjectKeys(
   const { stored: names = [], live: writtenNames = [], unseeded = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
-  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeMethod(key) && !live.includes(key)))
     fail("a global-object property read names a global the realm holds");
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
-  const readsNames = usesSelector(uses, GLOBAL_NAMES_SELECTOR);
+  const readsNames = whole || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
   const readsUnstored =
     readsNames ||
     bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
@@ -1224,28 +1228,32 @@ function calculate(
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = convertsNumbers(access);
   const families = heldFamilies(access.uses, program);
-  const held = new Set([
-    ...families,
-    ...heldPrototypeMethods(access.uses),
-    ...heldSymbolKeyedValues(access.uses, families),
-  ]);
-  const completeRows = reachCompleteRows(access.uses, held);
-  const ownMisses = namedOwnMisses(access.uses);
-  const globalKeys = globalObjectKeys(program.startup, access.uses, held);
-  if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
+  const whole = program.wholeRuntime === true;
+  const held = new Set(
+    whole
+      ? [...NATIVE_VALUE_INTRINSICS, ...COMPLETE_ROW_VALUES]
+      : [...families, ...heldPrototypeMethods(access.uses), ...heldSymbolKeyedValues(access.uses, families)],
+  );
+  const completeRows = whole
+    ? [...held].filter((id) => completeRow(id) !== undefined)
+    : reachCompleteRows(access.uses, held);
+  const globalKeys = globalObjectKeys(program.startup, access.uses, held, whole);
+  if (!whole && !selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program))
+    return undefined;
   return {
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
-    features: [...new Set(access.uses.map(({ feature }) => feature))],
-    intrinsicSelectors: [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
+    features: whole ? ORDINARY_OBJECT_RUNTIME_FEATURES : [...new Set(access.uses.map(({ feature }) => feature))],
+    intrinsicSelectors: whole
+      ? [...NATIVE_INTRINSIC_SELECTORS.keys()]
+      : [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
     intrinsics: [...NATIVE_VALUE_INTRINSICS, ...COMPLETE_ROW_VALUES].filter(
       (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
     ),
     ...(completeRows.length ? { completeRows } : {}),
-    ...(Object.keys(ownMisses).length ? { ownMisses } : {}),
     restrictedFunctionAccessors:
-      access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
+      whole || access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
