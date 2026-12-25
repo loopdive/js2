@@ -69,7 +69,7 @@ function timesRun(site: ts.Node, calls: ReadonlyMap<string, readonly ts.Node[]>,
 
 /**
  * Whether the program makes realms. Its built-ins are then reached through a copy's global object by name: its realm
- * stores those it reads as members of another object (`globalNamesByKey`'s `otherRealm`), and holds the constructors
+ * stores those it reads as members of another object (`namesOfOtherRealms`), and holds the constructors
  * and methods it calls or constructs as values (`methodValueSurvey`, `source-plain-objects.ts`), whose
  * `ProgramObjects.makesRealms` tells the legalization (`crossesRealms`) that a value may be another realm's.
  */

@@ -186,7 +186,7 @@ out = hit + "," + a.length;`,
   it(
     "stops at the named row a copy does not model, and where a value's built-in cannot be called",
     async () => {
-      // A composed name, which the survey of member names misses (`globalNamesByKey`), so the copy does not store it.
+      // A composed name, which the survey of member names misses (`namesOfOtherRealms`), so the copy does not store it.
       expect(await stopOf(`${OTHER}other["Ma" + "p"];`)).toEqual([
         OTHER_GLOBAL_OBJECT,
         "native-realm:builtins:unmodelled:realm-1",

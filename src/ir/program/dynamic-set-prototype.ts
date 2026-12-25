@@ -157,17 +157,6 @@ export function ordinarySetPrototype(
   );
 }
 
-/**
- * [[SetPrototypeOf]] of the object `target`, a TypeError where it answers false: the step `Object.setPrototypeOf` and
- * (#9372) the root's `__proto__` setter share. The answer is `target`.
- */
-export const setPrototypeOrThrow = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  proto: IrValueId,
-): Arm => orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
-
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */
 export function objectSetPrototype(
   b: ObjectStaticBuilders,
@@ -177,7 +166,7 @@ export function objectSetPrototype(
   result: IrValueId,
 ): IrInstr[] {
   const answer: Arm = (r) => [carried(target, r)];
-  const set = setPrototypeOrThrow(b, instr, target, proto);
+  const set = orThrow(b, instr, "Cannot change prototype", target, ordinarySetPrototype(b, instr, target, proto));
   const valid: Arm = (r) =>
     b.splitKinds(
       instr,
