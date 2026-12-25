@@ -50,7 +50,7 @@ beside `entryLink`.
 ## Result
 
 - All 9 files pass.
-- RESULT_ROWS
+- 366 related files (subclassing, `Function`, `GeneratorFunction`, functions), before and after: 345 to 354 pass, none lost.
 - 805 programs of the byte-identity corpus keep their bytes.
 
 ## Limits

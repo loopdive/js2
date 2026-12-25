@@ -26,13 +26,26 @@ it("#9341 an auto-accessor is a getter and a setter over a private field", async
     const { get, set, enumerable } = Object.getOwnPropertyDescriptor(C.prototype, "x");
     print([get.name, set.name, enumerable, get.call(new D())].join());
     try { D.s; } catch (e) { print(e instanceof TypeError); }
-    print(String(C).includes("accessor x = 1"));`);
-  expect(lines).toEqual(["2,5,4,,1,0", "get x,set x,false,1", "true", "true"]);
+    print(String(C).includes("accessor x = 1"));
+    print([get, set].every((f) => String(f).includes("[native code]")));`);
+  expect(lines).toEqual(["2,5,4,,1,0", "get x,set x,false,1", "true", "true", "true"]);
+});
+
+it("#9341 serves an auto-accessor in a program that may replace `eval`", async () => {
+  const lines = await preparedLines(`
+    function put(o, k, v) { o[k] = v; }
+    class C { accessor x = 1; }
+    put(globalThis, "a" + new C().x, 1);
+    print(new C().x);`);
+  expect(lines).toEqual(["1"]);
 });
 
 it("#9341 leaves the members that it does not serve", () => {
   for (const member of [
     "@dec accessor x;",
+    "abstract accessor x;",
+    "override accessor x = 1;",
+    "static accessor 'constructor' = 7;",
     "accessor [key()] = 1;",
     "accessor x = () => {};",
     "accessor = 1;",

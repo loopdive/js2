@@ -17,7 +17,7 @@ import {
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
-import { applyEdits, isBroughtIn, markWrittenOver, type WrittenOver } from "../shared/written-over-source.js";
+import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
@@ -96,10 +96,17 @@ export function markedAsWritten(ast: MultiTypedAST, writtenOver: ReadonlyMap<str
   return { ...ast, diagnostics };
 }
 
-/** The graph with the edits that `facts` allow, analyzed again; undefined where there are none. */
+/** The edits of `source`: its auto-accessors and, where `facts` say how, its eval texts, which take what they replace. */
+function editsOf(source: ts.SourceFile, facts: InlineEvalFacts | undefined): readonly TextEdit[] {
+  const evals = facts ? inlinedEvalEdits(source, facts) : [];
+  const isReplaced = (at: number) => evals.some(({ pos, end }) => pos <= at && at < end);
+  return [...evals, ...autoAccessorEdits(source).filter(({ pos }) => !isReplaced(pos))];
+}
+
+/** The graph with its edits, analyzed again; undefined where there are none. */
 function written(
   { files, ast }: Pick<Graph, "files" | "ast">,
-  facts: InlineEvalFacts,
+  facts: InlineEvalFacts | undefined,
   analyze: (files: Record<string, string>) => MultiTypedAST,
 ): Graph | undefined {
   const inlined = { ...files };
@@ -108,7 +115,7 @@ function written(
     const name = Object.keys(files).find(
       (key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName),
     );
-    const edits = name ? [...inlinedEvalEdits(source, facts), ...autoAccessorEdits(source)] : [];
+    const edits = name ? editsOf(source, facts) : [];
     if (edits.length === 0) continue;
     inlined[name!] = applyEdits(source.text, edits);
     writtenOver.set(source.fileName, { source: source.text, edits });
@@ -120,7 +127,8 @@ function written(
 /**
  * The graph with its literal eval texts written into their callers (`inline-eval-text.ts`), analyzed again. The texts
  * join the program there, so the result says whether code may replace the global `eval`; then each call asks for it
- * where it runs, if the program is one script. A result that fails the gates of a compile has none written.
+ * where it runs, if the program is one script. A result that fails the gates of a compile has none written. The
+ * auto-accessors are written either way.
  */
 export function withInlinedEvals(
   files: Record<string, string>,
@@ -133,8 +141,9 @@ export function withInlinedEvals(
   const facts = factsOf(ast, options);
   const asBefore: Graph = { files, ast, writtenOver: new Map() };
   const plain = passing(written(asBefore, { ...facts, mayReplaceEval: false }, analyze));
-  if (!plain) return asBefore;
+  const withoutEvals = () => passing(written(asBefore, undefined, analyze)) ?? asBefore;
+  if (!plain) return withoutEvals();
   if (!mayReplaceEval(plain.ast)) return plain;
-  if (!facts.isOnlyScript) return asBefore;
-  return passing(written(asBefore, { ...facts, mayReplaceEval: true }, analyze)) ?? asBefore;
+  if (!facts.isOnlyScript) return withoutEvals();
+  return passing(written(asBefore, { ...facts, mayReplaceEval: true }, analyze)) ?? withoutEvals();
 }
