@@ -8,6 +8,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
+import { checkProofs } from "../passes/check-proofs.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -162,10 +163,11 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
+  const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(planned.map(foldIntoArms)).map((fn) => {
+    functions: numbered(planned.map(foldIntoArms)).map((fn) => {
       const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
       const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       const batched =
