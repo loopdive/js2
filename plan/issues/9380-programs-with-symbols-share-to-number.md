@@ -37,8 +37,12 @@ exception.
 | the same, not optimized | 914,648 | 841,950 |
 | arithmetic on untyped values and a Symbol, optimized | 146,905 | 140,956 |
 
+A few small programs grow by 24 bytes, where one function costs more than the arms it replaces.
+
 A loop over Numbers in a program with a Symbol has the same bytes in both. Loops over texts take 10 to 11 ms (before: 8 to 10 ms) for
 300,000 passes, and over objects 13 to 16 ms (before: 16 ms); the runs vary that much. The 805 proving programs keep their bytes.
+
+A review compared 45 operands at 27 sites, and every ordered pair of them, on both trees and with Node: 3,240 equal results.
 
 ## Acceptance criteria
 
