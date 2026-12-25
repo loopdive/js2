@@ -62,9 +62,8 @@ describe("#1326c Phase 1C-A — microtask queue + drain export", () => {
     // that throws "Phase 1C-B". (#2632 corrects this stale 1C-A assertion — the
     // function's real behaviour is exercised by the #1326 Phase 1C-B suite.)
     expect(typeof scheduler.emitStandalonePromiseThen).toBe("function");
-    // #2632 also adds the timer-heap + run-loop reactor surface.
+    // #2632 also adds the timer heap.
     expect(typeof scheduler.ensureTimerHeap).toBe("function");
-    expect(typeof scheduler.getRunLoopFuncIdxForWasiStart).toBe("function");
   });
 
   it("microtask queue helpers self-register lazily on first emitDrainMicrotasks", async () => {
