@@ -92,6 +92,18 @@ Reused: the kind analysis of `prepared-value-flow.ts`, the copying of
 Little changes for Octane, Acorn and the npm packages: their unknown values come
 from object fields and calls, not from parameters that are tested in loops.
 
+### No regressions
+
+Against the commit this is built on, 2026-12-25:
+
+- Speed guard (`check:speed`), old to new: Acorn 30.0 to 30.9 ms (WasmGC) and 22.7 to 22.9 (linear), crypto 7.89,
+  richards 0.073 to 0.075, deltablue 0.186 to 0.177, raytrace 0.90 to 0.91, navier-stokes 4.43 to 4.46, splay 2.15
+  to 2.11: within the noise.
+- uuid and papaparse answer their examples as Node does, at the same speed, 0.8 % and 0.1 % larger. semver did not
+  finish compiling with wasm-opt within five minutes, with or without this change.
+- 260 test262 files on the IR path (150 ES5, 110 classes, iterators, `Set`, `with`): the same verdict for each.
+- 18 test files with 264 tests around these passes: no failure that the base does not have (#4113 and #5126 fail on both).
+
 ### Review
 
 A reviewer with fresh context compared about 330 programs with V8 and found no wrong
