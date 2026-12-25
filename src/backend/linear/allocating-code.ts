@@ -5,7 +5,7 @@
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { type CallGraph, mayReach } from "./call-graph.js";
+import { CallGraph, mayReach } from "./call-graph.js";
 import type { DeclaredTypes } from "./declared-types.js";
 
 export class AllocatingCode {
@@ -13,10 +13,10 @@ export class AllocatingCode {
   readonly #calls: CallGraph;
   readonly #functions: ReadonlySet<number>;
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes, calls: CallGraph) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes) {
     this.#types = types;
-    this.#calls = calls;
-    this.#functions = calls.reaching(
+    this.#calls = new CallGraph(program, ({ keptByArgument }) => !keptByArgument);
+    this.#functions = this.#calls.reaching(
       program.functions.flatMap(({ body }, index) => (this.#allocates(body) ? [index] : [])),
     );
   }
@@ -25,7 +25,10 @@ export class AllocatingCode {
     return this.#allocates(code) || mayReach(this.#calls.calls(code), this.#functions);
   }
 
-  /** A number or a boolean is no object here. */
+  /**
+   * A number or a boolean is no object here. What an argument keeps is not given back before the argument, and a loop
+   * that makes the argument allocates anyway: the calls of the graph leave it out.
+   */
   #allocates(code: readonly NeutralInstr[]): boolean {
     let allocates = false;
     walkInstructionDag(code, (instr) => {

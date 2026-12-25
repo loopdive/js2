@@ -198,6 +198,7 @@ export function ownEffectsOf(instr: IrInstr): IrEffects {
       fx.writes = memoryOf("vector elements");
       break;
     case "buffer.get":
+    case "buffer.matches":
       fx.reads = memoryOf(bufferMemory(instr.buffer));
       break;
     case "buffer.set":
@@ -360,9 +361,19 @@ function isOrderedWithControl(fx: IrEffects): boolean {
   return fx.control || fx.throws || writesMemory(fx) || touchesMemory(fx.reads);
 }
 
+/** Whether it writes to memory or to a slot. */
+function writesSomething(fx: IrEffects): boolean {
+  return writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
+}
+
 /** Whether it must stay on its side of an instruction that may throw: a catch sees what was written before. */
 function isOrderedWithThrows(fx: IrEffects): boolean {
-  return fx.throws || writesMemory(fx) || fx.allSlots || fx.writeSlots.size > 0;
+  return fx.throws || writesSomething(fx);
+}
+
+/** Whether it changes nothing that another instruction could see, now or after a `throw`. It may read. */
+export function effectsOnlyRead(fx: IrEffects): boolean {
+  return !fx.control && !isOrderedWithThrows(fx);
 }
 
 /** May re-ordering `a` across `b` change observable behavior? */
@@ -398,7 +409,7 @@ export function movableBranch(
   if (branch?.kind !== "if") return undefined;
   if (position === before.length - 1) return branch;
   const effects = effectsOf(branch, cache);
-  if (writesMemory(effects) || effects.control || effects.allSlots || effects.writeSlots.size > 0) return undefined;
+  if (effects.control || writesSomething(effects)) return undefined;
   for (let behind = position + 1; behind < before.length; behind++) {
     if (effectsConflict(effects, effectsOf(before[behind]!, cache))) return undefined;
   }

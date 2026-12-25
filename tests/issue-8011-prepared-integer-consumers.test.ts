@@ -6,6 +6,7 @@ import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../src/i
 import { irBool } from "../src/ir/numeric/boolean-brand.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { directUses, irVal, type IrBinop, type IrFunction, type IrType, type IrValueId } from "../src/ir/nodes.js";
+import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -15,7 +16,7 @@ const f64 = irVal({ kind: "f64" });
 const word = irVal({ kind: "i32" });
 const bool = irBool();
 
-const narrowed = (fn: IrFunction): IrFunction => narrowIntegers([fn])[0]!;
+const narrowed = (fn: IrFunction): IrFunction => narrowIntegers([fn], new ProgramRanges([fn]))[0]!;
 
 function fixture(...results: IrType[]) {
   const b = new IrFunctionBuilder(ids.next("bits"), results);

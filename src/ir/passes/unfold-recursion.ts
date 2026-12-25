@@ -30,10 +30,10 @@ export function unfoldRecursion(
   const leadsBackThroughOthers = (instr: IrInstr): boolean =>
     !callsItself(instr) && !hasNestedBuffer(instr) && startsAgain(instr);
   if (countInstrs(fn, callsItself) === 0 || hasCountedStringAppend(fn)) return fn;
-  const body = inlineBody(fn, MAX_OPERATIONS, true);
-  if (!body || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
+  const body = inlineBody(fn, 1, MAX_OPERATIONS, true);
+  if (!body || body.hasLoop || body.returnValue === undefined || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
   const itself = new Map([[fn.unitId, fn]]);
-  const sites = { budget: MAX_UNFOLDED_INSTRS, isHot: () => false, bodyOf: () => body, foldOf: () => undefined };
+  const sites = { isHot: () => true, isRare: () => true, bodiesOf: () => [body], foldOf: () => undefined };
   const replacedCalls: IrInstrCall[] = [];
   let unfolded = fn;
   for (let level = 0; level < levels; level++) {

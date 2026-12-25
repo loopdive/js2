@@ -186,6 +186,11 @@
         "src/ir/analysis/word-operations.ts",
         "src/ir/analysis/reentry.ts",
         "src/ir/analysis/function-uses.ts",
+        "src/ir/analysis/known-callers.ts",
+        "src/ir/analysis/word-calls.ts",
+        "src/ir/analysis/index-conversions.ts",
+        "src/ir/analysis/wide-values.ts",
+        "src/ir/analysis/search-loops.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
         "src/ir/analysis/loop-dependence.ts",
@@ -478,6 +483,7 @@
         "src/backend/wasmgc/resources/native-object-descriptors.ts",
         "src/backend/wasmgc/resources/native-object-get.ts",
         "src/backend/wasmgc/resources/native-source-function-rows.ts",
+        "src/backend/wasmgc/resources/native-string-unit-rows.ts",
         "src/backend/wasmgc/resources/native-source-objects.ts",
         "src/backend/wasmgc/program/native-primitive-boundary-abi.ts",
         "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
@@ -3247,6 +3253,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/labels.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/node-questions.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -5606,6 +5617,14 @@
       "nextBoundary": "Move the complete branch-on-operands implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
     },
     {
+      "path": "src/ir/passes/branches-taken-apart.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Move the complete branches-taken-apart implementation into the clean ir-passes layer; the contract-only subroot does not complete src/ir/passes."
+    },
+    {
       "path": "src/ir/passes/constant-fold.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5724,6 +5743,14 @@
       "destination": "ir-passes",
       "owner": "8036",
       "nextBoundary": "The projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/read-flat-strings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9133",
+      "nextBoundary": "The pass writes realm calls and position arithmetic with the builders of src/ir/program. Move those builders below the passes first."
     },
     {
       "path": "src/ir/passes/static-arrays.ts",
@@ -7073,6 +7100,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-string-unit-rows.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-source-objects.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -8081,6 +8113,16 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/ir/analysis/known-callers.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/word-calls.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/value-ranges.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -8092,6 +8134,21 @@
     },
     {
       "path": "src/ir/analysis/word-values.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/index-conversions.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/search-loops.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/wide-values.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -8362,6 +8419,11 @@
     },
     {
       "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/element-matches.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

@@ -20,6 +20,7 @@ import {
   type IrInstr,
   type IrLabelId,
 } from "../src/ir/index.js";
+import { ProgramRanges } from "../src/ir/analysis/program-ranges.js";
 import { narrowIntegers } from "../src/ir/passes/narrow-integers.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import {
@@ -222,7 +223,7 @@ function countedToLength(relation: IrBinop, delta: number): IrFunction {
   return { ...f, blocks: [{ ...f.blocks[0]!, instrs }] };
 }
 
-const narrowed = (f: IrFunction): IrFunction => narrowIntegers([f])[0]!;
+const narrowed = (f: IrFunction): IrFunction => narrowIntegers([f], new ProgramRanges([f]))[0]!;
 const isCounter = (f: IrFunction): boolean => narrowed(f).slots![0]!.type.kind === "i32";
 
 describe("#7683 counter proof", () => {

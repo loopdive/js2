@@ -14,8 +14,8 @@ import { formatSlowSpots, type SlowSpot, slowSpots } from "../src/ir/text/slow-s
 import { prepareProgram } from "./lib/prepare-program.mts";
 
 /** The final IR of `source`; throws the compiler's reason for a program it refuses. */
-function finalIr(fileName: string, source: string) {
-  const result = loweringTrace.record(prepareProgram(fileName, source).prepare);
+function finalIr(fileName: string, source: string, backend?: "wasmgc" | "linear") {
+  const result = loweringTrace.record(prepareProgram(fileName, source, { backend }).prepare);
   if (result.kind !== "prepared") throw new Error(`${fileName}: ${result.code}: ${result.detail}`);
   return result.program;
 }

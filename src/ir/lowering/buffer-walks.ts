@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Walks over instructions and their nested buffers: the values an instruction uses, the values a loop body
- * uses, and whether a buffer branches to a label.
+ * Walks over instructions and their nested buffers: the values an instruction uses, and the values a loop body uses.
  */
 import {
   type IrInstr,
   type IrInstrForLoop,
   type IrInstrWhileLoop,
-  type IrLabelId,
   type IrValueId,
   directUses,
   entryUses,
-  forEachInstrDeep,
   forEachNestedBuffer,
   regionResults,
 } from "../nodes.js";
@@ -24,24 +21,6 @@ export function collectIrUses(instr: IrInstr): readonly IrValueId[] {
   // The emission pushes the closure twice: as the implicit `__self` argument and as the source of the funcref. It needs
   // a local, or its (possibly side-effecting) subtree would be emitted twice.
   return instr.kind === "closure.call" ? [...directUses(instr), instr.callee] : entryUses(instr);
-}
-
-/**
- * #2952 slice 2 — does `body` (deeply) contain a `br.label` with the given
- * label + mode? Used by the loop-lowering arms to decide whether to emit the
- * dedicated continue-target block: labels are unique per function, so the
- * deep scan is exact — a nested loop's own continues carry its own label and
- * never match. Continue-free loops therefore stay byte-identical.
- */
-export function bufferHasBrLabel(body: readonly IrInstr[], label: IrLabelId, mode: "break" | "continue"): boolean {
-  let found = false;
-  for (const instr of body) {
-    forEachInstrDeep(instr, (i) => {
-      if (i.kind === "br.label" && i.label === label && i.mode === mode) found = true;
-    });
-    if (found) return true;
-  }
-  return false;
 }
 
 /** The buffer at whose end the next pass of a loop begins. */

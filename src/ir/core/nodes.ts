@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -332,8 +333,15 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
-  // The i64 beside an index variable (#9313).
+  // The i64 beside an index variable (#9313), and integers past int32, as long as f64 holds them exactly (#8964).
   | "i64.add"
+  | "i64.sub"
+  | "i64.mul"
+  | "i64.ne"
+  | "i64.lt_s"
+  | "i64.le_s"
+  | "i64.gt_s"
+  | "i64.ge_s"
   | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
   // ECMA-262 ToInt32's wrap semantics exactly (unlike `i32.trunc_sat_f64_s`,
@@ -1169,6 +1177,20 @@ export interface IrInstrBufferGet extends IrInstrBase {
   readonly index: IrValueId;
 }
 
+/**
+ * (#9110) How many elements in turn of a buffer of int32 are in `relation` to the i32 `value`, up to
+ * `MATCHED_ELEMENTS`: the one at `index`, and the ones behind it, or before it for the `direction` -1. All of them lie
+ * in the buffer.
+ */
+export interface IrInstrBufferMatches extends IrInstrBase {
+  readonly kind: "buffer.matches";
+  readonly relation: OrderRelation;
+  readonly direction: 1 | -1;
+  readonly buffer: IrNumberBuffer;
+  readonly index: IrValueId;
+  readonly value: IrValueId;
+}
+
 /** (#8886) Store an i32, of which a packed element keeps the low bits, or an f64 into element `index`, as `buffer.get`. */
 export interface IrInstrBufferSet extends IrInstrBase {
   readonly kind: "buffer.set";
@@ -1848,6 +1870,7 @@ export type IrInstr =
   | IrInstrVecNewFixed
   | IrInstrBufferGet
   | IrInstrBufferSet
+  | IrInstrBufferMatches
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
   | IrInstrCoerceFromExternref
@@ -2170,8 +2193,8 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
-export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
-  const mapped = values.map((value) => map(value));
+export function mapArray<T>(values: readonly T[], map: (value: T, index: number) => T): readonly T[] {
+  const mapped = values.map((value, index) => map(value, index));
   return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 

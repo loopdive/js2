@@ -162,6 +162,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i32.ctz" }
   | { op: "i64.clz" }
   | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
@@ -206,10 +207,12 @@ type InstrBase =
   // (#8731) `properTail`: a call before this return gives up the function's frame (§15.10).
   | { op: "return"; properTail?: true }
   | { op: "end" }
+  // (#9133) `keptByArgument`: the argument keeps the result, and a second call with it allocates nothing.
   | {
       op: "call";
       funcIdx: FuncHandle;
       prototypeMethod?: string;
+      keptByArgument?: true;
       truthProfile?: { unitId: string; value: number };
       callTargetProfile?: { unitId: string; value: number };
     }
@@ -338,6 +341,7 @@ type InstrBase =
   | { op: "i16x8.ne" }
   | { op: "i16x8.lt_s" }
   | { op: "i16x8.gt_s" }
+  | { op: "i16x8.narrow_i32x4_s" }
   | { op: "i16x8.all_true" }
   | { op: "i16x8.bitmask" }
   | { op: "i16x8.add" }
@@ -351,6 +355,8 @@ type InstrBase =
   | { op: "i32x4.replace_lane"; lane: number }
   | { op: "i32x4.eq" }
   | { op: "i32x4.ne" }
+  | { op: "i32x4.lt_s" }
+  | { op: "i32x4.gt_s" }
   | { op: "i32x4.all_true" }
   | { op: "i32x4.bitmask" }
   | { op: "i32x4.add" }

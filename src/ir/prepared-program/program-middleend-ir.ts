@@ -4,6 +4,7 @@ import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
+import { ProgramRanges } from "../analysis/program-ranges.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
@@ -16,8 +17,10 @@ import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { unfoldRecursion } from "../passes/unfold-recursion.js";
+import { widenIntegers } from "../passes/widen-integers.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { readFlatStrings } from "../passes/read-flat-strings.js";
 import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
@@ -69,6 +72,7 @@ export function optimizePreparedIrProgramIr(
       nativeBoolean,
       gvnMode,
       jamsLoops,
+      searchesInRuns: backend === "linear",
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
       verifyIntermediateAllocations,
@@ -130,13 +134,17 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
+  const functions = planned.map((fn) => foldIntoArms(readFlatStrings(fn)));
+  const ranges = new ProgramRanges(functions);
+  // A checked program computes with f64.
+  const widened = (fn: IrFunction) => (controls.checkProofs ? fn : hygiene(widenIntegers(fn, ranges)));
   const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
-  const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
+  const optimized = numbered(functions, ranges).map((fn) => {
     const leadsBack = reentryOf(fn);
-    const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
-    return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
+    const single = afterInlining(staticArrays(widened(unrolled(fn)), leadsBack, allocations));
+    return finished(unfoldRecursion(single, recursionLevels, leadsBack, allocations));
   });
-  const ir = { ...inlined, ...tagged.module, functions };
+  const ir = { ...inlined, ...tagged.module, functions: optimized };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
   for (const fn of ir.functions) {
     analyzeEncoding(fn, allocations);

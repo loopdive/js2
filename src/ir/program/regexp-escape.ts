@@ -8,7 +8,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { INDEX, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { CARRIER, I32, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, I32, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
 import { stringLength, positions, type Positions } from "./string-positions.js";
 import { LEADING_SURROGATE, SURROGATE_COUNT, TRAILING_SURROGATE, codeUnitAt } from "./string-operands.js";
 
@@ -60,21 +60,20 @@ export function regexpEscape(b: ObjectStaticBuilders, call: BuiltinCall, result:
   );
 }
 
-function escaped(b: ObjectStaticBuilders, instr: IrInstr, text: IrValueId, result: IrValueId): IrInstr[] {
-  const [subject, length, longest, capacity, buffer, zero, table, escapes, end] = Array.from({ length: 9 }, b.fresh);
+function escaped(b: ObjectStaticBuilders, instr: IrInstr, subject: IrValueId, result: IrValueId): IrInstr[] {
+  const [text, length, longest, capacity, buffer, zero, escapes, end] = Array.from({ length: 8 }, b.fresh);
   const written = b.slot("RegExp.escape position", INDEX);
   const finish: IrInstr[] = [];
   const p = positions(b.fresh, finish);
   finish.push(readSlot(written, end));
   finish.push(realmCall("js.object.string-substring", [buffer, p.constant(0), p.integer(end)], result));
   return [
-    b.intrinsic(instr, "js.value.as_string", [text], subject),
-    stringLength(subject, length),
+    b.intrinsic(instr, "js.value.as_string", [subject], text),
+    stringLength(text, length),
     numberConst(LONGEST_ESCAPE, longest),
     numberOf("f64.mul", length, longest, capacity),
     realmCall("js.object.string-buffer", [capacity], buffer),
-    b.text(ESCAPES, table),
-    carried(table, escapes),
+    b.text(ESCAPES, escapes),
     numberConst(0, zero),
     writeSlot(written, zero),
     ...indexLoop(b, "RegExp.escape index", zero, length, (index) =>

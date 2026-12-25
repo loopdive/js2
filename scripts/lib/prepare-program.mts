@@ -15,14 +15,18 @@ export type CheckerView = (checker: ts.TypeChecker) => ts.TypeChecker;
 export function prepareProgram(
   fileName: string,
   text: string,
-  { view = (checker) => checker, unlowerableBodies }: { view?: CheckerView; unlowerableBodies?: AbortBodies } = {},
+  {
+    view = (checker) => checker,
+    unlowerableBodies,
+    backend = "wasmgc",
+  }: { view?: CheckerView; unlowerableBodies?: AbortBodies; backend?: "wasmgc" | "linear" } = {},
 ) {
   const entry = `./${fileName}`;
   const ast = analyzeMultiSource({ [entry]: text }, entry, undefined, {
     ...standaloneSourceAnalysis(false),
     allowJs: true,
   });
-  const lane = { backend: "wasmgc", target: "standalone" } as const;
+  const lane = { backend, target: "standalone" } as const;
   const checker = view(ast.checker);
   const prepare = () =>
     prepareWholeIrProgram({

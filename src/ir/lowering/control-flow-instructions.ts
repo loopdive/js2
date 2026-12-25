@@ -8,7 +8,7 @@ import { type IrInstr, type IrValueId, asVal } from "../nodes.js";
 import type { BlockType } from "../types.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
-import { bufferHasBrLabel } from "./buffer-walks.js";
+import { bufferHasBrLabel } from "../core/labels.js";
 import { lowerIrTypeToValType } from "./value-types.js";
 
 export function emitIfInstr<S>(instr: Extract<IrInstr, { kind: "if" }>, ctx: IrBodyLoweringContext<S>, out: S): void {

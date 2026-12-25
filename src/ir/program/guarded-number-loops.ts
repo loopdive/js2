@@ -20,6 +20,7 @@ import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
+import { labelRangeOf, relabelled } from "../core/labels.js";
 import {
   asLabelId,
   flatMapArray,
@@ -119,20 +120,6 @@ const unboxedNumber = (value: IrValueId, result: IrValueId): IrInstr => ({
   resultType: F64,
 });
 
-const LABEL_FIELDS = ["loopLabel", "label", "breakLabel"] as const;
-type Labelled = { readonly [field in (typeof LABEL_FIELDS)[number]]?: IrLabelId };
-const labelsOf = (instr: IrInstr): readonly IrLabelId[] =>
-  LABEL_FIELDS.flatMap((field) => (instr as Labelled)[field] ?? []);
-
-/** `instr` with the labels it names or sets moved up by `offset`. */
-function relabelled(instr: IrInstr, offset: number): IrInstr {
-  const moved = LABEL_FIELDS.flatMap((field) => {
-    const label = (instr as Labelled)[field];
-    return label === undefined ? [] : [[field, asLabelId(label + offset)] as const];
-  });
-  return moved.length === 0 ? instr : { ...instr, ...Object.fromEntries(moved) };
-}
-
 /** Where the parts of a function's copies get their values, slots, labels and allocation sites. */
 class LoopCopies {
   valueCount: number;
@@ -148,10 +135,8 @@ class LoopCopies {
   ) {
     this.valueCount = fn.valueCount;
     this.slots = [...(fn.slots ?? [])];
-    let labelRange = 0;
-    forEachInstr(fn, (instr) => labelsOf(instr).forEach((label) => (labelRange = Math.max(labelRange, label + 1))));
     // One more than the function has: a copy's own exit.
-    this.labelRange = labelRange + 1;
+    this.labelRange = labelRangeOf(fn) + 1;
   }
 
   /** `plan`'s loop, on Numbers where its test holds. */

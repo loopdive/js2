@@ -41,6 +41,7 @@
 
 import type { IrBackendKind } from "./legality.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { BlockType, ValType } from "../types.js";
 import type {
@@ -131,6 +132,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferGet?(array: number, packed: boolean, out: S): void;
   /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
   emitBufferSet?(array: number, out: S): void;
+  /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
+  emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
   emitVecSetLength(layout: VecLayout, out: S): void;
   /**

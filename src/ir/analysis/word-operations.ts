@@ -6,6 +6,7 @@ import { I32_MAX } from "./counter-bounds.js";
 import {
   addRanges,
   int32Range,
+  isWordRange,
   multiplyRanges,
   safeRange,
   subtractRanges,
@@ -48,8 +49,7 @@ export class WordOperations {
 
   /** The number is an int32, or it is a uint32: its word says which one. */
   isInWord(value: IrValueId): boolean {
-    const range = this.ranges.rangeOf(value);
-    return int32Range(range) !== undefined || uint32Range(range) !== undefined;
+    return isWordRange(this.ranges.rangeOf(value));
   }
 
   /**

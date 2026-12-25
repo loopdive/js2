@@ -7,7 +7,16 @@ import { numberComparisonOf, type NumberRelation } from "../../shared/contracts/
 import type { IrBinop, IrInstrBinary, IrUnop } from "../core/nodes.js";
 import { asVal } from "../core/types.js";
 import { I32_MAX, I32_MIN } from "./counter-bounds.js";
-import { addRanges, int32Range, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
+import {
+  addRanges,
+  int32Range,
+  keepingNaN,
+  multiplyRanges,
+  subtractRanges,
+  withoutNaN,
+  type IntegerRange,
+  type NumberRange,
+} from "./integer-range.js";
 
 export const INT32: IntegerRange = { min: I32_MIN, max: I32_MAX };
 const UINT32: IntegerRange = { min: 0, max: 2 ** 32 - 1 };
@@ -119,13 +128,18 @@ function comparisonRange(op: IrBinop, left: Range, right: Range): Range {
   return answer ? HOLDS : FAILS;
 }
 
-export function binaryRange({ op, resultType }: IrInstrBinary, left: Range, right: Range): Range {
-  const truth = comparisonRange(op, left, right);
+export function binaryRange(
+  { op, resultType }: IrInstrBinary,
+  left: NumberRange | undefined,
+  right: NumberRange | undefined,
+): NumberRange | undefined {
+  const truth = comparisonRange(op, withoutNaN(left), withoutNaN(right));
   if (truth) return truth;
-  const bits = BITWISE.get(op)?.(left, right);
+  const bits = BITWISE.get(op)?.(withoutNaN(left), withoutNaN(right));
   // An i32 that holds a uint32 past int32 is a negative number.
   if (bits) return asVal(resultType!)?.kind === "i32" ? (int32Range(bits) ?? INT32) : bits;
-  return left && right && ARITHMETIC.get(op)?.(left, right);
+  const arithmetic = ARITHMETIC.get(op);
+  return left && right && arithmetic && keepingNaN([left, right], arithmetic);
 }
 
 /** `Math.min` and `Math.max`. */
@@ -144,7 +158,8 @@ export function intrinsicRange(id: string, operands: readonly Range[]): Range {
 
 const saturated = (value: number): number => Math.min(Math.max(value, I32_MIN), I32_MAX);
 
-export function unaryRange(op: IrUnop, operand: Range): Range {
+export function unaryRange(op: IrUnop, number: NumberRange | undefined): NumberRange | undefined {
+  const operand = withoutNaN(number);
   switch (op) {
     case "i32.eqz":
       return TRUTH;
@@ -155,7 +170,7 @@ export function unaryRange(op: IrUnop, operand: Range): Range {
     case "f64.floor":
     case "f64.ceil":
     case "f64.trunc":
-      return operand;
+      return number;
     case "f64.abs": {
       if (!operand || operand.min >= 0) return operand;
       const { min, max } = operand;

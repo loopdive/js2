@@ -15,7 +15,8 @@
 //
 //   3. `if(const cond, A, B)` → the instructions of `A` or of `B`, where the
 //      caller asks for it (#8891). The value of the arm takes the place of
-//      the result.
+//      the result. In the arms of an `if` its condition is as good as a
+//      constant (#9139).
 //
 // The pass walks block.instrs linearly, building up a value-id → IrConst
 // map as it goes. Use-def information is NOT persistent — we rebuild the
@@ -53,6 +54,7 @@ import {
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { isWordOperator } from "../analysis/operator-ranges.js";
+import { isBranch } from "../core/node-questions.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
@@ -87,6 +89,8 @@ export function constantFold(
 
   // The result of each `if` that is gone → the value of the arm it takes.
   const taken = new Map<IrValueId, IrValueId>();
+  /** The conditions whose arms the walk is in, and which arm it is. */
+  const decided = new Map<IrValueId, boolean>();
 
   let useCounts: ReadonlyMap<IrValueId, number> | undefined;
   /**
@@ -112,9 +116,9 @@ export function constantFold(
     const folded = tryFoldInstr(instr, constDefs, stringDefs);
     if (folded !== instr && instr.alloc !== undefined && folded.alloc === undefined) retireAllocsIn(instr, registry);
     record(folded);
-    const isBranch = decidedBranches === "take-arm" && (folded.kind === "if" || folded.kind === "if.stmt");
-    const branch = isBranch ? decidedBranch(folded, constDefs) : undefined;
-    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return mapNestedBuffers(folded, foldBuffer);
+    if (decidedBranches === "keep" || !isBranch(folded)) return mapNestedBuffers(folded, foldBuffer);
+    const branch = decidedBranch(folded, decided.get(folded.cond) ?? truthOf(constDefs.get(folded.cond)));
+    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return foldArms(folded);
     for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
     const arm = flatMapArray(branch.arm, foldInstr);
     if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
@@ -133,6 +137,17 @@ export function constantFold(
       constDefs.delete(value);
       stringDefs.delete(value);
     }
+    return folded;
+  };
+
+  const foldArms = (branch: IrInstrIf | IrInstrIfStmt): IrInstr => {
+    const outside = decided.get(branch.cond);
+    const folded = mapNestedBuffers(branch, (arm) => {
+      decided.set(branch.cond, arm === branch.then);
+      return foldBuffer(arm);
+    });
+    if (outside === undefined) decided.delete(branch.cond);
+    else decided.set(branch.cond, outside);
     return folded;
   };
 
@@ -187,7 +202,7 @@ export function foldOperator(
   return l && r ? foldBinary(op, l, r, resultType) : null;
 }
 
-const isNaNConstant = (constant: IrConst | undefined): boolean =>
+export const isNaNConstant = (constant: IrConst | undefined): boolean =>
   constant?.kind === "f64" && Number.isNaN(constant.value);
 
 function tryFoldStringConcat(
@@ -217,10 +232,8 @@ function tryFoldStringConcat(
 const JUMPS: ReadonlySet<IrInstr["kind"]> = new Set(["br.label", "early.return", "throw"]);
 
 /** The arm that `branch` always takes, with its value, unless it jumps away from what follows the branch. */
-function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap<IrValueId, IrConst>) {
-  const cond = constDefs.get(branch.cond);
-  const truthy = cond === undefined ? null : isConstTruthy(cond);
-  if (truthy === null) return undefined;
+function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, truthy: boolean | undefined) {
+  if (truthy === undefined) return undefined;
   const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
   if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
   if (branch.kind === "if.stmt") return { arm, dropped };
@@ -230,34 +243,19 @@ function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap
 
 function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {
   if (t.kind !== "br_if") return t;
-  const cond = constDefs.get(t.condition);
-  if (cond === undefined) return t;
-  const truthy = isConstTruthy(cond);
-  if (truthy === null) return t; // unknown truthiness (e.g., f64 NaN edge case)
+  const truthy = truthOf(constDefs.get(t.condition));
+  if (truthy === undefined) return t;
   const taken = truthy ? t.ifTrue : t.ifFalse;
   return { kind: "br", branch: taken, site: t.site };
 }
 
-/**
- * Extract a boolean from a const used as a condition. Conditions are i32 —
- * `null` means we can't decide (shouldn't happen in well-typed IR, but being
- * defensive).
- */
-function isConstTruthy(c: IrConst): boolean | null {
-  switch (c.kind) {
+/** Whether a condition holds that is this constant. */
+function truthOf(condition: IrConst | undefined): boolean | undefined {
+  switch (condition?.kind) {
     case "bool":
-      return c.value;
+      return condition.value;
     case "i32":
-      return c.value !== 0;
-    case "f64":
-      // Wasm br_if expects i32; f64-typed conditions shouldn't reach here in
-      // well-typed IR. If they do, treat as undecidable.
-      return null;
-    case "i64":
-    case "f32":
-    case "null":
-    case "undefined":
-      return null;
+      return condition.value !== 0;
   }
 }
 
@@ -292,8 +290,15 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
   "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
   "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
+  "i64.ne": (l, r) => i64Cmp(l, r, (a, b) => a !== b),
+  "i64.lt_s": (l, r) => i64Cmp(l, r, (a, b) => a < b),
+  "i64.le_s": (l, r) => i64Cmp(l, r, (a, b) => a <= b),
+  "i64.gt_s": (l, r) => i64Cmp(l, r, (a, b) => a > b),
+  "i64.ge_s": (l, r) => i64Cmp(l, r, (a, b) => a >= b),
   "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
   "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
+  "i64.sub": (l, r) => i64Arith(l, r, (a, b) => a - b),
+  "i64.mul": (l, r) => i64Arith(l, r, (a, b) => a * b),
   // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
   // `emitI32PureArithmetic`) for operands already proven int32-range under a
   // guard that keeps the true result f64-exact, so folding via plain JS

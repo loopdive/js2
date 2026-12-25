@@ -660,11 +660,8 @@ function implicitSupportRequirement(
     case "extern.call":
     case "extern.prop":
     case "extern.propSet":
-      return instr.provider
-        ? null
-        : `${instr.kind} resolves host/runtime callables or globals without explicit symbolic refs`;
     case "extern.regex":
-      // Besides RegExp_new, the host lowering materializes pattern and flags
+      // Besides RegExp_new, the host lowering of a regex materializes pattern and flags
       // through backend-selected string storage. Keep it fail-closed until
       // all three symbolic dependencies are attached together; a host-free
       // lane's in-module provider (#7106 lever R) is its only dependency.
@@ -687,6 +684,7 @@ function implicitSupportRequirement(
     case "global.set":
     case "buffer.get":
     case "buffer.set":
+    case "buffer.matches":
     case "unary":
     case "select":
     case "if":

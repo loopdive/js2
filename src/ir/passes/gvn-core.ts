@@ -14,12 +14,14 @@
 //      future producer emits joins: an entry recorded in block A serves a
 //      lookup in block B only when A dominates B.
 //   2. BUFFER level — nested if/loop/try instruction buffers get one fresh
-//      scope each, uniformly. That single rule encodes every structural
-//      safety condition at once: an if-arm entry cannot serve the sibling arm
-//      or the code after the join (the arm may not have executed); a
-//      loop-body entry dies at the body's end (it rebinds per iteration —
-//      within one iteration the def re-executes before any use it serves); a
-//      try-body entry cannot leak past the try (partial execution on throw).
+//      scope each. That single rule encodes every structural safety condition
+//      at once: an if-arm entry cannot serve the sibling arm or the code after
+//      the join (the arm may not have executed); a loop-body entry dies at the
+//      body's end (it rebinds per iteration — within one iteration the def
+//      re-executes before any use it serves); a try-body entry cannot leak
+//      past the try (partial execution on throw). The one exception is a
+//      condition at the start of each pass of a loop (#9139): it runs before
+//      the rest of the pass and last of all, so its entries serve both.
 //      Entries from ENCLOSING scopes remain visible inside, which is sound:
 //      an SSA value defined outside a loop is computed once, before it.
 //
@@ -50,9 +52,11 @@
 //     two allocations would merge two identities; so would merging two `alloc`
 //     sites). A NEW instruction kind is a full barrier there until classified,
 //     so it is inert here by default,
-//   - it has no nested buffers (structural instrs are not values to reuse),
+//   - it has no nested buffers, or is an `if` with a value (`keyOfChoice`)
+//     that no later pass takes apart (`branches-taken-apart.ts`),
 //   - it reads no memory, or only memory of known kinds,
-//   - it is worth a local (`staysAtItsUse`).
+//   - it is worth a local (`staysAtItsUse`). A comparison is not worth one to a
+//     branch, but `repeat-comparisons.ts` gives each branch its own again.
 //
 // The key serializes the WHOLE instruction minus `result`/`site`/`alloc`
 // (a replacer drops those and stringifies bigints). Over-keying (an
@@ -68,7 +72,8 @@
 // write counts from there on wherever it is, in an arm too. Two places are reached other
 // than from what stands in front of them, and forget what may have been
 // written: the header of a loop (what the loop writes) and a block with more
-// than one predecessor (everything). A write also says what the next read of
+// than one predecessor (everything). A loop that only ends at its condition
+// leaves memory as that left it. A write also says what the next read of
 // its location answers (`readAnsweredBy`). A function that suspends reuses
 // no reads: its values would have to live in its frame.
 //
@@ -85,15 +90,18 @@
 // mechanism that never fired closes a door that was never opened (#4157,
 // twice in one session).
 
+import { bufferHasBrLabel } from "../core/labels.js";
 import { hasNestedBuffers, isLoop, suspendsFunction } from "../core/node-questions.js";
 import type { IrBlock, IrFunction, IrInstr, IrValueId } from "../nodes.js";
-import { forEachNestedBuffer, mapNestedBuffers } from "../nodes.js";
+import { asValueId, forEachInstrDeep, mapNestedBuffers } from "../nodes.js";
 import { dominanceOf, rawPredecessorCounts } from "../analysis/dominance.js";
 import { touchesMemory } from "../analysis/memory-kinds.js";
 import { asksKind } from "../analysis/runtime-operations.js";
+import type { IrLoop } from "../analysis/slot-ssa.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { effectsOf, writesMemory, type IrEffects } from "../effects.js";
-import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
+import { branchesTakenApart } from "./branches-taken-apart.js";
+import { renameDirectOperands, renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 import { MemoryVersions } from "./memory-versions.js";
 import { readAnsweredBy } from "./stored-reads.js";
 export type { IrGvnMode } from "./contracts/gvn.js";
@@ -143,6 +151,22 @@ function numberable(instr: IrInstr, fx: IrEffects): boolean {
   return instr.alloc === undefined && !fx.creates && !fx.control && !fx.throws && !touchesSlots && !writesMemory(fx);
 }
 
+/** The key of an `if` with a value. What its arms compute has other ids in each copy, so it goes by its place. */
+function keyOfChoice(choice: IrInstr): string | null {
+  const places = new Map<IrValueId, IrValueId>();
+  forEachInstrDeep(choice, ({ result }) => {
+    if (result !== null && result !== choice.result) places.set(result, asValueId(-1 - places.size));
+  });
+  return keyOf(renameInstrOperands(choice, places));
+}
+
+const startsWithCondition = (instr: IrInstr): instr is IrLoop =>
+  instr.kind === "for.loop" || (instr.kind === "while.loop" && !instr.postCond);
+
+/** Whether `loop` ends at a `break` too. */
+const hasBreak = ({ loopLabel, body }: IrLoop): boolean =>
+  loopLabel !== undefined && bufferHasBrLabel(body, loopLabel, "break");
+
 /** The poison stand-in for a numeric duplicate, or null when not poisonable. */
 function poisonInstr(instr: IrInstr): IrInstr | null {
   const rt = instr.resultType;
@@ -179,13 +203,14 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
   const memory = new MemoryVersions();
   const reusesReads = !suspendsFunction(fn);
   let types: ReturnType<typeof irValueTypes> | undefined;
+  const isTakenApart = branchesTakenApart(fn);
 
   /** The key of a value or of a read in the present state of memory; `null` for one that is never reused. */
   const numberOf = (instr: IrInstr): string | null => {
     const { reads } = effectsOf(instr, fxCache);
-    if (!touchesMemory(reads)) return keyOf(instr);
+    const key = instr.kind === "if" ? keyOfChoice(instr) : keyOf(instr);
+    if (!touchesMemory(reads)) return key;
     if (!reusesReads || reads === "any") return null;
-    const key = keyOf(instr);
     return key === null ? null : `${key}@${memory.stateOf(reads)}`;
   };
 
@@ -204,6 +229,30 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
     return undefined;
   };
 
+  const processScope = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
+    scopes.push(new Map());
+    const processed = processBuffer(buffer);
+    scopes.pop();
+    return processed;
+  };
+
+  /** What the condition computes serves the rest of each pass, and what follows the loop. */
+  const processLoop = (loop: IrLoop): IrInstr => {
+    const computed = new Map<string, IrValueId>();
+    scopes.push(computed);
+    let leave!: () => void;
+    const mapped = mapNestedBuffers(loop, (buffer) => {
+      if (buffer !== loop.cond) return processScope(buffer);
+      const cond = processBuffer(buffer);
+      leave = memory.mark();
+      return cond;
+    });
+    scopes.pop();
+    for (const [key, value] of computed) scopes.at(-1)!.set(key, value);
+    if (!hasBreak(loop)) leave();
+    return mapped;
+  };
+
   const processBuffer = (instrs: readonly IrInstr[]): readonly IrInstr[] => {
     const out: IrInstr[] = [];
     let bufferChanged = false;
@@ -213,25 +262,22 @@ export function gvnCore(fn: IrFunction, opts: GvnOptions, counters: GvnCounters)
       if (instr !== original) bufferChanged = true;
 
       if (hasNestedBuffers(instr)) {
-        // Structural instr: not a candidate itself; recurse into each buffer
-        // under a fresh scope (see the header for why one uniform rule
-        // covers if-arms, loop bodies and try alike).
+        // Recurse into each buffer under a fresh scope (see the header for why
+        // one rule covers if-arms, loop bodies and try alike).
         if (isLoop(instr)) memory.overwrite(effectsOf(instr, fxCache).writes);
-        const mapped = mapNestedBuffers(instr, (buffer) => {
-          scopes.push(new Map());
-          const res = processBuffer(buffer);
-          scopes.pop();
-          return res as IrInstr[];
-        });
+        const mapped = startsWithCondition(instr) ? processLoop(instr) : mapNestedBuffers(instr, processScope);
         if (mapped !== instr) {
           instr = mapped;
           bufferChanged = true;
         }
-        out.push(instr);
-        continue;
+        if (instr.kind !== "if" || isTakenApart(instr)) {
+          out.push(instr);
+          continue;
+        }
+      } else {
+        recordWrite(instr);
       }
 
-      recordWrite(instr);
       if (instr.result !== null && numberable(instr, effectsOf(instr, fxCache))) {
         const key = numberOf(instr);
         if (key !== null) {

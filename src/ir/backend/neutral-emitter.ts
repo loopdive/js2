@@ -18,6 +18,7 @@ import {
 } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { BlockType, ValType } from "../types.js";
+import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import { COMPARABLE_OBJECT, type LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../try-table.js";
 import type { StringBuilderEmitter } from "./string-contract.js";
@@ -184,6 +185,10 @@ export class NeutralEmitter implements BackendEmitter {
 
   emitBufferSet(array: number, out: LoweredInstr[]): void {
     out.push({ op: "sequence.set", type: array, inBounds: true });
+  }
+
+  emitBufferMatches(type: number, relation: OrderRelation, direction: 1 | -1, out: LoweredInstr[]): void {
+    out.push({ op: "sequence.matches", type, relation, direction });
   }
 
   emitVecSetLength(layout: IrVecLowering, out: LoweredInstr[]): void {

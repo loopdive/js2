@@ -617,7 +617,7 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   const result = await compileAfterRpc(
     `
     var count = 0; count++;
-    function leaf(flag: any): any { if (flag > 0) return 7; return 0; }
+    function leaf(flag: any): any { if (flag > 9) return leaf(flag - 9); if (flag > 0) return 7; return 0; }
     function relay(flag: any): any { return leaf(flag); }
     function nonzero(flag: any): any { if (flag > 0) return 7; return 3; }
     function nonempty(flag: any): any { if (flag > 0) return "a"; return "wide"; }
@@ -633,7 +633,7 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
     }
     export function mixed(n: number): number {
       var value: any = maybe(n);
-      return typeof value === "number" ? 1 : 0;
+      return (value ? 1 : 0) + (typeof value === "number" ? 2 : 0);
     }
   `,
     {
@@ -652,19 +652,21 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   const functions = result.wat!.split(/^ {2}\(func /m).slice(1);
   const numberTest = functions.findIndex((fn) => fn.startsWith("$__typeof_number "));
   const leaf = functions.findIndex((fn) => fn.startsWith("$leaf "));
-  const known = functions.find((fn) => fn.startsWith("$known "))!;
-  const mixed = functions.find((fn) => fn.startsWith("$mixed "))!;
-  const always = functions.find((fn) => fn.startsWith("$always "))!;
+  // An export with declared types has its code in its typed entry (#9018).
+  const [known, mixed, always] = ["known", "mixed", "always"].map(
+    (name) => functions.find((fn) => fn.startsWith(`$${name}$host `))!,
+  );
   const truthTest = functions.findIndex((fn) => fn.startsWith("$__is_truthy "));
   const call = (index: number) => new RegExp(`call ${index}\\s*$`, "m");
   expect(numberTest).toBeGreaterThanOrEqual(0);
   expect(leaf).toBeGreaterThanOrEqual(0);
-  // `relay` is copied into `known`; the call that is left still returns a boxed Number.
+  // `relay` is copied into `known`; the call of the recursive `leaf` is left and returns a number.
   expect(known).toMatch(call(leaf));
   expect(known).not.toMatch(call(numberTest));
   expect(mixed).toMatch(call(numberTest));
   expect(truthTest).toBeGreaterThanOrEqual(0);
-  expect(known).toMatch(call(truthTest));
+  expect(mixed).toMatch(call(truthTest));
+  expect(known).not.toMatch(call(truthTest));
   expect(always).not.toMatch(call(truthTest));
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
   (exports.__module_init as (() => void) | undefined)?.();
@@ -672,6 +674,6 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   expect((exports.known as (n: number) => number)(1)).toBe(3);
   expect((exports.always as (n: number) => number)(0)).toBe(3);
   expect((exports.always as (n: number) => number)(1)).toBe(3);
-  expect((exports.mixed as (n: number) => number)(0)).toBe(0);
-  expect((exports.mixed as (n: number) => number)(1)).toBe(1);
+  expect((exports.mixed as (n: number) => number)(0)).toBe(1);
+  expect((exports.mixed as (n: number) => number)(1)).toBe(3);
 }, 60_000);

@@ -10,10 +10,12 @@ import {
   type ElementAccess,
   type ObjectOperation,
   NO_OBJECT,
+  type SequenceMatches,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
+import { countMatches, keepInEachLane } from "./element-matches.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
 import type { FieldOfLocal } from "./loop-fields.js";
@@ -37,7 +39,7 @@ export interface ObjectModule {
 }
 /** A function is called where calls are: in `function-lowering.ts`. */
 export type StoredObjectOperation = Exclude<ObjectOperation, { op: "function.call" | "function.tail_call" }>;
-export type CoreKind = "i32" | "i64" | "f32" | "f64";
+export type CoreKind = "i32" | "i64" | "f32" | "f64" | "v128";
 /** The locals of a function. Code that sets a scratch local reads it before anything else is lowered. */
 export interface FunctionLocals {
   readonly facts: LocalFacts;
@@ -192,6 +194,9 @@ export class ObjectLowering {
         this.#produce(stack, [call(this.#module.scans[instr.scan](instr.type))], I32);
         break;
       }
+      case "sequence.matches":
+        this.#countMatches(instr, stack);
+        break;
       case "object.null":
         this.#null(instr.type === undefined ? OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
         break;
@@ -218,7 +223,7 @@ export class ObjectLowering {
         } else this.#test(instr.type, stack);
         break;
       case "object.as":
-        this.#cast(instr.type, instr.nullable ?? false, stack);
+        this.#cast(instr, stack);
         break;
       case "value.null":
         this.#null(JS_VALUE, stack);
@@ -343,15 +348,15 @@ export class ObjectLowering {
     this.#produce(stack, test, I32, { outcome: { whenTrue, whenFalse: [] } });
   }
 
-  #cast(type: number, nullable: boolean, stack: OperandStack): void {
+  #cast({ type, nullable, proven }: Extract<ObjectOperation, { op: "object.as" }>, stack: OperandStack): void {
     const operand = stack.pop();
     const before = this.known(operand);
-    const proven = this.#isProven(operand, type);
+    const isLearnt = this.#isProven(operand, type);
     this.#convertTested(operand, type);
     const from = operand.type;
     const target: ValType = { kind: nullable ? "ref_null" : "ref", typeIdx: type };
-    const known: Known = { nonNull: before.nonNull || !nullable, type: proven ? before.type : type };
-    if (!proven) stack.emit(this.#checked(from, type, nullable && !before.nonNull));
+    const known: Known = { nonNull: before.nonNull || !nullable, type: isLearnt ? before.type : type };
+    if (!isLearnt && !proven) stack.emit(this.#checked(from, type, !!nullable && !before.nonNull));
     else if (!nullable) stack.emit(this.#trapOnNull(operand));
     this.#learn(operand, known);
     // The payload of the null `JSValue` is zero, the null address.
@@ -404,6 +409,17 @@ export class ObjectLowering {
     this.#unboxBelow(stack);
     const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
+  }
+
+  #countMatches(instr: SequenceMatches, stack: OperandStack): void {
+    const { type } = instr;
+    const address = this.#locals.scratch("i32");
+    const values = this.#locals.scratch("v128");
+    for (const operand of [I32, I32]) this.popAs(stack, operand);
+    this.#unboxBelow(stack);
+    const kept = [...keepInEachLane(values), ...this.#elementBase(type, true), set(address)];
+    const count = countMatches(instr, this.#module.layouts.sequence(type), { address, values });
+    this.#produce(stack, [...kept, ...count], I32);
   }
 
   #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {

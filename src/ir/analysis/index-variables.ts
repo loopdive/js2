@@ -73,7 +73,7 @@ export function indexConversionsOf(
 
 /** The conversions that are exact where `condition` holds. */
 const knownWhere = (condition: IrValueId, defs: IrDefinitions): readonly IrInstrUnary[] =>
-  [...decidedComparisons(condition, true, defs)].flatMap(
+  decidedComparisons(condition, true, defs).flatMap(
     ([comparison, holds]) => (holds && testedConversion(comparison, defs)) || [],
   );
 
