@@ -38,7 +38,7 @@ describe("#9071 the call asks the global eval where it runs", () => {
 
 it("a call that starts the script", () =>
   scriptPrintsAsNode(
-    `eval("1 + 1"); var g = Function("return this")(); g["x" + 1] = 5; console.log(eval("x1 + 1"));`,
+    `eval("1 + 1"); var g = Function("return this")(); g["x" + 1] = 5; console.log(String(eval("x1 + 1")));`,
     {},
   ));
 
@@ -70,7 +70,7 @@ it("the rewrite keeps the directive of a strict script", () =>
   scriptPrintsAsNode(
     `"use strict";
     var g = Function("return this")(); g["x" + 1] = 5;
-    console.log(eval("var own = 3; own * 2"), typeof own, x1);
-    (function () { console.log(this === undefined); })();`,
+    console.log(String(eval("var own = 3; own * 2")) + typeof own + String(x1));
+    (function () { console.log(String(this === undefined)); })();`,
     {},
   ));
