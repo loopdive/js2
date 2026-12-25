@@ -15,17 +15,17 @@ import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import {
-  TO_PROPERTY_DESCRIPTOR,
   dataPropertyAttributes,
   defineOnProxy,
   definePropertyOrThrow,
   falsish,
   orThrow,
 } from "./dynamic-define-property.js";
+import { defineProperties } from "./dynamic-define-properties.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { proxyHasIntegrity, proxyIntegrity } from "./proxy-integrity.js";
-import { proxyDescriptor, proxyDescriptors, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
+import { proxyDescriptor, proxyKeyList, proxyOwnsProperty } from "./proxy-key-lists.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { sharedCall } from "./shared-function-family.js";
 import { CREATE_INDEX_HELPER } from "./to-primitive-variants.js";
@@ -58,8 +58,14 @@ import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.
 import { constantIndex, createIndex, hasBy, indexKey, whereIndex } from "./dynamic-index-operations.js";
 import { unnamedAccessError } from "./dynamic-property-errors.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
-import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
-import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import { preventExtensionsOrThrow } from "./dynamic-typed-array-resize.js";
+import {
+  byKernelObject,
+  ownKeyList,
+  ownPropertyOfKind,
+  unlessStringObject,
+  unlessUnheldOwnKey,
+} from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -74,7 +80,9 @@ import {
   MEMBER_ACCESS_ARM,
   article,
   holdsFamily,
+  isKernelObject,
   isSymbolKind,
+  isUncoercible,
   propertyKeyKinds,
   objectKinds,
   sharesConverting,
@@ -115,13 +123,6 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly memberAccess: MemberAccessBuilders;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
-
-/** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
-const served = (kind: CarrierKind): boolean =>
-  MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
-
-/** `undefined` and `null`, which ToObject refuses. */
-const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
 /** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its property key. */
 function keyKeeping(
@@ -207,13 +208,13 @@ export function dynamicReferenceKey(b: ObjectStaticBuilders, instr: Call): IrIns
       base,
       r,
       (kind, s) => typeErrorAnswer(b, instr, unnamedAccessError("read", kind), s),
-      b.kinds.kindsOf(base).filter(nullish),
+      b.kinds.kindsOf(base).filter(isUncoercible),
       CARRIER,
     );
   return b.answeringProxies.splitKinds(
     instr,
     base,
-    nullish,
+    isUncoercible,
     (r) =>
       b.splitKinds(
         instr,
@@ -582,17 +583,7 @@ function ordinaryObjectStatic(
 ): IrInstr[] {
   const [first, second, third] = args as [IrValueId, IrValueId, IrValueId | undefined];
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
-  /** The kernel uses one operation for objects and functions; emit that arm once. */
-  const byKind = (value: IrValueId, object: Arm, other: (kind: CarrierKind, r: IrValueId) => IrInstr[], r: IrValueId) =>
-    b.splitKinds(
-      instr,
-      value,
-      served,
-      object,
-      (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER),
-      r,
-      CARRIER,
-    );
+  const byKind = byKernelObject(b, instr);
   /** ToPropertyKey of `value`, then `then` with the key's carrier. */
   const withKey = (value: IrValueId, then: (key: IrValueId) => IrInstr[]): IrInstr[] => {
     const key = b.fresh();
@@ -623,55 +614,6 @@ function ordinaryObjectStatic(
     };
     return byKind(value, object(value), (kind, s) => (kind === "string" ? string(s) : other(kind, s)), r);
   };
-  /**
-   * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
-   * becomes a wrapper without own properties. (#8399) A string or a String object with characters is a TypeError before
-   * any define: its first own key is the enumerable index 0, whose value is a string and no descriptor; the empty
-   * string's object owns no enumerable property. `undefinedMap`: what an `undefined` map is: `Object.defineProperties`
-   * throws ToObject's TypeError, `Object.create` takes it as no properties at all.
-   */
-  const defineListed = (object: IrValueId, properties: IrValueId, undefinedMap: "TypeError" | "none"): Arm => {
-    const unchanged: Arm = (s) => [carried(object, s)];
-    const indexed: Arm = (s) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, s);
-    const define: Arm = (s) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(s)];
-    const described = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
-    return (r) =>
-      byKind(
-        properties,
-        unlessUnheldOwnKey(b, instr, b.program, properties, undefined, described),
-        (kind, s) => {
-          if (kind === "string") {
-            const characters = b.fresh();
-            return [
-              b.intrinsic(instr, "js.value.to_boolean", [properties], characters),
-              b.branch(characters, indexed, unchanged, s, CARRIER),
-            ];
-          }
-          return nullish(kind) && !(undefinedMap === "none" && kind === "undefined")
-            ? typeErrorAnswer(b, instr, TO_OBJECT, s)
-            : unchanged(s);
-        },
-        r,
-      );
-  };
-  /** {@link defineListed} of a `map` that may be a proxy. */
-  const defineAll = (object: IrValueId, map: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") => {
-    // (#9082) A proxy's descriptors are read by its traps into an object that holds them, before any define.
-    const read =
-      (proxy: IrValueId): Arm =>
-      (s) => {
-        const described = b.fresh();
-        return [...proxyDescriptors(b, instr, proxy, described), ...defineListed(object, described, undefinedMap)(s)];
-      };
-    return withProxies(
-      b,
-      instr,
-      map,
-      (_proxies, proxy) => read(proxy),
-      (listed) => defineListed(object, listed, undefinedMap),
-      CARRIER,
-    )(r);
-  };
   const onObject = (object: Arm) =>
     byKind(first, object, (_kind, r) => typeErrorAnswer(b, instr, `Object.${name} called on non-object`, r), result);
   switch (name) {
@@ -683,7 +625,7 @@ function ordinaryObjectStatic(
       );
     case "defineProperties": {
       // The realm defines the whole map: it stores entries alone.
-      const define: Arm = (r) => defineAll(first, second, r, "TypeError");
+      const define = defineProperties(b, instr, "defineProperties", first, second);
       const supported = unlessStringObject(b, instr, b.program, first, undefined, define);
       return onObject(unlessUnheldOwnKey(b, instr, b.program, first, undefined, supported));
     }
@@ -704,7 +646,7 @@ function ordinaryObjectStatic(
             )(r),
           ),
         (kind, r) =>
-          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : withKey(second, () => [undefinedValue(r)]),
+          isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : withKey(second, () => [undefinedValue(r)]),
         result,
       );
     case "getOwnPropertyNames":
@@ -714,7 +656,7 @@ function ordinaryObjectStatic(
         first,
         (object) => ownKeyList(b, instr, b.program, object, ownKeyListOf("Object", name)!),
         (kind, r) => {
-          if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
+          if (isUncoercible(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
@@ -730,7 +672,9 @@ function ordinaryObjectStatic(
           return ownPropertyDescriptors(b, instr, list, ordinaryDescriptor(b, object), r);
         },
         (kind, r) =>
-          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
+          isUncoercible(kind)
+            ? typeErrorAnswer(b, instr, TO_OBJECT, r)
+            : [realmCall("js.object.create-default", [], r)],
         result,
       );
     case "groupBy":
@@ -741,7 +685,7 @@ function ordinaryObjectStatic(
         first,
         (r) => [realmCall("js.object.get-prototype-of", [first], r)],
         (kind, r) => {
-          if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
+          if (isUncoercible(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           const prototype = heldPrototype(b.program, kind);
           return prototype
             ? b.realmIntrinsic(prototype, r)
@@ -754,7 +698,7 @@ function ordinaryObjectStatic(
       return b.splitKinds(
         instr,
         first,
-        nullish,
+        isUncoercible,
         (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
         (kinds) => (r) =>
           withKey(second, (key) => {
@@ -768,24 +712,19 @@ function ordinaryObjectStatic(
     case "is":
       // §20.1.2.14: SameValue(O1, O2), which converts neither operand.
       return boxedBoolean(b, instr, (r) => [realmCall("js.object.same-value", [first, second], r)], result);
+    // ES2015+: a primitive argument of these three is returned as is, never a TypeError.
+    case "preventExtensions":
+      return byKind(first, preventExtensionsOrThrow(b, instr, first, name), (_kind, r) => [carried(first, r)], result);
     case "freeze":
-    case "seal":
-    case "preventExtensions": {
-      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`. (#8692)
-      // PreventExtensions of a view on a resizable buffer does not, which is the TypeError (§20.1.2.18 step 3).
-      // ES2015+: a primitive argument is returned as is, never a TypeError.
-      const prevents = name === "preventExtensions";
-      const set: Arm = prevents
-        ? preventExtensionsOf(b, first)
-        : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
-      return byKind(
-        first,
-        prevents && b.program.objects.resizableBuffers
-          ? orThrow(b, instr, "Cannot prevent extensions of a view on a resizable buffer", first, set)
-          : (r) => [...set(b.fresh()), carried(first, r)],
-        (_kind, r) => [carried(first, r)],
-        result,
-      );
+    case "seal": {
+      // (#9253) SetIntegrityLevel (§7.3.15): the realm's own [[PreventExtensions]] is enough where none answers `false`.
+      const refuses = b.program.objects.resizableBuffers;
+      const set: Arm = (r) => [
+        ...(refuses ? preventExtensionsOrThrow(b, instr, first, name)(b.fresh()) : []),
+        ...b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), b.fresh()),
+        carried(first, r),
+      ];
+      return byKind(first, set, (_kind, r) => [carried(first, r)], result);
     }
     case "isExtensible":
     case "isFrozen":
@@ -803,7 +742,7 @@ function ordinaryObjectStatic(
             instr,
             first,
             predicate,
-            (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
+            (kind, r) => (isKernelObject(kind) ? test(r) : [booleanConst(!extensible, r)]),
             b.kinds.kindsOf(first),
             BOOLEAN,
           ),
@@ -825,17 +764,17 @@ function ordinaryObjectStatic(
               : kind === "null"
                 ? realmCall("js.object.create-null", [], object)
                 : undefined;
-          if (create) return [create, ...defineAll(object, second, r, "none")];
+          if (create) return [create, ...defineProperties(b, instr, "create", object, second)(r)];
           if (kind === "proxy") {
             const [target, handler] = [b.fresh(), b.fresh()];
             return [
               realmCall("js.object.create-null", [], object),
-              ...defineAll(object, second, target, "none"),
+              ...defineProperties(b, instr, "create", object, second)(target),
               realmCall("js.object.create-null", [], handler),
               realmCall("js.object.create-linked", [target, handler, first], r),
             ];
           }
-          return served(kind)
+          return isKernelObject(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
             : typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, r);
         },

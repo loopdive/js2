@@ -280,7 +280,7 @@ const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>
       instr,
       target,
       (proxies, proxy) => (s) => proxies.internal(instr, "preventExtensions", proxy, [], s),
-      (object) => preventExtensionsOf(b, object),
+      (object) => preventExtensionsOf(b, instr, object),
       BOOLEAN,
     ),
     r,

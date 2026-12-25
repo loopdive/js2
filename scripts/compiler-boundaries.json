@@ -7669,6 +7669,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-define-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-define-property.ts",
       "state": "clean",
       "layer": "ir-program"

@@ -224,6 +224,12 @@ export const MEMBER_ACCESS_ARM: Readonly<
   object: "object",
 };
 
+/** The kinds of `undefined` and `null`, which RequireObjectCoercible and ToObject refuse. */
+export const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
+/** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
+export const isKernelObject = (kind: CarrierKind): boolean =>
+  MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
+
 /**
  * (#7354 C2) Whether a kind's values are ordinary objects of the realm's layout: the kind whose member access is the
  * realm's ordinary [[Get]] / [[Set]] (`MEMBER_ACCESS_ARM` "object"). Their [[Prototype]] links are ordinary objects too

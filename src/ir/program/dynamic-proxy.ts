@@ -723,7 +723,7 @@ const preventExtensions: ObjectTrapMethods["preventExtensions"] = (b, instr) => 
       },
       result,
     ),
-  forward: (target) => preventExtensionsOf(b, target),
+  forward: (target) => preventExtensionsOf(b, instr, target),
 });
 
 /**
