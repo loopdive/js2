@@ -40,7 +40,7 @@ const section = ([id, title, description]) => {
   const block = element("pre", { class: "report-code-block" });
   const source = element("details", { class: "eval-methodology" }, element("summary", {}, "Show source"), block);
   source.addEventListener("toggle", () => showSource(id, block));
-  const charts = element("div", { class: "eval-chart-pair" }, chart(id, "warm"), chart(id, "cold"));
+  const charts = element("div", { class: "eval-chart-pair" }, chart(id, "cold"), chart(id, "warm"));
   return [element("h3", {}, title), element("p", { class: "eval-summary" }, description), charts, source];
 };
 
