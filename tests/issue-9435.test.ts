@@ -29,7 +29,7 @@ describe("cold runs", () => {
 
 describe("published Octane series", () => {
   it("refuses a run that left programs out", () => {
-    expect(() => publishedOctane({ rows: [] })).toThrow("left programs out");
+    expect(() => publishedOctane({ rows: [] }, { programs: [] })).toThrow("left programs out");
   });
 });
 

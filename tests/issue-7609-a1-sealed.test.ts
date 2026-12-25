@@ -5,7 +5,7 @@
 // run-time abort. The twin takes the same routes on an ordinary object.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -61,11 +61,8 @@ describe("#7609 A1 — the global object through an alias", () => {
   ])("agrees on %s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it(
-    "ends Object.prototype.toString of it at the run-time abort: its tag is the host's",
-    () =>
-      abortsAtRunTime("var v = Object.prototype.toString.call(this);", runnerOptions(), undefined, (body) =>
-        runInNewContext(body, {}),
-      ),
+    "(#9254) Object.prototype.toString of it answers as for an ordinary object",
+    () => agreesWithNode("var out = Object.prototype.toString.call(this);", true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 });
