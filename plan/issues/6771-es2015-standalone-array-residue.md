@@ -1,11 +1,11 @@
 ---
 id: 6771
 title: "ES2015 standalone: built-ins/Array residue (34 rows) — Proxy receivers + species/RangeError/copyWithin (H6 re-apply), array-like exotic operands, Array(n) holes, @@unscopables, Boolean.prototype.toString override, ArraySetLength order, flat species, fnctor prototype.constructor"
-status: in-progress
+status: ready
 assignee: ttraenkler/opus-6771
 sprint: current
 created: 2026-09-30
-updated: 2026-10-01
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -1135,3 +1135,7 @@ Rows (`flock … run-test262-paths.mts .tmp/array/rows.txt --isolate
 residuals as above. Gates (`LOC_GATE_BASE=origin/main` loc and func budgets,
 coercion sites, oracle ratchet, dead exports, compiler-boundaries inventory,
 claude-md paths, typecheck, import cycles, flat-dir): all exit 0.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-02. The open points above are unchanged.

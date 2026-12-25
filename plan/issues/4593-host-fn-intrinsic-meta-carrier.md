@@ -1,10 +1,11 @@
 ---
 id: 4593
 title: "JS-HOST: mint the `$__fn_instance_meta` carrier in host mode so `gOPD(fn,'length'/'name')` stops returning undefined — the host half of #4562, a representation change"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-21
-updated: 2026-08-21
+updated: 2026-12-25
 priority: medium
 horizon: l
 feasibility: hard
@@ -73,3 +74,7 @@ count** — the exact value #4437 rejected as the spec `length`
 Do not attempt this as a slice of #4562. The wave-2 lane measured the boundary
 precisely and the standalone fix is deliberately inert on host
 (`fnIntrinsicSeedInstrs` returns `[]` when `!ctx.standalone`).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

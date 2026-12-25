@@ -1,10 +1,11 @@
 ---
 id: 7209
 title: "`o.x` on a number argument reads NaN when another call site passes an object literal"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -37,3 +38,7 @@ read and does not fall back for the number argument.
    `undefined`.
 2. Tests on 3 lanes against node: object literal plus number or boolean, in
    both orders.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7209.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

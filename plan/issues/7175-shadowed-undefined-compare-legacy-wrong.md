@@ -1,10 +1,11 @@
 ---
 id: 7175
 title: "A shadowed `let undefined` compares as the undefined value in the legacy path"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-10-26
-updated: 2026-10-27
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -50,3 +51,7 @@ The IR path is correct here. `isUndefinedCompareOperand` checks `cx.scope` befor
 
    Check `===`, `!==`, `==` and `typeof undefined`.
 4. **Bytes.** Output changes only for functions that shadow `undefined`. Byte-sample the playground and equivalence programs to confirm.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7175.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).
