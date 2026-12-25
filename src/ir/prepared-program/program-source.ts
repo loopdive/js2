@@ -844,6 +844,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly deferTopLevelInit: boolean;
   /** (#9027) `CompileOptions.prefer`. */
   readonly prefer?: BuildPreference;
+  /** (#8599) `CompileOptions.shareLoops`. */
+  readonly shareLoops?: boolean;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.

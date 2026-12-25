@@ -46,20 +46,13 @@ export function compileSourceProgram(
       ownsFunctions: true,
     },
   );
-  if (prepared.kind === "invariant")
-    throw new IrProgramDriverInvariantError(prepared);
-  if (prepared.kind === "unsupported")
-    throw new Error(`${fileName}: ${prepared.detail}`);
-  const result = emitPreparedProgram(
-    prepared.program,
-    preparedBackendOptions({}, backend, "standalone"),
-  );
-  if (result.kind === "unsupported")
-    throw new Error(`${fileName}: ${result.failure.detail}`);
+  if (prepared.kind === "invariant") throw new IrProgramDriverInvariantError(prepared);
+  if (prepared.kind === "unsupported") throw new Error(`${fileName}: ${prepared.detail}`);
+  const result = emitPreparedProgram(prepared.program, preparedBackendOptions({}, backend, "standalone"));
+  if (result.kind === "unsupported") throw new Error(`${fileName}: ${result.failure.detail}`);
   const module = releaseOwnedFunctions(result.emission.module);
   widenNonDefaultableTypes(module);
-  if (memorySize !== undefined)
-    module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
+  if (memorySize !== undefined) module.memories = module.memories.map(() => ({ min: pagesOf(memorySize) }));
   const profile = resolveCompileTargetProfile({
     target: backend === "linear" ? "linear" : "standalone",
   });

@@ -1,21 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { RecordRole } from "./record-roles.js";
-import type {
-  FuncHandle,
-  TypeHandle,
-  ValType,
-  LocalDef,
-  Instr,
-} from "./instructions.js";
+import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
 import type { NeutralInstr } from "./neutral-instructions.js";
 
-export type TypeDef =
-  | FuncTypeDef
-  | StructTypeDef
-  | ArrayTypeDef
-  | RecGroupDef
-  | SubTypeDef;
+export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
 
 export interface FuncTypeDef {
   kind: "func";

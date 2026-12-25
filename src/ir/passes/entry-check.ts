@@ -1,18 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8599) The code in front of a loop that answers what `independent-passes.ts` leaves open: whether the passes are
- * enough work to divide, and whether the bytes that they touch lie apart.
+ * enough work to divide, and whether the places that they touch lie apart.
  *
  * It computes with f64, which has no overflow. A sum without negative products only ever rounds to a value on the same
  * side of a limit up to 2^53; of any other sum, the check demands that its products are exact.
  */
-import type {
-  IndependentPasses,
-  PassCounter,
-  Region,
-} from "../analysis/independent-passes.js";
+import type { IndependentPasses, PassCounter } from "../analysis/independent-passes.js";
 import type { ProductSum } from "../analysis/product-sums.js";
+import type { ArrayPlace, Region } from "../analysis/touched-regions.js";
 import type { IrInstr, IrInstrForLoop, IrValueId } from "../core/nodes.js";
+import { asVal, type IrType, irTypeEquals } from "../core/types.js";
 import { NewValues } from "./new-values.js";
 
 /** Two f64 values that a number of the loop always lies between, or is. */
@@ -22,7 +20,7 @@ interface Interval {
 }
 
 type Arithmetic = "f64.add" | "f64.sub" | "f64.mul" | "f64.div";
-type Comparison = "f64.le" | "f64.ge";
+type Comparison = "f64.le" | "f64.ge" | "f64.eq";
 
 const INT32_END = 2 ** 31;
 const MEMORY_END = 2 ** 32;
@@ -42,16 +40,14 @@ export function entryCheck(
   question: IndependentPasses,
   leastWork: number,
   added: NewValues,
+  types: ReadonlyMap<IrValueId, IrType>,
 ): EntryAnswer {
-  const work = new EntryCode(loop, added);
+  const work = new EntryCode(loop, added, types);
   const { passes, last } = work.enterOuter(question.counter);
   question.inner.forEach((counter) => work.enterInner(counter));
-  work.demand(
-    "f64.ge",
-    work.instructionsOf(question, passes),
-    work.constant(leastWork),
-  );
+  work.demand("f64.ge", work.instructionsOf(question, passes), work.constant(leastWork));
   const apart = work.fork();
+  question.magnitudes.forEach((magnitude) => apart.demandWord(magnitude));
   apart.demandApart(question, last);
   const holds = added.word(
     {
@@ -69,18 +65,19 @@ export function entryCheck(
 
 class EntryCode {
   readonly code: IrInstr[] = [];
-  private readonly demands: IrValueId[] = [];
+  private readonly demands = new Set<IrValueId>();
 
   constructor(
     private readonly loop: IrInstrForLoop,
     private readonly added: NewValues,
+    private readonly types: ReadonlyMap<IrValueId, IrType>,
     /** The counters that have been entered, and the values from in front of the loop that have been read. */
     private readonly intervals = new Map<IrValueId, Interval>(),
   ) {}
 
   /** Code that runs behind this one, where this one lets it. */
   fork(): EntryCode {
-    return new EntryCode(this.loop, this.added, new Map(this.intervals));
+    return new EntryCode(this.loop, this.added, this.types, new Map(this.intervals));
   }
 
   constant(value: number): IrValueId {
@@ -88,20 +85,18 @@ class EntryCode {
   }
 
   demand(op: Comparison, lhs: IrValueId, rhs: IrValueId): void {
-    this.demands.push(
-      this.added.word({ kind: "binary", op, lhs, rhs }, this.loop, this.code),
-    );
+    this.demands.add(this.added.word({ kind: "binary", op, lhs, rhs }, this.loop, this.code));
+  }
+
+  demandWord(sum: ProductSum): void {
+    this.demand("f64.le", this.intervalOf(sum).greatest, this.constant(INT32_END - 1));
   }
 
   /** Whether all demands are met. */
   holds(): IrValueId {
     const both = (lhs: IrValueId, rhs: IrValueId): IrValueId =>
-      this.added.word(
-        { kind: "binary", op: "i32.and", lhs, rhs },
-        this.loop,
-        this.code,
-      );
-    return this.demands.reduce(both);
+      this.added.word({ kind: "binary", op: "i32.and", lhs, rhs }, this.loop, this.code);
+    return [...this.demands].reduce(both);
   }
 
   never(): { else: readonly IrInstr[]; elseValue: IrValueId } {
@@ -117,19 +112,10 @@ class EntryCode {
     const { first, end } = this.headOf(counter);
     const step = this.constant(counter.step);
     const distance = this.calculate("f64.sub", end.greatest, first.least);
-    const steps =
-      counter.step === 1 ? distance : this.calculate("f64.div", distance, step);
-    const passes = this.added.number(
-      { kind: "unary", op: "f64.ceil", rand: steps },
-      this.loop,
-      this.code,
-    );
+    const steps = counter.step === 1 ? distance : this.calculate("f64.div", distance, step);
+    const passes = this.added.number({ kind: "unary", op: "f64.ceil", rand: steps }, this.loop, this.code);
     const before = this.calculate("f64.sub", passes, this.constant(1));
-    const last = this.calculate(
-      "f64.add",
-      first.least,
-      this.calculate("f64.mul", before, step),
-    );
+    const last = this.calculate("f64.add", first.least, this.calculate("f64.mul", before, step));
     this.intervals.set(counter.value, { least: first.least, greatest: last });
     return { passes, last };
   }
@@ -151,30 +137,17 @@ class EntryCode {
     this.demand("f64.ge", first.least, this.constant(0));
     this.demand("f64.le", first.greatest, this.constant(INT32_END - 1));
     this.demand("f64.ge", end.least, this.constant(0));
-    this.demand(
-      "f64.le",
-      end.greatest,
-      this.constant(INT32_END - counter.step),
-    );
+    this.demand("f64.le", end.greatest, this.constant(INT32_END - counter.step));
     return { first, end };
   }
 
   /** At most: a loop inside may have fewer passes than the greatest value of its end lets it. */
-  instructionsOf(
-    { counter, work }: IndependentPasses,
-    passes: IrValueId,
-  ): IrValueId {
+  instructionsOf({ counter, work }: IndependentPasses, passes: IrValueId): IrValueId {
     const countOf = (within: PassCounter): IrValueId => {
       if (within === counter) return passes;
       const { least, greatest } = this.intervals.get(within.value)!;
-      const count = this.calculate(
-        "f64.add",
-        this.calculate("f64.sub", greatest, least),
-        this.constant(1),
-      );
-      return within.step === 1
-        ? count
-        : this.calculate("f64.div", count, this.constant(within.step));
+      const count = this.calculate("f64.add", this.calculate("f64.sub", greatest, least), this.constant(1));
+      return within.step === 1 ? count : this.calculate("f64.div", count, this.constant(within.step));
     };
     const counts = new Map<PassCounter, IrValueId>();
     const total = work.map(({ instructions, within }) =>
@@ -193,54 +166,39 @@ class EntryCode {
       const { slope, inPass } = this.extentOf(region);
       if (region.isWritten) {
         const size = this.calculate("f64.sub", inPass.greatest, inPass.least);
-        this.demand(
-          "f64.le",
-          size,
-          this.calculate("f64.mul", slope, this.constant(counter.step)),
-        );
+        this.demand("f64.le", size, this.calculate("f64.mul", slope, this.constant(counter.step)));
       }
-      const least = this.calculate(
-        "f64.add",
-        this.calculate("f64.mul", slope, first),
-        inPass.least,
-      );
-      const greatest = this.calculate(
-        "f64.add",
-        this.calculate("f64.mul", slope, last),
-        inPass.greatest,
-      );
+      const least = this.calculate("f64.add", this.calculate("f64.mul", slope, first), inPass.least);
+      const greatest = this.calculate("f64.add", this.calculate("f64.mul", slope, last), inPass.greatest);
       this.demand("f64.ge", least, this.constant(0));
-      this.demand("f64.le", greatest, this.constant(MEMORY_END));
-      return { least, greatest, isWritten: region.isWritten };
+      this.demand("f64.le", greatest, this.constant(region.array.kind === "memory" ? MEMORY_END : INT32_END));
+      return { ...region, least, greatest };
     });
     spans.forEach((one, index) => {
-      for (const other of spans.slice(index + 1))
-        if (one.isWritten || other.isWritten) this.demandDisjoint(one, other);
+      for (const other of spans.slice(index + 1)) {
+        if ((one.isWritten || other.isWritten) && mayShare(one.array, other.array)) this.demandDisjoint(one, other);
+      }
     });
   }
 
-  private demandDisjoint(one: Interval, other: Interval): void {
+  private demandDisjoint(one: Interval & Region, other: Interval & Region): void {
     const { added, loop, code } = this;
-    const before = added.word(
-      { kind: "binary", op: "f64.le", lhs: one.greatest, rhs: other.least },
-      loop,
-      code,
-    );
-    const behind = added.word(
-      { kind: "binary", op: "f64.le", lhs: other.greatest, rhs: one.least },
-      loop,
-      code,
-    );
-    this.demands.push(
-      added.word(
-        { kind: "binary", op: "i32.or", lhs: before, rhs: behind },
-        loop,
-        code,
-      ),
-    );
+    const before = added.word({ kind: "binary", op: "f64.le", lhs: one.greatest, rhs: other.least }, loop, code);
+    const behind = added.word({ kind: "binary", op: "f64.le", lhs: other.greatest, rhs: one.least }, loop, code);
+    const apart = added.word({ kind: "binary", op: "i32.or", lhs: before, rhs: behind }, loop, code);
+    this.demands.add(this.orDifferent(one.array, other.array, apart));
   }
 
-  /** The bytes that a pass would touch if the outer counter were 0, and how far they move when it grows by 1. */
+  /** Whether `apart` holds, or the arrays are two. */
+  private orDifferent(one: ArrayPlace, other: ArrayPlace, apart: IrValueId): IrValueId {
+    if (one.kind !== "vec" || other.kind !== "vec" || one.value === other.value) return apart;
+    const { added, loop, code } = this;
+    const same = added.word({ kind: "binary", op: "ref.eq", lhs: one.value, rhs: other.value }, loop, code);
+    const differ = added.word({ kind: "unary", op: "i32.eqz", rand: same }, loop, code);
+    return added.word({ kind: "binary", op: "i32.or", lhs: differ, rhs: apart }, loop, code);
+  }
+
+  /** The places that a pass would touch if the outer counter were 0, and how far they move when it grows by 1. */
   private extentOf({ slope, touched }: Region): {
     slope: IrValueId;
     inPass: Interval;
@@ -265,16 +223,11 @@ class EntryCode {
     for (const { factor, values } of sum.values()) {
       const product = values
         .map((value) => this.valueOf(value))
-        .reduce(
-          (lhs, rhs) => this.product(lhs, rhs),
-          exactly(this.constant(Math.abs(factor))),
-        );
+        .reduce((lhs, rhs) => this.product(lhs, rhs), exactly(this.constant(Math.abs(factor))));
       (factor > 0 ? added : removed).push(product);
     }
     const total = (parts: readonly Interval[]): Interval =>
-      parts.length
-        ? parts.reduce((lhs, rhs) => this.each("f64.add", lhs, rhs))
-        : exactly(this.constant(0));
+      parts.length ? parts.reduce((lhs, rhs) => this.each("f64.add", lhs, rhs)) : exactly(this.constant(0));
     const plus = total(added);
     if (!removed.length) return plus;
     this.demand("f64.le", plus.greatest, this.constant(GREATEST_EXACT));
@@ -289,14 +242,19 @@ class EntryCode {
   private valueOf(value: IrValueId): Interval {
     const known = this.intervals.get(value);
     if (known) return known;
-    const number = this.added.number(
-      { kind: "unary", op: "f64.convert_i32_s", rand: value },
-      this.loop,
-      this.code,
-    );
+    const number = this.numberIn(value);
     this.demand("f64.ge", number, this.constant(0));
     this.intervals.set(value, exactly(number));
     return exactly(number);
+  }
+
+  /** Demands that a number is an integer. */
+  private numberIn(value: IrValueId): IrValueId {
+    const { added, loop, code } = this;
+    if (asVal(this.types.get(value)!)?.kind !== "f64")
+      return added.number({ kind: "unary", op: "f64.convert_i32_s", rand: value }, loop, code);
+    this.demand("f64.eq", value, added.number({ kind: "unary", op: "f64.trunc", rand: value }, loop, code));
+    return value;
   }
 
   private product(lhs: Interval, rhs: Interval): Interval {
@@ -308,18 +266,12 @@ class EntryCode {
     const isExact = lhs.least === lhs.greatest && rhs.least === rhs.greatest;
     return {
       least,
-      greatest: isExact
-        ? least
-        : this.calculate(op, lhs.greatest, rhs.greatest),
+      greatest: isExact ? least : this.calculate(op, lhs.greatest, rhs.greatest),
     };
   }
 
   private calculate(op: Arithmetic, lhs: IrValueId, rhs: IrValueId): IrValueId {
-    return this.added.number(
-      { kind: "binary", op, lhs, rhs },
-      this.loop,
-      this.code,
-    );
+    return this.added.number({ kind: "binary", op, lhs, rhs }, this.loop, this.code);
   }
 
   private lesser(lhs: IrValueId, rhs: IrValueId): IrValueId {
@@ -332,16 +284,8 @@ class EntryCode {
 
   private choose(op: Comparison, lhs: IrValueId, rhs: IrValueId): IrValueId {
     if (lhs === rhs) return lhs;
-    const condition = this.added.word(
-      { kind: "binary", op, lhs, rhs },
-      this.loop,
-      this.code,
-    );
-    return this.added.number(
-      { kind: "select", condition, whenTrue: lhs, whenFalse: rhs },
-      this.loop,
-      this.code,
-    );
+    const condition = this.added.word({ kind: "binary", op, lhs, rhs }, this.loop, this.code);
+    return this.added.number({ kind: "select", condition, whenTrue: lhs, whenFalse: rhs }, this.loop, this.code);
   }
 }
 
@@ -349,3 +293,9 @@ const exactly = (value: IrValueId): Interval => ({
   least: value,
   greatest: value,
 });
+
+/** Whether two arrays may be one. */
+function mayShare(one: ArrayPlace, other: ArrayPlace): boolean {
+  if (one.kind === "vec" && other.kind === "vec") return irTypeEquals(one.elementType, other.elementType);
+  return one.kind === "buffer" && other.kind === "buffer" ? one.id === other.id : one.kind === other.kind;
+}

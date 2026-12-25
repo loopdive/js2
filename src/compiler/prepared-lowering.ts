@@ -7,6 +7,7 @@ import { type StartModule, withEmptiedArray } from "../wasm/physical/started-mod
 import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
+import { withSharedLoops } from "../runtime/platform/shared-loops.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
 import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
@@ -75,10 +76,12 @@ export interface LoweredPreparedProgram {
 export function lowerPreparedProgram(
   mod: WasmModule,
   { backend, environment }: CompileTargetProfile,
-  options: PreparedProfileOptions & Pick<CompileOptions, "prefer">,
+  options: PreparedProfileOptions & Pick<CompileOptions, "prefer" | "shareLoops">,
   relocatableObject: boolean,
   onLibrary: boolean,
 ): LoweredPreparedProgram {
+  if (options.shareLoops && (backend !== "linear" || environment === "wasi" || onLibrary))
+    throw new Error("shareLoops: threads share only the linear memory of a whole program without WASI");
   const program = neutralProgram(mod);
   const command = environment === "wasi";
   const lower = (neutral: NeutralProgram, start?: StartModule): WasmModule => {
@@ -103,7 +106,8 @@ export function lowerPreparedProgram(
   const module = finish(passed, services ? (program) => startModule(trappingOnServices(program)) : startModule);
   // What is left of a start that ran makes its objects, in a function of the backend's own.
   const started = optimizes && passed.startFuncIdx !== undefined && module.startFuncIdx !== passed.startFuncIdx;
-  return { module: services ? withHostServices(module) : module, started };
+  const served = services ? withHostServices(module) : module;
+  return { module: options.shareLoops ? withSharedLoops(served) : served, started };
 }
 
 /** A record type, and a function with a `try_table`: the newest parts of WebAssembly that programs use. */

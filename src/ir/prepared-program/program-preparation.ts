@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { prepareIrProgramSources, captureTypedIrProgramInput, type IrProgramSourceInput } from "./program-source.js";
+import { THREAD_SHARING } from "../passes/share-loops.js";
 import { resolveIrPreparationControlsFromEnv } from "./program-middleend.js";
 import { createGvnCounters } from "../passes/gvn-core.js";
 import { recordLegacyGvnCountersOnce } from "../passes/gvn.js";
@@ -89,7 +90,11 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "formatter runtime support cannot request a runtime projection outside the standalone target",
     );
   const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
-  const controls = { ...resolveIrPreparationControlsFromEnv(), prefer: input.prefer };
+  const controls = {
+    ...resolveIrPreparationControlsFromEnv(),
+    prefer: input.prefer,
+    ...(input.shareLoops && { sharesLoops: THREAD_SHARING }),
+  };
   const counters = createGvnCounters();
   let inlineHeat: PreparedCallHeat | undefined;
   if (

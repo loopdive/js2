@@ -16,6 +16,10 @@ language_feature: loops
 goal: performance
 related: [8379, 8394, 8495, 8510]
 origin: "Project lead, 2026-12-22: start threads at program start if the compiler finds code that profits, and decide by estimated costs and by how often the code runs"
+# 2026-12-26: the public option `shareLoops` and its place in the source input, five lines and two, belong in no other file.
+loc-budget-allow:
+  - src/index.ts
+  - src/ir/prepared-program/program-source.ts
 ---
 
 # Decide per number loop whether threads pay: proof and cost estimate

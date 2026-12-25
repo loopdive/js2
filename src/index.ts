@@ -946,6 +946,11 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   prefer?: BuildPreference;
   /**
+   * (#8599) Loops with much work and independent passes ask the host to divide them among threads, which work on one
+   * memory. For the linear memory backend. `scripts/loop-threads.mjs` is such a host for Node.
+   */
+  shareLoops?: boolean;
+  /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
    * `experimentalIR !== false`); pass `false` to force the legacy

@@ -2,7 +2,8 @@
 /** (#8920) What every environment needs to answer a finished closed program's questions with functions of the host. */
 import { commitDefinedFuncOrdinal, inLiveShiftRange, mintDefinedFunc } from "../../wasm/physical/function-handles.js";
 import { liveFunctionShifter } from "../../wasm/physical/live-function-shift.js";
-import type { FuncHandle, ValType } from "../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, ValType } from "../../wasm/model/instructions.js";
+import { localGet } from "../wasmgc/values/emit-idioms.js";
 import { isDropped } from "../../wasm/physical/started-module.js";
 import type { FuncTypeDef, Import, WasmFunction } from "../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
@@ -31,13 +32,13 @@ export function openModule<M extends PhysicalModuleStorage>(program: M): M {
   };
 }
 
-/** Imports `hosts` into a module without imports, in front of its own functions: the first is function 0. */
+/** Imports `hosts` in front of all functions that the module has: the first is function 0. */
 export function importHostFunctions(module: PhysicalModuleStorage, hosts: readonly HostFunction[]): Import[] {
   const imports = hosts.map(({ module: from, name, params, results }): Import => {
     const typeIdx = module.types.push({ kind: "func", params: [...params], results: [...results] }) - 1;
     return { module: from, name, desc: { kind: "func", typeIdx } };
   });
-  module.imports.push(...imports);
+  module.imports.unshift(...imports);
   const shift = liveFunctionShifter(0, hosts.length);
   const moved = (handle: FuncHandle): FuncHandle => (inLiveShiftRange(handle, 0) ? handle + hosts.length : handle);
   for (const { body } of module.functions) shift(body);
@@ -72,6 +73,27 @@ export function replaceBody(
   code: Pick<WasmFunction, "locals" | "body">,
 ): void {
   if (position !== undefined) functions[position] = { ...functions[position]!, ...code };
+}
+
+/** The function `name` of the program stands for `host` of the module `module`. */
+export interface HostStub {
+  readonly name: string;
+  readonly module: string;
+  readonly host: string;
+}
+
+/** Each of the stubs asks the host from now on. */
+export function connectStubs(module: PhysicalModuleStorage, stubs: readonly HostStub[]): void {
+  const positions = stubs.map(({ name }) => position(module.functions, name)!);
+  const hosts = stubs.map(({ module: from, host }, index): HostFunction => {
+    const { params, results } = module.types[module.functions[positions[index]!]!.typeIdx] as FuncTypeDef;
+    return { module: from, name: host, params, results };
+  });
+  importHostFunctions(module, hosts);
+  hosts.forEach(({ params }, funcIdx) => {
+    const body: Instr[] = [...params.map((_, index) => localGet(index)), { op: "call", funcIdx }];
+    replaceBody(module, positions[funcIdx], { locals: [], body });
+  });
 }
 
 /** Where the one entry of that name is; undefined when there is none. */

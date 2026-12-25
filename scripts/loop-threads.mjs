@@ -75,7 +75,10 @@ export async function startLoopThreads(binary, imports, threads) {
   const module = new WebAssembly.Module(binary);
   const needed = WebAssembly.Module.imports(module).filter(({ module: from }) => from === "loops");
   if (!needed.length) return { instance: new WebAssembly.Instance(module, imports), stop: async () => {} };
-  const [, initial, maximum] = needed.find(({ kind }) => kind === "memory").name.split(" ").map(Number);
+  const [, initial, maximum] = needed
+    .find(({ kind }) => kind === "memory")
+    .name.split(" ")
+    .map(Number);
   const memory = new WebAssembly.Memory({ initial, maximum, shared: true });
   const names = needed.flatMap(({ name, kind }) => (kind === "function" ? [name] : []));
   const buffer = new SharedArrayBuffer(WORDS * 4 + MOST_ARGUMENTS * 8);

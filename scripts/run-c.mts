@@ -4,7 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { WASI } from "node:wasi";
-import { compileC, THREAD_SHARING } from "../src/compiler/c-program.js";
+import { compileC } from "../src/compiler/c-program.js";
+import { THREAD_SHARING } from "../src/ir/passes/share-loops.js";
 import { CCompileError } from "../src/frontend/c/diagnostics.js";
 import type { FindInclude } from "../src/frontend/c/preprocessor.js";
 import { startLoopThreads } from "./loop-threads.mjs";
@@ -21,7 +22,9 @@ const { values, positionals } = parseArgs({
 });
 const [file, ...args] = positionals;
 if (!file) {
-  console.error("usage: run-c.mts <file.c> [-D NAME=value] [--out <file.wasm>] [--native <program>] [--threads <n>] [-- arguments]");
+  console.error(
+    "usage: run-c.mts <file.c> [-D NAME=value] [--out <file.wasm>] [--native <program>] [--threads <n>] [-- arguments]",
+  );
   process.exit(2);
 }
 const include: FindInclude = (name, from) => {

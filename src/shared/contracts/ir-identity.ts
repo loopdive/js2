@@ -70,13 +70,7 @@ export interface CreateDerivedIrUnitIdInput {
 
 export interface CreateIrBindingIdInput {
   readonly ownerId: IrSourceId | IrUnitId | IrClassId;
-  readonly domain:
-    | "callable"
-    | "global"
-    | "type"
-    | "export"
-    | "class"
-    | "support";
+  readonly domain: "callable" | "global" | "type" | "export" | "class" | "support";
   readonly role: string;
   readonly ordinal?: number;
 }

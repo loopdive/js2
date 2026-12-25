@@ -13,13 +13,7 @@ import {
   type IrInstrVecSet,
   type IrValueId,
 } from "../core/nodes.js";
-import {
-  addScaled,
-  type Affine,
-  affineForms,
-  type AffineTerm,
-  type SlotFacts,
-} from "./affine-index.js";
+import { addScaled, type Affine, affineForms, type AffineTerm, type SlotFacts } from "./affine-index.js";
 import { type CountedLoop, countedLoopOf } from "./counted-loop.js";
 import { isWrittenInPass, type SlotDef } from "./slot-ssa.js";
 
@@ -68,11 +62,7 @@ interface Nest {
 }
 
 /** The nest `outer` is, when `copies` iterations of it may run side by side and that saves time. */
-export function jammableNest(
-  outer: IrInstrForLoop,
-  copies: number,
-  facts: SlotFacts,
-): JammableNest | undefined {
+export function jammableNest(outer: IrInstrForLoop, copies: number, facts: SlotFacts): JammableNest | undefined {
   const inner = outer.body.find((instr) => instr.kind === "for.loop");
   const counter = inner && countedLoopOf(outer, facts);
   if (!counter || !hasFullGroup(counter, copies)) return undefined;
@@ -93,17 +83,12 @@ export function jammableNest(
   if (!runsAlike(inner, variance.varies)) return undefined;
   if (!lastCopyDecides(variance.ownSlots, nest)) return undefined;
   const accesses = accessesOf(nest);
-  const jammable =
-    elementsAreApart(accesses, copies, nest) &&
-    isWorthwhile(accesses, variance.ownSlots, nest);
+  const jammable = elementsAreApart(accesses, copies, nest) && isWorthwhile(accesses, variance.ownSlots, nest);
   return jammable ? { counter, inner, ...variance } : undefined;
 }
 
 /** The counter reaches a full group, and counting one group past the start or the bound does not wrap. */
-function hasFullGroup(
-  { first, last, step }: CountedLoop,
-  copies: number,
-): boolean {
+function hasFullGroup({ first, last, step }: CountedLoop, copies: number): boolean {
   const group = copies * step;
   // The bound is a length: an array of nearly 2^31 numbers would take 16 GB.
   if (last === undefined) return group < 2 ** 16 && first + group < 2 ** 31;
@@ -119,14 +104,10 @@ function consistsOfJammable({ outer, inner, counter }: Nest): boolean {
     known &&= instr === outer || instr === inner || JAMMABLE.has(instr.kind);
   });
   const counts = [...outer.cond, ...outer.update].every((instr) =>
-    instr.kind === "slot.write"
-      ? instr.slotIndex === counter.slot
-      : instr.result !== null && instr.kind !== "if",
+    instr.kind === "slot.write" ? instr.slotIndex === counter.slot : instr.result !== null && instr.kind !== "if",
   );
   const tested = new Set(outer.cond.map((instr) => instr.result));
-  const usesTest = outer.body.some((instr) =>
-    collectUses(instr, { deep: true }).some((value) => tested.has(value)),
-  );
+  const usesTest = outer.body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
   return known && counts && !usesTest && size <= MAX_INSTRUCTIONS;
 }
 
@@ -134,10 +115,7 @@ function consistsOfJammable({ outer, inner, counter }: Nest): boolean {
  * The inner loop runs equally often in every iteration of the outer one. A condition computed in front of it
  * (`for (; go; )`) stays outside: such a loop never runs or never ends.
  */
-function runsAlike(
-  { cond, condValue }: IrInstrForLoop,
-  varies: (instr: IrInstr) => boolean,
-): boolean {
+function runsAlike({ cond, condValue }: IrInstrForLoop, varies: (instr: IrInstr) => boolean): boolean {
   return cond.some((instr) => instr.result === condValue) && !cond.some(varies);
 }
 
@@ -145,11 +123,7 @@ function runsAlike(
 function slotsStartAfresh({ outer, counter, written, facts }: Nest): boolean {
   let fresh = true;
   forEachInstrDeep(outer, (instr) => {
-    if (
-      instr.kind === "slot.read" &&
-      instr.slotIndex !== counter.slot &&
-      written.has(instr.slotIndex)
-    )
+    if (instr.kind === "slot.read" && instr.slotIndex !== counter.slot && written.has(instr.slotIndex))
       fresh &&= isWrittenInPass(facts.ssa.reaching.get(instr.result!)!, outer);
   });
   return fresh;
@@ -159,21 +133,15 @@ function slotsStartAfresh({ outer, counter, written, facts }: Nest): boolean {
  * What is read after the nest is what the last iteration left: only the last copy writes the old slots. The value of
  * `if (a[j] > 0) found = j;` may come from an iteration before it. The inner loop runs in all copies or in none.
  */
-function lastCopyDecides(
-  ownSlots: ReadonlySet<number>,
-  { outer, inner, facts }: Nest,
-): boolean {
+function lastCopyDecides(ownSlots: ReadonlySet<number>, { outer, inner, facts }: Nest): boolean {
   const isDecided = (def: SlotDef): boolean =>
     isWrittenInPass(def, outer) ||
-    (def.kind === "merge" &&
-      (def.loop === outer ||
-        (def.loop === inner && def.inputs.every(isDecided))));
+    (def.kind === "merge" && (def.loop === outer || (def.loop === inner && def.inputs.every(isDecided))));
   // From what the reads see back to the nest. The set grows while it is walked, because a function may be long.
   const seen = new Set<SlotDef>();
   for (const [value, def] of facts.ssa.reaching) {
     const read = facts.defs.get(value);
-    if (read?.kind === "slot.read" && ownSlots.has(read.slotIndex))
-      seen.add(def);
+    if (read?.kind === "slot.read" && ownSlots.has(read.slotIndex)) seen.add(def);
   }
   for (const def of seen) {
     if (def.kind === "unknown") return false;
@@ -189,31 +157,20 @@ function lastCopyDecides(
  * What differs between the iterations of the outer loop: it depends on the counter, through an operand or a slot, or it
  * stores an element. `if (flag) c[3] += 1;` names no counter, but adds to what the iteration before left in the array.
  */
-function varianceOf({
-  outer,
-  inner,
-  counter,
-}: Nest): Pick<JammableNest, "ownSlots" | "varies"> {
+function varianceOf({ outer, inner, counter }: Nest): Pick<JammableNest, "ownSlots" | "varies"> {
   const values = new Set<IrValueId>();
   const ownSlots = new Set<number>();
   const varies = (instr: IrInstr): boolean => {
     if (instr.kind === "vec.set") return true;
-    if (instr.kind === "slot.read" && instr.slotIndex === counter.slot)
-      return true;
-    if (
-      (instr.kind === "slot.read" || instr.kind === "slot.write") &&
-      ownSlots.has(instr.slotIndex)
-    )
-      return true;
+    if (instr.kind === "slot.read" && instr.slotIndex === counter.slot) return true;
+    if ((instr.kind === "slot.read" || instr.kind === "slot.write") && ownSlots.has(instr.slotIndex)) return true;
     let nested = false;
     forEachNestedBuffer(instr, (buffer) => {
       nested ||= buffer.some(varies);
     });
     return nested || collectUses(instr).some((value) => values.has(value));
   };
-  const parts = outer.body.flatMap((instr) =>
-    instr === inner ? partsOf(inner) : [instr],
-  );
+  const parts = outer.body.flatMap((instr) => (instr === inner ? partsOf(inner) : [instr]));
   let known: number;
   do {
     known = values.size + ownSlots.size;
@@ -243,14 +200,7 @@ interface VecAccess {
   readonly index: Affine | undefined;
 }
 
-function accessesOf({
-  outer,
-  inner,
-  counter,
-  innerCounter,
-  written,
-  facts,
-}: Nest): readonly VecAccess[] {
+function accessesOf({ outer, inner, counter, innerCounter, written, facts }: Nest): readonly VecAccess[] {
   const { defs, ssa } = facts;
   const inside = new Set<IrValueId>();
   forEachInstrDeep(outer, (instr) => {
@@ -261,10 +211,7 @@ function accessesOf({
     const read = defs.get(value);
     const seen = ssa.reaching.get(value);
     if (read?.kind !== "slot.read" || seen?.kind !== "merge") return undefined;
-    const known =
-      seen === counter.header ||
-      seen === innerCounter?.header ||
-      !written.has(read.slotIndex);
+    const known = seen === counter.header || seen === innerCounter?.header || !written.has(read.slotIndex);
     return known ? seen : undefined;
   };
   const allocationOf = (vec: IrValueId): IrValueId | undefined => {
@@ -293,60 +240,31 @@ function accessesOf({
 }
 
 /** No iteration of a group reads or stores an element another one stores, unless the copies keep the old order. */
-function elementsAreApart(
-  accesses: readonly VecAccess[],
-  copies: number,
-  { counter, innerCounter }: Nest,
-): boolean {
+function elementsAreApart(accesses: readonly VecAccess[], copies: number, { counter, innerCounter }: Nest): boolean {
   const mayMeet = (store: VecAccess, other: VecAccess): boolean => {
-    if (
-      store.array !== undefined &&
-      other.array !== undefined &&
-      store.array !== other.array
-    )
-      return false;
+    if (store.array !== undefined && other.array !== undefined && store.array !== other.array) return false;
     // The copies of one part outside of the inner loop run one after the other.
     if (store.part === other.part && !store.inInner) return false;
-    const distance =
-      store.index && other.index && addScaled(store.index, other.index, -1);
+    const distance = store.index && other.index && addScaled(store.index, other.index, -1);
     if (!distance || distance.terms.size > 0) return true;
-    const perIteration = Math.imul(
-      store.index.terms.get(counter.header) ?? 0,
-      counter.step,
-    );
-    const perInner = innerCounter
-      ? Math.abs(store.index.terms.get(innerCounter.header) ?? 0)
-      : 0;
+    const perIteration = Math.imul(store.index.terms.get(counter.header) ?? 0, counter.step);
+    const perInner = innerCounter ? Math.abs(store.index.terms.get(innerCounter.header) ?? 0) : 0;
     for (let apart = 1 - copies; apart < copies; apart++) {
-      const gap = Math.abs(
-        (Math.imul(perIteration, apart) + distance.constant) | 0,
-      );
-      if (apart !== 0 && innerCounterCloses(gap, perInner, innerCounter))
-        return true;
+      const gap = Math.abs((Math.imul(perIteration, apart) + distance.constant) | 0);
+      if (apart !== 0 && innerCounterCloses(gap, perInner, innerCounter)) return true;
     }
     return false;
   };
-  return accesses.every(
-    (store) =>
-      store.instr.kind !== "vec.set" ||
-      !accesses.some((other) => mayMeet(store, other)),
-  );
+  return accesses.every((store) => store.instr.kind !== "vec.set" || !accesses.some((other) => mayMeet(store, other)));
 }
 
 /** Two values of the inner counter, whose steps of one move an index by `perInner`, make up for `gap`. */
-function innerCounterCloses(
-  gap: number,
-  perInner: number,
-  counter: CountedLoop | undefined,
-): boolean {
+function innerCounterCloses(gap: number, perInner: number, counter: CountedLoop | undefined): boolean {
   if (gap === 0 || perInner === 0) return gap === 0;
   if (counter?.last === undefined) return true;
   // After the loop the counter is at most one step past the last value.
   const range = counter.last + counter.step - counter.first;
-  return (
-    gap + perInner * range >= 2 ** 32 ||
-    (gap % perInner === 0 && gap / perInner <= range)
-  );
+  return gap + perInner * range >= 2 ** 32 || (gap % perInner === 0 && gap / perInner <= range);
 }
 
 /**
@@ -363,8 +281,7 @@ function isWorthwhile(
     forEachInstrDeep(part, (instr) => {
       if (instr.kind !== "slot.read" || !ownSlots.has(instr.slotIndex)) return;
       const seen = facts.ssa.reaching.get(instr.result!);
-      if (seen?.kind === "merge" && seen.loop === inner)
-        carried.add(instr.slotIndex);
+      if (seen?.kind === "merge" && seen.loop === inner) carried.add(instr.slotIndex);
     });
   }
   if (carried.size > 0) return carried.size <= MAX_CARRIED;
@@ -372,16 +289,8 @@ function isWorthwhile(
     index !== undefined &&
     !(innerCounter && index.terms.has(innerCounter.header)) &&
     accesses.some(({ instr, inInner, array: loaded, index: from }) => {
-      const distance =
-        instr.kind === "vec.get" &&
-        inInner &&
-        loaded === array &&
-        from &&
-        addScaled(index, from, -1);
+      const distance = instr.kind === "vec.get" && inInner && loaded === array && from && addScaled(index, from, -1);
       return distance && distance.constant === 0 && distance.terms.size === 0;
     });
-  return accesses.some(
-    (store) =>
-      store.instr.kind === "vec.set" && store.inInner && isUpdated(store),
-  );
+  return accesses.some((store) => store.instr.kind === "vec.set" && store.inInner && isUpdated(store));
 }

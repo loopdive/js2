@@ -46,6 +46,9 @@ export interface LoopSharing {
   readonly leastWork: number;
 }
 
+/** For threads: waking one that sleeps costs as much as some ten thousand instructions. */
+export const THREAD_SHARING: LoopSharing = { leastWork: 200_000 };
+
 export interface SharedLoops {
   readonly functions: readonly IrFunction[];
   /** Of the functions that this pass made, which stand behind the others. */
@@ -54,18 +57,13 @@ export interface SharedLoops {
 
 const NOTHING = { result: null, resultType: null } as const;
 
-export function shareLoops(
-  functions: readonly IrFunction[],
-  { leastWork }: LoopSharing,
-): SharedLoops {
+export function shareLoops(functions: readonly IrFunction[], { leastWork }: LoopSharing): SharedLoops {
   const computes = computingFunctions(functions);
   const added: IrDerivedUnitProvenance[] = [];
   const made: IrFunction[] = [];
   const rewritten = functions.map((fn) => {
     const question = independentPassesIn(fn, computes);
-    return question
-      ? new LoopSharer(fn, question, leastWork, made, added).apply()
-      : fn;
+    return question ? new LoopSharer(fn, question, leastWork, made, added).apply() : fn;
   });
   return { functions: [...rewritten, ...made], added };
 }
@@ -78,9 +76,7 @@ class LoopSharer {
 
   constructor(
     private readonly fn: IrFunction,
-    private readonly question: (
-      loop: IrInstrForLoop,
-    ) => IndependentPasses | undefined,
+    private readonly question: (loop: IrInstrForLoop) => IndependentPasses | undefined,
     private readonly leastWork: number,
     private readonly made: IrFunction[],
     private readonly added: IrDerivedUnitProvenance[],
@@ -95,61 +91,33 @@ class LoopSharer {
       const instrs = this.rewrite(block.instrs);
       return instrs === block.instrs ? block : { ...block, instrs };
     });
-    return blocks === this.fn.blocks
-      ? this.fn
-      : { ...this.fn, blocks, valueCount: this.values.valueCount };
+    return blocks === this.fn.blocks ? this.fn : { ...this.fn, blocks, valueCount: this.values.valueCount };
   }
 
   private readonly rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
-      const passes =
-        instr.kind === "for.loop" ? this.question(instr) : undefined;
-      return passes
-        ? this.share(instr as IrInstrForLoop, passes)
-        : mapNestedBuffers(instr, this.rewrite);
+      const passes = instr.kind === "for.loop" ? this.question(instr) : undefined;
+      return passes ? this.share(instr as IrInstrForLoop, passes) : mapNestedBuffers(instr, this.rewrite);
     });
 
   /** Where the outer loop has too few passes to divide, one inside may have enough: that of a batch, say. */
-  private readonly rewriteNests = (
-    buffer: readonly IrInstr[],
-  ): readonly IrInstr[] =>
+  private readonly rewriteNests = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       if (instr.kind !== "for.loop") return instr;
       const passes = hasInnerLoop(instr) ? this.question(instr) : undefined;
       return passes ? this.replace(instr, passes, instr) : instr;
     });
 
-  private share(
-    loop: IrInstrForLoop,
-    passes: IndependentPasses,
-  ): readonly IrInstr[] {
-    return this.replace(
-      loop,
-      passes,
-      mapNestedBuffers(loop, this.rewriteNests),
-    );
+  private share(loop: IrInstrForLoop, passes: IndependentPasses): readonly IrInstr[] {
+    return this.replace(loop, passes, mapNestedBuffers(loop, this.rewriteNests));
   }
 
-  private replace(
-    loop: IrInstrForLoop,
-    passes: IndependentPasses,
-    ordinary: IrInstr,
-  ): readonly IrInstr[] {
-    const {
-      code,
-      holds,
-      passes: count,
-    } = entryCheck(loop, passes, this.leastWork, this.values);
+  private replace(loop: IrInstrForLoop, passes: IndependentPasses, ordinary: IrInstr): readonly IrInstr[] {
+    const { code, holds, passes: count } = entryCheck(loop, passes, this.leastWork, this.values, this.types);
     const { site } = loop;
     const launch: IrInstr[] = [];
-    const words = this.values.word(
-      { kind: "unary", op: "i32.trunc_sat_f64_s", rand: count },
-      loop,
-      launch,
-    );
-    const captured = passes.values.filter(
-      (value) => this.defs.get(value)?.kind !== "const",
-    );
+    const words = this.values.word({ kind: "unary", op: "i32.trunc_sat_f64_s", rand: count }, loop, launch);
+    const captured = passes.values.filter((value) => this.defs.get(value)?.kind !== "const");
     const read = passes.slots.map((slotIndex): IrValueId => {
       const result = this.values.next();
       launch.push({
@@ -187,11 +155,7 @@ class LoopSharer {
   }
 
   /** The function that runs some of the passes, and the one that runs all of them with it, which it answers. */
-  private addFunctions(
-    loop: IrInstrForLoop,
-    passes: IndependentPasses,
-    captured: readonly IrValueId[],
-  ): IrFunction {
+  private addFunctions(loop: IrInstrForLoop, passes: IndependentPasses, captured: readonly IrValueId[]): IrFunction {
     const ordinal = this.loops++;
     const { site } = loop;
     const values = new NewValues(this.values.valueCount);
@@ -234,16 +198,8 @@ class LoopSharer {
     );
     const step = values.constantWord(passes.counter.step, loop, code);
     const startOf = (pass: IrValueId): IrValueId => {
-      const distance = values.word(
-        { kind: "binary", op: "i32.mul", lhs: pass, rhs: step },
-        loop,
-        code,
-      );
-      return values.word(
-        { kind: "binary", op: "i32.add", lhs: loop.inits![0]!, rhs: distance },
-        loop,
-        code,
-      );
+      const distance = values.word({ kind: "binary", op: "i32.mul", lhs: pass, rhs: step }, loop, code);
+      return values.word({ kind: "binary", op: "i32.add", lhs: loop.inits![0]!, rhs: distance }, loop, code);
     };
     const inits = [startOf(from.value)];
     const cond: IrInstr[] = [...loop.cond];
@@ -256,18 +212,10 @@ class LoopSharer {
     } as const;
     const condValue = values.word(isBefore, loop, cond);
     code.push({ ...loop, inits, cond, condValue });
-    const share = this.add(
-      "loop-share",
-      ordinal,
-      [from, to, ...handed],
-      code,
-      values.valueCount,
-    );
+    const share = this.add("loop-share", ordinal, [from, to, ...handed], code, values.valueCount);
 
     const launched = new NewValues(0);
-    const own = [word("passes"), ...handed].map(
-      (param): IrParam => ({ ...param, value: launched.next() }),
-    );
+    const own = [word("passes"), ...handed].map((param): IrParam => ({ ...param, value: launched.next() }));
     const all: IrInstr[] = [];
     const start = launched.constantWord(0, loop, all);
     const args = [start, ...own.map(({ value }) => value)];
@@ -300,7 +248,8 @@ class LoopSharer {
     } as const;
     const fn: IrFunction = {
       unitId,
-      name: `${this.fn.name}${ordinal}${SHARED_LOOP_NAMES[role]}`,
+      // Two functions of a program can have one name.
+      name: `${this.fn.name}#${this.made.length >> 1}${SHARED_LOOP_NAMES[role]}`,
       params,
       resultTypes: [],
       blocks: [{ ...body, terminator: { kind: "return", values: [] } }],
