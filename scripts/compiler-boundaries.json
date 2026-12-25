@@ -4653,6 +4653,14 @@
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
+      "path": "src/checker/constructed-import-meta.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #9251 leaf of src/checker/parse-user-source.ts (the parse of a constructed import.meta); it depends only on the TS wrapper and moves with its parent."
+    },
+    {
       "path": "src/checker/declared-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
