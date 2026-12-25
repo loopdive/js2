@@ -546,15 +546,15 @@ export function conversionBuilders(
    * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
    * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
    * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
-   * (#8211, #8903) Where `Object.create` or `setPrototypeOf` may run, the object's links say at run time whether the
-   * root's `toString` is its own.
+   * (#8211) Where `Object.create` or `setPrototypeOf` may run, the object's links say at run time whether it has the
+   * root's `toString`.
    */
   const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
     const { createsFromPrototype, setsPrototypeOf, deletes, argumentsObjects } = program.objects;
     const tag = (object: IrValueId) => tagAnswer(builders, program, instr, object, ["object"]);
     if (createsFromPrototype || setsPrototypeOf)
-      return (object, missing) =>
-        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), missing, CARRIER);
+      return (object, absent) =>
+        whereInherits(builders, object, (root) => objectRoot(errors, root), tag(object), absent, CARRIER);
     const tagged =
       deletes ||
       argumentsObjects ||
