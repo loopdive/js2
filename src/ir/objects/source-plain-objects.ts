@@ -940,12 +940,11 @@ export function programObjects(
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
   const mayHoldStringObjects = wrappers.has("String");
   holdLazyIterators(realmFamilies, lazyIteratorNames, iterators, mayHoldStringObjects);
-  // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
-  // read its @@iterator), needs String.prototype held, but makes no String object.
-  if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
-  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat || convertsScalars) holdWrapper(wrappers, realmFamilies, "Number");
-  if (convertsScalars) holdWrapper(wrappers, realmFamilies, "Boolean");
+  holdReadPrototypes(wrappers, realmFamilies, {
+    String: callsStringMethods || iteratesString,
+    Number: readsNumberFormat || convertsScalars,
+    Boolean: convertsScalars,
+  });
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   present ||= functionValues.some(mayOwnPrototype);
@@ -984,6 +983,21 @@ export function programObjects(
 /** The facts that hold, as the properties a {@link ProgramObjects} has only then. */
 const whereTrue = <Fact extends string>(facts: Readonly<Record<Fact, boolean>>): { readonly [F in Fact]?: true } =>
   Object.fromEntries(Object.entries(facts).filter(([, holds]) => holds)) as { readonly [F in Fact]?: true };
+
+/**
+ * Holds the prototypes that a primitive's member is read from, by whether the source reads one. (#7661) A String method
+ * the realm runs, and (#8129) a String iterator (where the source may iterate a string or read its @@iterator), needs
+ * String.prototype held, but makes no String object. (#7007) `toFixed` / `toPrecision` read as a member are looked up on
+ * the live Number.prototype, and (#9166) a conversion on that or on Boolean.prototype.
+ */
+function holdReadPrototypes(
+  wrappers: Set<PrimitiveObjectConstructor>,
+  realmFamilies: Set<RealmFamily>,
+  reads: Readonly<Record<"String" | "Number" | "Boolean", boolean>>,
+): void {
+  for (const kind of ["String", "Number", "Boolean"] as const)
+    if (reads[kind]) holdWrapper(wrappers, realmFamilies, kind);
+}
 
 function holdWrapper(
   wrappers: Set<PrimitiveObjectConstructor>,
