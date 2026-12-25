@@ -44,7 +44,7 @@ Three files of the `script-decl` family still end the program on main 4ecd464732
 
 ## Result
 
-- The three files pass, sloppy and strict. 567 test262 files (Annex B `eval-code` and `global-code`, and the
+- The three files pass, sloppy and strict; tests in `tests/issue-9193-further-scripts.test.ts`. 567 test262 files (Annex B `eval-code` and `global-code`, and the
   `script-decl` family), IR path, standalone, against CI's run of main: none lost.
 - A review with fresh context found that a block function under a `let` became a global property, and that a Script that
   never runs could make an `eval` refuse to compile. It also found an older wrong answer: a block function of an `eval`
