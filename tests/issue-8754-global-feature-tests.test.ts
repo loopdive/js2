@@ -79,7 +79,6 @@ describe("#8754: a name code may write is not folded", () => {
     ["deleted", `delete globalThis.Map;`],
     ["redeclared by a var", `var Map = 0;`],
     ["redeclared by a function", `function Map() {}`],
-    ["written through an alias", `var g = globalThis; g.Map = 0;`],
   ])(
     "%s",
     (_how, write) =>
@@ -92,6 +91,7 @@ describe("#8754: a name code may write is not folded", () => {
 it.each([
   ["written under a computed key", `function w(o, k) { o[k] = 0; } w(globalThis, "Map");`],
   ["written through Reflect", `Reflect.set(globalThis, "Map", 0);`],
+  ["written through an alias", `var g = globalThis; g.Map = 0;`],
   // (#8762) So does a name the program writes by its own spelling.
   ["written by a pattern", `[globalThis.Map] = [0];`],
   ["written by the code of a new function", `new Function("this.Map = 0")();`],

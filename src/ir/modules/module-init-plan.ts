@@ -11,6 +11,7 @@ import { createIrBindingId, type BuildIrUnitInventoryOptions, type IrBindingId, 
 import {
   declarationValueBindings,
   exportsAsValue,
+  globalFunctionBindings,
   type CarrierExportProgram,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
@@ -549,9 +550,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     // A re-export declaration has no source-local evaluation. Its target
     // binding belongs to the referenced module, so it must not manufacture an
     // executable module-init plan for this source.
-    if (ts.isExportDeclaration(statement)) continue;
-
     if (
+      ts.isExportDeclaration(statement) ||
       ts.isInterfaceDeclaration(statement) ||
       ts.isTypeAliasDeclaration(statement) ||
       ts.isImportDeclaration(statement) ||
@@ -583,12 +583,13 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       input.evalVarProperty === true,
     ),
   );
-  bindings.push(...valueBindings);
   const { blockFunctions = [], scriptVarProperty } = input;
   const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   bindings.push(
+    ...valueBindings,
     ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
   );
+  bindings.push(...globalFunctionBindings(sourceFile, sourceId, declarationValues, bindings.length, scriptVarProperty));
 
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
