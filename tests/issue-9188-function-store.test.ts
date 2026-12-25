@@ -33,8 +33,8 @@ function memoryStore() {
   return { store, texts, asked };
 }
 
-/** A function is asked for once before inlining, once after unrolling and once at the end. */
-const MOST_STAGES = 3;
+/** A function is asked for once before inlining, once for unrolling, once after it and once at the end. */
+const MOST_STAGES = 4;
 
 const HELPERS = `
 class Point { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } }

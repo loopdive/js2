@@ -1,6 +1,6 @@
 // The same arithmetic with annotated parameters.
 export function hypotenuse(a: number, b: number): number { //| tail-calling func @hypotenuse(%0: f64 a, %1: f64 b) -> f64 {
-                                                           //| export func @hypotenuse$host(%0: f64 a, %1: f64 b) -> f64 {
+                                                           //| export func @host$0(%0: f64 host$p0, %1: f64 host$p1) -> f64 {
                                                            //|   %2: f64 = binary f64.mul %0, %0
                                                            //|   %3: f64 = binary f64.mul %1, %1
                                                            //|   %4: f64 = binary f64.add %2, %3

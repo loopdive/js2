@@ -386,8 +386,11 @@ function allocationPath(b: NeutralInstr[], proto: number, target: Target, checks
 function keepsReceiver(ops: NeutralInstr[], receiver: number, answer: number, checks: Guards, target: Target) {
   if (answer === receiver) return false;
   const arm = knownKindBranch(ops, 0, answer, "undefined", checks, target);
+  if (!arm) return false;
+  // The value of the arm may pass through a temporary of its own.
+  const [save, result, ...rest] = ops.slice(arm.next);
   return (
-    arm?.next === ops.length &&
+    (save === undefined || (rest.length === 0 && reload(save, result))) &&
     !arm.spills.has(receiver) &&
     arm.selected.length === 1 &&
     local(arm.selected[0], receiver)

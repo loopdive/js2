@@ -88,7 +88,8 @@ describe.each(["standalone", "linear"] as const)("#9270 exported functions (%s)"
   it.each(Object.entries(EXPORTED))("%s: a function of numbers needs no dynamic value", async (_name, files) => {
     const { exports, size } = await built(files, target);
     expect(exports.fib!(20)).toBe(6765);
-    expect(size).toBeLessThan(400);
+    // Three levels of `fib` in itself (#9381) are 900 bytes; the dynamic values alone are several thousand.
+    expect(size).toBeLessThan(1000);
   });
 
   it.each(Object.entries(TYPES_ONLY))("%s is no function for the host", async (_name, files) => {

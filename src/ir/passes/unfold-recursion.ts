@@ -34,16 +34,17 @@ export function unfoldRecursion(
   if (!body || countInstrs(fn, leadsBackThroughOthers) > 0) return fn;
   const itself = new Map([[fn.unitId, fn]]);
   const sites = { budget: MAX_UNFOLDED_INSTRS, isHot: () => false, bodyOf: () => body, foldOf: () => undefined };
+  const replacedCalls: IrInstrCall[] = [];
   let unfolded = fn;
   for (let level = 0; level < levels; level++) {
     // Part of a level would leave some paths with deeper copies than others.
     if (countInstrs(unfolded) + countInstrs(unfolded, callsItself) * body.size > MAX_UNFOLDED_INSTRS) break;
-    const replacedCalls: IrInstrCall[] = [];
     const next = inlineIntoFunction(unfolded, false, itself, sites, replacedCalls, registry);
-    for (const call of replacedCalls) retireAllocsIn(call, registry);
     if (next === unfolded) break;
     unfolded = next;
   }
+  // Only now: every level copies the calls of `fn` itself, and a copy forks their sites.
+  for (const call of replacedCalls) retireAllocsIn(call, registry);
   return unfolded;
 }
 
