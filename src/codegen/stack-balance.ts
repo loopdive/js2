@@ -28,6 +28,7 @@
 import { coercionPlan } from "./coercion-plan.js";
 import type { BlockType, FuncTypeDef, Instr, TypeDef, ValType, WasmFunction, WasmModule } from "../ir/types.js";
 import { STABLE_FUNC_BASE, absoluteFuncIndexCached } from "../emit/resolve-layout.js"; // (#1916 S3)
+import { SOURCE_POS } from "../wasm/model/instructions.js";
 import { walkInstructionDag } from "./walk-instructions.js";
 import { type InstrArraySharing, TREE_VISITED, visitedFor } from "./call-arg-producers.js";
 import type { CodegenError } from "./context/types.js";
@@ -792,13 +793,12 @@ function describeUnderflow(body: Instr[], types: TypeDef[], sigs: FuncSigInfo, i
 function describeUnderflowSample(index: number, instr: Instr, delta: number, running: number): string {
   const shallow: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(instr)) {
-    if (key === "op" || key === "sourcePos" || Array.isArray(value)) continue;
+    if (key === "op" || Array.isArray(value)) continue;
     shallow[key] = typeof value === "bigint" ? `${value}n` : value;
   }
   const operands = Object.keys(shallow).length > 0 ? ` ${JSON.stringify(shallow)}` : "";
-  const source = instr.sourcePos
-    ? ` @ ${instr.sourcePos.file}:${instr.sourcePos.line + 1}:${instr.sourcePos.column + 1}`
-    : "";
+  const position = instr[SOURCE_POS];
+  const source = position ? ` @ ${position.file}:${position.line + 1}:${position.column + 1}` : "";
   return `[${index}] ${instr.op}${operands} (delta ${delta}, running ${running})${source}`;
 }
 

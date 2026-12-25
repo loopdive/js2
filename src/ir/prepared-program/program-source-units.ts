@@ -16,6 +16,7 @@ import {
 } from "../backend/legality.js";
 import { ts } from "../../ts-api.js";
 import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
+import type { templateHomes } from "../arrays/template-homes.js";
 import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../../frontend/eval/script.js";
@@ -106,6 +107,7 @@ export interface SourceUnitLowering {
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
   readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
   readonly blockFunctionHomes: BlockFunctionHomes | undefined;
+  readonly templateHomes: ReturnType<typeof templateHomes>;
   readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
   /** (#8855) `receiverlessFunctions` of the direct calls. */
   readonly receiverless: ReadonlySet<ts.Node>;
@@ -346,6 +348,7 @@ function lowerUnitOnce(
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
+    templateHome: (site) => lowering.templateHomes.get(site)?.binding.globalRef,
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
       const operand = awaitExpression.expression;

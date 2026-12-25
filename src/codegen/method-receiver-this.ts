@@ -113,7 +113,7 @@ export function bodyReadsReceiver(instrs: readonly Instr[], guardedReadsAreSafe:
       continue;
     }
     for (const key of ["body", "then", "else", "catchAll"] as const) {
-      const nested = (instr as Record<string, unknown>)[key];
+      const nested = (instr as Partial<Record<typeof key, unknown>>)[key];
       if (Array.isArray(nested) && bodyReadsReceiver(nested, guardedReadsAreSafe)) return true;
     }
     const catches = (instr as { catches?: { body?: Instr[] }[] }).catches;

@@ -8,6 +8,7 @@ import { analyzeEncoding } from "../analysis/encoding.js";
 import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
+import { checkProofs } from "../passes/check-proofs.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { foldIntoArms } from "../passes/fold-into-arms.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
@@ -21,6 +22,7 @@ import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { joinsInSlots } from "../passes/joins-in-slots.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
@@ -110,8 +112,11 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
+  /** The number passes, over what `prepare` makes of a function. */
+  const withoutBoxes = (fn: IrFunction, prepare: (fn: IrFunction) => IrFunction) =>
+    nativeNumbers ? forwardBoxedNumbers(splitNumbers(prepare(fn))) : fn;
   const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
+    const forwarded = withoutBoxes(fn, (whole) => projectConversion(whole, "js.number.unbox"));
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validateStep(clean);
   });
@@ -132,7 +137,8 @@ export function optimizePreparedIrProgramIr(
     {
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
-        const next = hygiene(withoutLocalRecords(fn));
+        const whole = fn === hygienic[index] ? fn : withoutBoxes(fn, joinsInSlots);
+        const next = hygiene(withoutLocalRecords(whole));
         return next === hygienic[index] ? next : validateStep(next);
       }),
     },
@@ -167,10 +173,11 @@ export function optimizePreparedIrProgramIr(
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
+  const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: narrowIntegers(planned.map(foldIntoArms)).map((fn) => {
+    functions: numbered(planned.map(foldIntoArms)).map((fn) => {
       const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
       const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       const batched =

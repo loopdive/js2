@@ -186,11 +186,11 @@ function unheldSymbolKeyTests(
 }
 
 /**
- * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, (#7560) a
+ * (#7561) The run-time abort of an operation that reads stored own properties alone (a map of definitions, (#7560) a
  * read of its elements as an array-like) where `object` is a String object that owns the virtual index `property`, or
  * any where the operation has no one key; `then` otherwise, and wherever no String object can exist. A constant key that
  * is no index needs no test. (#8399) `indexed`: the answer in the abort's place, where an index property settles it (a
- * properties map's). An own-key list is no such operation.
+ * properties map's) or (#9295) has steps of its own (a define's). An own-key list is no such operation.
  */
 export function unlessStringObject(
   b: ChainBuilders,

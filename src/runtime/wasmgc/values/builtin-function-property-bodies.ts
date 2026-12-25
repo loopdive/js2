@@ -151,8 +151,8 @@ const whereObjectIs = (
   { op: "if", blockType: empty, then },
 ];
 /**
- * (#8551) The abort of a write that would replace a built-in the global object holds, where the front end reads the
- * bare name (`Map`) as the realm's built-in without asking the object.
+ * (#8551) The abort of a write that would replace a built-in the global object holds, where some read
+ * (`Map`) or call (`parseInt()`) of the bare name takes the realm's built-in without asking the object.
  */
 const abortOnHeldGlobalWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] =>
   d.globalObject?.holdsNames

@@ -35,12 +35,14 @@ import { freezePreparedIrValue } from "../ir/prepared-program/program.js";
 import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
+  isLiteralDynamicCodeFile,
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   sourcesBesideEntry,
 } from "../ir/eval/literal-dynamic-code.js";
 import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
+import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
 import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
 import { STANDALONE_SOURCE_ANALYSIS } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
@@ -571,7 +573,6 @@ function present(
     singleSource &&
     standalone &&
     scriptGoal &&
-    !options.sourceMap &&
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const readable = mayRewriteScript ? readableScript(source) : undefined;
@@ -584,7 +585,7 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        moduleGoal: options.moduleGoal || importable,
+        moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
         ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
@@ -608,18 +609,18 @@ function present(
   const entryKey = Object.keys(analyzedFiles).find(
     (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
   )!;
-  // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
-  // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
+  // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
+  // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const codeTexts =
-    options.inferModuleStrictArguments === true || options.allowJs !== true
+    options.allowJs !== true
       ? []
       : literalDynamicCodeTexts(
           normalizeMultiFileName(entryKey),
           analyzedFiles[entryKey]!,
           isolatedEval,
           sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
-        );
+        ).filter(({ kind }) => kind === "function" || options.inferModuleStrictArguments !== true);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&
@@ -666,6 +667,9 @@ type SitesReader = (sites: readonly AbortSiteRow[]) => void;
 class ConsoleLibraryDemand {
   constructor(readonly library: SourceSupply) {}
 }
+/** The sources of a graph of Modules but the literal texts, each of which is a Script. */
+const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
+  new Set(Object.keys(graph).map(normalizeMultiFileName).filter((fileName) => !isLiteralDynamicCodeFile({ fileName })));
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
   readonly exactFiles: Record<string, string>;
@@ -706,6 +710,17 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
       (parameter) => parameter.name.getStart(diagnostic.file) === diagnostic.start,
     );
   return withoutDiagnostics(ast, duplicate);
+}
+/** The source map for the files the caller supplied: a library or a dynamic-code text has no place in them. */
+function suppliedSourceMap(json: string, files: Record<string, string>): string {
+  const texts = new Map(Object.entries(files).map(([file, text]) => [normalizeMultiFileName(file), text]));
+  const map = JSON.parse(json) as SourceMapV3;
+  const supplied = map.sources.flatMap((source) => {
+    const text = texts.get(normalizeMultiFileName(source));
+    return text === undefined ? [] : [[source, text] as const];
+  });
+  const contents = new Map(supplied);
+  return JSON.stringify(relocateSourceMap(map, (place) => (contents.has(place.file) ? place : undefined), contents));
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
@@ -821,7 +836,10 @@ function presentAnalyzed(
         }),
       ),
     ]);
-  const result: CompileResult = outcome.artifacts;
+  const result: CompileResult = {
+    ...outcome.artifacts,
+    sourceMap: outcome.artifacts.sourceMap && suppliedSourceMap(outcome.artifacts.sourceMap, exactFiles),
+  };
   if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
     throw new Error("prepared artifacts lack finalized adapter/target metadata");
   const plan = emittedPhysicalSetupPlan(outcome.emission);

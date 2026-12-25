@@ -70,8 +70,8 @@ export interface NativeRegExpLiteralProgram {
   readonly captureNames?: readonly number[];
   readonly prog: readonly number[];
   readonly classTable: readonly number[];
-  /** (#8759) The interpreter keeps the program, though a function of its own (#8988) could run it. */
-  readonly interpreted?: true;
+  /** (#8635) Its pattern gets no function of its own (#8988): a stored library's search knows no literal of a program. */
+  readonly isInterpreted?: true;
 }
 
 /** (#8640) What tells one literal from another in the key of a resource that is made for it. */

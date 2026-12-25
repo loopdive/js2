@@ -277,8 +277,8 @@ export interface ProgramObjects {
   readonly rawJson?: true;
   /**
    * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
-   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and (#9040)
-   * those that a parameter in one of the two places may hold. (#9028)
+   * heritage, whose object a `super(…)` makes, (#8593) those a `Reflect.construct` names as its target, and those
+   * read as values where (#9040) a class extends a parameter or (#9280) one may be such a target or a proxy's. (#9028)
    * But for the TypedArray constructors, which any program that holds the family constructs so.
    */
   readonly newTargetConstructors?: ReadonlySet<NamedConstructor>;
@@ -366,6 +366,8 @@ export interface ProgramObjects {
   readonly onlyRegExpPatterns: boolean;
   /** (#4365) The source names the Test262 host's agent scheduler: an Atomics call may let its agents run first. */
   readonly schedulesAgents?: true;
+  /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
+  readonly tracksRejections?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }

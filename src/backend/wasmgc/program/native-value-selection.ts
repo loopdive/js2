@@ -62,15 +62,6 @@ function needsNumbers(instruction: IrInstr): boolean {
 export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
   demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
 
-/**
- * The programs of the RegExp literals. (#8759) A library and a program on top of it share one search, which cannot call
- * a function for the literals of either, so the interpreter runs them all.
- */
-const literalPrograms = ({ runtimeSupport, wholeRuntime }: NativeStringValueDemands["program"]) =>
-  runtimeSupport?.regexpLiterals?.rows.map(({ program }) =>
-    wholeRuntime ? Object.freeze({ ...program, interpreted: true as const }) : program,
-  );
-
 /** `invokes`: the program has requirements of invocation, which it can have without calling a closure itself. */
 export function selectNativeValueResources(
   demands: NativeStringValueDemands,
@@ -96,8 +87,9 @@ export function selectNativeValueResources(
   );
   // A refused source body can leave live brand tests and matching code without any constructor selector.
   const regexpPrograms =
-    literalPrograms(demands.program) ??
-    (realm.features.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
+    demands.program.runtimeSupport?.regexpLiterals?.rows.map(({ program }) =>
+      demands.program.wholeRuntime ? Object.freeze({ ...program, isInterpreted: true as const }) : program,
+    ) ?? (realm.features.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   return {
     numbers: calls || !!booleans || !!dynamicValues || executable.some(needsNumbers),
     ...(booleans ? { booleans } : {}),

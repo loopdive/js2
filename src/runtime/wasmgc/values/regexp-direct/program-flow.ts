@@ -34,7 +34,7 @@ export interface PatternStep {
   readonly units: UnitSet | undefined;
 }
 
-type Program = Pick<NativeRegExpLiteralProgram, "prog" | "classTable" | "interpreted">;
+type Program = Pick<NativeRegExpLiteralProgram, "prog" | "classTable" | "isInterpreted">;
 
 function patternSteps({ prog, classTable }: Program): PatternStep[] {
   const steps: PatternStep[] = [];
@@ -47,7 +47,7 @@ function patternSteps({ prog, classTable }: Program): PatternStep[] {
 
 /** The steps of a program that becomes a function of its own, or undefined where the interpreter keeps it. */
 export function directPatternSteps(program: Program): readonly PatternStep[] | undefined {
-  if (program.interpreted || program.prog.length > MAX_INSTRUCTIONS * INSTR_WIDTH) return undefined;
+  if (program.isInterpreted || program.prog.length > MAX_INSTRUCTIONS * INSTR_WIDTH) return undefined;
   const steps = patternSteps(program);
   return steps.every(({ op, units }) => DIRECT_OPS.has(op) && (!units || testCost(units) <= MAX_TEST_COST))
     ? steps

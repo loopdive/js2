@@ -67221,6 +67221,106 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-25T07:23:21.034Z",
+      "sourceRevision": "f57984a024ea692fda41aa261c9b3fe3881fb914",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.22697644502987255,
+            "dynamic": 0.24315584862310247
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.2961938457480726
+          },
+          "linear": {
+            "dynamic": 0.27741858852672335
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.0918867576234589,
+            "dynamic": 0.11935447602702352
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.16431704087172638,
+            "dynamic": 0.16707453058914234
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.06533064116473879
+          }
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-25T09:59:17.685Z",
+      "sourceRevision": "fe3d4fbe967e446c45e638b14c22d7910cea9b6b",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "uuid": {
+          "jsHost": {},
+          "standalone": {
+            "static": 1.1001983245126732,
+            "dynamic": 1.0644022314572363
+          }
+        },
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "dynamic": 0.3766784060348106
+          },
+          "linear": {
+            "dynamic": 0.391854977887932
+          }
+        },
+        "cookie": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.1625944944666141,
+            "dynamic": 0.18656054145416556
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.15386914633383778,
+            "dynamic": 0.18518092885268198
+          }
+        },
+        "marked": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.061434100338082824,
+            "dynamic": 0.05363726842376673
+          }
+        },
+        "redux": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.09818681641705766,
+            "dynamic": 0.11552804336287209
+          }
+        }
+      }
     }
   ]
 }

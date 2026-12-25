@@ -101,8 +101,8 @@ jobs:
           fi
 
   # (#9012) A queue run reads only its own caches and main's, so a cache it saves is lost with its branch. The
-  # test262 lanes on main start hours after a merge; this fills main's cache at once. With a warm cache it only checks.
-  test262-dependency-cache:
+  # test262 lanes on main start hours after a merge; this fills main's caches at once. With warm caches it only checks.
+  main-caches:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -110,6 +110,14 @@ jobs:
       - uses: ./.github/actions/setup-node-pnpm
         with:
           test262: "true"
+      # (#9404) The queue's speed lane reads this one. A failed download fails the job, so no partial set is saved.
+      - id: octane
+        uses: actions/cache@v5
+        with:
+          path: .octane-cache
+          key: octane-${{ hashFiles('benchmarks/octane/manifest.json') }}
+      - if: steps.octane.outputs.cache-hit != 'true'
+        run: node benchmarks/octane/fetch.mjs
 
   # (#7563) `quality`'s gates run as parallel lanes of this one matrix job; the
   # `quality` job below is the required context and fails unless every lane
@@ -221,6 +229,13 @@ jobs:
 
       - if: steps.npm_compat.outputs.only != 'true' && (!contains(fromJSON('["root-tests", "speed"]'), matrix.lane) || steps.root_tests.outputs.run == 'true' || steps.speed.outputs.run == 'true')
         run: pnpm install --frozen-lockfile
+
+      - name: Restore the Octane sources (#9404)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.speed.outputs.run == 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: .octane-cache
+          key: octane-${{ hashFiles('benchmarks/octane/manifest.json') }}
 
       - name: Octane and Acorn are not much slower than on the base (#9322)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'speed' && steps.speed.outputs.run == 'true'
