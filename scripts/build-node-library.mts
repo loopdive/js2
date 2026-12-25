@@ -24,13 +24,16 @@ function generated(): string {
   const library = new NodeLibrary(CHECKOUT);
   const missing = [...SHIPPED_MODULES].filter((id) => !provides(library, id));
   if (missing.length > 0) throw new Error(`js2 does not provide ${missing.join(", ")}`);
-  // A program that names every lazy export, and one that names none: a stand-in can give way to Node's file in the first.
-  const taking = (mentions: boolean) => shippedFiles(library, wholeModules(SHIPPED_MODULES), () => mentions);
-  const [whole, plain] = [taking(true), taking(false)];
-  const isIn = (id: string) => whole.files.some((file) => file.standIn && file.id === id);
-  const files = [...whole.files, ...plain.files.filter(({ id, standIn }) => standIn && !isIn(id))];
+  const whole = shippedFiles(library, wholeModules(SHIPPED_MODULES), () => true);
+  // A stand-in gives way to Node's file where that asks for more, so each is looked for in a program with one module.
+  const alone = [...SHIPPED_MODULES].map((id) => shippedFiles(library, wholeModules([id]), () => false));
+  const standIns = [whole, ...alone].flatMap(({ files }) => files).filter(({ standIn }) => standIn);
+  const files = [
+    ...whole.files.filter(({ standIn }) => !standIn),
+    ...new Map(standIns.map((file) => [file.id, file])).values(),
+  ];
   checkMembers(library, files);
-  const asked = new Set([...whole.bindings, ...plain.bindings].map(({ name }) => name));
+  const asked = new Set([whole, ...alone].flatMap(({ bindings }) => bindings.map(({ name }) => name)));
   const runtime = ["loader", "process", ...[...asked].sort().map((name) => `bindings/${name}`)];
   const constant = (name: string, entries: readonly (readonly [string, string])[]): string =>
     `export const ${name}: Readonly<Record<string, string>> = {\n${entries

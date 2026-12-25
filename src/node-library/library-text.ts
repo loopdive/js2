@@ -68,7 +68,11 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/timers", ["internal/perf/utils", "internal/process/task_queues"]],
   // Every error with a code: `path.join(1)`.
   ["internal/errors", ["internal/v8/startup_snapshot"]],
+  // It asks of every object whether it is a URL.
+  ["internal/util/inspect", ["internal/url"]],
   ["events", ["internal/events/symbols"]],
+  // A subscriber that throws does so behind the others.
+  ["diagnostics_channel", ["internal/process/task_queues"]],
   ["net", ["cluster", "dns"]],
   ["dgram", ["cluster", "dns"]],
   ["internal/readline/interface", ["internal/readline/emitKeypressEvents"]],
@@ -78,6 +82,22 @@ const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
 
 /** By a file of `lib/`: the modules behind getters and functions of its exports, in a program that names one of these. */
 const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
+  ["internal/util/inspect", [{ name: "buffer", members: ["ArrayBuffer", "SharedArrayBuffer"] }]],
+  [
+    "events",
+    [
+      {
+        name: "internal/event_target",
+        members: ["addAbortListener", "getEventListeners", "listenerCount", "on", "once", "setMaxListeners"],
+      },
+      { name: "internal/fixed_queue", members: ["on"] },
+      { name: "async_hooks", members: ["EventEmitterAsyncResource"] },
+    ],
+  ],
+  [
+    "internal/streams/duplex",
+    [{ name: "internal/streams/duplexify", members: ["Duplex", "PassThrough", "Transform", "compose"] }],
+  ],
   ["net", [{ name: "internal/blocklist", members: ["BlockList", "blockList"] }]],
   [
     "util",
