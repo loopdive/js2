@@ -61,10 +61,10 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly functionMethod?: (callee: IrValueId, key: IrValueId, method: Arm) => Arm;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
-   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`): Object.prototype.toString of
-   * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
+   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`):
+   * Object.prototype.toString of `object`, a carrier string, or `absent` where its chain does not end at the root.
    */
-  readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
+  readonly rootToString?: (object: IrValueId, absent: Arm) => Arm;
   /** Where the program holds Dates: whether `object` is one (its brand), into the i32 `result`. */
   readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
@@ -89,7 +89,7 @@ export function ordinaryToPrimitive(
     return [b.text(value, string), carried(string, r)];
   };
   // An object's `toString` where its realm chain holds none: the root's own, which the realm lacks.
-  const rootToString = (r: IrValueId): IrInstr[] => b.rootToString?.(object, r) ?? text("[object Object]", r);
+  const rootToString = (absent: Arm): Arm => b.rootToString?.(object, absent) ?? ((r) => text("[object Object]", r));
   // The method `names[index]` and the ones after it, into `r`.
   const step = (names: readonly string[], index: number, r: IrValueId): IrInstr[] => {
     const name = names[index];
@@ -104,7 +104,7 @@ export function ordinaryToPrimitive(
     if (name !== "toString" || (b.functionMethod && kind !== "function")) return [...named, ...method(r)];
     if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method)(r)];
     const held = b.fresh();
-    const absent = kind === "object" ? rootToString : b.functionWithoutToString;
+    const absent = kind === "object" ? rootToString(next) : b.functionWithoutToString;
     return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
   };
   // (#8297) A Date answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any

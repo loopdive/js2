@@ -1032,20 +1032,13 @@ const ROWS = {
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
   "js.object.error-to-string": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     literals: [": "],
-    body: (dependencies, tx) => {
-      const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const strings = stringLayout(tx, dependencies.kernel);
-      return buildErrorToStringDefinition({
-        get: dependencies.kernel.functions.get.handle,
-        undefinedGlobal: d.undefinedGlobal,
-        anyValueTypeIdx: dependencies.values.types.anyValue.typeIndex,
-        anyStrTypeIdx: strings.anyStrTypeIdx,
-        consStrTypeIdx: strings.consStrTypeIdx,
-        text: literalKey(tx, dependencies),
-      });
-    },
+    body: (dependencies, tx) =>
+      buildErrorToStringDefinition({
+        ...stringLayout(tx, dependencies.kernel),
+        separator: literalKey(tx, dependencies)(": "),
+      }),
   },
   ...sourceFunctionRows(sourceFunctionInit, fail),
   "js.object.same-value": {
