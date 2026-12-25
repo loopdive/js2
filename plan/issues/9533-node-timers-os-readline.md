@@ -1,6 +1,6 @@
 ---
 id: 9533
-title: "`timers`, `os`, `readline` and `perf_hooks` of Node in a program"
+title: "`timers`, `os`, `readline`, `perf_hooks` and `async_hooks` of Node in a program"
 status: done
 sprint: current
 created: 2026-12-25
@@ -15,23 +15,24 @@ area: stdlib
 language_feature: node-builtins
 goal: npm-library-support
 parent: 9038
-depends_on: [9511]
+depends_on: [9511, 9540]
 related: [9405, 9468]
 # Written by scripts/build-node-library.mts, a line or a few for each file of Node.
 loc-budget-allow:
   - src/node-library/generated/node-files.ts
 ---
 
-# #9533: four more modules of Node
+# #9533: five more modules of Node
 
 ## Problem
 
-`timers`, `timers/promises`, `os`, `readline`, `readline/promises` and `perf_hooks` load on js2's bindings since #9405, but no
+`timers`, `timers/promises`, `os`, `readline`, `readline/promises`, `perf_hooks` and `async_hooks` load on js2's bindings since #9405, but no
 program could import them.
 
 ## Implementation Plan
 
 - `shipped-modules.ts`: name them.
+- `async_hooks` needs the context that #9540 carries through promises.
 - `library-text.ts`: the functions of `timers/promises` listen to a signal, which needs `internal/event_target`; it comes in a
   program that has the word `signal` (`FIRST_USE_OF`).
 
@@ -42,6 +43,5 @@ whole one. Quality: tables only.
 
 RESULT
 
-What is not there: what `os` asks of the system (`hostname`, `homedir`, `uptime`, memory, users), which throws with its name.
-`async_hooks` is not shipped: js2 loses the store of an `AsyncLocalStorage` over an `await`, and a program would read none
-without a word.
+What is not there: what `os` asks of the system (`hostname`, `homedir`, `uptime`, memory, users) and the hooks of `createHook`, which
+throw with their names.

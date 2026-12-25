@@ -57,8 +57,8 @@ async function handle(name, ms) {
     await null;
     seen(name);
     queueMicrotask(() => seen("microtask " + name));
-    setImmediate(() => seen("immediate " + name));
     await new Promise((resolve) => readFile("none", (error) => { seen(error.code + " " + name); resolve(); }));
+    await new Promise((resolve) => setImmediate(() => { seen("immediate " + name); resolve(); }));
   });
   for await (const step of steps(name)) seen(step);
   try { await Promise.all([sleep(1), Promise.reject(new Error("no"))]); } catch { seen("caught " + name); }
