@@ -2,25 +2,28 @@
 /**
  * Computes integers as i32 (#8891): `WordValues` says which numbers and variables of a function have a word, and this
  * pass gives each of them its i32. A user that takes the word reads the i32, and the f64 that another one reads is
- * widened from it. The f64 forms nobody uses die in the following hygiene round.
+ * widened from it. The f64 forms nobody uses die in the following hygiene round. (#9479) A variable whose integers do not
+ * fit a word gets an i64.
  */
 import { I32_MAX } from "../analysis/counter-bounds.js";
 import { int32Range } from "../analysis/integer-range.js";
 import { mapWithRanges } from "../analysis/program-ranges.js";
 import type { IntegerRanges } from "../analysis/value-ranges.js";
 import { isWordOperator } from "../analysis/operator-ranges.js";
-import { WordValues } from "../analysis/word-values.js";
+import { WIDE_ARITHMETIC, WordValues } from "../analysis/word-values.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
 import {
   mapArray,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
+  type IrInstrSlotRead,
   type IrInstrUnary,
+  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-import { type Computation, F64, I32, NewValues } from "./new-values.js";
+import { type Computation, F64, I32, I64, NewValues } from "./new-values.js";
 import { rewriteBuffer } from "./rewriting.js";
 
 /** `functions` are all of a program: what its globals can hold follows from what they write. */
@@ -52,9 +55,10 @@ class IntegerNarrowing {
       return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
     });
     if (blocks === fn.blocks) return fn;
-    const slots = fn.slots?.map((slot) =>
-      values.isWordSlot(slot.index) ? { ...slot, type: { kind: "i32" as const } } : slot,
-    );
+    const slots = fn.slots?.map((slot): IrSlotDef => {
+      if (values.isWordSlot(slot.index)) return { ...slot, type: { kind: "i32" } };
+      return values.isWideSlot(slot.index) ? { ...slot, type: { kind: "i64" } } : slot;
+    });
     return { ...fn, blocks, slots, valueCount: this.added.valueCount };
   }
 
@@ -75,6 +79,10 @@ class IntegerNarrowing {
       this.convertWord(instr, toWord(instr.rand), out);
     } else if (instr.kind === "slot.write" && values.isWordSlot(instr.slotIndex)) {
       out.push(mapDirectUses(instr, toWord));
+    } else if (instr.kind === "slot.write" && values.isWideSlot(instr.slotIndex)) {
+      out.push({ ...instr, value: this.wideOf(instr.value, instr, out) });
+    } else if (instr.kind === "slot.read" && values.isWideSlot(instr.slotIndex)) {
+      this.readWide(instr, out);
     } else if (instr.kind === "binary" && values.testedWord(instr) !== undefined) {
       const lhs = toWord(values.testedWord(instr)!);
       out.push({ ...instr, op: "i32.ne", lhs, rhs: this.added.constantWord(0, instr, out) });
@@ -122,6 +130,25 @@ class IntegerNarrowing {
       ? { kind: "unary", op: "f64.convert_i32_s", rand: word }
       : { kind: "binary", op: "js.shr_u", lhs: word, rhs: this.added.constantWord(0, instr, out) };
     out.push({ ...widened, result: number, resultType: F64, site: instr.site });
+  }
+
+  private readWide(read: IrInstrSlotRead, out: IrInstr[]): void {
+    const { added } = this;
+    const [number, wide] = [read.result!, added.next()];
+    out.push({ ...read, result: wide, resultType: I64 });
+    this.words.set(number, added.word({ kind: "unary", op: "i32.wrap_i64", rand: wide }, read, out));
+    const { site } = read;
+    out.push({ kind: "unary", op: "f64.convert_i64_s", rand: wide, result: number, resultType: F64, site });
+  }
+
+  /** The i64 of a sum of words. What is `-0` in it adds nothing. */
+  private wideOf(number: IrValueId, user: IrInstr, out: IrInstr[]): IrValueId {
+    const { added, ranges } = this;
+    if (int32Range(ranges.rangeOf(number)))
+      return added.wide({ kind: "unary", op: "i64.extend_i32_s", rand: this.wordOf(number, user, out) }, user, out);
+    const { op, lhs, rhs } = ranges.defs.get(number) as IrInstrBinary;
+    const [left, right] = [this.wideOf(lhs, user, out), this.wideOf(rhs, user, out)];
+    return added.wide({ kind: "binary", op: WIDE_ARITHMETIC.get(op)!, lhs: left, rhs: right }, user, out);
   }
 
   /** `instr` on the words of its operands. */

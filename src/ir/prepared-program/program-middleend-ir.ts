@@ -30,6 +30,7 @@ import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
 import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
+import { separateUsualTurns } from "../passes/usual-turns.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
@@ -178,7 +179,7 @@ export function optimizePreparedIrProgramIr(
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: numbered(planned.map(foldIntoArms)).map((fn) => {
+    functions: numbered(planned.map((fn) => separateUsualTurns(foldIntoArms(fn)))).map((fn) => {
       const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
       const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       const batched =

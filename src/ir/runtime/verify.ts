@@ -1633,6 +1633,8 @@ function binopResultKind(op: import("../core/nodes.js").IrBinop): ValType["kind"
     case "i32.div_s":
       return "i32";
     case "i64.add":
+    case "i64.sub":
+    case "i64.mul":
     case "i64.rem_s":
       return "i64";
     default:

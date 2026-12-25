@@ -14,6 +14,7 @@
  *     if (a is dense) { copy, with `a[i]` as f64; done = 1 }  if (!done) { the variables as they were; the loop }
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { firstFreeLabel, LABEL_FIELDS, sizeOf, type Labelled } from "../analysis/loop-copies.js";
 import { dynamicOperationOf, numberLoopOf, type NumberLoop, type NumberLoopFacts } from "../analysis/number-loops.js";
 import { isIrLoop, slotSsaOf, type IrLoop } from "../analysis/slot-ssa.js";
 import type { SteadyArrays, SteadySource } from "../analysis/steady-array-reads.js";
@@ -95,12 +96,6 @@ function loopsIn(root: IrInstr): readonly IrLoop[] {
   return loops;
 }
 
-function sizeOf(root: IrInstr): number {
-  let size = 0;
-  forEachInstrDeep(root, () => size++);
-  return size;
-}
-
 /** Whether a loop of `fn` may read a dynamic variable or a property. */
 function holdsDynamicLoop(fn: IrFunction): boolean {
   let [loops, reads] = [false, false];
@@ -118,11 +113,6 @@ const unboxedNumber = (value: IrValueId, result: IrValueId): IrInstr => ({
   result,
   resultType: F64,
 });
-
-const LABEL_FIELDS = ["loopLabel", "label", "breakLabel"] as const;
-type Labelled = { readonly [field in (typeof LABEL_FIELDS)[number]]?: IrLabelId };
-const labelsOf = (instr: IrInstr): readonly IrLabelId[] =>
-  LABEL_FIELDS.flatMap((field) => (instr as Labelled)[field] ?? []);
 
 /** `instr` with the labels it names or sets moved up by `offset`. */
 function relabelled(instr: IrInstr, offset: number): IrInstr {
@@ -148,10 +138,8 @@ class LoopCopies {
   ) {
     this.valueCount = fn.valueCount;
     this.slots = [...(fn.slots ?? [])];
-    let labelRange = 0;
-    forEachInstr(fn, (instr) => labelsOf(instr).forEach((label) => (labelRange = Math.max(labelRange, label + 1))));
     // One more than the function has: a copy's own exit.
-    this.labelRange = labelRange + 1;
+    this.labelRange = firstFreeLabel(fn) + 1;
   }
 
   /** `plan`'s loop, on Numbers where its test holds. */

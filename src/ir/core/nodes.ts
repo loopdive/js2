@@ -333,8 +333,10 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
-  // The i64 beside an index variable (#9313).
+  // The i64 beside an index variable (#9313), and a sum of integers past int32 (#9479).
   | "i64.add"
+  | "i64.sub"
+  | "i64.mul"
   | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
   // ECMA-262 ToInt32's wrap semantics exactly (unlike `i32.trunc_sat_f64_s`,

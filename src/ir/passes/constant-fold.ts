@@ -294,6 +294,8 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
   "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
   "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
+  "i64.sub": (l, r) => i64Arith(l, r, (a, b) => a - b),
+  "i64.mul": (l, r) => i64Arith(l, r, (a, b) => a * b),
   // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
   // `emitI32PureArithmetic`) for operands already proven int32-range under a
   // guard that keeps the true result f64-exact, so folding via plain JS

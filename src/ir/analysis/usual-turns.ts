@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#9479) Which loops carry an integer from turn to turn through a sum, and what a turn of theirs usually does.
+ *
+ *     while (--n >= 0) { l = p * a[i++] + b[j] + c; c = (l >> 28) + q * h; b[j++] = l & 0xfffffff; }
+ *
+ * Nothing proves that `c`, `i` and `j` start as integers, or that an element is one, so each turn computes in f64 and
+ * converts its sum to an int32, which the next turn waits for. The turns of a copy that begins with integers, and that is
+ * left at the first element that is none, have ranges, and `narrowIntegers` computes them without an f64.
+ */
+import {
+  directUses,
+  forEachInstrDeep,
+  type IrFunction,
+  type IrInstr,
+  type IrInstrIf,
+  type IrInstrIfStmt,
+  type IrValueId,
+} from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
+import { effectsOf, writesMemory, type IrEffects } from "./effects.js";
+import { usesOf, type FunctionUses } from "./function-uses.js";
+import { leastFixpointOfQuestions } from "./least-fixpoint.js";
+import { isWordOperator } from "./operator-ranges.js";
+import { hidesSlotUses, type IrLoop } from "./slot-ssa.js";
+import { definitionsOf } from "./value-ranges.js";
+import { irValueTypes } from "./value-types.js";
+import { WIDE_ARITHMETIC } from "./word-values.js";
+
+export interface UsualTurns {
+  /** The instructions of a turn, with the condition of the loop in front. */
+  readonly condition: readonly IrInstr[];
+  readonly body: readonly IrInstr[];
+  /** The slots that a turn writes and that something reads after it, by the type that they are read with. */
+  readonly kept: ReadonlyMap<number, IrType>;
+  /** Those of `kept` that have to begin with an int32. */
+  readonly integers: ReadonlySet<number>;
+  /** The number is only read as the low 32 bits of what is computed from it. */
+  readonly endsInWord: (number: IrValueId) => boolean;
+}
+
+/** The arm of `branch` that it usually takes. */
+export function usualArm(branch: IrInstrIf | IrInstrIfStmt) {
+  const holds = branch.rare !== "then";
+  const value = branch.kind === "if" ? (holds ? branch.thenValue : branch.elseValue) : undefined;
+  return { holds, instrs: holds ? branch.then : branch.else, value };
+}
+
+export const hasRareArm = (instr: IrInstr): instr is IrInstrIf | IrInstrIfStmt =>
+  (instr.kind === "if" || instr.kind === "if.stmt") && instr.rare !== undefined;
+
+const isArithmetic = (instr: IrInstr): boolean => instr.kind === "binary" && WIDE_ARITHMETIC.has(instr.op);
+
+/** Answers for the loops of `fn`, or nothing where it touches slots that it does not name. */
+export function usualTurnsIn(fn: IrFunction): ((loop: IrLoop) => UsualTurns | undefined) | undefined {
+  if (fn.asyncPlan || hidesSlotUses(fn)) return undefined;
+  const uses = usesOf(fn);
+  const defs = definitionsOf(fn);
+  const types = irValueTypes(fn);
+  const effects = new Map<IrInstr, IrEffects>();
+  const endsInWord = wordEnds(uses);
+
+  /** A value that comes into the turn is added up, and only the low bits of the sum count. */
+  const isCarry = (read: IrValueId): boolean =>
+    usersOf(uses, read).some((user) => isArithmetic(user) && endsInWord(user.result!));
+  const isKey = (read: IrValueId): boolean =>
+    usersOf(uses, read).some((user) => user.kind === "unary" && user.op === "i32.trunc_sat_f64_s");
+
+  /** Each turn adds to what the slot holds, so nothing in the turn bounds it. */
+  const growsIn = (slot: number): boolean => {
+    const summands = new Set(uses.slots.get(slot)!.writes);
+    for (const summand of summands) {
+      const def = defs.get(summand);
+      if (def?.kind === "slot.read" && def.slotIndex === slot) return true;
+      const from =
+        def?.kind === "slot.read" ? uses.slots.get(def.slotIndex)!.writes : def && isArithmetic(def) && directUses(def);
+      if (from) for (const value of from) summands.add(value);
+    }
+    return false;
+  };
+
+  return (loop) => {
+    if ((loop.kind === "while.loop" && loop.postCond) || loop.params?.length) return undefined;
+    const body = loop.kind === "for.loop" ? [...loop.body, ...loop.update] : loop.body;
+    const turn = [...loop.cond, ...body];
+    // Without a rare arm the ranges of the loop itself say as much.
+    if (!turn.some(hasRareArm) || !canStartOver(turn, effects)) return undefined;
+    const { written, entering, reads } = slotsOfTurn(turn);
+    const kept = new Map<number, IrType>();
+    for (const slot of written) {
+      const [read] = entering.get(slot) ?? uses.slots.get(slot)!.reads.filter((each) => !reads.has(each));
+      if (read !== undefined) kept.set(slot, types.get(read)!);
+    }
+    if ([...kept.keys()].some((slot) => fn.slots![slot]!.stringBuilder)) return undefined;
+    const isNumber = (slot: number): boolean => uses.slots.get(slot)!.writes !== undefined;
+    const numbers = [...kept.keys()].filter((slot) => isNumber(slot) && entering.has(slot));
+    const carries = numbers.filter((slot) => entering.get(slot)!.some(isCarry) && !growsIn(slot));
+    if (carries.length === 0) return undefined;
+    const keys = numbers.filter((slot) => entering.get(slot)!.some(isKey));
+    return { condition: loop.cond, body, kept, integers: new Set([...carries, ...keys]), endsInWord };
+  };
+}
+
+const usersOf = ({ users }: FunctionUses, value: IrValueId): readonly IrInstr[] => users.get(value) ?? [];
+
+/** What reads a number and computes no other one from it. */
+type LastUser = IrInstr | "terminator";
+
+/** Whether a number is read as the low 32 bits of it, or of a sum or a product of it, and as nothing else. */
+function wordEnds(uses: FunctionUses): (number: IrValueId) => boolean {
+  const solved = leastFixpointOfQuestions();
+  const isWordUse = (user: LastUser): boolean =>
+    user !== "terminator" && user.kind === "binary" && isWordOperator(user.op);
+  /** Whether one of the last users of a number is `asked` for. */
+  const reaching = (asked: (user: LastUser) => boolean): ((number: IrValueId) => boolean) => {
+    const reaches: (number: IrValueId) => boolean = solved((number: IrValueId): boolean => {
+      if (uses.passedOn.has(number) && asked("terminator")) return true;
+      return usersOf(uses, number).some((user) => {
+        if (isArithmetic(user)) return reaches(user.result!);
+        const slot = user.kind === "slot.write" ? uses.slots.get(user.slotIndex)! : undefined;
+        return slot?.writes ? slot.reads.some(reaches) : asked(user);
+      });
+    });
+    return reaches;
+  };
+  const reachesWord = reaching(isWordUse);
+  const reachesNumber = reaching((user) => !isWordUse(user));
+  return (number) => reachesWord(number) && !reachesNumber(number);
+}
+
+/**
+ * Whether a turn of its usual arms can be given up at each test, as if it had not begun: up to the last test it only
+ * reads and writes slots.
+ */
+function canStartOver(turn: readonly IrInstr[], effects: Map<IrInstr, IrEffects>): boolean {
+  let hasStored = false;
+  const visit = (buffer: readonly IrInstr[]): boolean =>
+    buffer.every((instr) => {
+      if (hasRareArm(instr)) return !hasStored && visit(usualArm(instr).instrs);
+      if (instr.kind === "slot.write") return true;
+      const own = effectsOf(instr, effects);
+      if (own.control || own.throws || own.creates || own.allSlots || own.writeSlots.size > 0) return false;
+      let allocates = false;
+      forEachInstrDeep(instr, ({ alloc }) => (allocates ||= alloc !== undefined));
+      hasStored ||= writesMemory(own);
+      return !allocates && own.writes !== "any";
+    });
+  return visit(turn);
+}
+
+/** The slots that a turn writes, and the reads that see what they held before it. */
+function slotsOfTurn(turn: readonly IrInstr[]) {
+  const written = new Set<number>();
+  const entering = new Map<number, IrValueId[]>();
+  const reads = new Set<IrValueId>();
+  /** Written on every way to here. */
+  const settled = new Set<number>();
+  for (const instr of turn) {
+    forEachInstrDeep(instr, (nested) => {
+      if (nested.kind === "slot.write") written.add(nested.slotIndex);
+      if (nested.kind !== "slot.read") return;
+      reads.add(nested.result!);
+      if (settled.has(nested.slotIndex)) return;
+      const seen = entering.get(nested.slotIndex);
+      if (seen) seen.push(nested.result!);
+      else entering.set(nested.slotIndex, [nested.result!]);
+    });
+    if (instr.kind === "slot.write") settled.add(instr.slotIndex);
+  }
+  return { written, entering, reads };
+}

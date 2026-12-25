@@ -21,6 +21,7 @@ import {
 } from "../core/nodes.js";
 import { asVal, irTypeIsBoolean } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
+import { int32Range } from "./integer-range.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "./operator-ranges.js";
 import type { IntegerRanges } from "./value-ranges.js";
@@ -31,6 +32,15 @@ const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
   ["f64.sub", "i32.sub"],
   ["f64.mul", "i32.mul"],
 ]);
+
+export const WIDE_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
+  ["f64.add", "i64.add"],
+  ["f64.sub", "i64.sub"],
+  ["f64.mul", "i64.mul"],
+]);
+
+/** How many operators deep an i64 is computed: each write of a variable has the whole tree of its own. */
+const MAX_WIDE_DEPTH = 4;
 
 export class WordValues {
   private readonly operations: WordOperations;
@@ -73,6 +83,19 @@ export class WordValues {
 
   isWordSlot(slot: number): boolean {
     return !this.staysNumberSlot(slot);
+  }
+
+  /** The number is an integer that i64 computes from int32. */
+  private isSumOfWords(number: IrValueId): boolean {
+    return this.ranges.rangeOf(number) !== undefined && this.isComputedFromWords(number, MAX_WIDE_DEPTH);
+  }
+
+  private isComputedFromWords(number: IrValueId, depth: number): boolean {
+    if (int32Range(this.ranges.rangeOf(number))) return true;
+    const def = this.ranges.defs.get(number);
+    if (depth === 0 || def?.kind !== "binary" || !WIDE_ARITHMETIC.has(def.op)) return false;
+    if (!this.operations.isExact(number)) return false;
+    return [def.lhs, def.rhs].every((operand) => this.isComputedFromWords(operand, depth - 1));
   }
 
   /** The operator that takes the words of the operands, where `instr` takes them. */
@@ -144,6 +167,16 @@ export class WordValues {
     const asNumber = reads.filter(this.isReadAsNumber);
     if (!asNumber.every((read) => this.operations.isInWord(read))) return true;
     return asNumber.length > 0 && writes.every(this.staysNumber);
+  });
+
+  /**
+   * (#9479) The slot holds integers that a word is too small for. They are computed as i64, from words to words: `c` in
+   * `s = a[i] + c; c = (s >> 28) + p * q`. In f64 each pass of a loop would wait for two conversions.
+   */
+  readonly isWideSlot = this.solved((slot: number): boolean => {
+    const { reads, writes } = this.uses.slots.get(slot)!;
+    if (!writes?.length || this.isWordSlot(slot) || !writes.every((value) => this.isSumOfWords(value))) return false;
+    return reads.some((read) => this.usersOf(read).some((user) => this.takesWord(user, read)));
   });
 
   /** `user` takes the f64 of `number`, not its word. */
