@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ANY_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
   ifEmpty,
   localGet as get,
   localSet as set,
-  localSlotTable,
   localTee as tee,
   objectIs,
   objectAs,
@@ -15,14 +13,14 @@ import {
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { guardRecordPrototypes } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
-import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { FRESH_RECORD_VALUES, type FreshRecordInitializer } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { ParentAbsence } from "./compact-record-parents.js";
+import { parentGuard, parentLocals, type RecordKey } from "./record-shadowing.js";
+import { guardLiveRecord, guardRecord } from "./record-table-reads.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
 import {
   readKey,
@@ -41,70 +39,6 @@ const miss = brIf(0),
   ret = { op: "return" } as const;
 
 const hash = (d: RecordLayout) => recordGet(d.hashedString, HASHED_STRING_HASH_FIELD);
-
-// The full hash is stable for the lifetime of the evaluated key. Table contents are not.
-interface RecordKey {
-  readonly key: number;
-  readonly keyHash: number;
-}
-
-function parentLocals(d: RecordLayout, first: number) {
-  const i32 = { kind: "i32" } as const;
-  return localSlotTable(first, {
-    cursor: { name: "cursor", type: nullableRef(d.object) },
-    next: { name: "parent", type: nullableRef(d.object) },
-    depth: { name: "depth", type: i32 },
-    map: { name: "liveMap", type: nullableRef(d.propMap) },
-    entry: { name: "entry", type: nullableRef(d.propEntry) },
-    occupiedKey: { name: "occupiedKey", type: { kind: "anyref" } },
-    occupiedHash: { name: "occupiedHash", type: i32 },
-    probe: { name: "probe", type: i32 },
-  });
-}
-
-function parentGuard(
-  d: RecordLayout,
-  keys: readonly RecordKey[],
-  object: number,
-  at: ReturnType<typeof parentLocals>["at"],
-): NeutralInstr[] {
-  const types = { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap, hashedStringType: d.hashedString };
-  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
-  const checkAt = (index: number, fullLookup: NeutralInstr[]): NeutralInstr[] => {
-    const hash = keys[index]!.keyHash;
-    return [
-      get(hash),
-      set(at.probe),
-      block([block([proveHashedOwnAbsence(types, { ...at, hash }, 2), { op: "br", depth: 1 }]), ...fullLookup]),
-    ];
-  };
-  return guardRecordPrototypes(
-    { objectType: d.object, findOwn: d.findOwn, stringWrapperType: d.stringWrapper },
-    keys.map(({ key }) => key),
-    { object, cursor: at.cursor, next: at.next, depth: at.depth },
-    { map: at.map, checkAt },
-  );
-}
-
-/** Recheck the live chain before each append or negative read. The grouped initializer
- * shares the same walk and checks all its keys before the first store. */
-export function absentOnParents(
-  d: RecordLayout,
-  typeIdx: number,
-  cache: ParentAbsence | undefined,
-): WasmFunction<NeutralInstr> {
-  const { at, locals } = parentLocals(d, 3);
-  const body = parentGuard(d, [{ key: 1, keyHash: 2 }], 0, at);
-  const knownPair = locals.length + 3;
-  if (cache) locals.push({ name: "cachedParents", type: { kind: "i32" } });
-  return {
-    name: "__record_absent_on_parents",
-    typeIdx,
-    exported: false,
-    locals,
-    body: [...(cache ? cache.single(0, 1, 2, knownPair, body) : body), n(1)],
-  };
-}
 
 const DONE: NeutralInstr[] = [n(1), ret];
 
@@ -431,31 +365,6 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
 interface ExistingKey {
   readonly position: number;
   readonly key: NeutralInstr;
-}
-
-/** A miss exits the innermost block before publishing a value or invoking user code. */
-function guardRecord(d: RecordLayout, receiver: number, owner: number, checkMap: boolean): NeutralInstr[] {
-  return [
-    get(receiver),
-    objectIs(d.record),
-    eqz,
-    miss,
-    get(receiver),
-    objectAs(d.record),
-    ...(checkMap
-      ? [tee(owner), recordGet(d.object, O.props), { op: "object.is_null" } as const, eqz, miss, get(owner)]
-      : [tee(owner)]),
-    recordGet(d.object, O.flags),
-    miss,
-    { op: "global.get", index: d.state },
-    n(BUILTIN_REALM_INITIALIZED),
-    { op: "i32.ne" },
-    miss,
-  ];
-}
-
-export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): NeutralInstr[] {
-  return guardRecord(d, receiver, owner, true);
 }
 
 /** Require exact, non-null hashed keys before reading or overwriting existing
