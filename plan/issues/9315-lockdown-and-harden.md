@@ -41,8 +41,8 @@ Written with measurements of `ses` 2.4.1 in Node 22 on 2026-12-25.
 
 - **A realm library in JavaScript** (`src/stdlib/lockdown`), like the timers and the console. The language can say
   nearly everything here, and one text serves both backends.
-- **Four calls by a reserved name** for what it cannot say: list the built-ins the realm holds, list the keys that one
-  stores, freeze all of them, and set or clear a mark on an object. `src/ir/realm/compiler-calls.ts` is the one table
+- **Calls by a reserved name** for what it cannot say: list the built-ins the realm holds, the keys and the prototype
+  that one stores, freeze all of them, and set or clear a mark on an object. `src/ir/realm/compiler-calls.ts` is the one table
   of such calls; `run-realm-jobs.ts` goes into it.
 - **The operations** stand beside the one of #9262 in `frozen-built-ins-body.ts` and share its walk. Freezing gets a
   flag that leaves the global object as it is.
@@ -58,10 +58,15 @@ of the output of a program without the import.
   objects of two took 1,275 ms and 211 MB with a set, on linear memory 985 MB, and a million ran out of memory there.
 - **The mark is set when `harden` reaches an object** and taken from all of them when it throws. So no object is frozen
   twice, and none keeps a mark that is not true. A proxy takes no mark: its handler is asked again.
-- **A `harden` inside a proxy's trap goes on with the outer one's list.** Everything but that proxy is frozen when it
-  returns.
-- **The library calls no method after its start**, and no iterator, since the program may have replaced them.
-- **What the program replaced stays**, frozen; what it added goes. That is what the package does.
+- **A `harden` inside a proxy's trap does its whole work itself**, without the marks of the outer one, which may still
+  fail. If it only went on with the outer one's list, a trap that catches the failure would hide it from the outer one.
+- **The library calls no method after its start**, and no iterator, since the program may have replaced them. The one
+  exception, `console.error` for the list of what was removed, comes after everything is frozen.
+- **What the program replaced stays**, frozen, as long as it is of the same kind; what it added goes. Another prototype,
+  constructor or kind of property makes `lockdown` throw, as in the package. `lockdown` compares the prototype that each
+  built-in stores (`js.object.built-in-link`), because `Object.getPrototypeOf` stops the program for `console`.
+- **The reserved names mean something only in the compiler's own sources.** The refusal of the prefix in the program's
+  text does not see `_\u005fjs2b_`.
 - **`Object[Symbol.for("harden")]` is left out**: the compiler answers calls such as `Object.keys(o)` without reading
   `Object`, and refuses every write to it in such a program.
 
@@ -71,15 +76,23 @@ Measured on 2026-12-25 in a cloud container (4 cores, Node 22).
 
 | Check                                                   | Result                                                       |
 | ------------------------------------------------------- | ------------------------------------------------------------ |
-| 88 cases against `ses` 2.4.1 in Node                    | the same answers on `standalone` and `linear`                |
+| 104 cases against `ses` 2.4.1 in Node                    | the same answers on `standalone` and `linear`                |
 | Smallest program with `lockdown()`                      | 84 kB standalone, 976 kB linear, 8 to 9 s to compile         |
 | 200,000 times `harden` of two new objects, standalone   | 800 ms, 61 MB                                                    |
 | The same on linear memory                               | 1,110 ms, 475 MB: that backend frees nothing during a call                                                    |
 | The same with `ses` in Node                             | 270 to 360 ms                                                |
-| Programs without the import                             | IDENTITY                                                     |
+| Programs without the import                             | 805 programs byte for byte the same; `--freeze-built-ins` alone changes by its new flag                                                     |
 
 The cases are `tests/fixtures/issue-9315`. They run in Node with the package too, which is how the expected answers
 were made.
+
+Open: with a typed array in the program, the check of the built-ins in `lockdown` can bring some 800 kB more into the
+module (154 kB to 968 kB for one test program). Without `Uint8Array` the same program has 128 kB. Which part of the
+runtime that is has not been looked at.
+
+An independent review tried to break it and found five ways in which something stayed changeable without an error: a
+changed prototype of a built-in, an addition that cannot be deleted, a failure that a proxy's trap catches, a reserved
+name written with an escape, and a `console.error` of the program. Each is fixed and has a test.
 
 Found on the way and not part of this: a program that uses `console` as a value takes 10 s to compile, with and without
 this change.

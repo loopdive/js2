@@ -57,6 +57,10 @@ check("global", "5function", () => {
   globalThis.zz = 5;
   return globalThis.zz + typeof globalThis.harden;
 });
+check("own functions", "threw TypeError", () => {
+  lockdown.x = 1;
+});
+check("own functions are frozen", "ff", () => frozen(lockdown, harden));
 check("harden desc", "true,false,true", () => {
   const d = Object.getOwnPropertyDescriptor(globalThis, "harden");
   return [d.writable, d.enumerable, d.configurable].join();

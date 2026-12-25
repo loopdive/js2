@@ -1,7 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#9315) What `lockdown` changes of the built-ins before it freezes them. */
-import { BUILT_INS, contains, defineProperty, deleteProperty, getOwnPropertyDescriptor } from "./realm.js";
-import { holdersOf, keysOf, toText } from "./realm.js";
+import {
+  BUILT_INS,
+  contains,
+  defineProperty,
+  deleteProperty,
+  getOwnPropertyDescriptor,
+  getPrototypeOf,
+  holdersOf,
+  keysOf,
+  linkOf,
+  toText,
+} from "./realm.js";
 
 /** The value of the property `key` that `object` has itself; undefined for an accessor. */
 const ownValue = (object: object, key: PropertyKey): unknown => getOwnPropertyDescriptor(object, key)?.value;
@@ -15,16 +25,66 @@ function nameOf({ object, keys }: (typeof BUILT_INS)[number]): string {
 }
 const BUILT_IN_NAMES = BUILT_INS.map(nameOf);
 
-/** Takes the properties away that the program has added. One that it has replaced stays, and is frozen like the rest. */
-export function removeAdditions(report: (line: string) => void): void {
+/**
+ * Takes the properties away that the program has added, and answers a line about each. This comes before all else: until
+ * then a setter at `Array.prototype[0]` or a `value` of `Object.prototype` gets between any code and its own objects.
+ */
+export function removeAdditions(): string {
+  let removed = "";
   for (let at = 0; at < BUILT_INS.length; at++) {
     const { object, keys } = BUILT_INS[at]!;
     const now = keysOf(object);
     for (let index = 0; index < now.length; index++) {
       const key = now[index]!;
       if (contains(keys, key)) continue;
-      deleteProperty(object, key);
-      report(`lockdown: removed ${BUILT_IN_NAMES[at]}.${toText(key)}, which is not a built-in`);
+      const name = `${BUILT_IN_NAMES[at]}.${toText(key)}`;
+      if (!deleteProperty(object, key))
+        throw new TypeError(`lockdown(): cannot remove ${name}, which is not a built-in`);
+      removed += `${removed && "\n"}lockdown: removed ${name}, which is not a built-in`;
+    }
+  }
+  return removed;
+}
+
+/** What a built-in has to keep for the others to go on with it. The program may replace a method by its own. */
+interface Shape {
+  readonly prototype: object | null;
+  /** Its properties with `BuiltIn.keys`. */
+  readonly properties: readonly (PropertyDescriptor | undefined)[];
+}
+const SHAPES: readonly Shape[] = BUILT_INS.map(({ object, keys }) => ({
+  prototype: linkOf(object),
+  properties: keys.map((key) => getOwnPropertyDescriptor(object, key)),
+}));
+
+/** Whether `now` can stand where `original` was: it has its type and, as a function, its prototype. */
+const replaces = (now: unknown, original: unknown): boolean =>
+  now === original ||
+  (typeof now === typeof original &&
+    (typeof now !== "function" || getPrototypeOf(now) === getPrototypeOf(original as object)));
+
+const isAccessor = (descriptor: PropertyDescriptor): boolean => !("value" in descriptor);
+
+/** Throws for a built-in that has another prototype or a property of another kind than at the start, as `ses` does. */
+export function checkShapes(): void {
+  for (let at = 0; at < BUILT_INS.length; at++) {
+    const { object, keys } = BUILT_INS[at]!;
+    const { prototype, properties } = SHAPES[at]!;
+    if (linkOf(object) !== prototype)
+      throw new TypeError(`lockdown(): the program has changed the prototype of ${BUILT_IN_NAMES[at]}`);
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index]!;
+      const original = properties[index];
+      const now = getOwnPropertyDescriptor(object, key);
+      if (original === undefined || now === undefined) continue;
+      const isKept =
+        key === "constructor" || key === "prototype"
+          ? now.value === original.value
+          : replaces(now.value, original.value) && replaces(now.get, original.get) && replaces(now.set, original.set);
+      if (isAccessor(now) !== isAccessor(original) || !isKept)
+        throw new TypeError(
+          `lockdown(): the program has replaced ${BUILT_IN_NAMES[at]}.${toText(key)} by something of another kind`,
+        );
     }
   }
 }
@@ -39,8 +99,8 @@ interface Change {
 function make(changes: readonly Change[]): void {
   for (let index = 0; index < changes.length; index++) {
     const { holder, key, value } = changes[index]!;
-    if (value === undefined) deleteProperty(holder, key);
-    else defineProperty(holder, key, { value });
+    const isMade = value === undefined ? deleteProperty(holder, key) : defineProperty(holder, key, { value });
+    if (!isMade) throw new TypeError(`lockdown(): the program has frozen the built-in that has ${toText(key)}`);
   }
 }
 

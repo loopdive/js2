@@ -139,6 +139,18 @@ export function buildBuiltInKeysDefinition(d: BuiltinFunctionPrototypeOperands &
   };
 }
 
+/** `js.object.built-in-link(builtIn) -> object or null`: what the storage of a built-in has as its prototype. */
+export const buildBuiltInLinkDefinition = (
+  d: Pick<BuiltinFunctionPrototypeOperands, "objectTypeIdx" | "bag">,
+): SourceObjectDefinition => ({
+  locals: [],
+  body: [
+    ...storageOf(d, [get(0)]),
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
+    { op: "value.from_object" },
+  ],
+});
+
 /**
  * `js.object.harden-mark(object, marks) -> i32`: gives `object`, which is no proxy, the brand `hardened` or takes it;
  * answers whether it had the brand. A mark on the object and no set of them, which would keep each one alive.

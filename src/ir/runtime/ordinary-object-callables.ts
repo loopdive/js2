@@ -426,6 +426,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // of them has. `Reflect.ownKeys` refuses one whose other keys the program does not name.
   "js.object.built-ins": declaration("js.object.built-ins", [], [EXTERNAL]),
   "js.object.built-in-keys": declaration("js.object.built-in-keys", [EXTERNAL], [EXTERNAL]),
+  // (#9315) The prototype a built-in stores: null also where the realm does not know it. It changes with the prototype.
+  "js.object.built-in-link": declaration("js.object.built-in-link", [EXTERNAL], [EXTERNAL]),
   // (#9262) Freeze them. (#9315) The flag: leave the global object as it is.
   "js.object.freeze-built-ins": declaration("js.object.freeze-built-ins", [BOOLEAN], []),
   // (#9315) Give an object that is no proxy the mark of `harden`, or take it. Answers whether it had the mark.

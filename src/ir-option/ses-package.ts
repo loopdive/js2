@@ -28,6 +28,10 @@ export interface LockdownOptions {
   evalTaming?: "safe-eval" | "unsafe-eval" | "no-eval";
   reporting?: "platform" | "console" | "none";
   urlBlobTaming?: "retain" | "remove";
+  legacyRegeneratorRuntimeTaming?: "safe";
+  dateTaming?: "safe" | "unsafe";
+  mathTaming?: "safe" | "unsafe";
+  __hardenTaming__?: "safe";
 }
 export type Lockdown = (options?: LockdownOptions) => void;
 declare global {
@@ -44,22 +48,37 @@ interface SesImports {
   readonly refused: readonly { readonly file: string; readonly message: string }[];
 }
 
-const importsOf = (name: string, text: string): string[] =>
-  text.includes(SES_PACKAGE)
-    ? ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true).statements.flatMap((statement) => {
-        const specifier =
-          ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
-            ? statement.moduleSpecifier
-            : undefined;
-        return specifier && ts.isStringLiteral(specifier) ? [specifier.text] : [];
-      })
-    : [];
+interface SesImport {
+  readonly specifier: string;
+  /** By `import()` or `require()`, for which the program would have the package's modules as values. */
+  readonly isCall: boolean;
+}
+
+const isOfPackage = (specifier: string): boolean =>
+  specifier === SES_PACKAGE || specifier.startsWith(`${SES_PACKAGE}/`);
+
+function importsOf(name: string, text: string): SesImport[] {
+  if (!text.includes(SES_PACKAGE)) return [];
+  const imports: SesImport[] = [];
+  const add = (specifier: ts.Node | undefined, isCall: boolean): void => {
+    if (specifier && ts.isStringLiteralLike(specifier) && isOfPackage(specifier.text))
+      imports.push({ specifier: specifier.text, isCall });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier, false);
+    else if (ts.isCallExpression(node) && loadsModule(node.expression)) add(node.arguments[0], true);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true));
+  return imports;
+}
+
+const loadsModule = (callee: ts.Expression): boolean =>
+  callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require");
 
 export function provideSes(program: IrPathProgram, { freezeBuiltIns }: CompileOptions): SesImports {
   const imports = Object.entries(program.files).flatMap(([file, text]) =>
-    importsOf(file, text)
-      .filter((specifier) => specifier === SES_PACKAGE || specifier.startsWith(`${SES_PACKAGE}/`))
-      .map((specifier) => ({ file, specifier })),
+    importsOf(file, text).map((found) => ({ file, ...found })),
   );
   if (imports.length === 0) return { program, usesSes: false, refused: [] };
   const module = `${VALUE_BRIDGE_PREFIX}ses.ts`;
@@ -69,6 +88,12 @@ export function provideSes(program: IrPathProgram, { freezeBuiltIns }: CompileOp
     program: { ...program, files: { ...program.files, [module]: TYPES }, resolutions },
     usesSes: true,
     refused: [
+      ...imports
+        .filter(({ isCall }) => isCall)
+        .map(({ file, specifier }) => ({
+          file,
+          message: `js2 has ${specifier} only by the statement import "${SES_PACKAGE}", not by import() or require().`,
+        })),
       ...imports
         .filter(({ specifier }) => !SES_MODULES.includes(specifier))
         .map(({ file, specifier }) => ({

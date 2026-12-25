@@ -85,6 +85,7 @@ import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/valu
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
   buildFreezeBuiltInsDefinition,
+  buildBuiltInLinkDefinition,
   buildHardenMarkDefinition,
   buildMayOverrideDefinition,
   isFrozenBuiltIn,
@@ -1217,6 +1218,10 @@ const ROWS = {
       const linkKeys = { constructor: key("constructor"), prototype: key("prototype") };
       return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
     },
+  },
+  "js.object.built-in-link": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => buildBuiltInLinkDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.harden-mark": {
     signature: { params: [EXTERNREF, I32], results: [I32] },

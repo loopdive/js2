@@ -8,23 +8,28 @@
 /** Every object and function the realm holds but the global object, and the own keys of one of them. */
 declare function __js2b_built_ins(): object[];
 declare function __js2b_built_in_keys(builtIn: object): PropertyKey[];
+/** The prototype one of them stores: null also where js2 does not know it, as of `console`. */
+declare function __js2b_built_in_link(builtIn: object): object | null;
 /** Freezes all of them and sets their mark, whatever properties they have now. */
 declare function __js2b_freeze_built_ins(): void;
-/** Set and clear the mark of `harden`. Both answer whether `object` had it, and throw for a proxy. */
+/** Set and clear the mark of `harden`, and throw for a proxy. The first answers whether `object` had it. */
 declare function __js2b_mark_hardened(object: object): boolean;
 declare function __js2b_unmark_hardened(object: object): boolean;
 
 export const { apply, defineProperty, deleteProperty, getOwnPropertyDescriptor, getPrototypeOf, ownKeys } = Reflect;
-export const { freeze, preventExtensions } = Object;
+export const { create, freeze, preventExtensions } = Object;
 export const { stringify } = JSON;
 export const toText = String;
 
 export const keysOf = (builtIn: object): PropertyKey[] => __js2b_built_in_keys(builtIn);
+export const linkOf = (builtIn: object): object | null => __js2b_built_in_link(builtIn);
 export function freezeBuiltIns(): void {
   __js2b_freeze_built_ins();
 }
 export const mark = (object: object): boolean => __js2b_mark_hardened(object);
-export const unmark = (object: object): boolean => __js2b_unmark_hardened(object);
+export function unmark(object: object): void {
+  __js2b_unmark_hardened(object);
+}
 
 export const isObject = (value: unknown): value is object =>
   typeof value === "function" || (typeof value === "object" && value !== null);

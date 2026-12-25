@@ -140,6 +140,36 @@ check("harden in a trap", "true", () => {
   );
   return Object.isFrozen(harden({ proxy, z: { y: 1 } }).z);
 });
+/** A proxy whose handler hardens `value` when it is asked for its keys, and goes on whatever happens. */
+const hardens = (value) =>
+  new Proxy(
+    {},
+    {
+      ownKeys(target) {
+        try {
+          harden(value);
+        } catch {}
+        return Reflect.ownKeys(target);
+      },
+    },
+  );
+const refusing = (target) =>
+  new Proxy(target, {
+    preventExtensions() {
+      throw new RangeError("no");
+    },
+  });
+check("a failure that a trap catches", "threw RangeError", () => harden({ a: hardens({}), bad: refusing({ q: 1 }) }));
+check("a failure of the inner one that a trap catches", "f", () =>
+  frozen(harden({ a: hardens(refusing({})), later: {} }).later),
+);
+check("no mark after it", "threw RangeError", () => {
+  const root = { a: hardens({}), bad: refusing({ q: 1 }) };
+  try {
+    harden(root);
+  } catch {}
+  harden(root);
+});
 check("below a frozen object", "true", () => {
   const o = Object.freeze({ inner: {} });
   harden(o);

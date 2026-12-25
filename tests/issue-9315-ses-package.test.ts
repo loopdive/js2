@@ -84,9 +84,58 @@ describe("#9315 what js2 does not have is an error", () => {
     expect(errorsOf(other)).toEqual([
       "js2 has the modules ses and ses/lockdown of the package ses, not ses/compartment.",
     ]);
+    for (const call of ['import("ses")', 'require("ses")']) {
+      const called = await compile(`${call};`, { ir: true, fileName: "main.js", allowJs: true });
+      expect(errorsOf(called)).toEqual([
+        'js2 has ses only by the statement import "ses", not by import() or require().',
+      ]);
+    }
     const both = await compile('import "ses"; lockdown();', { freezeBuiltIns: true });
     expect(errorsOf(both)).toEqual([expect.stringContaining("'freezeBuiltIns' leaves nothing for lockdown()")]);
   });
+});
+
+describe("#9315 what a program does before lockdown", () => {
+  it(
+    "cannot turn harden off or keep a property",
+    async () => {
+      const printed = await run(`import "ses";
+        Object.defineProperty(Array.prototype, 0, { configurable: false, set(value) {}, get() {} });
+        ${lines("lockdown()")}`);
+      expect(printed).toEqual(["TypeError: lockdown(): cannot remove Array.prototype.0, which is not a built-in"]);
+    },
+    MINUTES,
+  );
+
+  it(
+    "to console.error runs after all is frozen",
+    async () => {
+      const source = `import "ses";
+        Object.prototype.extra = 1;
+        Object.defineProperty(Object.prototype, "evalTaming", { set(value) {}, get() { return "?"; }, configurable: true });
+        console.error = () => { Array.prototype.late = 1; };
+        ${lines("lockdown({ evalTaming: 'safeEval' })", "typeof [].late", "typeof harden", "lockdown()")}`;
+      expect(await run(source)).toEqual([
+        expect.stringMatching(/^TypeError: /),
+        "undefined",
+        "function",
+        "TypeError: Already locked down (SES_ALREADY_LOCKED_DOWN)",
+      ]);
+    },
+    MINUTES,
+  );
+
+  it(
+    "does not include the names that only the library has",
+    async () => {
+      const source = `import "ses"; ${lines("_\\u005fjs2b_mark_hardened({})", "_\\u005fjs2b_built_ins()")}`;
+      expect(await run(source)).toEqual([
+        "ReferenceError: __js2b_mark_hardened is not defined",
+        "ReferenceError: __js2b_built_ins is not defined",
+      ]);
+    },
+    MINUTES,
+  );
 });
 
 describe("#9315 programs", () => {
@@ -116,7 +165,8 @@ describe("#9315 programs", () => {
       const result = await compileMulti(
         {
           "main.ts": `import "ses"; import { safe } from "./safe.js";
-            lockdown({ errorTaming: "unsafe" });
+            lockdown({ errorTaming: "unsafe", legacyRegeneratorRuntimeTaming: "safe", dateTaming: "unsafe",
+              mathTaming: "unsafe", __hardenTaming__: "safe" });
             const o = safe({ a: { b: 1 } });
             console.log(String(Object.isFrozen(o.a)), String(o.a.b));`,
           "safe.ts": `import "ses/lockdown"; export const safe = <T extends object>(value: T): T => harden(value);`,

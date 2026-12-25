@@ -3,7 +3,7 @@
 import { harden } from "./harden.js";
 import { type Options, readOptions } from "./options.js";
 import { BUILT_INS, defineProperty, freezeBuiltIns, getOwnPropertyDescriptor, keysOf } from "./realm.js";
-import { removeAdditions, tameFunctionConstructors, tameLocale, tameRegExp } from "./tame.js";
+import { checkShapes, removeAdditions, tameFunctionConstructors, tameLocale, tameRegExp } from "./tame.js";
 
 /** Whether the program's code spells `eval` or `Function`: the compiler writes this line of the library. */
 declare const COMPILES_CODE: boolean;
@@ -33,6 +33,16 @@ function hardenProperties(): void {
   }
 }
 
+const MISSING = ["Compartment", "assert", "repairIntrinsics", "hardenIntrinsics"].map((name) => {
+  // biome-ignore lint/complexity/useArrowFunction: `new Compartment()` has to reach this error too.
+  const missing = function (): never {
+    throw new Error(`js2 does not support ${name} of the package ses, only lockdown and harden`);
+  };
+  defineProperty(missing, "name", { value: name });
+  define(globalThis, name, missing);
+  return missing;
+});
+
 let isLockedDown = false;
 
 const { lockdown } = {
@@ -40,24 +50,18 @@ const { lockdown } = {
     const options = readOptions(given === undefined ? {} : given);
     checkEval(options);
     if (isLockedDown) throw new TypeError("Already locked down (SES_ALREADY_LOCKED_DOWN)");
+    const removed = removeAdditions();
+    checkShapes();
     isLockedDown = true;
-    removeAdditions(options.reporting === "none" ? () => {} : (line) => console.error(line));
     if (options.localeTaming === "safe") tameLocale();
     if (options.regExpTaming === "safe") tameRegExp();
     tameFunctionConstructors();
     freezeBuiltIns();
     hardenProperties();
-    harden(harden);
+    harden([harden, lockdown, MISSING]);
     define(globalThis, "harden", harden);
+    // Last, since this may be a function of the program.
+    if (removed && options.reporting !== "none") console.error(removed);
   },
 };
 define(globalThis, "lockdown", lockdown);
-
-for (const name of ["Compartment", "assert", "repairIntrinsics", "hardenIntrinsics"]) {
-  // biome-ignore lint/complexity/useArrowFunction: `new Compartment()` has to reach this error too.
-  const missing = function (): never {
-    throw new Error(`js2 does not support ${name} of the package ses, only lockdown and harden`);
-  };
-  defineProperty(missing, "name", { value: name });
-  define(globalThis, name, missing);
-}

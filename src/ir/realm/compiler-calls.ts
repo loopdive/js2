@@ -3,22 +3,25 @@
  * The calls that the compiler's own JavaScript makes by a reserved name (`value-bridge-abi.ts`), each lowered as an
  * operation of the realm. (#8980) The value bridge's `RUN_REALM_JOBS()` runs the queued promise jobs: a caller outside
  * the module has no other way to run what a call queued. (#9315) The others are what the library behind `lockdown` and
- * `harden` cannot say in JavaScript. `ir-option/compile.ts` refuses a program that uses the prefix.
+ * `harden` cannot say in JavaScript. In a source of the program the names mean nothing.
  */
 import { ts } from "../../ts-api.js";
 import {
   BUILT_IN_KEYS,
+  BUILT_IN_LINK,
   BUILT_INS,
   FREEZE_BUILT_INS,
+  isValueBridgeFile,
   MARK_HARDENED,
   RUN_REALM_JOBS,
   UNMARK_HARDENED,
 } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
+import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irBool } from "../numeric/boolean-brand.js";
+import { isLibrarySource } from "../realm-library/program-parts.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 
 interface CompilerCallHost {
@@ -47,14 +50,19 @@ const hardenMark =
     return builder.emitBox(had, irDynamic(JS_TAG_IDS.Boolean));
   };
 
-const array =
-  (feature: "js.object.built-ins" | "js.object.built-in-keys"): CompilerCall =>
+const answerOf =
+  (
+    feature: "js.object.built-ins" | "js.object.built-in-keys" | "js.object.built-in-link",
+    type: IrType,
+  ): CompilerCall =>
   ({ builder }, args) =>
     builder.emitCall(
       irIntrinsicFuncRef(feature),
       args.map((arg) => builder.emitCoerceToExternref(arg)),
-      irDynamic(JS_TAG_IDS.Object),
+      type,
     );
+
+const ARRAY = irDynamic(JS_TAG_IDS.Object);
 
 const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, CompilerCall>([
   [
@@ -64,8 +72,9 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
       return null;
     },
   ],
-  [BUILT_INS, array("js.object.built-ins")],
-  [BUILT_IN_KEYS, array("js.object.built-in-keys")],
+  [BUILT_INS, answerOf("js.object.built-ins", ARRAY)],
+  [BUILT_IN_KEYS, answerOf("js.object.built-in-keys", ARRAY)],
+  [BUILT_IN_LINK, answerOf("js.object.built-in-link", irDynamic())],
   [
     FREEZE_BUILT_INS,
     ({ builder }) => {
@@ -77,5 +86,10 @@ const COMPILER_CALLS: ReadonlyMap<string, CompilerCall> = new Map<string, Compil
   [UNMARK_HARDENED, hardenMark(false)],
 ]);
 
-export const compilerCallOf = ({ expression }: ts.CallExpression): CompilerCall | undefined =>
-  ts.isIdentifier(expression) ? COMPILER_CALLS.get(expression.text) : undefined;
+const isCompilerSource = (source: ts.SourceFile): boolean =>
+  isLibrarySource(source) || isValueBridgeFile(source.fileName);
+
+export function compilerCallOf({ expression }: ts.CallExpression): CompilerCall | undefined {
+  const call = ts.isIdentifier(expression) ? COMPILER_CALLS.get(expression.text) : undefined;
+  return call && isCompilerSource(expression.getSourceFile()) ? call : undefined;
+}

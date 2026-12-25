@@ -12,6 +12,7 @@ export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
 /** (#9315) And calls of these, in the library behind `lockdown` and `harden`, as operations of the realm. */
 export const BUILT_INS = `${VALUE_BRIDGE_PREFIX}built_ins`;
 export const BUILT_IN_KEYS = `${VALUE_BRIDGE_PREFIX}built_in_keys`;
+export const BUILT_IN_LINK = `${VALUE_BRIDGE_PREFIX}built_in_link`;
 export const FREEZE_BUILT_INS = `${VALUE_BRIDGE_PREFIX}freeze_built_ins`;
 export const MARK_HARDENED = `${VALUE_BRIDGE_PREFIX}mark_hardened`;
 export const UNMARK_HARDENED = `${VALUE_BRIDGE_PREFIX}unmark_hardened`;

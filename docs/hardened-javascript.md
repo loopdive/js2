@@ -28,7 +28,7 @@ You need `--ir` (from JavaScript: `{ ir: true }`). Both memory models have the f
 js2 brings them itself: the npm package does not have to be installed, and one that is installed is not read. A program
 without the import gets nothing of this.
 
-We compared about 110 small cases with `ses` 2.4.1 in Node. Nobody outside the project has reviewed this: use it to keep
+We compared about 130 small cases with `ses` 2.4.1 in Node. Nobody outside the project has reviewed this: use it to keep
 modules from changing each other's objects by mistake, not as the only barrier against hostile code.
 
 ## What js2 does not have
@@ -41,14 +41,22 @@ Each of these gives an error that says so, when the program is compiled or when 
   `lockdown({ evalTaming: "unsafe-eval" })`.
 - The values `"report"`, `"abort"` and `"exit"` of `errorTrapping`, `"unsafe-ignore"` of
   `legacyRegeneratorRuntimeTaming` and `"unsafe"` of `__hardenTaming__`.
+- `import("ses")` and `require("ses")`: write the statement `import "ses"`. Spell the names of the functions, too:
+  `globalThis["lock" + "down"]` is `undefined`.
 - `lockdown` together with the option `--freeze-built-ins`, which freezes everything earlier.
 
 An option that `ses` does not know, or an unknown value of one, is an error too.
 
+`lockdown()` throws, as in `ses`, where the program has changed the built-ins in a way that it cannot repair: another
+prototype, a method replaced by something that is no function, an addition that cannot be deleted.
+
+On linear memory, a program that names more than about 1,000 built-ins does not compile with `lockdown` or
+`--freeze-built-ins` ("param count … exceeds internal limit").
+
 ## What is different
 
-- **More programs keep working.** An object can get its own property of any built-in's name by assignment
-  (`o.toString = f`, `o.constructor = C`). `ses` allows this for a chosen list of names, which `overrideTaming` changes.
+- **More programs keep working.** An object can get its own property by assignment that has the name of a
+  writable property of a built-in (`o.toString = f`, `o.constructor = C`). `ses` allows this for a chosen list of names, which `overrideTaming` changes.
   Here the option has no effect. Objects that you harden yourself behave as in `ses`: such an assignment fails on every
   object below them.
 - **Less is removed.** `lockdown` takes away what the program added to the built-ins, `RegExp.prototype.compile` and
@@ -60,6 +68,7 @@ An option that `ses` does not know, or an unknown value of one, is an error too.
 - The list of removed properties, on the error output, has other words. `reporting: "none"` turns it off.
 - `consoleTaming`, `stackFiltering`, `domainTaming`, `urlBlobTaming` and `unhandledRejectionTrapping` are accepted
   without an effect, since js2 has nothing that they could change. A rejected promise that nobody handles is not reported.
+- `lockdown()` can be called again after it has thrown because of a changed built-in. In `ses` it cannot.
 - Environment variables such as `LOCKDOWN_ERROR_TAMING` are not read.
 - Messages of errors differ in their words, not in their classes.
 
