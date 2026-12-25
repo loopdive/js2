@@ -49,6 +49,8 @@ export interface FunctionLocals {
 
 const JS_VALUE: ValType = { kind: "externref" };
 const OBJECT: ValType = { kind: "anyref" };
+/** The numbers behind each sequence among a scan's operands, the last sequence first. */
+const NUMBERS_BEHIND_SEQUENCES = { equal: [2, 1], search: [4, 1], find: [3] } as const;
 const reference = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
 
 export class ObjectLowering {
@@ -184,11 +186,10 @@ export class ObjectLowering {
         stack.emit([call(heap.fill(instr.type))]);
         break;
       case "sequence.scan": {
-        const numbers = instr.scan === "search" ? [I32, I32, I32, I32] : [I32, I32];
-        for (const type of numbers) this.popAs(stack, type);
-        this.#unboxBelow(stack);
-        this.popAs(stack, I32);
-        this.#unboxBelow(stack);
+        for (const numbers of NUMBERS_BEHIND_SEQUENCES[instr.scan]) {
+          for (let count = 0; count < numbers; count++) this.popAs(stack, I32);
+          this.#unboxBelow(stack);
+        }
         this.#produce(stack, [call(this.#module.scans[instr.scan](instr.type))], I32);
         break;
       }

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { TypedArraySearch } from "../../runtime/contracts/realm-buffer-family.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { wherePositive, type ElementsOf } from "./dynamic-array-like.js";
@@ -6,8 +7,9 @@ import { getIndex, hasIndex } from "./dynamic-index-operations.js";
 import { ascending, descending, DOWN, indexSearch, UP, type Bounds, type Direction } from "./dynamic-index-loop.js";
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
-import { boxedBoolean } from "./dynamic-value-chains.js";
+import { passedArgument } from "./dynamic-realm-calls.js";
+import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
 import { sameValueZero } from "./same-value-zero.js";
 
@@ -85,10 +87,10 @@ const SAME_VALUE_ZERO: Match = {
 
 /**
  * The first index of its range in `direction` whose element `match`es the search element, answered by `match`; an
- * empty receiver answers its miss before fromIndex is converted.
+ * empty receiver answers its miss before fromIndex is converted. (#9490) `elementsOf` may find a Number on its own.
  */
 const elementSearch =
-  (method: string, direction: Direction, rangeOf: Range, match: Match = STRICT_INDEX) =>
+  (method: TypedArraySearch, direction: Direction, rangeOf: Range, match: Match = STRICT_INDEX) =>
   (elementsOf: ElementsOf) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const {
@@ -99,11 +101,35 @@ const elementSearch =
     const find =
       (object: IrValueId) =>
       (r: IrValueId): IrInstr[] => {
-        const [length, stopped, hit] = Array.from({ length: 3 }, b.fresh);
+        const length = b.fresh();
         const range = rangeOf(b, call, length);
         const element = search ?? b.fresh();
         const matches = (index: IrValueId, found: IrValueId): IrInstr[] =>
           match.matches(b, instr, object, index, element, found);
+        const oneByOne: Arm = (s) => {
+          const [stopped, hit] = [b.fresh(), b.fresh()];
+          return [
+            ...indexSearch(b, `${method} index`, range.first, range.end, matches, stopped, direction),
+            { kind: "binary", op: direction.within, lhs: stopped, rhs: range.end, result: hit, resultType: BOOLEAN },
+            ...match.answer(b, instr, hit, stopped, s),
+          ];
+        };
+        const { indexOfNumber } = elements;
+        const found: Arm = (s) => {
+          if (indexOfNumber === undefined || search === undefined) return oneByOne(s);
+          const ofNumber: Arm = (r) => {
+            const [number, index, zero, hit] = Array.from({ length: 4 }, b.fresh);
+            return [
+              b.intrinsic(instr, "js.number.unbox", [search], number),
+              ...indexOfNumber(method, [object, number, range.first], index),
+              numberConst(0, zero),
+              booleanOf("f64.ge", index, zero, hit),
+              ...match.answer(b, instr, hit, index, r),
+            ];
+          };
+          const isNumber = (kind: CarrierKind) => kind === "number";
+          return b.answeringProxies.splitKinds(instr, search, isNumber, ofNumber, () => oneByOne, s, CARRIER);
+        };
         return [
           ...elements.length(object, length),
           ...wherePositive(
@@ -112,9 +138,7 @@ const elementSearch =
             (s) => [
               ...(search === undefined ? [b.intrinsic(instr, "js.value.undefined", [], element)] : []),
               ...range.instrs,
-              ...indexSearch(b, `${method} index`, range.first, range.end, matches, stopped, direction),
-              { kind: "binary", op: direction.within, lhs: stopped, rhs: range.end, result: hit, resultType: BOOLEAN },
-              ...match.answer(b, instr, hit, stopped, s),
+              ...found(s),
             ],
             (s) => match.miss(b, instr, s),
             r,
