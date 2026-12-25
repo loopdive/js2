@@ -49,10 +49,10 @@ export function lowerPreparedProgram(
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
-  // The passes are for a closed module, and a library (#8635) is finished already.
-  if (onLibrary) return lower(program);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
   const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
+  // The passes are for a closed module, and a library (#8635) is finished already.
+  if (onLibrary) return finish(program);
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;
   let passed = finalizeInternalGcProgram(
     program,

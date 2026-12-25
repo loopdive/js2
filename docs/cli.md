@@ -182,10 +182,10 @@ error that names it, the place in the source and `--no-ir`. That holds for:
 - `--target wasi` and the options in the list below;
 - a program that uses timers, `performance` or `process`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
-  part of the program;
+  part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
+  they come from Node's own library, which takes about 80 seconds to compile;
 - an exported function that takes or returns something other than data, such as a
-  callback;
-- a generator function at the top of a module.
+  callback.
 
 With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
 that code throws when it is reached, and that export is left out. An option the IR path
