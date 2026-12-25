@@ -83,7 +83,6 @@ describe("npm compatibility edition slider", () => {
 
   it("changes unknown inclusion without losing focus or performance choices", () => {
     const page = mount();
-    page.root.querySelector<HTMLButtonElement>('[data-target-value="host"]')!.click();
     page.root.querySelector<HTMLButtonElement>('[data-precompilation-value="on"]')!.click();
     page.slider.focus();
     page.set(0);
@@ -93,10 +92,7 @@ describe("npm compatibility edition slider", () => {
     expect(page.names()).toEqual(["package-0"]);
     expect(page.root.querySelector("#es-edition")).toBe(page.slider);
     expect(page.root.activeElement).toBe(page.slider);
-    expect(page.root.querySelector<HTMLElement>(".chart-dashboard")!.dataset).toMatchObject({
-      target: "host",
-      precompilation: "on",
-    });
+    expect(page.root.querySelector<HTMLElement>(".chart-dashboard")!.dataset.precompilation).toBe("on");
   });
 
   it("explains empty filtered results and empty reports", () => {

@@ -42,7 +42,8 @@ var out = ${caught("s()")};`,
 });
 
 // A sloppy function's `caller` is implementation-defined, and V8's answer has changed between node versions, so these
-// pin this model (node 22's: an own, read-only `null`) instead of the node that runs the test.
+// pin this model instead of the node that runs the test: an own, read-only `undefined` (#9217), which tells code that
+// asks whether callers are supported that they are not.
 const pinned = async (body: string, expected: string) => {
   const asserting = (answer: string) => `${body}\nif (out !== ${JSON.stringify(answer)}) throw new Error(out);`;
   expect(await runPrepared(asserting(expected), runnerOptions())).toBe("returned");
@@ -51,13 +52,13 @@ const pinned = async (body: string, expected: string) => {
 
 describe("#7489 A — the implementation-defined answer", () => {
   it(
-    "a sloppy declaration's and expression's own caller is null when not running",
+    "a sloppy declaration's and expression's own caller is undefined when not running",
     () =>
       pinned(
         `function g() {}
 var e = function () {};
 var out = String(g.caller) + String(e.caller) + String(g.hasOwnProperty("caller")) + String(e.hasOwnProperty("caller"));`,
-        "nullnulltruetrue",
+        "undefinedundefinedtruetrue",
       ),
     SLOW,
   );
@@ -69,19 +70,32 @@ var out = String(g.caller) + String(e.caller) + String(g.hasOwnProperty("caller"
         `function g() {}
 g.caller = 5;
 var out = String(g.caller) + (function () { "use strict"; return ${caught("g.caller = 1")}; })();`,
-        "nullTE",
+        "undefinedTE",
       ),
     SLOW,
   );
 
   it(
-    "a sloppy caller reads null while it runs (node 22 answers the calling function)",
+    "a sloppy caller reads undefined while it runs (node 22 answers the calling function)",
     async () => {
       const source = `function g() { return g.caller; }
 function h() { return g(); }
-if (h() !== null) throw new Error("caller");`;
+if (h() !== undefined) throw new Error("caller");`;
       expect(await runPrepared(source, runnerOptions())).toBe("returned");
     },
+    SLOW,
+  );
+
+  it(
+    "code that calls its caller where callers are supported runs without it (#9217)",
+    () =>
+      pinned(
+        `var out = "";
+function outer(again) { if (again === true) out += "called"; else inner(); }
+function inner() { var c = arguments.callee.caller; if (c === undefined) out += "unsupported"; else c(true); }
+outer();`,
+        "unsupported",
+      ),
     SLOW,
   );
 });
@@ -169,7 +183,8 @@ describe("#7489 A — js.object.init-function's own-caller operand", () => {
         return result;
       },
       emitCall: (_target: unknown, args: readonly number[]) => {
-        call = args;
+        // An async function's kind is set by a call after the initializer's.
+        if (call.length === 0) call = args;
         return null;
       },
     };
