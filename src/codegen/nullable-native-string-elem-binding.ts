@@ -42,7 +42,7 @@
  * same principle: fire only on the exact non-null-twin pair, so no other
  * binding shape can change a single emitted byte.
  */
-import * as ts from "typescript";
+import { ts } from "../ts-api.js";
 import type { ValType } from "../ir/types.js";
 import { getLocalType } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";

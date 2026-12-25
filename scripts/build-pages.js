@@ -562,6 +562,7 @@ writeJson(join(PLAYGROUND_APP_DATA_DIR, "test262-file-results.json"), test262Dat
 const TOP_BENCH_RESULTS = join(PAGES_DIST, "benchmarks", "results");
 for (const fileName of [
   "benchmark-manifest.json",
+  "acorn-benchmark.json",
   "octane.json",
   "playground-benchmark-sidebar.json",
   "playground-benchmark-sidebar-no-jit.json",
@@ -610,11 +611,13 @@ for (const file of [
   "t262-es5-checkpoints.js",
   "t262-view-state.js",
   "trend-chart.js",
-  "perf-benchmark-chart.js",
-  "benchmark-speeds.js",
+  "benchmark-bar.js",
+  "benchmark-programs.js",
   "benchmark-speed-data.js",
-  "benchmark-tints.js",
-  "benchmark-trends.js",
+  "benchmark-speeds.js",
+  "benchmark-table.css",
+  "benchmark-table.js",
+  "benchmark-trend.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",
 ]) {

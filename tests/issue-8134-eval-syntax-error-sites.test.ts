@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { rejectsLiteralEvalText } from "../src/ir/eval/literal-dynamic-code.js";
+import { rejectsLiteralEvalText } from "../src/ir/eval/literal-eval-site.js";
 import { ts } from "../src/ts-api.js";
 import { exactGlobalEvalCall } from "../src/eval-call-shape.js";
 

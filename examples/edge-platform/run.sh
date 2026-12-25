@@ -14,7 +14,7 @@ src="$here/generate-artifacts.ts"
 mkdir -p "$out"
 
 echo "==> Compiling $src to WASI WebAssembly"
-npx tsx "$repo_root/src/cli.ts" "$src" --no-ir --target wasi -o "$out"
+npx tsx "$repo_root/src/cli.ts" "$src" --target wasi -o "$out"
 
 wasm="$out/generate-artifacts.wasm"
 echo "==> Compiled $(wc -c < "$wasm") bytes: $wasm"

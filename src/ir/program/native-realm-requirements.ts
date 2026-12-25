@@ -23,8 +23,8 @@ import {
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
   isObjectPrototypeName,
+  OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   realmGlobalMayHold,
-  rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
 } from "./builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "./startup.js";
@@ -463,7 +463,7 @@ function pinDataMethods(uses: readonly Use[]) {
   };
 }
 /** The functions a property holds: a method's, or (#8150) an accessor's getter and setter. */
-const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
+export const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
   p.kind === "accessor"
     ? [p.get, ...(p.set === undefined ? [] : [p.set])]
     : p.value.kind === "intrinsic"
@@ -733,10 +733,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS, ...REGEXP_LEGACY_STATIC_IDS],
     contracts: new Set([
       ...REGEXP_CREATING,
+      "js.object.shared-regexp",
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
       "js.object.try-regexp-test",
+      "js.object.own-regexp-method",
+      "js.object.regexp-start",
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
@@ -746,17 +749,21 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
-      { name: "RegExp", creates: (use) => use.feature === "js.object.try-regexp-test", always: ["test", "exec"] },
+      {
+        name: "RegExp",
+        creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
+        always: ["test", "exec"],
+      },
     ]),
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
-  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
-  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone. (#8402) Math holds
+  // every member the realm calls natively, because a key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any
+  // of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
-    const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
+    const members = familyIntrinsics([name]);
     if (name === "Math")
       return {
         members,
@@ -938,6 +945,9 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   for (const { feature, constantKey } of uses) {
     const method = feature === "js.object.unheld" ? objectPrototypeConversion(constantKey ?? "") : undefined;
     if (method !== undefined) named.add(OBJECT_PROTOTYPE_ID).add(objectPrototypeMethodId(method));
+    // (#9372, #9422) A `__proto__` access looks for the root's accessor on the chain.
+    if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
+      named.add(OBJECT_PROTOTYPE_ID);
   }
   const used = HELD_FAMILIES.filter(
     (family) =>

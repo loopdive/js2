@@ -8,6 +8,7 @@
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
@@ -1047,23 +1048,6 @@ on([ts.SyntaxKind.CaseBlock], (ctx, node) => {
   }
 });
 
-// ── throw [no LineTerminator here] Expression ─────────────────────
-// ES spec: ThrowStatement : throw [no LineTerminator here] Expression ;
-// `throw` requires an Expression on the SAME line. A LineTerminator right
-// after `throw` triggers ASI — which would leave `throw;` (no operand), a
-// SyntaxError — after which TS reparses the trailing expression as its own
-// statement and synthesizes a zero-width (missing) throw operand. A bare
-// `throw;` with no operand at all produces the same missing node. Either way,
-// a ThrowStatement whose Expression is missing (zero width) is an early error;
-// a valid `throw <expr>` always has a non-empty operand, even when the
-// expression itself wraps across lines (`throw new Error(\n …)`). Covers
-// test262 language/asi/S7.9_A4.js.
-on([ts.SyntaxKind.ThrowStatement], (ctx, node) => {
-  if (ts.isThrowStatement(node) && node.expression.getFullWidth() === 0) {
-    ctx.addError(node, "Illegal newline after throw / missing throw operand");
-  }
-});
-
 // ── MetaProperty contextual keyword must not contain escapes ──────
 // ES grammar (5.1.5 Grammar Notation): terminal symbols must appear exactly
 // as written, with no Unicode escape sequences. The `target` of `new.target`
@@ -1131,19 +1115,10 @@ on([ts.SyntaxKind.PrivateIdentifier], (ctx, node) => {
 // escapes, invalid modifiers, etc. that TS's semantic checker would
 // catch but we skip with skipSemanticDiagnostics in the worker pool.
 on([ts.SyntaxKind.RegularExpressionLiteral], (ctx, node) => {
-  if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
-    const text = (node as ts.RegularExpressionLiteral).text;
-    const lastSlash = text.lastIndexOf("/");
-    if (lastSlash > 0) {
-      const pattern = text.slice(1, lastSlash);
-      const flags = text.slice(lastSlash + 1);
-      try {
-        new RegExp(pattern, flags);
-      } catch {
-        ctx.addError(node, `Invalid regular expression: ${text}`);
-      }
-    }
-  }
+  if (!ts.isRegularExpressionLiteral(node)) return;
+  // An unterminated literal has its own parse error.
+  if (node.text.lastIndexOf("/") > 0 && !isValidRegExpLiteral(node.text))
+    ctx.addError(node, `Invalid regular expression: ${node.text}`);
 });
 
 // ── Class method named "constructor" restrictions ─────────────────

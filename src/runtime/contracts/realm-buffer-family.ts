@@ -195,8 +195,16 @@ export const UINT8_ARRAY_TEXT_CONTRACTS = [
   "js.object.uint8-array-encode",
 ] as const;
 
-/** (#9450) Where `js.object.typed-array-copy` ends: in front of a count, or behind the last element of one of the two. */
-export const TYPED_ARRAY_COPY_END = { count: 0, "target length": 1, "source length": 2 } as const;
+/**
+ * (#9450) Where `js.object.typed-array-copy` ends: in front of a count, or behind the last element of one of the two.
+ * (#9475) With the count of a clone, it copies what the source holds before the first store.
+ */
+export const TYPED_ARRAY_COPY_END = {
+  count: 0,
+  "target length": 1,
+  "source length": 2,
+  "count of a clone": 3,
+} as const;
 
 /** (#9490) What `js.object.typed-array-search` looks for: the method whose elements and answer it has. */
 export const TYPED_ARRAY_SEARCH = { indexOf: 0, lastIndexOf: 1, includes: 2 } as const;
@@ -208,8 +216,9 @@ export type TypedArraySearch = keyof typeof TYPED_ARRAY_SEARCH;
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
  * offset of an element), (#9450) a copy of elements between two (`typed-array-copy`), (#9490) the index of an
- * element equal to a Number (`typed-array-search`), (#8168) IsTypedArrayOutOfBounds and (#8332) a Uint8Array's text
- * forms ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
+ * element equal to a Number (`typed-array-search`), (#8168) IsTypedArrayOutOfBounds, the read and the write of a Number
+ * element of a value that may be a TypedArray, and (#8332) a Uint8Array's text forms
+ * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -225,6 +234,8 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-copy",
   "js.object.typed-array-search",
   "js.object.typed-array-out-of-bounds",
+  "js.object.typed-array-read-number",
+  "js.object.typed-array-write-number",
   ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
