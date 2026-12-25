@@ -1,1 +1,2577 @@
-{"version":"14.0.3","built":"2026-12-25","commit":"cb08077277c422fb52598d7766248b1f9780ecbd","schemaVersion":1,"functionCount":67,"functions":[{"file":"node_modules/uuid/dist/sha1.js","line":16,"name":"sha1","cost":0.5817,"placeCount":298,"places":[{"line":46,"work":"looks up a key of unknown type","count":4},{"line":55,"work":"finds out whether + adds or joins text","reason":"the type of an intermediate result is not proven","count":3},{"line":55,"work":"puts a number in a box","reason":"the code that takes it finds out whether + adds or joins text","count":5},{"line":46,"work":"looks up an element of an unknown object","count":4},{"line":46,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":4},{"line":29,"work":"stores an element of an unknown object","count":2},{"line":29,"work":"stores a property by name","count":2},{"line":43,"work":"stores an element of an unknown object","count":2},{"line":43,"work":"stores a property by name","count":2},{"line":46,"work":"stores an element of an unknown object","count":2},{"line":46,"work":"stores a property by name","count":2},{"line":55,"work":"looks up an element of an unknown object","count":2},{"line":30,"work":"looks up a key of unknown type","reason":"the type of `bytes` is not proven","count":1},{"line":31,"work":"looks up a key of unknown type","reason":"the type of `bytes` is not proven","count":1},{"line":32,"work":"looks up a key of unknown type","reason":"the type of `bytes` is not proven","count":1},{"line":33,"work":"looks up a key of unknown type","reason":"the type of `bytes` is not proven","count":1},{"line":43,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":2},{"line":43,"work":"looks up a key of unknown type","count":1},{"line":43,"work":"looks up a key of unknown type","reason":"the type of an element is not proven","count":1},{"line":55,"work":"finds out whether + adds or joins text","reason":"the type of the result of `f` is not proven","count":1}],"time":0.6905},{"file":"node_modules/uuid/dist/v35.js","line":13,"name":"v35","cost":0.0182,"placeCount":96,"places":[{"line":23,"work":"looks up an element of an unknown object","count":3},{"line":23,"work":"looks up an element of an unknown object","reason":"the type of the result of `parse` is not proven","count":3},{"line":24,"work":"looks up an element of an unknown object","count":3},{"line":24,"work":"looks up an element of an unknown object","reason":"the type of the result of `stringToBytes` is not proven","count":3},{"line":34,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":34,"work":"looks up a key of unknown type","reason":"the type of `bytes` is not proven","count":1},{"line":34,"work":"stores under a key of unknown type","reason":"the type of the parameter `buf` is not proven","count":1},{"line":34,"work":"looks up an element of an unknown object","reason":"the type of `bytes` is not proven","count":1},{"line":34,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":1},{"line":34,"work":"puts a number in a box","reason":"the code that takes it stores under a key of unknown type","count":1},{"line":23,"work":"tests whether a value is a number","reason":"the type of an element is not proven","count":3},{"line":23,"work":"tests whether a value is a number","reason":"the type of an element of the result of `parse` is not proven","count":3},{"line":24,"work":"tests whether a value is a number","reason":"the type of an element is not proven","count":3},{"line":24,"work":"tests whether a value is a number","reason":"the type of an element of the result of `stringToBytes` is not proven","count":3},{"line":26,"work":"looks up an element of an unknown object","reason":"the type of `bytes` is not proven","count":2},{"line":27,"work":"looks up an element of an unknown object","reason":"the type of `bytes` is not proven","count":2},{"line":22,"work":"finds out whether + adds or joins text","reason":"the type of the property `length` is not proven","count":1},{"line":30,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":30,"work":"puts a number in a box","reason":"the code that takes it compares values of unknown type","count":2},{"line":31,"work":"turns an unknown value into a number or text","reason":"the type of `offset` is not proven","count":2}],"time":0.1256},{"file":"node_modules/uuid/dist/sha1.js","line":1,"name":"f","cost":0.0419,"placeCount":20,"places":[{"line":4,"work":"puts a number in a box","count":1},{"line":6,"work":"puts a number in a box","count":1},{"line":8,"work":"puts a number in a box","count":1},{"line":10,"work":"puts a number in a box","count":1},{"line":4,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":2},{"line":8,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":2},{"line":8,"work":"tests whether a value is a number","reason":"the type of the parameter `y` is not proven","count":2},{"line":8,"work":"tests whether a value is a number","reason":"the type of the parameter `z` is not proven","count":2},{"line":4,"work":"tests whether a value is a number","reason":"the type of the parameter `y` is not proven","count":1},{"line":4,"work":"tests whether a value is a number","reason":"the type of the parameter `z` is not proven","count":1},{"line":6,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":1},{"line":6,"work":"tests whether a value is a number","reason":"the type of the parameter `y` is not proven","count":1},{"line":6,"work":"tests whether a value is a number","reason":"the type of the parameter `z` is not proven","count":1},{"line":10,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":1},{"line":10,"work":"tests whether a value is a number","reason":"the type of the parameter `y` is not proven","count":1},{"line":10,"work":"tests whether a value is a number","reason":"the type of the parameter `z` is not proven","count":1}],"time":0.053},{"file":"node_modules/uuid/dist/parse.js","line":2,"name":"parse","cost":0.0258,"placeCount":233,"places":[{"line":7,"work":"looks up an element of an unknown object","reason":"the type of the parameter `uuid` is not proven","count":10},{"line":7,"work":"searches an element of an unknown object","reason":"the type of the parameter `uuid` is not proven","count":5},{"line":7,"work":"compares values of unknown type","reason":"the type of the property `constructor` is not proven","count":55},{"line":7,"work":"puts a number in a box","count":26},{"line":7,"work":"compares values of unknown type","reason":"the type of the property `slice` is not proven","count":20},{"line":7,"work":"looks up a property by name","reason":"the type of the parameter `uuid` is not proven","count":25},{"line":7,"work":"compares values of unknown type","count":11},{"line":7,"work":"turns an unknown value into a number or text","reason":"the type of the parameter `uuid` is not proven","count":10},{"line":7,"work":"tests whether a value is a number","reason":"the type of an element of the parameter `uuid` is not proven","count":5},{"line":7,"work":"turns an unknown value into a number or text","reason":"the type of an intermediate result is not proven","count":10},{"line":7,"work":"compares values of unknown type","reason":"the type of an element of the property `constructor` is not proven","count":5},{"line":7,"work":"puts a number in a box","reason":"the code that takes it calls a function that is not known","count":6},{"line":7,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":6},{"line":7,"work":"stores a property by name","count":5},{"line":7,"work":"calls a function that is not known","reason":"the type of an element of the property `constructor` is not proven","count":5},{"line":7,"work":"calls a function that is not known","reason":"the type of the property `slice` is not proven","count":5},{"line":7,"work":"looks up a property by name","reason":"the type of the property `constructor` is not proven","count":5},{"line":7,"work":"looks up a property by name","reason":"the type of an element of the property `constructor` is not proven","count":5},{"line":7,"work":"compares values of unknown type","reason":"the type of the property `of` is not proven","count":2},{"line":7,"work":"calls a function that is not known","count":2}],"time":0.0482},{"file":"node_modules/uuid/dist/stringify.js","line":6,"name":"unsafeStringify","cost":0.0106,"placeCount":131,"places":[{"line":7,"work":"turns an unknown value into a number or text","reason":"the type of an element of `byteToHex` is not proven","count":24},{"line":7,"work":"puts a number in a box","reason":"the code that takes it finds out whether + adds or joins text","count":4},{"line":7,"work":"finds out whether + adds or joins text","reason":"the type of an intermediate result is not proven","count":2},{"line":7,"work":"finds out whether + adds or joins text","reason":"the type of the parameter `offset` is not proven","fix":"if `offset` can only be a number, use Number(offset)","count":1},{"line":7,"work":"looks up a key of unknown type","reason":"the type of the parameter `arr` is not proven","count":1},{"line":7,"work":"looks up a key of unknown type","reason":"the type of `byteToHex` is not proven","count":1},{"line":7,"work":"finds out whether + adds or joins text","reason":"the type of an element of `byteToHex` is not proven","count":1},{"line":7,"work":"turns an unknown value into a number or text","count":2},{"line":8,"work":"puts a number in a box","reason":"the code that takes it finds out whether + adds or joins text","count":2},{"line":8,"work":"finds out whether + adds or joins text","reason":"the type of the parameter `offset` is not proven","fix":"if `offset` can only be a number, use Number(offset)","count":1},{"line":8,"work":"looks up a key of unknown type","reason":"the type of the parameter `arr` is not proven","count":1},{"line":8,"work":"looks up a key of unknown type","reason":"the type of `byteToHex` is not proven","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it finds out whether + adds or joins text","count":2},{"line":9,"work":"finds out whether + adds or joins text","reason":"the type of the parameter `offset` is not proven","fix":"if `offset` can only be a number, use Number(offset)","count":1},{"line":9,"work":"looks up a key of unknown type","reason":"the type of the parameter `arr` is not proven","count":1},{"line":9,"work":"looks up a key of unknown type","reason":"the type of `byteToHex` is not proven","count":1},{"line":10,"work":"puts a number in a box","reason":"the code that takes it finds out whether + adds or joins text","count":2},{"line":10,"work":"finds out whether + adds or joins text","reason":"the type of the parameter `offset` is not proven","fix":"if `offset` can only be a number, use Number(offset)","count":1},{"line":10,"work":"looks up a key of unknown type","reason":"the type of the parameter `arr` is not proven","count":1},{"line":10,"work":"looks up a key of unknown type","reason":"the type of `byteToHex` is not proven","count":1}],"time":0.0467},{"file":"node_modules/uuid/dist/validate.js","line":2,"name":"validate","cost":0.0004,"placeCount":8,"places":[{"line":3,"work":"looks up a property by name","count":3},{"line":3,"work":"compares values of unknown type","reason":"the type of the property `test` is not proven","count":1},{"line":3,"work":"compares values of unknown type","reason":"the type of the property `exec` is not proven","count":1},{"line":3,"work":"calls a function that is not known","reason":"the type of the property `exec` is not proven","count":1},{"line":3,"work":"calls a function that is not known","reason":"the type of the property `test` is not proven","count":1},{"line":3,"work":"tests whether a value is a number","reason":"the type of the property `lastIndex` is not proven","count":1}],"time":0.0197},{"file":"node_modules/uuid/dist/v35.js","line":3,"name":"stringToBytes","cost":0.0097,"placeCount":30,"places":[{"line":7,"work":"stores an element of an unknown object","reason":"the type of an intermediate result is not proven","count":2},{"line":7,"work":"stores a property by name","reason":"the type of an intermediate result is not proven","count":2},{"line":7,"work":"turns an unknown value into a number or text","reason":"the type of `str` is not proven","count":2},{"line":6,"work":"looks up a property by name","count":2},{"line":6,"work":"looks up a property by name","reason":"the type of `str` is not proven","count":2},{"line":7,"work":"compares values of unknown type","reason":"the type of the property `charCodeAt` is not proven","count":1},{"line":6,"work":"puts a number in a box","reason":"the code that takes it tests whether a value is a number","count":1},{"line":7,"work":"puts a number in a box","count":1},{"line":7,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":1},{"line":7,"work":"calls a function that is not known","reason":"the type of the property `charCodeAt` is not proven","count":1},{"line":7,"work":"looks up a property by name","reason":"the type of `str` is not proven","count":1},{"line":7,"work":"tests whether a value is a number","reason":"the type of an intermediate result is not proven","count":3},{"line":4,"work":"turns an unknown value into a number or text","reason":"the type of `str` is not proven","count":2},{"line":4,"work":"turns an unknown value into a number or text","count":2},{"line":5,"work":"constructs with a function that is not known","count":1},{"line":6,"work":"tests whether a value is a number","reason":"the type of the property `length` is not proven","count":1},{"line":5,"work":"looks up a property by name","count":2},{"line":5,"work":"looks up a property by name","reason":"the type of `str` is not proven","count":2},{"line":5,"work":"puts a number in a box","reason":"the code that takes it constructs with a function that is not known","count":1}],"time":0.0122},{"file":"node_modules/uuid/dist/version.js","line":2,"name":"version","cost":0.0047,"placeCount":39,"places":[{"line":6,"work":"looks up an element of an unknown object","reason":"the type of the parameter `uuid` is not proven","count":2},{"line":6,"work":"searches an element of an unknown object","reason":"the type of the parameter `uuid` is not proven","count":1},{"line":6,"work":"compares values of unknown type","reason":"the type of the property `constructor` is not proven","count":11},{"line":6,"work":"compares values of unknown type","reason":"the type of the property `slice` is not proven","count":4},{"line":6,"work":"looks up a property by name","reason":"the type of the parameter `uuid` is not proven","count":5},{"line":6,"work":"puts a number in a box","count":2},{"line":6,"work":"turns an unknown value into a number or text","reason":"the type of the parameter `uuid` is not proven","count":2},{"line":6,"work":"tests whether a value is a number","reason":"the type of an element of the parameter `uuid` is not proven","count":1},{"line":6,"work":"turns an unknown value into a number or text","reason":"the type of an intermediate result is not proven","count":2},{"line":6,"work":"compares values of unknown type","reason":"the type of an element of the property `constructor` is not proven","count":1},{"line":6,"work":"stores a property by name","count":1},{"line":6,"work":"puts a number in a box","reason":"the code that takes it calls a function that is not known","count":1},{"line":6,"work":"calls a function that is not known","reason":"the type of an element of the property `constructor` is not proven","count":1},{"line":6,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":1},{"line":6,"work":"calls a function that is not known","reason":"the type of the property `slice` is not proven","count":1},{"line":6,"work":"looks up a property by name","reason":"the type of the property `constructor` is not proven","count":1},{"line":6,"work":"looks up a property by name","reason":"the type of an element of the property `constructor` is not proven","count":1},{"line":6,"work":"tests whether a value is a number","reason":"the type of the property `length` is not proven","count":1}],"time":0.0037},{"file":"node_modules/uuid/dist/v5.js","line":4,"name":"v5","cost":0.0001,"placeCount":2,"places":[{"line":5,"work":"puts a number in a box","reason":"`v35` takes any value","count":2}],"time":0.0004},{"file":"node_modules/uuid/dist/md5.js","line":16,"name":"wordsToMd5","cost":0.142,"placeCount":229,"places":[{"line":18,"work":"looks up an element of an unknown object","count":3},{"line":18,"work":"looks up an element of an unknown object","reason":"the type of `x` is not proven","count":3},{"line":31,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":32,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":33,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":34,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":35,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":36,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":37,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":38,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":39,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":40,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":41,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":42,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":43,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":44,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":45,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":46,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":47,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1},{"line":48,"work":"looks up a key of unknown type","reason":"the type of `x` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/stringify.js","line":2,"name":"the module's own code","cost":0.0556,"placeCount":55,"places":[{"line":4,"work":"looks up an element of an unknown object","reason":"the type of an intermediate result is not proven","count":2},{"line":4,"work":"searches an element of an unknown object","reason":"the type of an intermediate result is not proven","count":1},{"line":4,"work":"compares values of unknown type","reason":"the type of the property `constructor` is not proven","count":11},{"line":4,"work":"compares values of unknown type","reason":"the type of the property `toString` is not proven","count":5},{"line":4,"work":"compares values of unknown type","reason":"the type of the property `slice` is not proven","count":4},{"line":4,"work":"puts a number in a box","count":3},{"line":4,"work":"looks up a property by name","reason":"the type of an intermediate result is not proven","count":5},{"line":4,"work":"turns an unknown value into a number or text","reason":"the type of an intermediate result is not proven","count":2},{"line":4,"work":"tests whether a value is a number","reason":"the type of an element of an intermediate result is not proven","count":1},{"line":4,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":2},{"line":4,"work":"looks up a property by name","reason":"the type of `byteToHex` is not proven","count":2},{"line":4,"work":"compares values of unknown type","reason":"the type of an element of the property `constructor` is not proven","count":1},{"line":4,"work":"stores a property by name","count":1},{"line":4,"work":"compares values of unknown type","reason":"the type of the property `push` is not proven","count":1},{"line":4,"work":"stores an element of an unknown object","reason":"the type of `byteToHex` is not proven","count":1},{"line":4,"work":"stores a property by name","reason":"the type of `byteToHex` is not proven","count":1},{"line":4,"work":"puts a number in a box","reason":"the code that takes it looks up a property by name","count":1},{"line":4,"work":"calls a function that is not known","reason":"the type of the property `toString` is not proven","count":1},{"line":4,"work":"puts a number in a box","reason":"the code that takes it calls a function that is not known","count":1},{"line":4,"work":"calls a function that is not known","reason":"the type of an element of the property `constructor` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v1.js","line":48,"name":"v1Bytes","cost":0.0193,"placeCount":198,"places":[{"line":65,"work":"looks up an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":2},{"line":83,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":83,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":65,"work":"searches an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":1},{"line":83,"work":"looks up a key of unknown type","reason":"the type of `node` is not proven","count":1},{"line":65,"work":"compares values of unknown type","reason":"the type of the property `constructor` is not proven","count":11},{"line":83,"work":"looks up an element of an unknown object","reason":"the type of `node` is not proven","count":1},{"line":83,"work":"compares values of unknown type","count":1},{"line":83,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":1},{"line":83,"work":"tests whether a value is a number","reason":"the type of an element of `node` is not proven","count":4},{"line":58,"work":"puts a number in a box","count":7},{"line":63,"work":"looks up an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":4},{"line":65,"work":"compares values of unknown type","reason":"the type of the property `slice` is not proven","count":4},{"line":63,"work":"looks up a property by name","count":6},{"line":65,"work":"looks up a property by name","reason":"the type of the parameter `rnds` is not proven","count":5},{"line":66,"work":"looks up an element of an unknown object","reason":"the type of `node` is not proven","count":2},{"line":71,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":71,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":72,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":72,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2}],"time":0},{"file":"node_modules/uuid/dist/v6.js","line":4,"name":"v6","cost":0.0163,"placeCount":43,"places":[{"line":7,"work":"compares values of unknown type","reason":"the type of `options` is not proven","count":8},{"line":7,"work":"compares values of unknown type","count":4},{"line":14,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":14,"work":"looks up a key of unknown type","reason":"the type of `bytes` is not proven","count":1},{"line":14,"work":"stores under a key of unknown type","reason":"the type of the parameter `buf` is not proven","count":1},{"line":7,"work":"looks up a property by name","reason":"the type of `options` is not proven","count":3},{"line":7,"work":"looks up an element of an unknown object","count":1},{"line":7,"work":"compares values of unknown type","reason":"the type of an element is not proven","count":1},{"line":14,"work":"looks up an element of an unknown object","reason":"the type of `bytes` is not proven","count":1},{"line":14,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":1},{"line":14,"work":"puts a number in a box","reason":"the code that takes it stores under a key of unknown type","count":1},{"line":7,"work":"looks up a property by name","count":2},{"line":10,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":10,"work":"puts a number in a box","reason":"the code that takes it compares values of unknown type","count":2},{"line":11,"work":"turns an unknown value into a number or text","reason":"the type of `offset` is not proven","count":2},{"line":11,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":10,"work":"looks up a property by name","count":2},{"line":10,"work":"looks up a property by name","reason":"the type of the parameter `buf` is not proven","count":2},{"line":10,"work":"compares values of unknown type","reason":"the type of an intermediate result is not proven","count":1},{"line":6,"work":"puts a number in a box","reason":"`offset` holds any value","count":1}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":102,"name":"uint8ToUint32","cost":0.0127,"placeCount":38,"places":[{"line":108,"work":"stores an element of an unknown object","reason":"the type of an intermediate result is not proven","count":2},{"line":108,"work":"stores a property by name","reason":"the type of an intermediate result is not proven","count":2},{"line":108,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":2},{"line":108,"work":"looks up a key of unknown type","reason":"the type of an intermediate result is not proven","count":1},{"line":108,"work":"looks up a key of unknown type","reason":"the type of the parameter `input` is not proven","count":1},{"line":106,"work":"stores an element of an unknown object","count":1},{"line":107,"work":"looks up a property by name","count":2},{"line":107,"work":"looks up a property by name","reason":"the type of the parameter `input` is not proven","fix":"if the loop does not change this property of `input`, read it once before the loop","count":2},{"line":108,"work":"looks up an element of an unknown object","reason":"the type of an intermediate result is not proven","count":1},{"line":108,"work":"looks up an element of an unknown object","reason":"the type of the parameter `input` is not proven","count":1},{"line":108,"work":"compares values of unknown type","count":1},{"line":107,"work":"puts a number in a box","reason":"the code that takes it tests whether a value is a number","count":1},{"line":108,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":1},{"line":106,"work":"looks up a property by name","count":4},{"line":106,"work":"compares values of unknown type","reason":"the type of the property `fill` is not proven","count":2},{"line":107,"work":"tests whether a value is a number","reason":"the type of the property `length` is not proven","count":1},{"line":108,"work":"tests whether a value is a number","reason":"the type of an element of the parameter `input` is not proven","count":1},{"line":108,"work":"tests whether a value is a number","reason":"the type of an element of an intermediate result is not proven","count":1},{"line":103,"work":"looks up a property by name","count":2},{"line":103,"work":"looks up a property by name","reason":"the type of the parameter `input` is not proven","count":2}],"time":0},{"file":"node_modules/uuid/dist/v7.js","line":32,"name":"v7Bytes","cost":0.0112,"placeCount":223,"places":[{"line":42,"work":"puts a number in a box","count":7},{"line":47,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":47,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":48,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":48,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":49,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":49,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":50,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":50,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":51,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":51,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":52,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":52,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":53,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":53,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":54,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":54,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":55,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2},{"line":55,"work":"stores a property by name","reason":"the type of `buf` is not proven","count":2},{"line":56,"work":"stores an element of an unknown object","reason":"the type of `buf` is not proven","count":2}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":6,"name":"uint32ToUint8","cost":0.0089,"placeCount":22,"places":[{"line":9,"work":"stores an element of an unknown object","count":2},{"line":9,"work":"stores a property by name","count":2},{"line":9,"work":"looks up a key of unknown type","reason":"the type of the parameter `input` is not proven","count":1},{"line":8,"work":"looks up a property by name","count":2},{"line":8,"work":"looks up a property by name","reason":"the type of the parameter `input` is not proven","fix":"if the loop does not change this property of `input`, read it once before the loop","count":2},{"line":9,"work":"looks up an element of an unknown object","reason":"the type of the parameter `input` is not proven","count":1},{"line":9,"work":"compares values of unknown type","count":1},{"line":8,"work":"puts a number in a box","reason":"the code that takes it tests whether a value is a number","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":1},{"line":8,"work":"tests whether a value is a number","reason":"the type of the property `length` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of an element of the parameter `input` is not proven","count":1},{"line":7,"work":"looks up a property by name","count":2},{"line":7,"work":"looks up a property by name","reason":"the type of the parameter `input` is not proven","count":2},{"line":7,"work":"puts a number in a box","reason":"the code that takes it tests whether a value is a number","count":1},{"line":7,"work":"tests whether a value is a number","reason":"the type of the property `length` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v1ToV6.js","line":8,"name":"_v1ToV6","cost":0.0074,"placeCount":161,"places":[{"line":9,"work":"looks up an element of an unknown object","reason":"the type of the parameter `v1Bytes` is not proven","count":44},{"line":9,"work":"looks up a property by name","count":69},{"line":9,"work":"compares values of unknown type","count":11},{"line":9,"work":"puts a number in a box","count":7},{"line":9,"work":"compares values of unknown type","reason":"the type of the property `of` is not proven","count":2},{"line":9,"work":"calls a function that is not known","count":2},{"line":9,"work":"stores a property by name","reason":"the type of an intermediate result is not proven","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it calls a function that is not known","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":1},{"line":9,"work":"calls a function that is not known","reason":"the type of the property `of` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `7` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `4` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `5` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `0` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `1` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `2` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `6` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `3` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `8` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `9` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v4.js","line":9,"name":"_v4","cost":0.0074,"placeCount":47,"places":[{"line":23,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":23,"work":"looks up a key of unknown type","reason":"the type of the result of `rng` is not proven","count":1},{"line":23,"work":"stores under a key of unknown type","reason":"the type of the parameter `buf` is not proven","count":1},{"line":23,"work":"looks up an element of an unknown object","reason":"the type of the result of `rng` is not proven","count":1},{"line":23,"work":"puts a number in a box","reason":"the code that takes it looks up a key of unknown type","count":1},{"line":23,"work":"puts a number in a box","reason":"the code that takes it stores under a key of unknown type","count":1},{"line":15,"work":"looks up an element of an unknown object","reason":"the type of the result of `rng` is not proven","count":2},{"line":16,"work":"looks up an element of an unknown object","reason":"the type of the result of `rng` is not proven","count":2},{"line":19,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":19,"work":"puts a number in a box","reason":"the code that takes it compares values of unknown type","count":2},{"line":20,"work":"turns an unknown value into a number or text","reason":"the type of `offset` is not proven","count":2},{"line":20,"work":"finds out whether + adds or joins text","reason":"the type of `offset` is not proven","count":1},{"line":15,"work":"looks up a property by name","count":3},{"line":16,"work":"looks up a property by name","count":3},{"line":11,"work":"looks up a property by name","reason":"the type of `options` is not proven","count":2},{"line":12,"work":"looks up a property by name","count":2},{"line":12,"work":"looks up a property by name","reason":"the type of the result of `rng` is not proven","count":2},{"line":15,"work":"stores an element of an unknown object","reason":"the type of the result of `rng` is not proven","count":1},{"line":16,"work":"stores an element of an unknown object","reason":"the type of the result of `rng` is not proven","count":1},{"line":19,"work":"looks up a property by name","count":2}],"time":0},{"file":"node_modules/uuid/dist/v6ToV1.js","line":8,"name":"_v6ToV1","cost":0.0074,"placeCount":161,"places":[{"line":9,"work":"looks up an element of an unknown object","reason":"the type of the parameter `v6Bytes` is not proven","count":44},{"line":9,"work":"looks up a property by name","count":69},{"line":9,"work":"compares values of unknown type","count":11},{"line":9,"work":"puts a number in a box","count":7},{"line":9,"work":"compares values of unknown type","reason":"the type of the property `of` is not proven","count":2},{"line":9,"work":"calls a function that is not known","count":2},{"line":9,"work":"stores a property by name","reason":"the type of an intermediate result is not proven","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it calls a function that is not known","count":1},{"line":9,"work":"puts a number in a box","reason":"the code that takes it stores a property by name","count":1},{"line":9,"work":"calls a function that is not known","reason":"the type of the property `of` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `3` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `4` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `5` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `1` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `2` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `0` is not proven","count":2},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `6` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `7` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `8` is not proven","count":1},{"line":9,"work":"tests whether a value is a number","reason":"the type of the property `9` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v1.js","line":24,"name":"updateV1State","cost":0.0072,"placeCount":89,"places":[{"line":41,"work":"looks up an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":2},{"line":41,"work":"searches an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":1},{"line":41,"work":"compares values of unknown type","reason":"the type of the property `constructor` is not proven","count":11},{"line":41,"work":"compares values of unknown type","reason":"the type of the property `slice` is not proven","count":4},{"line":43,"work":"looks up an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":4},{"line":43,"work":"looks up a property by name","count":6},{"line":41,"work":"looks up a property by name","reason":"the type of the parameter `rnds` is not proven","count":5},{"line":42,"work":"looks up an element of an unknown object","reason":"the type of the property `node` is not proven","count":2},{"line":41,"work":"puts a number in a box","count":2},{"line":41,"work":"turns an unknown value into a number or text","reason":"the type of the parameter `rnds` is not proven","count":2},{"line":41,"work":"tests whether a value is a number","reason":"the type of an element of the parameter `rnds` is not proven","count":1},{"line":42,"work":"looks up a property by name","count":3},{"line":25,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":26,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":27,"work":"compares values of unknown type","reason":"the type of the parameter `now` is not proven","count":1},{"line":28,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":30,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":31,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":34,"work":"compares values of unknown type","reason":"the type of the parameter `now` is not proven","fix":"if `now` can only be a number, use Number(now)","count":1},{"line":35,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":120,"name":"md5cmn","cost":0.0017,"placeCount":3,"places":[{"line":121,"work":"puts a number in a box","reason":"`safeAdd` takes any value","count":3}],"time":0},{"file":"node_modules/uuid/dist/v1.js","line":4,"name":"v1","cost":0.0014,"placeCount":31,"places":[{"line":8,"work":"compares values of unknown type","reason":"the type of the property `keys` is not proven","count":3},{"line":14,"work":"looks up a property by name","reason":"the type of `options` is not proven","count":6},{"line":9,"work":"looks up a property by name","count":5},{"line":9,"work":"looks up an element of an unknown object","reason":"the type of an intermediate result is not proven","count":2},{"line":20,"work":"looks up a property by name","reason":"the type of `_state` is not proven","count":4},{"line":9,"work":"looks up a property by name","reason":"the type of an intermediate result is not proven","count":2},{"line":9,"work":"compares values of unknown type","reason":"the type of the property `0` is not proven","count":1},{"line":17,"work":"compares values of unknown type","reason":"the type of the property `now` is not proven","count":1},{"line":8,"work":"calls a function that is not known","reason":"the type of the property `keys` is not proven","count":1},{"line":14,"work":"calls a function that is not known","reason":"the type of the property `rng` is not proven","count":1},{"line":17,"work":"puts a number in a box","reason":"`updateV1State` takes any value","count":1},{"line":17,"work":"calls a function that is not known","reason":"the type of the property `now` is not proven","count":1},{"line":6,"work":"looks up a property by name","reason":"the type of `options` is not proven","count":1},{"line":8,"work":"looks up a property by name","count":1},{"line":17,"work":"looks up a property by name","count":1}],"time":0},{"file":"node_modules/uuid/dist/v7.js","line":17,"name":"updateV7State","cost":0.0013,"placeCount":23,"places":[{"line":25,"work":"finds out whether + adds or joins text","reason":"the type of the property `seq` is not proven","count":1},{"line":18,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":19,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":20,"work":"compares values of unknown type","reason":"the type of the parameter `now` is not proven","fix":"if `now` can only be a number, use Number(now)","count":1},{"line":21,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":22,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":25,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":27,"work":"stores a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":18,"work":"puts a number in a box","reason":"a helper of the compiler takes any value","count":1},{"line":18,"work":"puts a number in a box","count":1},{"line":19,"work":"puts a number in a box","reason":"a helper of the compiler takes any value","count":1},{"line":19,"work":"puts a number in a box","count":1},{"line":21,"work":"puts a number in a box","reason":"a helper of the compiler takes any value","count":1},{"line":25,"work":"puts a number in a box","reason":"the code that takes it finds out whether + adds or joins text","count":1},{"line":25,"work":"puts a number in a box","reason":"a helper of the compiler takes any value","count":1},{"line":27,"work":"puts a number in a box","reason":"a helper of the compiler takes any value","count":1},{"line":18,"work":"looks up a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":19,"work":"looks up a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":20,"work":"looks up a property by name","reason":"the type of the parameter `state` is not proven","count":1},{"line":25,"work":"looks up a property by name","reason":"the type of the parameter `state` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v7.js","line":65,"name":"v7Sequence","cost":0.001,"placeCount":24,"places":[{"line":66,"work":"looks up an element of an unknown object","reason":"the type of the parameter `rnds` is not proven","count":8},{"line":66,"work":"looks up a property by name","count":12},{"line":66,"work":"tests whether a value is a number","reason":"the type of the property `6` is not proven","count":1},{"line":66,"work":"tests whether a value is a number","reason":"the type of the property `7` is not proven","count":1},{"line":66,"work":"tests whether a value is a number","reason":"the type of the property `8` is not proven","count":1},{"line":66,"work":"tests whether a value is a number","reason":"the type of the property `9` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v7.js","line":4,"name":"v7","cost":0.0005,"placeCount":11,"places":[{"line":7,"work":"looks up a property by name","reason":"the type of the parameter `options` is not proven","count":4},{"line":10,"work":"compares values of unknown type","reason":"the type of the property `now` is not proven","count":1},{"line":13,"work":"looks up a property by name","reason":"the type of `_state` is not proven","count":2},{"line":7,"work":"calls a function that is not known","reason":"the type of the property `rng` is not proven","count":1},{"line":10,"work":"puts a number in a box","reason":"`updateV7State` takes any value","count":1},{"line":10,"work":"calls a function that is not known","reason":"the type of the property `now` is not proven","count":1},{"line":10,"work":"looks up a property by name","count":1}],"time":0},{"file":"node_modules/uuid/dist/v4.js","line":3,"name":"v4","cost":0.0004,"placeCount":7,"places":[{"line":4,"work":"searches a property by name","count":1},{"line":5,"work":"searches a property by name","count":1},{"line":5,"work":"calls a function that is not known","reason":"the type of the property `randomUUID` is not proven","count":1},{"line":4,"work":"looks up a property by name","count":1},{"line":4,"work":"looks up a property by name","reason":"the type of the property `crypto` is not proven","count":1},{"line":5,"work":"looks up a property by name","count":1},{"line":5,"work":"looks up a property by name","reason":"the type of the property `crypto` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/rng.js","line":2,"name":"rng","cost":0.0002,"placeCount":4,"places":[{"line":3,"work":"searches a property by name","count":1},{"line":3,"work":"calls a function that is not known","reason":"the type of the property `getRandomValues` is not proven","count":1},{"line":3,"work":"looks up a property by name","count":1},{"line":3,"work":"looks up a property by name","reason":"the type of the property `crypto` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":1,"name":"md5","cost":0.0002,"placeCount":6,"places":[{"line":3,"work":"looks up a property by name","count":2},{"line":3,"work":"looks up a property by name","reason":"the type of the parameter `bytes` is not proven","count":2},{"line":3,"work":"puts a number in a box","reason":"the code that takes it tests whether a value is a number","count":1},{"line":3,"work":"tests whether a value is a number","reason":"the type of the property `length` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":112,"name":"safeAdd","cost":0.0002,"placeCount":2,"places":[{"line":113,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":1},{"line":114,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":123,"name":"md5ff","cost":0.0002,"placeCount":3,"places":[{"line":124,"work":"puts a number in a box","reason":"`safeAdd` takes any value","count":3}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":126,"name":"md5gg","cost":0.0002,"placeCount":3,"places":[{"line":127,"work":"puts a number in a box","reason":"`safeAdd` takes any value","count":3}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":129,"name":"md5hh","cost":0.0002,"placeCount":3,"places":[{"line":130,"work":"puts a number in a box","reason":"`safeAdd` takes any value","count":3}],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":132,"name":"md5ii","cost":0.0002,"placeCount":3,"places":[{"line":133,"work":"puts a number in a box","reason":"`safeAdd` takes any value","count":3}],"time":0},{"file":"node_modules/uuid/dist/stringify.js","line":28,"name":"stringify","cost":0.0001,"placeCount":1,"places":[{"line":28,"work":"puts a number in a box","reason":"`unsafeStringify` takes any value","count":1}],"time":0},{"file":"node_modules/uuid/dist/v3.js","line":4,"name":"v3","cost":0.0001,"placeCount":2,"places":[{"line":5,"work":"puts a number in a box","reason":"`v35` takes any value","count":2}],"time":0},{"file":"node_modules/uuid/dist/v3.js","line":7,"name":"the module's own code","cost":0.0001,"placeCount":2,"places":[{"line":7,"work":"stores a property by name","reason":"the type of `v3` is not proven","count":1},{"line":8,"work":"stores a property by name","reason":"the type of `v3` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/v5.js","line":7,"name":"the module's own code","cost":0.0001,"placeCount":2,"places":[{"line":7,"work":"stores a property by name","reason":"the type of `v5` is not proven","count":1},{"line":8,"work":"stores a property by name","reason":"the type of `v5` is not proven","count":1}],"time":0},{"file":"node_modules/uuid/dist/max.js","line":1,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/nil.js","line":1,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/regex.js","line":1,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/validate.js","line":5,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/parse.js","line":9,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/rng.js","line":1,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v1.js","line":3,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v1ToV6.js","line":3,"name":"v1ToV6","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":13,"name":"getOutputLength","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":117,"name":"bitRotateLeft","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/md5.js","line":135,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v35.js","line":11,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v4.js","line":29,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/sha1.js","line":13,"name":"ROTL","cost":0,"placeCount":2,"places":[{"line":14,"work":"tests whether a value is a number","reason":"the type of the parameter `x` is not proven","count":2}],"time":0},{"file":"node_modules/uuid/dist/sha1.js","line":70,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v6.js","line":20,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v6ToV1.js","line":3,"name":"v6ToV1","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/v7.js","line":3,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0},{"file":"node_modules/uuid/dist/version.js","line":8,"name":"the module's own code","cost":0,"placeCount":0,"places":[],"time":0}],"work":[{"name":"looks up a key of unknown type","count":120,"cost":0.2151},{"name":"puts a number in a box","count":422,"cost":0.2026},{"name":"looks up an element of an unknown object","count":297,"cost":0.1942},{"name":"compares values of unknown type","count":302,"cost":0.0726},{"name":"finds out whether + adds or joins text","count":47,"cost":0.0599},{"name":"stores an element of an unknown object","count":89,"cost":0.059},{"name":"stores a property by name","count":107,"cost":0.0565},{"name":"tests whether a value is a number","count":287,"cost":0.0473},{"name":"looks up a property by name","count":478,"cost":0.0368},{"name":"searches an element of an unknown object","count":9,"cost":0.0209},{"name":"turns an unknown value into a number or text","count":82,"cost":0.0184},{"name":"calls a function that is not known","count":63,"cost":0.012},{"name":"stores under a key of unknown type","count":4,"cost":0.0036},{"name":"searches a property by name","count":7,"cost":0.0008},{"name":"constructs with a function that is not known","count":1,"cost":0.0001}],"unproven":[{"name":"`x` in wordsToMd5","count":135,"cost":0.122},{"name":"`bytes` in sha1","count":23,"cost":0.077},{"name":"an intermediate result in sha1","count":13,"cost":0.0469},{"name":"an element in sha1","count":39,"cost":0.03},{"name":"an intermediate result in the module's own code","count":11,"cost":0.0286},{"name":"the property `constructor`","count":108,"cost":0.0145},{"name":"the parameter `uuid` in parse","count":50,"cost":0.0143},{"name":"the property `floor`","count":4,"cost":0.0129},{"name":"the result of `f` in sha1","count":1,"cost":0.0116},{"name":"the parameter `x` in f","count":6,"cost":0.007},{"name":"the property `slice`","count":45,"cost":0.0061},{"name":"the parameter `y` in f","count":5,"cost":0.0058},{"name":"the parameter `z` in f","count":5,"cost":0.0058},{"name":"`buf` in v1Bytes","count":46,"cost":0.0057},{"name":"`options` in v6","count":11,"cost":0.0054},{"name":"an element of `bytes` in sha1","count":7,"cost":0.005},{"name":"an intermediate result in uint8ToUint32","count":6,"cost":0.0047},{"name":"an element of an element in sha1","count":4,"cost":0.0047},{"name":"`buf` in v7Bytes","count":66,"cost":0.0045},{"name":"the property `toString`","count":6,"cost":0.0041},{"name":"the parameter `rnds` in v1Bytes","count":16,"cost":0.0032},{"name":"an intermediate result in stringToBytes","count":7,"cost":0.0031},{"name":"the parameter `rnds` in updateV1State","count":14,"cost":0.0031},{"name":"the parameter `v1Bytes` in _v1ToV6","count":44,"cost":0.0031},{"name":"the parameter `v6Bytes` in _v6ToV1","count":44,"cost":0.0031},{"name":"an element of the property `constructor`","count":27,"cost":0.0029},{"name":"the parameter `uuid` in version","count":10,"cost":0.0029},{"name":"the parameter `input` in uint8ToUint32","count":8,"cost":0.0027},{"name":"the parameter `input` in uint32ToUint8","count":6,"cost":0.0026},{"name":"`str` in stringToBytes","count":9,"cost":0.0024},{"name":"`bytes` in v35","count":10,"cost":0.0024},{"name":"the result of `rng` in _v4","count":10,"cost":0.0024},{"name":"`a` in sha1","count":2,"cost":0.0023},{"name":"`b` in sha1","count":2,"cost":0.0023},{"name":"the result of `parse` in v35","count":7,"cost":0.0022},{"name":"the result of `stringToBytes` in v35","count":7,"cost":0.0022},{"name":"`byteToHex` in the module's own code","count":4,"cost":0.0021},{"name":"`node` in v1Bytes","count":5,"cost":0.0021},{"name":"the parameter `offset` in unsafeStringify","count":16,"cost":0.0019},{"name":"the parameter `arr` in unsafeStringify","count":16,"cost":0.0019},{"name":"`byteToHex` in unsafeStringify","count":16,"cost":0.0019},{"name":"`bytes` in v6","count":2,"cost":0.0019},{"name":"`offset` in v35","count":6,"cost":0.0015},{"name":"`offset` in _v4","count":6,"cost":0.0015},{"name":"`offset` in v6","count":6,"cost":0.0015},{"name":"an element of `byteToHex` in unsafeStringify","count":25,"cost":0.0015},{"name":"the property `length`","count":41,"cost":0.0014},{"name":"the property `charCodeAt`","count":4,"cost":0.0014},{"name":"the property `push`","count":2,"cost":0.0013},{"name":"the parameter `buf` in v35","count":3,"cost":0.0012}]}
+{
+  "version": "14.0.3",
+  "built": "2026-12-25",
+  "commit": "cb08077277c422fb52598d7766248b1f9780ecbd",
+  "schemaVersion": 1,
+  "functionCount": 67,
+  "functions": [
+    {
+      "file": "node_modules/uuid/dist/sha1.js",
+      "line": 16,
+      "name": "sha1",
+      "cost": 0.5817,
+      "placeCount": 298,
+      "places": [
+        { "line": 46, "work": "looks up a key of unknown type", "count": 4 },
+        {
+          "line": 55,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 3
+        },
+        {
+          "line": 55,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 5
+        },
+        { "line": 46, "work": "looks up an element of an unknown object", "count": 4 },
+        {
+          "line": 46,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 4
+        },
+        { "line": 29, "work": "stores an element of an unknown object", "count": 2 },
+        { "line": 29, "work": "stores a property by name", "count": 2 },
+        { "line": 43, "work": "stores an element of an unknown object", "count": 2 },
+        { "line": 43, "work": "stores a property by name", "count": 2 },
+        { "line": 46, "work": "stores an element of an unknown object", "count": 2 },
+        { "line": 46, "work": "stores a property by name", "count": 2 },
+        { "line": 55, "work": "looks up an element of an unknown object", "count": 2 },
+        {
+          "line": 30,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 31,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 32,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 33,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 43,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 2
+        },
+        { "line": 43, "work": "looks up a key of unknown type", "count": 1 },
+        {
+          "line": 43,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of an element is not proven",
+          "count": 1
+        },
+        {
+          "line": 55,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the result of `f` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.6905
+    },
+    {
+      "file": "node_modules/uuid/dist/v35.js",
+      "line": 13,
+      "name": "v35",
+      "cost": 0.0182,
+      "placeCount": 96,
+      "places": [
+        { "line": 23, "work": "looks up an element of an unknown object", "count": 3 },
+        {
+          "line": 23,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the result of `parse` is not proven",
+          "count": 3
+        },
+        { "line": 24, "work": "looks up an element of an unknown object", "count": 3 },
+        {
+          "line": 24,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the result of `stringToBytes` is not proven",
+          "count": 3
+        },
+        {
+          "line": 34,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        {
+          "line": 34,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 34,
+          "work": "stores under a key of unknown type",
+          "reason": "the type of the parameter `buf` is not proven",
+          "count": 1
+        },
+        {
+          "line": 34,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 34,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 34,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores under a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 23,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element is not proven",
+          "count": 3
+        },
+        {
+          "line": 23,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the result of `parse` is not proven",
+          "count": 3
+        },
+        {
+          "line": 24,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element is not proven",
+          "count": 3
+        },
+        {
+          "line": 24,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the result of `stringToBytes` is not proven",
+          "count": 3
+        },
+        {
+          "line": 26,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `bytes` is not proven",
+          "count": 2
+        },
+        {
+          "line": 27,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `bytes` is not proven",
+          "count": 2
+        },
+        {
+          "line": 22,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        },
+        {
+          "line": 30,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        {
+          "line": 30,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 2
+        },
+        {
+          "line": 31,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of `offset` is not proven",
+          "count": 2
+        }
+      ],
+      "time": 0.1256
+    },
+    {
+      "file": "node_modules/uuid/dist/sha1.js",
+      "line": 1,
+      "name": "f",
+      "cost": 0.0419,
+      "placeCount": 20,
+      "places": [
+        { "line": 4, "work": "puts a number in a box", "count": 1 },
+        { "line": 6, "work": "puts a number in a box", "count": 1 },
+        { "line": 8, "work": "puts a number in a box", "count": 1 },
+        { "line": 10, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 4,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 2
+        },
+        {
+          "line": 8,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 2
+        },
+        {
+          "line": 8,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `y` is not proven",
+          "count": 2
+        },
+        {
+          "line": 8,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `z` is not proven",
+          "count": 2
+        },
+        {
+          "line": 4,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `y` is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `z` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `y` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `z` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `y` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `z` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.053
+    },
+    {
+      "file": "node_modules/uuid/dist/parse.js",
+      "line": 2,
+      "name": "parse",
+      "cost": 0.0258,
+      "placeCount": 233,
+      "places": [
+        {
+          "line": 7,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 10
+        },
+        {
+          "line": 7,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 55
+        },
+        { "line": 7, "work": "puts a number in a box", "count": 26 },
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 20
+        },
+        {
+          "line": 7,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 25
+        },
+        { "line": 7, "work": "compares values of unknown type", "count": 11 },
+        {
+          "line": 7,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 10
+        },
+        {
+          "line": 7,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the parameter `uuid` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 10
+        },
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 6
+        },
+        {
+          "line": 7,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 6
+        },
+        { "line": 7, "work": "stores a property by name", "count": 5 },
+        {
+          "line": 7,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "looks up a property by name",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 5
+        },
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `of` is not proven",
+          "count": 2
+        },
+        { "line": 7, "work": "calls a function that is not known", "count": 2 }
+      ],
+      "time": 0.0482
+    },
+    {
+      "file": "node_modules/uuid/dist/stringify.js",
+      "line": 6,
+      "name": "unsafeStringify",
+      "cost": 0.0106,
+      "placeCount": 131,
+      "places": [
+        {
+          "line": 7,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of an element of `byteToHex` is not proven",
+          "count": 24
+        },
+        {
+          "line": 7,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 4
+        },
+        {
+          "line": 7,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 7,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the parameter `offset` is not proven",
+          "fix": "if `offset` can only be a number, use Number(offset)",
+          "count": 1
+        },
+        {
+          "line": 7,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `arr` is not proven",
+          "count": 1
+        },
+        {
+          "line": 7,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 1
+        },
+        {
+          "line": 7,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of an element of `byteToHex` is not proven",
+          "count": 1
+        },
+        { "line": 7, "work": "turns an unknown value into a number or text", "count": 2 },
+        {
+          "line": 8,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 2
+        },
+        {
+          "line": 8,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the parameter `offset` is not proven",
+          "fix": "if `offset` can only be a number, use Number(offset)",
+          "count": 1
+        },
+        {
+          "line": 8,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `arr` is not proven",
+          "count": 1
+        },
+        {
+          "line": 8,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the parameter `offset` is not proven",
+          "fix": "if `offset` can only be a number, use Number(offset)",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `arr` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 2
+        },
+        {
+          "line": 10,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the parameter `offset` is not proven",
+          "fix": "if `offset` can only be a number, use Number(offset)",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `arr` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0467
+    },
+    {
+      "file": "node_modules/uuid/dist/validate.js",
+      "line": 2,
+      "name": "validate",
+      "cost": 0.0004,
+      "placeCount": 8,
+      "places": [
+        { "line": 3, "work": "looks up a property by name", "count": 3 },
+        {
+          "line": 3,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `test` is not proven",
+          "count": 1
+        },
+        {
+          "line": 3,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 3,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `exec` is not proven",
+          "count": 1
+        },
+        {
+          "line": 3,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `test` is not proven",
+          "count": 1
+        },
+        {
+          "line": 3,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `lastIndex` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0197
+    },
+    {
+      "file": "node_modules/uuid/dist/v35.js",
+      "line": 3,
+      "name": "stringToBytes",
+      "cost": 0.0097,
+      "placeCount": 30,
+      "places": [
+        {
+          "line": 7,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 7,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 7,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of `str` is not proven",
+          "count": 2
+        },
+        { "line": 6, "work": "looks up a property by name", "count": 2 },
+        { "line": 6, "work": "looks up a property by name", "reason": "the type of `str` is not proven", "count": 2 },
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `charCodeAt` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        { "line": 7, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 7,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 7,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `charCodeAt` is not proven",
+          "count": 1
+        },
+        { "line": 7, "work": "looks up a property by name", "reason": "the type of `str` is not proven", "count": 1 },
+        {
+          "line": 7,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 3
+        },
+        {
+          "line": 4,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of `str` is not proven",
+          "count": 2
+        },
+        { "line": 4, "work": "turns an unknown value into a number or text", "count": 2 },
+        { "line": 5, "work": "constructs with a function that is not known", "count": 1 },
+        {
+          "line": 6,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        },
+        { "line": 5, "work": "looks up a property by name", "count": 2 },
+        { "line": 5, "work": "looks up a property by name", "reason": "the type of `str` is not proven", "count": 2 },
+        {
+          "line": 5,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it constructs with a function that is not known",
+          "count": 1
+        }
+      ],
+      "time": 0.0122
+    },
+    {
+      "file": "node_modules/uuid/dist/version.js",
+      "line": 2,
+      "name": "version",
+      "cost": 0.0047,
+      "placeCount": 39,
+      "places": [
+        {
+          "line": 6,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 2
+        },
+        {
+          "line": 6,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 11
+        },
+        {
+          "line": 6,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 4
+        },
+        {
+          "line": 6,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 5
+        },
+        { "line": 6, "work": "puts a number in a box", "count": 2 },
+        {
+          "line": 6,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the parameter `uuid` is not proven",
+          "count": 2
+        },
+        {
+          "line": 6,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the parameter `uuid` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 6,
+          "work": "compares values of unknown type",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 1
+        },
+        { "line": 6, "work": "stores a property by name", "count": 1 },
+        {
+          "line": 6,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "looks up a property by name",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0.0037
+    },
+    {
+      "file": "node_modules/uuid/dist/v5.js",
+      "line": 4,
+      "name": "v5",
+      "cost": 0.0001,
+      "placeCount": 2,
+      "places": [{ "line": 5, "work": "puts a number in a box", "reason": "`v35` takes any value", "count": 2 }],
+      "time": 0.0004
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 16,
+      "name": "wordsToMd5",
+      "cost": 0.142,
+      "placeCount": 229,
+      "places": [
+        { "line": 18, "work": "looks up an element of an unknown object", "count": 3 },
+        {
+          "line": 18,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `x` is not proven",
+          "count": 3
+        },
+        { "line": 31, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 32, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 33, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 34, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 35, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 36, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 37, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 38, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 39, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 40, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 41, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 42, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 43, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 44, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 45, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 46, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 47, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 },
+        { "line": 48, "work": "looks up a key of unknown type", "reason": "the type of `x` is not proven", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/stringify.js",
+      "line": 2,
+      "name": "the module's own code",
+      "cost": 0.0556,
+      "placeCount": 55,
+      "places": [
+        {
+          "line": 4,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 4,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 11
+        },
+        {
+          "line": 4,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 5
+        },
+        {
+          "line": 4,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 4
+        },
+        { "line": 4, "work": "puts a number in a box", "count": 3 },
+        {
+          "line": 4,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 5
+        },
+        {
+          "line": 4,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 4,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 2
+        },
+        {
+          "line": 4,
+          "work": "looks up a property by name",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 2
+        },
+        {
+          "line": 4,
+          "work": "compares values of unknown type",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 1
+        },
+        { "line": 4, "work": "stores a property by name", "count": 1 },
+        {
+          "line": 4,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `push` is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "stores a property by name",
+          "reason": "the type of `byteToHex` is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a property by name",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `toString` is not proven",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 1
+        },
+        {
+          "line": 4,
+          "work": "calls a function that is not known",
+          "reason": "the type of an element of the property `constructor` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v1.js",
+      "line": 48,
+      "name": "v1Bytes",
+      "cost": 0.0193,
+      "placeCount": 198,
+      "places": [
+        {
+          "line": 65,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 2
+        },
+        {
+          "line": 83,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 83, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 65,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 1
+        },
+        {
+          "line": 83,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `node` is not proven",
+          "count": 1
+        },
+        {
+          "line": 65,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 11
+        },
+        {
+          "line": 83,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `node` is not proven",
+          "count": 1
+        },
+        { "line": 83, "work": "compares values of unknown type", "count": 1 },
+        {
+          "line": 83,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 83,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of `node` is not proven",
+          "count": 4
+        },
+        { "line": 58, "work": "puts a number in a box", "count": 7 },
+        {
+          "line": 63,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 4
+        },
+        {
+          "line": 65,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 4
+        },
+        { "line": 63, "work": "looks up a property by name", "count": 6 },
+        {
+          "line": 65,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 5
+        },
+        {
+          "line": 66,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `node` is not proven",
+          "count": 2
+        },
+        {
+          "line": 71,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 71, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 72,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 72, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v6.js",
+      "line": 4,
+      "name": "v6",
+      "cost": 0.0163,
+      "placeCount": 43,
+      "places": [
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of `options` is not proven",
+          "count": 8
+        },
+        { "line": 7, "work": "compares values of unknown type", "count": 4 },
+        {
+          "line": 14,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        {
+          "line": 14,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 14,
+          "work": "stores under a key of unknown type",
+          "reason": "the type of the parameter `buf` is not proven",
+          "count": 1
+        },
+        {
+          "line": 7,
+          "work": "looks up a property by name",
+          "reason": "the type of `options` is not proven",
+          "count": 3
+        },
+        { "line": 7, "work": "looks up an element of an unknown object", "count": 1 },
+        {
+          "line": 7,
+          "work": "compares values of unknown type",
+          "reason": "the type of an element is not proven",
+          "count": 1
+        },
+        {
+          "line": 14,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of `bytes` is not proven",
+          "count": 1
+        },
+        {
+          "line": 14,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 14,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores under a key of unknown type",
+          "count": 1
+        },
+        { "line": 7, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 10,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        {
+          "line": 10,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 2
+        },
+        {
+          "line": 11,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of `offset` is not proven",
+          "count": 2
+        },
+        {
+          "line": 11,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        { "line": 10, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 10,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `buf` is not proven",
+          "count": 2
+        },
+        {
+          "line": 10,
+          "work": "compares values of unknown type",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        { "line": 6, "work": "puts a number in a box", "reason": "`offset` holds any value", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 102,
+      "name": "uint8ToUint32",
+      "cost": 0.0127,
+      "placeCount": 38,
+      "places": [
+        {
+          "line": 108,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 108,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 108,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 2
+        },
+        {
+          "line": 108,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 108,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `input` is not proven",
+          "count": 1
+        },
+        { "line": 106, "work": "stores an element of an unknown object", "count": 1 },
+        { "line": 107, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 107,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `input` is not proven",
+          "fix": "if the loop does not change this property of `input`, read it once before the loop",
+          "count": 2
+        },
+        {
+          "line": 108,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 108,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `input` is not proven",
+          "count": 1
+        },
+        { "line": 108, "work": "compares values of unknown type", "count": 1 },
+        {
+          "line": 107,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 108,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        { "line": 106, "work": "looks up a property by name", "count": 4 },
+        {
+          "line": 106,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `fill` is not proven",
+          "count": 2
+        },
+        {
+          "line": 107,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        },
+        {
+          "line": 108,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the parameter `input` is not proven",
+          "count": 1
+        },
+        {
+          "line": 108,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of an intermediate result is not proven",
+          "count": 1
+        },
+        { "line": 103, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 103,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `input` is not proven",
+          "count": 2
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v7.js",
+      "line": 32,
+      "name": "v7Bytes",
+      "cost": 0.0112,
+      "placeCount": 223,
+      "places": [
+        { "line": 42, "work": "puts a number in a box", "count": 7 },
+        {
+          "line": 47,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 47, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 48,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 48, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 49,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 49, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 50,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 50, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 51,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 51, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 52,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 52, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 53,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 53, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 54,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 54, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 55,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        },
+        { "line": 55, "work": "stores a property by name", "reason": "the type of `buf` is not proven", "count": 2 },
+        {
+          "line": 56,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of `buf` is not proven",
+          "count": 2
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 6,
+      "name": "uint32ToUint8",
+      "cost": 0.0089,
+      "placeCount": 22,
+      "places": [
+        { "line": 9, "work": "stores an element of an unknown object", "count": 2 },
+        { "line": 9, "work": "stores a property by name", "count": 2 },
+        {
+          "line": 9,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the parameter `input` is not proven",
+          "count": 1
+        },
+        { "line": 8, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 8,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `input` is not proven",
+          "fix": "if the loop does not change this property of `input`, read it once before the loop",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `input` is not proven",
+          "count": 1
+        },
+        { "line": 9, "work": "compares values of unknown type", "count": 1 },
+        {
+          "line": 8,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 8,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the parameter `input` is not proven",
+          "count": 1
+        },
+        { "line": 7, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 7,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `input` is not proven",
+          "count": 2
+        },
+        {
+          "line": 7,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 7,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v1ToV6.js",
+      "line": 8,
+      "name": "_v1ToV6",
+      "cost": 0.0074,
+      "placeCount": 161,
+      "places": [
+        {
+          "line": 9,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `v1Bytes` is not proven",
+          "count": 44
+        },
+        { "line": 9, "work": "looks up a property by name", "count": 69 },
+        { "line": 9, "work": "compares values of unknown type", "count": 11 },
+        { "line": 9, "work": "puts a number in a box", "count": 7 },
+        {
+          "line": 9,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `of` is not proven",
+          "count": 2
+        },
+        { "line": 9, "work": "calls a function that is not known", "count": 2 },
+        {
+          "line": 9,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `of` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `7` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `4` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `5` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `0` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `1` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `2` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `6` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `3` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `8` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `9` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v4.js",
+      "line": 9,
+      "name": "_v4",
+      "cost": 0.0074,
+      "placeCount": 47,
+      "places": [
+        {
+          "line": 23,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        {
+          "line": 23,
+          "work": "looks up a key of unknown type",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 1
+        },
+        {
+          "line": 23,
+          "work": "stores under a key of unknown type",
+          "reason": "the type of the parameter `buf` is not proven",
+          "count": 1
+        },
+        {
+          "line": 23,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 1
+        },
+        {
+          "line": 23,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it looks up a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 23,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores under a key of unknown type",
+          "count": 1
+        },
+        {
+          "line": 15,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 2
+        },
+        {
+          "line": 16,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 2
+        },
+        {
+          "line": 19,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it compares values of unknown type",
+          "count": 2
+        },
+        {
+          "line": 20,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of `offset` is not proven",
+          "count": 2
+        },
+        {
+          "line": 20,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of `offset` is not proven",
+          "count": 1
+        },
+        { "line": 15, "work": "looks up a property by name", "count": 3 },
+        { "line": 16, "work": "looks up a property by name", "count": 3 },
+        {
+          "line": 11,
+          "work": "looks up a property by name",
+          "reason": "the type of `options` is not proven",
+          "count": 2
+        },
+        { "line": 12, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 12,
+          "work": "looks up a property by name",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 2
+        },
+        {
+          "line": 15,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 1
+        },
+        {
+          "line": 16,
+          "work": "stores an element of an unknown object",
+          "reason": "the type of the result of `rng` is not proven",
+          "count": 1
+        },
+        { "line": 19, "work": "looks up a property by name", "count": 2 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v6ToV1.js",
+      "line": 8,
+      "name": "_v6ToV1",
+      "cost": 0.0074,
+      "placeCount": 161,
+      "places": [
+        {
+          "line": 9,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `v6Bytes` is not proven",
+          "count": 44
+        },
+        { "line": 9, "work": "looks up a property by name", "count": 69 },
+        { "line": 9, "work": "compares values of unknown type", "count": 11 },
+        { "line": 9, "work": "puts a number in a box", "count": 7 },
+        {
+          "line": 9,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `of` is not proven",
+          "count": 2
+        },
+        { "line": 9, "work": "calls a function that is not known", "count": 2 },
+        {
+          "line": 9,
+          "work": "stores a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it calls a function that is not known",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it stores a property by name",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `of` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `3` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `4` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `5` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `1` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `2` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `0` is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `6` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `7` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `8` is not proven",
+          "count": 1
+        },
+        {
+          "line": 9,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `9` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v1.js",
+      "line": 24,
+      "name": "updateV1State",
+      "cost": 0.0072,
+      "placeCount": 89,
+      "places": [
+        {
+          "line": 41,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 2
+        },
+        {
+          "line": 41,
+          "work": "searches an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 1
+        },
+        {
+          "line": 41,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `constructor` is not proven",
+          "count": 11
+        },
+        {
+          "line": 41,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `slice` is not proven",
+          "count": 4
+        },
+        {
+          "line": 43,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 4
+        },
+        { "line": 43, "work": "looks up a property by name", "count": 6 },
+        {
+          "line": 41,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 5
+        },
+        {
+          "line": 42,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the property `node` is not proven",
+          "count": 2
+        },
+        { "line": 41, "work": "puts a number in a box", "count": 2 },
+        {
+          "line": 41,
+          "work": "turns an unknown value into a number or text",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 2
+        },
+        {
+          "line": 41,
+          "work": "tests whether a value is a number",
+          "reason": "the type of an element of the parameter `rnds` is not proven",
+          "count": 1
+        },
+        { "line": 42, "work": "looks up a property by name", "count": 3 },
+        {
+          "line": 25,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 26,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 27,
+          "work": "compares values of unknown type",
+          "reason": "the type of the parameter `now` is not proven",
+          "count": 1
+        },
+        {
+          "line": 28,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 30,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 31,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 34,
+          "work": "compares values of unknown type",
+          "reason": "the type of the parameter `now` is not proven",
+          "fix": "if `now` can only be a number, use Number(now)",
+          "count": 1
+        },
+        {
+          "line": 35,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 120,
+      "name": "md5cmn",
+      "cost": 0.0017,
+      "placeCount": 3,
+      "places": [{ "line": 121, "work": "puts a number in a box", "reason": "`safeAdd` takes any value", "count": 3 }],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v1.js",
+      "line": 4,
+      "name": "v1",
+      "cost": 0.0014,
+      "placeCount": 31,
+      "places": [
+        {
+          "line": 8,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `keys` is not proven",
+          "count": 3
+        },
+        {
+          "line": 14,
+          "work": "looks up a property by name",
+          "reason": "the type of `options` is not proven",
+          "count": 6
+        },
+        { "line": 9, "work": "looks up a property by name", "count": 5 },
+        {
+          "line": 9,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 20,
+          "work": "looks up a property by name",
+          "reason": "the type of `_state` is not proven",
+          "count": 4
+        },
+        {
+          "line": 9,
+          "work": "looks up a property by name",
+          "reason": "the type of an intermediate result is not proven",
+          "count": 2
+        },
+        {
+          "line": 9,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `0` is not proven",
+          "count": 1
+        },
+        {
+          "line": 17,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `now` is not proven",
+          "count": 1
+        },
+        {
+          "line": 8,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `keys` is not proven",
+          "count": 1
+        },
+        {
+          "line": 14,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `rng` is not proven",
+          "count": 1
+        },
+        { "line": 17, "work": "puts a number in a box", "reason": "`updateV1State` takes any value", "count": 1 },
+        {
+          "line": 17,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `now` is not proven",
+          "count": 1
+        },
+        {
+          "line": 6,
+          "work": "looks up a property by name",
+          "reason": "the type of `options` is not proven",
+          "count": 1
+        },
+        { "line": 8, "work": "looks up a property by name", "count": 1 },
+        { "line": 17, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v7.js",
+      "line": 17,
+      "name": "updateV7State",
+      "cost": 0.0013,
+      "placeCount": 23,
+      "places": [
+        {
+          "line": 25,
+          "work": "finds out whether + adds or joins text",
+          "reason": "the type of the property `seq` is not proven",
+          "count": 1
+        },
+        {
+          "line": 18,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 20,
+          "work": "compares values of unknown type",
+          "reason": "the type of the parameter `now` is not proven",
+          "fix": "if `now` can only be a number, use Number(now)",
+          "count": 1
+        },
+        {
+          "line": 21,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 22,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 25,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 27,
+          "work": "stores a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 18,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        { "line": 18, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 19,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        { "line": 19, "work": "puts a number in a box", "count": 1 },
+        {
+          "line": 21,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        {
+          "line": 25,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it finds out whether + adds or joins text",
+          "count": 1
+        },
+        {
+          "line": 25,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        {
+          "line": 27,
+          "work": "puts a number in a box",
+          "reason": "a helper of the compiler takes any value",
+          "count": 1
+        },
+        {
+          "line": 18,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 19,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 20,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        },
+        {
+          "line": 25,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `state` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v7.js",
+      "line": 65,
+      "name": "v7Sequence",
+      "cost": 0.001,
+      "placeCount": 24,
+      "places": [
+        {
+          "line": 66,
+          "work": "looks up an element of an unknown object",
+          "reason": "the type of the parameter `rnds` is not proven",
+          "count": 8
+        },
+        { "line": 66, "work": "looks up a property by name", "count": 12 },
+        {
+          "line": 66,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `6` is not proven",
+          "count": 1
+        },
+        {
+          "line": 66,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `7` is not proven",
+          "count": 1
+        },
+        {
+          "line": 66,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `8` is not proven",
+          "count": 1
+        },
+        {
+          "line": 66,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `9` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v7.js",
+      "line": 4,
+      "name": "v7",
+      "cost": 0.0005,
+      "placeCount": 11,
+      "places": [
+        {
+          "line": 7,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `options` is not proven",
+          "count": 4
+        },
+        {
+          "line": 10,
+          "work": "compares values of unknown type",
+          "reason": "the type of the property `now` is not proven",
+          "count": 1
+        },
+        {
+          "line": 13,
+          "work": "looks up a property by name",
+          "reason": "the type of `_state` is not proven",
+          "count": 2
+        },
+        {
+          "line": 7,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `rng` is not proven",
+          "count": 1
+        },
+        { "line": 10, "work": "puts a number in a box", "reason": "`updateV7State` takes any value", "count": 1 },
+        {
+          "line": 10,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `now` is not proven",
+          "count": 1
+        },
+        { "line": 10, "work": "looks up a property by name", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v4.js",
+      "line": 3,
+      "name": "v4",
+      "cost": 0.0004,
+      "placeCount": 7,
+      "places": [
+        { "line": 4, "work": "searches a property by name", "count": 1 },
+        { "line": 5, "work": "searches a property by name", "count": 1 },
+        {
+          "line": 5,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `randomUUID` is not proven",
+          "count": 1
+        },
+        { "line": 4, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 4,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `crypto` is not proven",
+          "count": 1
+        },
+        { "line": 5, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 5,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `crypto` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/rng.js",
+      "line": 2,
+      "name": "rng",
+      "cost": 0.0002,
+      "placeCount": 4,
+      "places": [
+        { "line": 3, "work": "searches a property by name", "count": 1 },
+        {
+          "line": 3,
+          "work": "calls a function that is not known",
+          "reason": "the type of the property `getRandomValues` is not proven",
+          "count": 1
+        },
+        { "line": 3, "work": "looks up a property by name", "count": 1 },
+        {
+          "line": 3,
+          "work": "looks up a property by name",
+          "reason": "the type of the property `crypto` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 1,
+      "name": "md5",
+      "cost": 0.0002,
+      "placeCount": 6,
+      "places": [
+        { "line": 3, "work": "looks up a property by name", "count": 2 },
+        {
+          "line": 3,
+          "work": "looks up a property by name",
+          "reason": "the type of the parameter `bytes` is not proven",
+          "count": 2
+        },
+        {
+          "line": 3,
+          "work": "puts a number in a box",
+          "reason": "the code that takes it tests whether a value is a number",
+          "count": 1
+        },
+        {
+          "line": 3,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the property `length` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 112,
+      "name": "safeAdd",
+      "cost": 0.0002,
+      "placeCount": 2,
+      "places": [
+        {
+          "line": 113,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 1
+        },
+        {
+          "line": 114,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 1
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 123,
+      "name": "md5ff",
+      "cost": 0.0002,
+      "placeCount": 3,
+      "places": [{ "line": 124, "work": "puts a number in a box", "reason": "`safeAdd` takes any value", "count": 3 }],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 126,
+      "name": "md5gg",
+      "cost": 0.0002,
+      "placeCount": 3,
+      "places": [{ "line": 127, "work": "puts a number in a box", "reason": "`safeAdd` takes any value", "count": 3 }],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 129,
+      "name": "md5hh",
+      "cost": 0.0002,
+      "placeCount": 3,
+      "places": [{ "line": 130, "work": "puts a number in a box", "reason": "`safeAdd` takes any value", "count": 3 }],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 132,
+      "name": "md5ii",
+      "cost": 0.0002,
+      "placeCount": 3,
+      "places": [{ "line": 133, "work": "puts a number in a box", "reason": "`safeAdd` takes any value", "count": 3 }],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/stringify.js",
+      "line": 28,
+      "name": "stringify",
+      "cost": 0.0001,
+      "placeCount": 1,
+      "places": [
+        { "line": 28, "work": "puts a number in a box", "reason": "`unsafeStringify` takes any value", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v3.js",
+      "line": 4,
+      "name": "v3",
+      "cost": 0.0001,
+      "placeCount": 2,
+      "places": [{ "line": 5, "work": "puts a number in a box", "reason": "`v35` takes any value", "count": 2 }],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v3.js",
+      "line": 7,
+      "name": "the module's own code",
+      "cost": 0.0001,
+      "placeCount": 2,
+      "places": [
+        { "line": 7, "work": "stores a property by name", "reason": "the type of `v3` is not proven", "count": 1 },
+        { "line": 8, "work": "stores a property by name", "reason": "the type of `v3` is not proven", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v5.js",
+      "line": 7,
+      "name": "the module's own code",
+      "cost": 0.0001,
+      "placeCount": 2,
+      "places": [
+        { "line": 7, "work": "stores a property by name", "reason": "the type of `v5` is not proven", "count": 1 },
+        { "line": 8, "work": "stores a property by name", "reason": "the type of `v5` is not proven", "count": 1 }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/max.js",
+      "line": 1,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/nil.js",
+      "line": 1,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/regex.js",
+      "line": 1,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/validate.js",
+      "line": 5,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/parse.js",
+      "line": 9,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/rng.js",
+      "line": 1,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v1.js",
+      "line": 3,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v1ToV6.js",
+      "line": 3,
+      "name": "v1ToV6",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 13,
+      "name": "getOutputLength",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 117,
+      "name": "bitRotateLeft",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/md5.js",
+      "line": 135,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v35.js",
+      "line": 11,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v4.js",
+      "line": 29,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/sha1.js",
+      "line": 13,
+      "name": "ROTL",
+      "cost": 0,
+      "placeCount": 2,
+      "places": [
+        {
+          "line": 14,
+          "work": "tests whether a value is a number",
+          "reason": "the type of the parameter `x` is not proven",
+          "count": 2
+        }
+      ],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/sha1.js",
+      "line": 70,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v6.js",
+      "line": 20,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v6ToV1.js",
+      "line": 3,
+      "name": "v6ToV1",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/v7.js",
+      "line": 3,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    },
+    {
+      "file": "node_modules/uuid/dist/version.js",
+      "line": 8,
+      "name": "the module's own code",
+      "cost": 0,
+      "placeCount": 0,
+      "places": [],
+      "time": 0
+    }
+  ],
+  "work": [
+    { "name": "looks up a key of unknown type", "count": 120, "cost": 0.2151 },
+    { "name": "puts a number in a box", "count": 422, "cost": 0.2026 },
+    { "name": "looks up an element of an unknown object", "count": 297, "cost": 0.1942 },
+    { "name": "compares values of unknown type", "count": 302, "cost": 0.0726 },
+    { "name": "finds out whether + adds or joins text", "count": 47, "cost": 0.0599 },
+    { "name": "stores an element of an unknown object", "count": 89, "cost": 0.059 },
+    { "name": "stores a property by name", "count": 107, "cost": 0.0565 },
+    { "name": "tests whether a value is a number", "count": 287, "cost": 0.0473 },
+    { "name": "looks up a property by name", "count": 478, "cost": 0.0368 },
+    { "name": "searches an element of an unknown object", "count": 9, "cost": 0.0209 },
+    { "name": "turns an unknown value into a number or text", "count": 82, "cost": 0.0184 },
+    { "name": "calls a function that is not known", "count": 63, "cost": 0.012 },
+    { "name": "stores under a key of unknown type", "count": 4, "cost": 0.0036 },
+    { "name": "searches a property by name", "count": 7, "cost": 0.0008 },
+    { "name": "constructs with a function that is not known", "count": 1, "cost": 0.0001 }
+  ],
+  "unproven": [
+    { "name": "`x` in wordsToMd5", "count": 135, "cost": 0.122 },
+    { "name": "`bytes` in sha1", "count": 23, "cost": 0.077 },
+    { "name": "an intermediate result in sha1", "count": 13, "cost": 0.0469 },
+    { "name": "an element in sha1", "count": 39, "cost": 0.03 },
+    { "name": "an intermediate result in the module's own code", "count": 11, "cost": 0.0286 },
+    { "name": "the property `constructor`", "count": 108, "cost": 0.0145 },
+    { "name": "the parameter `uuid` in parse", "count": 50, "cost": 0.0143 },
+    { "name": "the property `floor`", "count": 4, "cost": 0.0129 },
+    { "name": "the result of `f` in sha1", "count": 1, "cost": 0.0116 },
+    { "name": "the parameter `x` in f", "count": 6, "cost": 0.007 },
+    { "name": "the property `slice`", "count": 45, "cost": 0.0061 },
+    { "name": "the parameter `y` in f", "count": 5, "cost": 0.0058 },
+    { "name": "the parameter `z` in f", "count": 5, "cost": 0.0058 },
+    { "name": "`buf` in v1Bytes", "count": 46, "cost": 0.0057 },
+    { "name": "`options` in v6", "count": 11, "cost": 0.0054 },
+    { "name": "an element of `bytes` in sha1", "count": 7, "cost": 0.005 },
+    { "name": "an intermediate result in uint8ToUint32", "count": 6, "cost": 0.0047 },
+    { "name": "an element of an element in sha1", "count": 4, "cost": 0.0047 },
+    { "name": "`buf` in v7Bytes", "count": 66, "cost": 0.0045 },
+    { "name": "the property `toString`", "count": 6, "cost": 0.0041 },
+    { "name": "the parameter `rnds` in v1Bytes", "count": 16, "cost": 0.0032 },
+    { "name": "an intermediate result in stringToBytes", "count": 7, "cost": 0.0031 },
+    { "name": "the parameter `rnds` in updateV1State", "count": 14, "cost": 0.0031 },
+    { "name": "the parameter `v1Bytes` in _v1ToV6", "count": 44, "cost": 0.0031 },
+    { "name": "the parameter `v6Bytes` in _v6ToV1", "count": 44, "cost": 0.0031 },
+    { "name": "an element of the property `constructor`", "count": 27, "cost": 0.0029 },
+    { "name": "the parameter `uuid` in version", "count": 10, "cost": 0.0029 },
+    { "name": "the parameter `input` in uint8ToUint32", "count": 8, "cost": 0.0027 },
+    { "name": "the parameter `input` in uint32ToUint8", "count": 6, "cost": 0.0026 },
+    { "name": "`str` in stringToBytes", "count": 9, "cost": 0.0024 },
+    { "name": "`bytes` in v35", "count": 10, "cost": 0.0024 },
+    { "name": "the result of `rng` in _v4", "count": 10, "cost": 0.0024 },
+    { "name": "`a` in sha1", "count": 2, "cost": 0.0023 },
+    { "name": "`b` in sha1", "count": 2, "cost": 0.0023 },
+    { "name": "the result of `parse` in v35", "count": 7, "cost": 0.0022 },
+    { "name": "the result of `stringToBytes` in v35", "count": 7, "cost": 0.0022 },
+    { "name": "`byteToHex` in the module's own code", "count": 4, "cost": 0.0021 },
+    { "name": "`node` in v1Bytes", "count": 5, "cost": 0.0021 },
+    { "name": "the parameter `offset` in unsafeStringify", "count": 16, "cost": 0.0019 },
+    { "name": "the parameter `arr` in unsafeStringify", "count": 16, "cost": 0.0019 },
+    { "name": "`byteToHex` in unsafeStringify", "count": 16, "cost": 0.0019 },
+    { "name": "`bytes` in v6", "count": 2, "cost": 0.0019 },
+    { "name": "`offset` in v35", "count": 6, "cost": 0.0015 },
+    { "name": "`offset` in _v4", "count": 6, "cost": 0.0015 },
+    { "name": "`offset` in v6", "count": 6, "cost": 0.0015 },
+    { "name": "an element of `byteToHex` in unsafeStringify", "count": 25, "cost": 0.0015 },
+    { "name": "the property `length`", "count": 41, "cost": 0.0014 },
+    { "name": "the property `charCodeAt`", "count": 4, "cost": 0.0014 },
+    { "name": "the property `push`", "count": 2, "cost": 0.0013 },
+    { "name": "the parameter `buf` in v35", "count": 3, "cost": 0.0012 }
+  ]
+}
