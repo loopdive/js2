@@ -48,7 +48,14 @@ What the merges themselves changed, beyond a plain union of both sides:
 - **The freeze in a graph of modules that await** (#9209) stands in the instantiation of the entry
   (`emitModuleInstantiation`), before the first module runs.
 - **One table of compiler calls.** #9315 and main each had a file for the calls a library makes to the compiler.
-  `src/ir/realm/compiler-calls.ts` is the one table, and `bridge-calls.ts` is gone.
+  `src/ir/realm/compiler-calls.ts` is the one table, and `bridge-calls.ts` is gone. Its names mean nothing in a source
+  of the program, which the web trains had lost (`tests/issue-9300-strings-cross-in-packs.test.ts`).
+- **`freezeBuiltIns` and the libraries of the web classes, texts and clocks** (#9257, #9339, #9351): one step after the
+  last library freezes the globals of all, for one library may add to what another made (`withLibrarySources`).
+- **The compiled console library** (#9263) is compiled without these options, so a build that freezes, guards keys or
+  has `lockdown` joins the library's text.
+- **Types in JavaScript.** Since a module without functions for its host is its own entry (#9354), the checker's errors
+  about its types were reported for a program that compiles. The IR path drops them.
 - **`lockdown` on the default path.** The check of what a program needs (#9177) did not know the names that SES provides,
   so a program with `import "ses"` was refused there. It takes the library's names now.
 - **SES and Node's modules** (#9206): SES joins the program first, then the Node modules it imports.
@@ -60,7 +67,7 @@ What the merges themselves changed, beyond a plain union of both sides:
   built-in (`sealedProgramFacts`). A script with such instances is a new case in `tests/issue-9190-guard-keys.test.ts`.
 - **The clock** (#9195): a program that may read the time imports it, so the tests of #9190 and #9315 provide one.
 - **`src/ir/dynamic/source-dynamic-contracts.ts`** would have passed its size limit. The contracts of a for-in
-  (`for-in-plans.ts`) and what the checker says about strings (`string-lane.ts`) are modules of their own now.
+  (`source-for-in-plans.ts`) and what the checker says about strings (`string-lane.ts`) are modules of their own now.
 - **`src/backend/wasmgc/program/native-realm.ts`** would have passed its size limit too. What the features of a program ask
   of the realm's objects is a table (`realm-object-modes.ts`).
 
