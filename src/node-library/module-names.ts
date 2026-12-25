@@ -78,6 +78,22 @@ function addMeaning(meanings: Map<string, Set<string | undefined>>, name: string
   meanings.set(name, (meanings.get(name) ?? new Set()).add(id));
 }
 
+/** Whether `name` is a constant of the file for an object that is written there: `const posix = { … }`. */
+const holdsObject = (source: ts.SourceFile, name: ts.Expression): boolean =>
+  source.statements.some(
+    (statement) =>
+      ts.isVariableStatement(statement) &&
+      (statement.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+      statement.declarationList.declarations.some(
+        ({ name: declared, initializer }) =>
+          ts.isIdentifier(declared) &&
+          ts.isIdentifier(name) &&
+          declared.text === name.text &&
+          initializer !== undefined &&
+          ts.isObjectLiteralExpression(initializer),
+      ),
+  );
+
 const isExported = (node: ts.Declaration): boolean =>
   (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
 
@@ -114,6 +130,7 @@ export class ModuleNames {
         hold(node.left, node.right);
         // `module.exports = fs = { … }`
         if (isAssignment(node.right)) hold(node.right.left, node);
+        if (isModuleExports(node.left) && holdsObject(source, node.right)) hold(node.right, node.left);
       }
       if (ts.isVariableDeclaration(node)) {
         if (node.initializer) hold(node.name, node.initializer);
@@ -188,8 +205,9 @@ export class ModuleNames {
     }
     if (isAssignment(parent)) {
       if (parent.left === node) return NONE;
-      if (ts.isIdentifier(parent.left))
-        return this.variables.get(parent.left.text) === id ? this.taken(parent, id) : "all";
+      // `util = require('util')`, `module.exports = posix`
+      if (this.moduleOf(parent.left) === id) return this.taken(parent, id);
+      if (ts.isIdentifier(parent.left)) return "all";
       const members = takenMembers(parent.left);
       const further = this.taken(parent, id);
       return members === "all" || further === "all" ? "all" : new Set([...members, ...further]);

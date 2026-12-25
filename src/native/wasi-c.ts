@@ -3,11 +3,11 @@
 // The system calls of `wasi_snapshot_preview1` that a program of js2 uses, over POSIX. A program that imports anything
 // else is refused while it is compiled.
 
-import { HOST_CALL_PARAMETERS } from "../shared/contracts/system-calls.js";
+import { HOST_CALL_PARAMETERS, hostParameterType } from "../shared/contracts/system-calls.js";
 
 /** The parameters of every call; all but `proc_exit` answer an error number, an `i32`. */
 export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ...Object.entries(HOST_CALL_PARAMETERS),
+  ...Object.entries(HOST_CALL_PARAMETERS).map(([name, types]) => [name, types.map(hostParameterType)] as const),
   ["clock_time_get", ["i32", "i64", "i32"]],
   ["proc_exit", ["i32"]],
   ["random_get", ["i32", "i32"]],
@@ -16,8 +16,10 @@ export const WASI_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map<st
 
 export const WASI_RUNTIME_C = String.raw`
 /* System calls. Every address comes from the program and is tested. */
+#include <dirent.h>
 #include <poll.h>
 #include <sched.h>
+#include <stdio.h>
 #include <sys/uio.h>
 #if defined(__APPLE__)
 #include <sys/random.h>
@@ -25,9 +27,10 @@ export const WASI_RUNTIME_C = String.raw`
 extern char **environ;
 enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NOENT = 44, WASI_NAMETOOLONG = 37 };
 /* The number that WASI gives an error of the system. */
-#define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EEXIST, 20) E(EFBIG, 22) E(EINTR, 27)       \
-  E(EINVAL, WASI_INVAL) E(EISDIR, 31) E(ELOOP, 32) E(EMFILE, 33) E(ENAMETOOLONG, WASI_NAMETOOLONG)          \
-  E(ENFILE, 41) E(ENOENT, WASI_NOENT) E(ENOMEM, 48) E(ENOSPC, 51) E(ENOTDIR, 54) E(EPERM, 63) E(EPIPE, 64) E(EROFS, 69)
+#define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EBUSY, 10) E(EEXIST, 20) E(EFBIG, 22)      \
+  E(EINTR, 27) E(EINVAL, WASI_INVAL) E(EISDIR, 31) E(ELOOP, 32) E(EMFILE, 33) E(EMLINK, 34)                 \
+  E(ENAMETOOLONG, WASI_NAMETOOLONG) E(ENFILE, 41) E(ENOENT, WASI_NOENT) E(ENOMEM, 48) E(ENOSPC, 51)         \
+  E(ENOTDIR, 54) E(ENOTEMPTY, 55) E(ENOTSUP, 58) E(EPERM, 63) E(EPIPE, 64) E(EROFS, 69) E(ESPIPE, 70) E(EXDEV, 75)
 COLD u32 wasi_error(void) {
 #define CASE(SYSTEM, WASI) case SYSTEM: return WASI;
   switch (errno) { ERRORS(CASE) default: return WASI_IO; }
@@ -58,22 +61,38 @@ u32 js2_args_sizes_get(const memory *m, u32 count, u32 size) { return wasi_strin
 u32 js2_args_get(const memory *m, u32 pointers, u32 bytes) { return wasi_strings(m, arguments, (u32)argument_count, pointers, bytes); }
 u32 js2_environ_sizes_get(const memory *m, u32 count, u32 size) { return wasi_strings_sizes(m, environ, environment_count(), count, size); }
 u32 js2_environ_get(const memory *m, u32 pointers, u32 bytes) { return wasi_strings(m, environ, environment_count(), pointers, bytes); }
-static u32 wasi_vector(const memory *m, u32 fd, u32 list, u32 count, u32 done_at, int writes) {
-  struct iovec parts[16];
-  u32 used = 0;
-  for (u32 i = 0; i < count && used < 16; i++) {
+typedef struct { struct iovec parts[16]; int count; } vector;
+static vector wasi_vector(const memory *m, u32 list, u32 count) {
+  vector all = {{{m->base, 0}}, 0};
+  for (u32 i = 0; i < count && all.count < 16; i++) {
     const u8 *entry = wasi_at(m, list + 8 * i, 8);
     u32 length = load_u32(entry + 4);
-    if (length) parts[used++] = (struct iovec){wasi_at(m, load_u32(entry), length), length};
+    if (length) all.parts[all.count++] = (struct iovec){wasi_at(m, load_u32(entry), length), length};
   }
-  if (!used) parts[used++] = (struct iovec){m->base, 0};
-  ssize_t done = writes ? writev((int)fd, parts, (int)used) : readv((int)fd, parts, (int)used);
+  if (!all.count) all.count = 1;
+  return all;
+}
+static u32 wasi_done(const memory *m, ssize_t done, u32 done_at) {
   if (done < 0) return wasi_error();
   store_u32(wasi_at(m, done_at, 4), (u32)done);
   return WASI_OK;
 }
-u32 js2_fd_write(const memory *m, u32 fd, u32 list, u32 count, u32 done) { return wasi_vector(m, fd, list, count, done, 1); }
-u32 js2_fd_read(const memory *m, u32 fd, u32 list, u32 count, u32 done) { return wasi_vector(m, fd, list, count, done, 0); }
+u32 js2_fd_write(const memory *m, u32 fd, u32 list, u32 count, u32 done) {
+  vector all = wasi_vector(m, list, count);
+  return wasi_done(m, writev((int)fd, all.parts, all.count), done);
+}
+u32 js2_fd_read(const memory *m, u32 fd, u32 list, u32 count, u32 done) {
+  vector all = wasi_vector(m, list, count);
+  return wasi_done(m, readv((int)fd, all.parts, all.count), done);
+}
+u32 js2_fd_pwrite(const memory *m, u32 fd, u32 list, u32 count, u64 from, u32 done) {
+  vector all = wasi_vector(m, list, count);
+  return wasi_done(m, pwritev((int)fd, all.parts, all.count, (off_t)from), done);
+}
+u32 js2_fd_pread(const memory *m, u32 fd, u32 list, u32 count, u64 from, u32 done) {
+  vector all = wasi_vector(m, list, count);
+  return wasi_done(m, preadv((int)fd, all.parts, all.count, (off_t)from), done);
+}
 u32 js2_fd_close(const memory *m, u32 fd) { (void)m; return close((int)fd) ? wasi_error() : WASI_OK; }
 /*
  * Files. A program may open what its user may: the granted directories are the root, 3, and the current one, 4. They
@@ -126,17 +145,15 @@ u32 js2_path_open(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 c
   store_u32(wasi_at(m, result, 4), (u32)opened);
   return WASI_OK;
 }
-u32 js2_path_filestat_get(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 result) {
-  path file;
-  struct stat found;
-  u32 error = wasi_path(m, fd, at, length, &file);
-  if (error) return error;
-  if (fstatat(file.directory, file.text, &found, follow & 1 ? 0 : AT_SYMLINK_NOFOLLOW)) return wasi_error();
+COLD u8 wasi_type(mode_t mode) {
+  return S_ISBLK(mode) ? 1 : S_ISCHR(mode) ? 2 : S_ISDIR(mode) ? 3 : S_ISREG(mode) ? 4 : S_ISLNK(mode) ? 7 : 0;
+}
+COLD u32 wasi_stat(const memory *m, struct stat found, u32 result) {
   u8 *to = wasi_at(m, result, 64);
   memset(to, 0, 64);
   store_u64(to, (u64)found.st_dev);
   store_u64(to + 8, (u64)found.st_ino);
-  store_u8(to + 16, S_ISBLK(found.st_mode) ? 1 : S_ISCHR(found.st_mode) ? 2 : S_ISDIR(found.st_mode) ? 3 : S_ISREG(found.st_mode) ? 4 : S_ISLNK(found.st_mode) ? 7 : 0);
+  store_u8(to + 16, wasi_type(found.st_mode));
   store_u64(to + 24, (u64)found.st_nlink);
   store_u64(to + 32, (u64)found.st_size);
 #if defined(__APPLE__)
@@ -147,6 +164,107 @@ u32 js2_path_filestat_get(const memory *m, u32 fd, u32 follow, u32 at, u32 lengt
   store_u64(to + 40, NANOSECONDS(a));
   store_u64(to + 48, NANOSECONDS(m));
   store_u64(to + 56, NANOSECONDS(c));
+  return WASI_OK;
+}
+u32 js2_path_filestat_get(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 result) {
+  path file;
+  struct stat found;
+  u32 error = wasi_path(m, fd, at, length, &file);
+  if (error) return error;
+  if (fstatat(file.directory, file.text, &found, follow & 1 ? 0 : AT_SYMLINK_NOFOLLOW)) return wasi_error();
+  return wasi_stat(m, found, result);
+}
+u32 js2_fd_filestat_get(const memory *m, u32 fd, u32 result) {
+  struct stat found;
+  return fstat((int)fd, &found) ? wasi_error() : wasi_stat(m, found, result);
+}
+u32 js2_fd_filestat_set_size(const memory *m, u32 fd, u64 size) { (void)m; return ftruncate((int)fd, (off_t)size) ? wasi_error() : WASI_OK; }
+u32 js2_fd_sync(const memory *m, u32 fd) { (void)m; return fsync((int)fd) ? wasi_error() : WASI_OK; }
+/* The bits of set are for a given time and for the present one, first of the access, then of the change. */
+COLD struct timespec wasi_time(u64 time, u32 set) {
+  if (set & 2) return (struct timespec){0, UTIME_NOW};
+  if (!(set & 1)) return (struct timespec){0, UTIME_OMIT};
+  return (struct timespec){(time_t)(time / 1000000000u), (long)(time % 1000000000u)};
+}
+u32 js2_fd_filestat_set_times(const memory *m, u32 fd, u64 access, u64 change, u32 set) {
+  struct timespec times[2] = {wasi_time(access, set), wasi_time(change, set >> 2)};
+  (void)m;
+  return futimens((int)fd, times) ? wasi_error() : WASI_OK;
+}
+u32 js2_path_filestat_set_times(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u64 access, u64 change, u32 set) {
+  path file;
+  struct timespec times[2] = {wasi_time(access, set), wasi_time(change, set >> 2)};
+  u32 error = wasi_path(m, fd, at, length, &file);
+  if (error) return error;
+  return utimensat(file.directory, file.text, times, follow & 1 ? 0 : AT_SYMLINK_NOFOLLOW) ? wasi_error() : WASI_OK;
+}
+u32 js2_path_create_directory(const memory *m, u32 fd, u32 at, u32 length) {
+  path file;
+  u32 error = wasi_path(m, fd, at, length, &file);
+  return error ? error : mkdirat(file.directory, file.text, 0777) ? wasi_error() : WASI_OK;
+}
+COLD u32 wasi_remove(const memory *m, u32 fd, u32 at, u32 length, int kind) {
+  path file;
+  u32 error = wasi_path(m, fd, at, length, &file);
+  return error ? error : unlinkat(file.directory, file.text, kind) ? wasi_error() : WASI_OK;
+}
+u32 js2_path_remove_directory(const memory *m, u32 fd, u32 at, u32 length) { return wasi_remove(m, fd, at, length, AT_REMOVEDIR); }
+u32 js2_path_unlink_file(const memory *m, u32 fd, u32 at, u32 length) { return wasi_remove(m, fd, at, length, 0); }
+u32 js2_path_rename(const memory *m, u32 fd, u32 at, u32 length, u32 to_fd, u32 to_at, u32 to_length) {
+  path from, to;
+  u32 error = wasi_path(m, fd, at, length, &from);
+  if (!error) error = wasi_path(m, to_fd, to_at, to_length, &to);
+  return error ? error : renameat(from.directory, from.text, to.directory, to.text) ? wasi_error() : WASI_OK;
+}
+u32 js2_path_link(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 to_fd, u32 to_at, u32 to_length) {
+  path from, to;
+  u32 error = wasi_path(m, fd, at, length, &from);
+  if (!error) error = wasi_path(m, to_fd, to_at, to_length, &to);
+  if (error) return error;
+  return linkat(from.directory, from.text, to.directory, to.text, follow & 1 ? AT_SYMLINK_FOLLOW : 0) ? wasi_error() : WASI_OK;
+}
+u32 js2_path_symlink(const memory *m, u32 at, u32 length, u32 fd, u32 to_at, u32 to_length) {
+  path from, to;
+  /* The text of the link stays as it is, so it belongs to no directory. */
+  u32 error = wasi_path(m, CURRENT, at, length, &from);
+  if (!error) error = wasi_path(m, fd, to_at, to_length, &to);
+  return error ? error : symlinkat(from.text, to.directory, to.text) ? wasi_error() : WASI_OK;
+}
+u32 js2_path_readlink(const memory *m, u32 fd, u32 at, u32 length, u32 to_at, u32 to_length, u32 done) {
+  path file;
+  u8 *to = wasi_at(m, to_at, to_length);
+  u32 error = wasi_path(m, fd, at, length, &file);
+  return error ? error : wasi_done(m, readlinkat(file.directory, file.text, (char *)to, to_length), done);
+}
+/* The entries behind the first skipped, as many as there is room for; the last may be cut off. */
+u32 js2_fd_readdir(const memory *m, u32 fd, u32 at, u32 length, u64 skipped, u32 used_at) {
+  u8 *to = wasi_at(m, at, length);
+  u32 used = 0;
+  int own = openat((int)fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  DIR *all = own < 0 ? NULL : fdopendir(own);
+  if (!all) {
+    u32 error = wasi_error();
+    if (own >= 0) close(own);
+    return error;
+  }
+  u64 place = 0;
+  for (struct dirent *entry; used < length && (entry = readdir(all));) {
+    if (place++ < skipped) continue;
+    struct stat found;
+    u32 named = (u32)strlen(entry->d_name), room = length - used;
+    u8 head[24] = {0};
+    store_u64(head, place);
+    store_u64(head + 8, (u64)entry->d_ino);
+    store_u32(head + 16, named);
+    if (!fstatat(own, entry->d_name, &found, AT_SYMLINK_NOFOLLOW)) store_u8(head + 20, wasi_type(found.st_mode));
+    memcpy(to + used, head, room < 24 ? room : 24);
+    used += room < 24 ? room : 24;
+    room = length - used;
+    memcpy(to + used, entry->d_name, named < room ? named : room);
+    used += named < room ? named : room;
+  }
+  closedir(all);
+  store_u32(wasi_at(m, used_at, 4), used);
   return WASI_OK;
 }
 COLD int wasi_clock(u32 id, u64 *now) {

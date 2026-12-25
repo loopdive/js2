@@ -147,6 +147,9 @@ class Outliner {
       const [first] = declarations;
       const { name: pattern, initializer: value } = first!;
       const isSeparable = declarations.length === 1 && value !== undefined && !hasFallback(value);
+      const isExports = isSeparable && ts.isIdentifier(pattern) && this.modules.moduleOf(pattern) === this.id;
+      // `const posix = { … }` behind `module.exports = posix`, `const QueryString = module.exports = { … }`
+      if (isExports && this.exportedObject(statement, this.ownValue(value))) return;
       if (isSeparable && ts.isObjectBindingPattern(pattern) && takenMembers(pattern) !== "all")
         this.destructuring(statement, pattern, value);
       else {
@@ -258,9 +261,10 @@ class Outliner {
     });
   }
 
-  /** `module.exports.x` and `exports.x`. */
+  /** `module.exports.x`, `exports.x` and, where `fs` is a name for the exports, `fs.x`. */
   private exportedMember(target: ts.Expression): string | undefined {
-    return ts.isPropertyAccessExpression(target) && isModuleExports(target.expression) ? target.name.text : undefined;
+    if (!ts.isPropertyAccessExpression(target)) return undefined;
+    return this.modules.moduleOf(target.expression) === this.id ? target.name.text : undefined;
   }
 
   private errorCode(expression: ts.Expression): string | undefined {

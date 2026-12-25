@@ -30,7 +30,8 @@ function generated(): string {
   const standIns = [whole, ...alone].flatMap(({ files }) => files).filter(({ standIn }) => standIn);
   const files = [
     ...whole.files.filter(({ standIn }) => !standIn),
-    ...new Map(standIns.map((file) => [file.id, file])).values(),
+    // Whole: each of these programs reaches other members of it.
+    ...[...new Set(standIns.map(({ id }) => id))].map((id) => library.file(id)!),
   ];
   checkMembers(library, files);
   const asked = new Set([whole, ...alone].flatMap(({ bindings }) => bindings.map(({ name }) => name)));

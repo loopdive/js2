@@ -47,7 +47,9 @@ let immediate;
 function awaitImmediates() {
   immediate ??= setTimeout(runImmediates, 0);
 }
-const isImmediateAwaited = () => immediateInfo[requireBuiltin("internal/timers").immediateInfoFields.kRefCount] > 0;
+/** The number of immediates that the program waits for lies there, `kRefCount` of a file that not every program has. */
+const REF_COUNT = 1;
+const isImmediateAwaited = () => immediateInfo[REF_COUNT] > 0;
 function runImmediates() {
   immediate = undefined;
   // One at a time, as the program waits for the rest of them; those that come meanwhile have their turn later.

@@ -130,17 +130,34 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
 /** The modules of `lib/` that `runtime/loader.js` answers itself: Node's loader and js2's `process`. */
 const HELD_BY_LOADER: ReadonlySet<string> = new Set(["internal/bootstrap/realm", PROCESS]);
 
-/** By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. */
-const NOT_BESIDE: ReadonlyMap<string, readonly string[]> = new Map([
-  ["internal/process/task_queues", ["timers"]],
-  ["internal/url", ["url", "internal/fs/utils", "internal/socketaddress", "internal/worker"]],
+/** Whether the files of a program have the word `name` in their text. */
+export type Mentions = (name: string) => boolean;
+
+/**
+ * By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. A `word` says
+ * that they do so only in a program that has it in its text.
+ */
+const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly word?: string }[]> = new Map([
+  ["internal/process/task_queues", [{ asker: "timers" }]],
+  [
+    "internal/url",
+    [
+      { asker: "url" },
+      // A path may be a URL.
+      { asker: "internal/fs/utils", word: "URL" },
+      { asker: "internal/socketaddress" },
+      { asker: "internal/worker" },
+    ],
+  ],
 ]);
 
 /** By module, an expression with a `require` and what that always is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   // No other process started it.
   ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
-  // `process.argv0` is "node" (`runtime/process.js`), and `path` has 1,700 lines.
+  // js2 has one platform (`runtime/process.js`), and `win32` has 900 lines.
+  ["path", ["module.exports = isWindows ? win32 : posix", "module.exports = posix"]],
+  // `process.argv0` is "node" (`runtime/process.js`).
   ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
 ]);
 
@@ -186,6 +203,7 @@ export abstract class LibraryFiles {
   /** The same, with the ids `lib/` has no file for: Node takes `internal/deps/` from another directory. */
   closure(
     ids: readonly string[],
+    mentions: Mentions = () => true,
     nodesOwn: ReadonlySet<string> = new Set(),
   ): { readonly files: LibraryFile[]; readonly missing: string[] } {
     const entered = new Map<string, LibraryFile | undefined>();
@@ -197,9 +215,12 @@ export abstract class LibraryFiles {
     };
     for (const id of ids) enter(id);
     const replaced = [...NOT_BESIDE].flatMap(([id, askers]) =>
-      askers.some((asker) => entered.has(asker)) && !nodesOwn.has(id) ? [id] : [],
+      askers.some(({ asker, word }) => entered.has(asker) && (word === undefined || mentions(word))) &&
+      !nodesOwn.has(id)
+        ? [id]
+        : [],
     );
-    if (replaced.length > 0) return this.closure(ids, new Set([...nodesOwn, ...replaced]));
+    if (replaced.length > 0) return this.closure(ids, mentions, new Set([...nodesOwn, ...replaced]));
     return {
       files: [...entered.values()].filter((file) => file !== undefined),
       missing: [...entered].flatMap(([id, file]) => (file ? [] : [id])),

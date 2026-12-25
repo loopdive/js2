@@ -5,7 +5,7 @@
  * those modules.
  */
 import { type CutLibrary, cutFiles, type OwnPart } from "./cut-files.js";
-import type { LazyExports, LibraryFile, LibraryFiles } from "./library-file.js";
+import type { LazyExports, LibraryFile, LibraryFiles, Mentions } from "./library-file.js";
 import { PROCESS } from "./module-names.js";
 import type { ModuleUses } from "./outline.js";
 import { primordialsText } from "./primordials.js";
@@ -127,8 +127,6 @@ const FIRST_USE_OF: ReadonlyMap<string, readonly LazyExports[]> = new Map([
   ],
 ]);
 
-/** Whether the files of a program have the word `name` in their text. */
-export type Mentions = (name: string) => boolean;
 const mentionsNothing: Mentions = () => false;
 
 /** The files a program with the modules `ids` holds, and the ids `lib/` has no file for. */
@@ -137,7 +135,7 @@ function programFiles(
   ids: readonly string[],
   mentions: Mentions,
 ): ReturnType<LibraryFiles["closure"]> {
-  const { files, missing } = library.closure(ids.includes(PROCESS) ? [...ids, ...WARNINGS] : ids);
+  const { files, missing } = library.closure(ids.includes(PROCESS) ? [...ids, ...WARNINGS] : ids, mentions);
   const entered = new Set([...files.map(({ id }) => id), ...missing]);
   const firstUsed = files
     .flatMap(({ id, process, lazyExports }) => [
