@@ -191,6 +191,8 @@ import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { SUM_PRECISE_ROWS, type SumPreciseDependencies } from "./native-realm-sum-precise.js";
 import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join-stack.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PAGE_ROWS } from "./native-page.js";
+import { SYSTEM_ROWS } from "./native-system-calls.js";
 import { IO_ROWS } from "./native-realm-io.js";
 import { TIME_ROWS } from "./native-realm-time.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
@@ -789,6 +791,8 @@ const ROWS = {
   ...DATE_ROWS,
   ...IO_ROWS,
   ...TIME_ROWS,
+  ...PAGE_ROWS,
+  ...SYSTEM_ROWS,
   ...MATH_RANDOM_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
@@ -1043,20 +1047,13 @@ const ROWS = {
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
   "js.object.error-to-string": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     literals: [": "],
-    body: (dependencies, tx) => {
-      const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const strings = stringLayout(tx, dependencies.kernel);
-      return buildErrorToStringDefinition({
-        get: dependencies.kernel.functions.get.handle,
-        undefinedGlobal: d.undefinedGlobal,
-        anyValueTypeIdx: dependencies.values.types.anyValue.typeIndex,
-        anyStrTypeIdx: strings.anyStrTypeIdx,
-        consStrTypeIdx: strings.consStrTypeIdx,
-        text: literalKey(tx, dependencies),
-      });
-    },
+    body: (dependencies, tx) =>
+      buildErrorToStringDefinition({
+        ...stringLayout(tx, dependencies.kernel),
+        separator: literalKey(tx, dependencies)(": "),
+      }),
   },
   ...sourceFunctionRows(sourceFunctionInit, fail),
   "js.object.same-value": {

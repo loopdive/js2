@@ -4,6 +4,8 @@ import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
 import { domCapabilityImportContracts } from "./dom-capability-contract.js";
+import { EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "./shared/contracts/host-time.js";
+import { EMBEDDER_PAGE } from "./shared/contracts/page-abi.js";
 import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
 
 export type CapabilityProviderId = "js-host" | "wasi-preview1" | "node" | "embedder";
@@ -119,6 +121,22 @@ const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
     DOM_CAPABILITY_HEADERS[id].version,
   );
 
+/** A capability that is one function of the embedder. */
+const f64Service = (
+  {
+    capabilityId,
+    providerId,
+    module,
+    name,
+  }: { capabilityId: string; providerId: CapabilityProviderId; module: string; name: string },
+  permissions: readonly string[],
+  params: readonly "f64"[],
+  results: readonly "f64"[],
+): PlatformCapabilityDefinition =>
+  capability(capabilityId, permissions, [
+    provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true),
+  ]);
+
 const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
   Object.freeze({
     name: "__timer_set_timeout",
@@ -169,8 +187,17 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
       provider("wasi-preview1", ["wasi"], "wasi_snapshot_preview1", [
         { name: "clock_time_get", kind: "func", params: ["i32", "i64", "i32"], results: ["i32"] },
       ]),
-      provider("embedder", ["none"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
+      provider("embedder", ["none", "unknown"], "env", CLOCK_EMBEDDER_PROVIDER_IMPORTS, true),
     ],
+  ),
+  "monotonic-clock": f64Service(EMBEDDER_MONOTONIC_CLOCK, ["clock:read"], [], ["f64"]),
+  wake: f64Service(EMBEDDER_WAKE, ["timers:schedule"], ["f64"], []),
+  // (#9168) The numbers are the units of `page-abi.ts`.
+  page: f64Service(
+    EMBEDDER_PAGE,
+    ["dom:subtree-read", "dom:subtree-write", "dom:create-element", "dom:event-listen", "dom:style-write"],
+    ["f64"],
+    ["f64"],
   ),
   randomness: capability(
     "randomness",
@@ -464,6 +491,11 @@ export function validatePlatformCapabilityRequirements(
   );
 }
 
+/** The capabilities that only an import made by the compiler asks for. */
+const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
+  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE].map(({ capabilityId }) => capabilityId),
+);
+
 /** Build the explicit platform-capability requirement set for one module. */
 export function buildCapabilityRequirements(
   mod: WasmModule,
@@ -477,10 +509,11 @@ export function buildCapabilityRequirements(
     // The clock import's public name/signature can be reproduced by an
     // ambient source declaration.  Only the exact Import object allocated by
     // the compiler-owned Date snapshot provider may mint clock@1 authority.
-    if (environment === "none" && entry.family === "clock") {
+    const owned = EMBEDDER_SERVICES.has(entry.family);
+    if ((environment === "none" || environment === "unknown") && owned) {
       const imported = mod.imports[index];
       const provenance = imported ? mod.platformCapabilityImportProvenance?.get(imported) : undefined;
-      if (provenance?.capabilityId !== "clock" || provenance.providerId !== "embedder") continue;
+      if (provenance?.capabilityId !== entry.family || provenance.providerId !== "embedder") continue;
     }
     const entries = grouped.get(entry.family) ?? [];
     entries.push({ entry, index });

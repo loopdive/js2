@@ -12,7 +12,7 @@ describe("examples/cloudflare-worker", () => {
   let worker: { fetch(request: Request): Promise<Response> };
 
   beforeAll(async () => {
-    const built = await compile(example("handler.ts"), { fileName: "handler.ts", target: "wasi", emulate: "node" });
+    const built = await compile(example("handler.ts"), { fileName: "handler.ts", target: "wasi", ir: true });
     expect(built.success).toBe(true);
     const wasm = Buffer.from(built.binary).toString("base64");
     const source = example("worker.js").replace(

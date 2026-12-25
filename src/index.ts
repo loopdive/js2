@@ -104,6 +104,9 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
+  | { type: "page_exchange" }
+  | { type: "monotonic_now" }
+  | { type: "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -394,8 +397,6 @@ export interface CompileResult {
   bundleCacheKey?: string;
   /** Explicit package-linking decision and cache telemetry. */
   linkPlan?: PackageLinkPlan;
-  /** (#9177) Why the direct path compiled this without `ir: false`: what the request needs and the IR path lacks. */
-  irPathLacks?: readonly string[];
   /**
    * #2089 — silent-fallback telemetry counters captured during codegen
    * (per class → per site → count). Only populated when the
@@ -457,7 +458,8 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"host-import-leak"` / `"missing-node-module"` (the
+   *  module imports something, or a part of Node, that only a JavaScript embedder can provide). */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -540,10 +542,10 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
-   * (#8980) Which compiler path to use. Left out, it is the IR path (#9177), or the direct path where the request needs
-   * what the IR path lacks (`CompileResult.irPathLacks`), such as source maps or the page's `document`. `true` insists
-   * on the IR path, `false` on the direct one. Code the IR path cannot compile is a warning, and throws an Error with
-   * the reason when it is reached. See docs/cli.md for what it does not do yet.
+   * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
+   * the IR path lacks, such as source maps or the page's `document`, is an error that names it. With `true` only an
+   * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
+   * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */
   ir?: boolean;
   /**
@@ -1226,7 +1228,7 @@ import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
-import { mayUseIrPath } from "./ir-option/default-path.js";
+import { usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1252,18 +1254,16 @@ export async function compile(source: string, options?: CompileOptions): Promise
   return onChosenPath({ files: { [entry]: source }, entry }, options, () => compileSource(source, options));
 }
 
-/** (#9177) The IR path, or `direct` where the caller chose it or the request needs what the IR path lacks. */
+/** (#9177) The IR path, or `direct` where the caller chose it. */
 async function onChosenPath(
   program: IrPathProgram,
   options: CompileOptions | undefined,
   direct: () => CompileResult | Promise<CompileResult>,
 ): Promise<CompileResult> {
-  if (!mayUseIrPath(options)) return withImportObject(await direct());
-  // Loaded on demand: the direct path needs nothing of it.
+  if (!usesIrPath(options)) return withImportObject(await direct());
+  // Loaded on demand: the legacy compiler needs nothing of it.
   const { compileOnIrPath } = await import("./ir-option/compile.js");
-  const outcome = await compileOnIrPath(program, options ?? {});
-  if (!("lacks" in outcome)) return withImportObject(outcome);
-  return withImportObject({ ...(await direct()), irPathLacks: outcome.lacks });
+  return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 
 /**
@@ -1401,11 +1401,8 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
-  const direct = (): Promise<CompileResult> => compileFilesSource(entryPath, options);
-  if (!mayUseIrPath(options)) return withImportObject(await direct());
-  const project = resolveProject(entryPath, options);
-  if (!project.failed) return onChosenPath(project.program, project.options, direct);
-  return options?.ir ? project.failed : withImportObject(await direct());
+  if (usesIrPath(options)) return compileProject(entryPath, options);
+  return withImportObject(await compileFilesSource(entryPath, options));
 }
 
 /** Only WAT text (debug) */

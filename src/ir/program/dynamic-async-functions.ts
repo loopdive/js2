@@ -198,7 +198,8 @@ export const orRejected =
 
 /**
  * `IR_DYN_ASYNC_OUTCOME(promise)`, once no job is left: throw the reason of a rejected promise, and an error for a
- * pending one, which nothing can settle any more; nothing for a fulfilled one.
+ * pending one, which nothing can settle any more; nothing for a fulfilled one, or (#9257) where the host may yet enter
+ * the program to settle it.
  */
 export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [promise] = instr.args as [IrValueId];
@@ -207,10 +208,14 @@ export function asyncOutcome(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
     realmCall("js.object.promise-state", [promise], state),
     numberConst(PROMISE_STATE.pending, pending),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
-    statementIf(isPending, [
-      ...endUnsettled(b),
-      ...plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await"),
-    ]),
+    ...(b.program.objects.yieldsToHost
+      ? []
+      : [
+          statementIf(isPending, [
+            ...endUnsettled(b),
+            ...plainError({ ...b, carrier: CARRIER }, "Unsettled top-level await"),
+          ]),
+        ]),
     numberConst(PROMISE_STATE.rejected, rejected),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: rejected, result: isRejected, resultType: BOOLEAN },
     statementIf(isRejected, [

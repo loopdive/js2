@@ -290,7 +290,7 @@ import { lowerImportCall } from "./modules/import-call-lowering.js";
 import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerImportMeta } from "./modules/import-meta.js";
 import { lowerModuleInitBody } from "./modules/module-init-chunk-lowering.js";
-import { lowerRunRealmJobs } from "./realm/run-realm-jobs.js";
+import { lowerBridgeCall } from "./realm/bridge-calls.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { isInertStatement } from "../shared/inert-statement.js";
 import { irTypeAssignable } from "./core/type-assignability.js";
@@ -7234,7 +7234,8 @@ function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): I
 }
 
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
-  if (statementPosition && lowerRunRealmJobs(expr, cx)) return null;
+  const bridged = lowerBridgeCall(expr, cx, lowerExpr);
+  if (bridged !== undefined) return bridged;
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
@@ -13353,6 +13354,12 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 }
 
 /**
+ * (#9223) The claims one question has answered. A claim asks for the claims of the conditionals in its arms, more than
+ * once each: without these answers a chain `a ? 1 : b ? 2 : …` costs twice as much for every link.
+ */
+type MixedPrimitiveConditionalClaims = Map<ts.ConditionalExpression, MixedPrimitiveConditionalProof | null>;
+
+/**
  * #5092 — the selector's `expr-mixed-conditional-proof` gate, restated at
  * build. This is the CLAIM predicate: when it holds, selection has already
  * committed the enclosing function to the IR route, so no consumer of this
@@ -13361,11 +13368,22 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 function mixedPrimitiveConditionalClaim(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
+  claims: MixedPrimitiveConditionalClaims = new Map(),
+): MixedPrimitiveConditionalProof | null {
+  let claim = claims.get(expr);
+  if (claim === undefined) claims.set(expr, (claim = computeMixedPrimitiveConditionalClaim(expr, cx, claims)));
+  return claim;
+}
+
+function computeMixedPrimitiveConditionalClaim(
+  expr: ts.ConditionalExpression,
+  cx: LowerCtx,
+  claims: MixedPrimitiveConditionalClaims,
 ): MixedPrimitiveConditionalProof | null {
   if (!cx.checker) return null;
   // (#7354 W) The checker types a script var by its declaration, but its dynamic home yields the dynamic value
   // (`undefined` before the initializer runs): an arm that may yield it has no single primitive representation.
-  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx)))) return null;
+  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx, claims)))) return null;
   const classifyPrimitive = makeIrPrimitiveExpressionClassifier(cx.checker);
   const classifyDeclared = makeIrDeclaredPrimitiveExpressionClassifier(cx.checker);
   const shadowed = (name: string) => cx.scope.has(name);
@@ -13382,9 +13400,11 @@ function proveMixedPrimitiveConditional(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const claim = mixedPrimitiveConditionalClaim(expr, cx);
-  if (claim === null) return null;
-  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof" ? null : claim;
+  return mixedPrimitiveConditionalProofIsGone() ? null : mixedPrimitiveConditionalClaim(expr, cx);
+}
+
+function mixedPrimitiveConditionalProofIsGone(): boolean {
+  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof";
 }
 
 /**
@@ -13405,9 +13425,8 @@ function requireMixedPrimitiveConditionalProof(
   site: string,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const proof = proveMixedPrimitiveConditional(expr, cx);
-  if (proof !== null) return proof;
-  if (mixedPrimitiveConditionalClaim(expr, cx) === null) return null;
+  const claim = mixedPrimitiveConditionalClaim(expr, cx);
+  if (claim === null || !mixedPrimitiveConditionalProofIsGone()) return claim;
   throw new IrInvariantError(
     "selection-preparation-mismatch",
     "build",
@@ -14348,7 +14367,7 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 }
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
-function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
+function dynamicLeaves(cx: LowerCtx, claims: MixedPrimitiveConditionalClaims = new Map()): CarrierLeaves {
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
@@ -14376,7 +14395,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
       return regExpCall ? REGEXP_CARRIER_METHODS[regExpCall.method].result === "dynamic" : undefined;
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
-    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
+    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx, claims) !== null,
     addsAsCarrier: (operand) => addsAsObject(operand, cx),
     boxedForItsUser: cx.resolver?.vectorNumberStaysDynamic,
   };

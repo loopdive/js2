@@ -100,6 +100,7 @@ import {
   dynamicPropertyKey,
   dynamicReferenceKey,
   objectStaticOfHelper,
+  sharedCreateIndex,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
@@ -117,6 +118,7 @@ import {
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
+  CREATE_INDEX_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -207,6 +209,7 @@ import {
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
   REALM_DRAIN_LAST_JOBS_HELPER,
+  REALM_RESUME_HELPER,
   builtinOfHelper,
   ARRAY_APPEND_HELPER,
   ARRAY_SPREAD_HELPER,
@@ -218,7 +221,7 @@ import {
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { drainAgentJobs, drainLastJobs } from "./dynamic-agent-waiters.js";
+import { drainAgentJobs, drainLastJobs, resumeAgent } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ARRAY_FROM_CREATE,
   IR_DYN_ARRAY_FROM_DEFINE,
@@ -363,6 +366,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
+  [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],
@@ -397,6 +401,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],

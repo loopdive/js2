@@ -1,6 +1,7 @@
 # ADR-0021: A direct native backend emits C
 
-Status: Accepted 2026-08-17 — as a **target choice, not a schedule**. Whether
+Status: Superseded 2026-12-25 by [ADR-0024](./0024-native-programs-through-llvm.md).
+Accepted 2026-08-17 — as a **target choice, not a schedule**. Whether
 to build a direct native backend at all is gated on evidence from #4544; this
 record fixes what it emits *if* that gate opens, so the question is not
 re-litigated each time it resurfaces.

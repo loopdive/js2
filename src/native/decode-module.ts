@@ -57,13 +57,13 @@ export class NativeUnsupportedError extends Error {
 }
 
 const EXTERNAL_KINDS: readonly ExternalKind[] = ["func", "table", "memory", "global", "tag"];
-const NUMERIC: Readonly<Record<number, NumericType>> = {
-  0x7f: "i32",
-  0x7e: "i64",
-  0x7d: "f32",
-  0x7c: "f64",
-  0x7b: "v128",
-};
+const NUMERIC: ReadonlyMap<number, NumericType> = new Map([
+  [0x7f, "i32"],
+  [0x7e, "i64"],
+  [0x7d, "f32"],
+  [0x7c, "f64"],
+  [0x7b, "v128"],
+]);
 /** Heap types as signed 33 bit numbers; a type index is not negative and names a function type here. */
 const HEAP: Readonly<Record<number, ValueType>> = {
   [-0x10]: "funcref",
@@ -83,7 +83,7 @@ export function heapType(reader: CodeReader): ValueType {
 
 export function valueType(reader: CodeReader): ValueType {
   const byte = reader.peek();
-  const numeric = NUMERIC[byte];
+  const numeric = NUMERIC.get(byte);
   if (numeric || byte === 0x63 || byte === 0x64) reader.byte();
   return numeric ?? heapType(reader);
 }

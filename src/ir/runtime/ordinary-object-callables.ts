@@ -3,6 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { perSystemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -85,6 +86,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
+  // place of such elements, NaN where there is none.
+  "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
+  "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-backward-mask-scan": declaration(
     "js.object.try-array-backward-mask-scan",
@@ -353,9 +359,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8846) The head of the agent's waiters: the one the first call passed.
   "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
-  // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
+  // already converted `message`, or none for null; and the text of an error with a
+  // converted `name` and `message` (§20.5.3.4 steps 7 to 9).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
-  "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL], [EXTERNAL]),
+  "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,
   // `name` (a native string) and, for a constructor ((#7840) its `FUNCTION_CONSTRUCTOR_KIND`), `prototype`
   // (`source-function-object-bodies.ts`).
@@ -619,9 +626,21 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
   "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
+  // (#9168) What a program exchanges with its page (`page-abi.ts`).
+  "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#9157) The host's part in what the program prints (`host-io.ts`).
   "js.object.host-flush": declaration("js.object.host-flush", [FLAGS], [FLAGS]),
   "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
+  "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
+  // (#9287) What `process` and `node:fs` of a command ask the system.
+  ...perSystemContract((contract, arity) =>
+    declaration(
+      contract,
+      Array.from({ length: arity }, () => FLAGS),
+      [FLAGS],
+    ),
+  ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

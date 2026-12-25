@@ -480,6 +480,8 @@ export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefine
 export const REALM_DRAIN_JOBS_HELPER = "__ir_realm_drain_jobs";
 /** (#9157) The same after an error that ends the start (`drainLastJobs`). */
 export const REALM_DRAIN_LAST_JOBS_HELPER = "__ir_realm_drain_last_jobs";
+/** (#9257) The host enters the program again: what is due runs. */
+export const REALM_RESUME_HELPER = "__ir_realm_resume";
 
 /** The builders a synthesized realm error (a TypeError or a RangeError) is written with. */
 export interface RealmErrorBuilders {

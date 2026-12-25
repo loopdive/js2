@@ -52,7 +52,13 @@ export function writtenInV8(binary: Uint8Array): Buffer {
         let length = 0;
         for (let i = 0; i < count; i++) {
           const size = view.getUint32(list + 8 * i + 4, true);
-          written.push(Buffer.from(memory().slice(view.getUint32(list + 8 * i, true)).slice(0, size)));
+          written.push(
+            Buffer.from(
+              memory()
+                .slice(view.getUint32(list + 8 * i, true))
+                .slice(0, size),
+            ),
+          );
           length += size;
         }
         view.setUint32(done, length, true);

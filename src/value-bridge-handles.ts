@@ -9,7 +9,15 @@
  * Two sources join the program: a JavaScript module with the table and the helpers, and a typed entry, since only an
  * export that declares its numbers is callable from JavaScript.
  */
-import { PLAIN_NUMBERS_PREFIX, RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "./shared/contracts/value-bridge-abi.js";
+import {
+  PLAIN_NUMBERS_PREFIX,
+  RESUME,
+  RESUME_REALM,
+  RUN_JOBS,
+  RUN_REALM_JOBS,
+  VALUE_BRIDGE_PREFIX as B,
+} from "./shared/contracts/value-bridge-abi.js";
+import { RUNS_LATER } from "./compiler/global-libraries.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
@@ -112,10 +120,10 @@ export function handleBridge(
   sources.add(STARTUP_STATEMENT);
   if (command?.callsMain) sources.add(`import { main as ${B}main } from ${program};\n${B}main();\n`);
   sources.add(`function ${RUN_REALM_JOBS}() {}\n`);
-  // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued; (#9157) a command's also waits
-  // for the timers it started, as nobody else does.
+  // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued; (#9157, #9257) it also waits
+  // for the timers it started, or has its host wait.
   const asTask = (call: string): string =>
-    names(QUEUES_JOBS) || (command && names(TIMERS)) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
+    names(QUEUES_JOBS) || names(RUNS_LATER) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
@@ -133,7 +141,6 @@ function addValueFunctions(
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
   sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper }));
-  helper("run_jobs", {}, "void", `${RUN_REALM_JOBS}();`);
   // The IR path tells typed arrays apart, so the caller need not know the declared type.
   const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
   if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
@@ -146,8 +153,16 @@ function addValueFunctions(
   );
 }
 
-const TIMERS = /\bset(?:Timeout|Interval)\b/;
-const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
+/** The exports by which a program runs the promise jobs a call left, and (#9257) the timers that are due. */
+export const JOBS_EXPORTS = `
+function ${RUN_REALM_JOBS}() {}
+function ${RESUME_REALM}() {}
+export function ${RUN_JOBS}() { ${RUN_REALM_JOBS}(); }
+export function ${RESUME}() { ${RESUME_REALM}(); }
+`;
+
+/** What queues a promise job. */
+export const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
 
 function addNumberFunction(
   sources: BridgeSources,

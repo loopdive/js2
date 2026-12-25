@@ -9,9 +9,20 @@ export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 
 /** (#8980) The IR path lowers a call of this name as the run of the realm's queued promise jobs. */
 export const RUN_REALM_JOBS = `${VALUE_BRIDGE_PREFIX}run_realm_jobs`;
+/** The export that runs the promise jobs a call left. */
+export const RUN_JOBS = `${VALUE_BRIDGE_PREFIX}run_jobs`;
+/** (#9257) The IR path lowers a call of this name to run the timers that are due. */
+export const RESUME_REALM = `${VALUE_BRIDGE_PREFIX}resume_realm`;
+/** (#9257) The export by which its host enters a program with timers again. */
+export const RESUME = `${VALUE_BRIDGE_PREFIX}resume`;
 
 export function isValueBridgeName(name: string): boolean {
   return name.startsWith(VALUE_BRIDGE_PREFIX);
+}
+
+/** Whether a file is one that the compiler joins to the program for the bridge (`value-bridge-handles.ts`). */
+export function isValueBridgeFile(fileName: string): boolean {
+  return isValueBridgeName(fileName.slice(fileName.lastIndexOf("/") + 1));
 }
 
 /** Answers of the module's `kind(value)`. */

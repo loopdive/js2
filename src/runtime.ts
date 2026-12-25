@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import type { DomCapabilityRoot } from "./runtime/dom-capability-adapter.js";
+import type { PageRoot } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -170,6 +170,7 @@ import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } fro
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
 import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { embedderHostImport } from "./runtime/embedder-hosts.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
@@ -4033,7 +4034,7 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  * closure, and string wiring.
  */
 export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
-  domRoot?: Element | ShadowRoot | DomCapabilityRoot;
+  domRoot?: PageRoot;
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4156,6 +4157,11 @@ export function buildImports(
   // parent registries — initialized in `instanceState` above (was module-level,
   // which crossed and retained concurrently-live instances).
 
+  const embedder = {
+    root: options?.domRoot,
+    exports: callbackState.getExports,
+    toHostError: moduleExceptionToHost,
+  };
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
@@ -4168,13 +4174,12 @@ export function buildImports(
       }
     }
     const importIndex = hostImportCallState.registerImport(imp.name);
-    let fn: Function;
-
     const domBinding = domCapabilityRuntime?.bindImport(imp);
     const clockBinding = imp.intent.type === "date_now" ? options?.[CLOCK_CAPABILITY_AUTHORITY] : undefined;
-    fn =
+    let fn: Function =
       domBinding ??
       clockBinding ??
+      embedderHostImport(imp.intent.type, embedder) ??
       resolveImport(
         imp.intent,
         deps,
@@ -4196,14 +4201,9 @@ export function buildImports(
       }
     }
 
-    const wrappedImport = hostImportCallState.wrap(imp, fn, importIndex);
-    fn = wrappedImport.fn;
-    if (wrappedImport.fastLeaf) {
-      env[imp.name] = fn;
-      continue;
-    }
-    domCapabilityRuntime?.recordWrappedImport(imp, domBinding, fn);
-    env[imp.name] = fn;
+    const { fn: wrapped, fastLeaf } = hostImportCallState.wrap(imp, fn, importIndex);
+    if (!fastLeaf) domCapabilityRuntime?.recordWrappedImport(imp, domBinding, wrapped);
+    env[imp.name] = wrapped;
   }
 
   domCapabilityRuntime?.finalizeImports(env);

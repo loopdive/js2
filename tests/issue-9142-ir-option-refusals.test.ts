@@ -51,6 +51,7 @@ const REFUSED = {
   canonicalRuntimeTypes: true,
   sharedExceptionTag: true,
   exportsConsumedByWasm: true,
+  hostServices: true,
 };
 
 /** A value other than the default for every option that the table says has no effect. */

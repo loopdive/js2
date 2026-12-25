@@ -435,20 +435,20 @@ const extending = (stored: string, extend: "sext" | "zext", to: string): VectorL
   stored,
   then: { extend, to },
 });
-export const VECTOR_LOADS: Readonly<Record<number, VectorLoad>> = {
-  0x00: { stored: VECTOR },
-  0x01: extending("<8 x i8>", "sext", I16.type),
-  0x02: extending("<8 x i8>", "zext", I16.type),
-  0x03: extending("<4 x i16>", "sext", I32.type),
-  0x04: extending("<4 x i16>", "zext", I32.type),
-  0x05: extending("<2 x i32>", "sext", I64.type),
-  0x06: extending("<2 x i32>", "zext", I64.type),
-  0x07: { stored: "i8", then: "splat" },
-  0x08: { stored: "i16", then: "splat" },
-  0x09: { stored: "i32", then: "splat" },
-  0x0a: { stored: "i64", then: "splat" },
-  0x5c: { stored: "i32", then: "zero" },
-  0x5d: { stored: "i64", then: "zero" },
-};
+export const VECTOR_LOADS: ReadonlyMap<number, VectorLoad> = new Map([
+  [0x00, { stored: VECTOR }],
+  [0x01, extending("<8 x i8>", "sext", I16.type)],
+  [0x02, extending("<8 x i8>", "zext", I16.type)],
+  [0x03, extending("<4 x i16>", "sext", I32.type)],
+  [0x04, extending("<4 x i16>", "zext", I32.type)],
+  [0x05, extending("<2 x i32>", "sext", I64.type)],
+  [0x06, extending("<2 x i32>", "zext", I64.type)],
+  [0x07, { stored: "i8", then: "splat" }],
+  [0x08, { stored: "i16", then: "splat" }],
+  [0x09, { stored: "i32", then: "splat" }],
+  [0x0a, { stored: "i64", then: "splat" }],
+  [0x5c, { stored: "i32", then: "zero" }],
+  [0x5d, { stored: "i64", then: "zero" }],
+]);
 /** The shape behind the four widths of an instruction that loads or stores one lane. */
 export const LANES_IN_MEMORY = INTEGERS;

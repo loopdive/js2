@@ -109,6 +109,11 @@ export interface PreparedProfileOptions {
    * Enabled by default. Set to false to compile without the cache.
    */
   experimentalCompactRecordParentCache?: boolean;
+  /**
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
+   * stands still and there is no page.
+   */
+  hostServices?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -1093,11 +1098,13 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
             feature === "js.object.try-read-function-prototype-data",
         )
         .map(({ index }) => index);
-      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
+      const globalVariables = runtime?.globalVariables;
+      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes, globalVariables };
       if (guard && normalize?.space === "function")
         registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
       else if (
         probes.length ||
+        globalVariables ||
         (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor || receiverLayout.hintedLookups))
       )
         registerPropertyReadSlots(mod.types, reads);

@@ -27,7 +27,13 @@ import {
   NUMERIC_OPERATIONS,
   type Operation,
 } from "./numeric-operations.js";
-import { LANE_OPERATIONS, LANES_IN_MEMORY, VECTOR_LOADS, VECTOR_OPERATIONS } from "./vector-operations.js";
+import {
+  LANE_OPERATIONS,
+  LANES_IN_MEMORY,
+  VECTOR_LOADS,
+  type VectorLoad,
+  VECTOR_OPERATIONS,
+} from "./vector-operations.js";
 
 export const LLVM_TYPES: Readonly<Record<ValueType, string>> = {
   ...LLVM_NUMBERS,
@@ -310,10 +316,16 @@ class FunctionTranslation {
   }
   #return(): void {
     const { results } = this.#signature;
-    if (results.length === 0) return this.#emit("ret void");
+    if (results.length === 0) {
+      this.#emit("ret void");
+      return;
+    }
     const values = this.#popMany(results.length);
     const type = resultType(this.#signature);
-    if (values.length === 1) return this.#emit(`ret ${type} ${values[0]}`);
+    if (values.length === 1) {
+      this.#emit(`ret ${type} ${values[0]}`);
+      return;
+    }
     let whole = "undef";
     values.forEach((value, i) => {
       whole = this.#define(`insertvalue ${type} ${whole}, ${LLVM_TYPES[results[i]!]} ${value}, ${i}`);
@@ -326,8 +338,13 @@ class FunctionTranslation {
     for (;;) {
       const op = this.#code.byte();
       if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x1f) depth++;
-      else if (op === 0x0b && depth-- === 0) return this.#leave(false);
-      else if (op === 0x05 && depth === 0) return this.#otherwise(false);
+      else if (op === 0x0b && depth-- === 0) {
+        this.#leave(false);
+        return;
+      } else if (op === 0x05 && depth === 0) {
+        this.#otherwise(false);
+        return;
+      }
       skipImmediates(this.#code, op);
     }
   }
@@ -403,14 +420,20 @@ class FunctionTranslation {
         this.#emit(text);
         this.#emit("ret void");
       }
-      return this.#unreachable();
+      this.#unreachable();
+      return;
     }
-    const result = results.length ? this.#define(call) : (this.#emit(call), "");
+    let result = "";
+    if (results.length) result = this.#define(call);
+    else this.#emit(call);
     if (throws) {
       const tag = this.#define("load i32, ptr @thrown");
       this.#leaveIf(this.#define(`icmp ne i32 ${tag}, 0`), this.#unwind(), true);
     }
-    if (results.length === 1) return this.#push(results[0]!, result);
+    if (results.length === 1) {
+      this.#push(results[0]!, result);
+      return;
+    }
     results.forEach((of, i) => this.#pushNew(of, `extractvalue ${type} ${result}, ${i}`));
   }
   #direct(tail: boolean): void {
@@ -457,15 +480,20 @@ class FunctionTranslation {
         this.#stack.push({ type: "i32", value, test: true });
         return;
       }
-      return this.#operate(numeric);
+      this.#operate(numeric);
+      return;
     }
     const memory = MEMORY_OPERATIONS[op];
-    if (memory) return this.#access(memory);
+    if (memory) {
+      this.#access(memory);
+      return;
+    }
     const { module } = this.#names;
     switch (op) {
       case 0x00:
         this.#stop("unreachable");
-        return this.#unreachable();
+        this.#unreachable();
+        return;
       case 0x01:
         return;
       case 0x02:
@@ -479,10 +507,12 @@ class FunctionTranslation {
         const condition = this.#condition();
         const { name } = this.#enter("if", type);
         this.#emit(`br i1 ${condition}, label %T${name}, label %E${name}`);
-        return this.#start(`T${name}`, false);
+        this.#start(`T${name}`, false);
+        return;
       }
       case 0x05:
-        return this.#otherwise(true);
+        this.#otherwise(true);
+        return;
       case 0x08: {
         const tag = this.#code.u32();
         const { params } = module.types[module.tags[tag]!]!;
@@ -491,7 +521,8 @@ class FunctionTranslation {
         );
         this.#emit(`store i32 ${tag + 1}, ptr @thrown`);
         this.#emit(`br label %${this.#unwind()}`);
-        return this.#unreachable();
+        this.#unreachable();
+        return;
       }
       case 0x0a: {
         const value = this.#pop();
@@ -499,14 +530,17 @@ class FunctionTranslation {
         this.#trapIf(this.#define(`icmp eq i32 ${tag}, 0`), "null reference");
         this.#emit(`store %exception ${value}, ptr @thrown`);
         this.#emit(`br label %${this.#unwind()}`);
-        return this.#unreachable();
+        this.#unreachable();
+        return;
       }
       case 0x0b:
-        return this.#leave(true);
+        this.#leave(true);
+        return;
       case 0x0c: {
         const target = this.#label(this.#code.u32());
         this.#branch(target, this.#popMany(target.carried.length));
-        return this.#unreachable();
+        this.#unreachable();
+        return;
       }
       case 0x0d: {
         const target = this.#label(this.#code.u32());
@@ -515,7 +549,8 @@ class FunctionTranslation {
         const kept = this.#popMany(target.carried.length);
         kept.forEach((value, i) => this.#push(target.carried[i]!, value));
         this.#arrive(target, kept);
-        return this.#leaveIf(condition, target.name);
+        this.#leaveIf(condition, target.name);
+        return;
       }
       case 0x0e: {
         const targets = this.#code.list(() => this.#code.u32()).map((depth) => this.#label(depth));
@@ -530,74 +565,99 @@ class FunctionTranslation {
           return `i32 ${i}, label %${target.name}`;
         });
         this.#emit(`switch i32 ${selector}, label %${otherwise.name} [${cases.join(" ")}]`);
-        return this.#unreachable();
+        this.#unreachable();
+        return;
       }
       case 0x0f:
         this.#branch(this.#labels[0]!, this.#popMany(this.#signature.results.length));
-        return this.#unreachable();
+        this.#unreachable();
+        return;
       case 0x10:
       case 0x12:
-        return this.#direct(op === 0x12);
+        this.#direct(op === 0x12);
+        return;
       case 0x11:
       case 0x13:
-        return this.#indirect(op === 0x13);
+        this.#indirect(op === 0x13);
+        return;
       case 0x14:
       case 0x15:
-        return this.#throughReference(this.#code.u32(), op === 0x15);
+        this.#throughReference(this.#code.u32(), op === 0x15);
+        return;
       case 0x1a:
         this.#operand();
         return;
       case 0x1c:
         this.#code.list(() => valueType(this.#code));
-        return this.#select();
+        this.#select();
+        return;
       case 0x1b:
-        return this.#select();
+        this.#select();
+        return;
       case 0x1f:
-        return this.#tryTable();
+        this.#tryTable();
+        return;
       case 0x20:
-        return this.#read(this.#code.u32());
+        this.#read(this.#code.u32());
+        return;
       case 0x21:
-        return this.#write(this.#code.u32(), this.#pop());
+        this.#write(this.#code.u32(), this.#pop());
+        return;
       case 0x22: {
         const type = this.#stack.at(-1)!.type;
         const value = this.#pop();
         this.#write(this.#code.u32(), value);
-        return this.#push(type, value);
+        this.#push(type, value);
+        return;
       }
       case 0x23: {
         const index = this.#code.u32();
         const { type } = module.globals[index]!;
         const constant = this.#names.constant(index);
-        if (constant !== undefined) return this.#push(type, constant);
-        return this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr @g${index}`);
+        if (constant !== undefined) {
+          this.#push(type, constant);
+          return;
+        }
+        this.#pushNew(type, `load ${LLVM_TYPES[type]}, ptr @g${index}`);
+        return;
       }
       case 0x24: {
         const index = this.#code.u32();
-        return this.#emit(`store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr @g${index}`);
+        this.#emit(`store ${LLVM_TYPES[module.globals[index]!.type]} ${this.#pop()}, ptr @g${index}`);
+        return;
       }
       case 0x25:
-        return this.#pushNew("funcref", `load %function_ref, ptr ${this.#entry(this.#code.u32(), this.#pop())}`);
+        this.#pushNew("funcref", `load %function_ref, ptr ${this.#entry(this.#code.u32(), this.#pop())}`);
+        return;
       case 0x26: {
         const [index, value] = this.#popMany(2);
-        return this.#emit(`store %function_ref ${value}, ptr ${this.#entry(this.#code.u32(), index!)}`);
+        this.#emit(`store %function_ref ${value}, ptr ${this.#entry(this.#code.u32(), index!)}`);
+        return;
       }
       case 0x3f:
-        return this.#pushNew("i32", `load i32, ptr ${pagesOf(this.#code.u32())}`);
+        this.#pushNew("i32", `load i32, ptr ${pagesOf(this.#code.u32())}`);
+        return;
       case 0x40: {
         const more = this.#pop();
-        return this.#pushNew("i32", `call i32 @js2_memory_grow(ptr @memory${this.#code.u32()}, i32 ${more})`);
+        this.#pushNew("i32", `call i32 @js2_memory_grow(ptr @memory${this.#code.u32()}, i32 ${more})`);
+        return;
       }
       case 0x41:
-        return this.#push("i32", number("i32", this.#code.signed()));
+        this.#push("i32", number("i32", this.#code.signed()));
+        return;
       case 0x42:
-        return this.#push("i64", number("i64", this.#code.signed()));
+        this.#push("i64", number("i64", this.#code.signed()));
+        return;
       case 0x43:
-        return this.#push("f32", number("f32", this.#code.littleEndian(4)));
+        this.#push("f32", number("f32", this.#code.littleEndian(4)));
+        return;
       case 0x44:
-        return this.#push("f64", number("f64", this.#code.littleEndian(8)));
+        this.#push("f64", number("f64", this.#code.littleEndian(8)));
+        return;
       case 0xd0: {
         const type = heapType(this.#code);
-        return this.#push(type, zero(type));
+        this.#push(type, zero(type));
+        return;
       }
       case 0xd1: {
         const value = this.#define(`icmp eq ${this.#identity(this.#operand())}, 0`);
@@ -605,13 +665,17 @@ class FunctionTranslation {
         return;
       }
       case 0xd2:
-        return this.#push("funcref", functionReference(this.#names, this.#code.u32()));
+        this.#push("funcref", functionReference(this.#names, this.#code.u32()));
+        return;
       case 0xd4:
-        return this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
+        this.#trapIf(this.#define(`icmp eq ${this.#identity(this.#stack.at(-1)!)}, 0`), "null reference");
+        return;
       case 0xfc:
-        return this.#bulk(this.#code.u32());
+        this.#bulk(this.#code.u32());
+        return;
       case 0xfd:
-        return this.#vector(this.#code.u32());
+        this.#vector(this.#code.u32());
+        return;
     }
     throw new NativeUnsupportedError(`the instruction 0x${op.toString(16)}`);
   }
@@ -664,7 +728,8 @@ class FunctionTranslation {
     const whole = LLVM_TYPES[type];
     if (!store) {
       const value = this.#load(stored ?? whole, place, this.#pop());
-      return stored ? this.#pushNew(type, `${extend} ${stored} ${value} to ${whole}`) : this.#push(type, value);
+      stored ? this.#pushNew(type, `${extend} ${stored} ${value} to ${whole}`) : this.#push(type, value);
+      return;
     }
     const [address, value] = this.#popMany(2);
     const part = stored ? this.#define(`trunc ${whole} ${value} to ${stored}`) : value!;
@@ -683,7 +748,10 @@ class FunctionTranslation {
   }
   #bulk(op: number): void {
     const saturating = op < 8 && NUMERIC_OPERATIONS.get(0xfc00 + op);
-    if (saturating) return this.#operate(saturating);
+    if (saturating) {
+      this.#operate(saturating);
+      return;
+    }
     switch (op) {
       case 8: {
         const segment = this.#code.u32();
@@ -695,51 +763,68 @@ class FunctionTranslation {
         this.#trapIf(this.#define(`icmp ugt i64 ${end}, ${size}`), "data segment access out of bounds");
         const to = this.#range(memory, target, length);
         const at = this.#define(`getelementptr inbounds i8, ptr @data${segment}, i64 ${from}`);
-        return this.#emit(`call void @llvm.memcpy.p0.p0.i32(ptr ${to}, ptr ${at}, i32 ${length}, i1 false)`);
+        this.#emit(`call void @llvm.memcpy.p0.p0.i32(ptr ${to}, ptr ${at}, i32 ${length}, i1 false)`);
+        return;
       }
       case 9:
-        return this.#emit(`store i32 0, ptr @data${this.#code.u32()}_size`);
+        this.#emit(`store i32 0, ptr @data${this.#code.u32()}_size`);
+        return;
       case 10: {
         const target = this.#code.u32();
         const source = this.#code.u32();
         const [to, from, length] = this.#popMany(3) as [string, string, string];
         const first = this.#range(target, to, length);
         const second = this.#range(source, from, length);
-        return this.#emit(`call void @llvm.memmove.p0.p0.i32(ptr ${first}, ptr ${second}, i32 ${length}, i1 false)`);
+        this.#emit(`call void @llvm.memmove.p0.p0.i32(ptr ${first}, ptr ${second}, i32 ${length}, i1 false)`);
+        return;
       }
       case 11: {
         const memory = this.#code.u32();
         const [at, value, length] = this.#popMany(3) as [string, string, string];
         const first = this.#range(memory, at, length);
         const byte = this.#define(`trunc i32 ${value} to i8`);
-        return this.#emit(`call void @llvm.memset.p0.i32(ptr ${first}, i8 ${byte}, i32 ${length}, i1 false)`);
+        this.#emit(`call void @llvm.memset.p0.i32(ptr ${first}, i8 ${byte}, i32 ${length}, i1 false)`);
+        return;
       }
       case 16:
-        return this.#push("i32", String(this.#names.module.tables[this.#code.u32()]!.min));
+        this.#push("i32", String(this.#names.module.tables[this.#code.u32()]!.min));
+        return;
     }
     throw new NativeUnsupportedError(`the instruction 0xfc ${op}`);
   }
 
   #vector(op: number): void {
     const operation = VECTOR_OPERATIONS.get(op);
-    if (operation) return this.#operate(operation);
+    if (operation) {
+      this.#operate(operation);
+      return;
+    }
     const lane = LANE_OPERATIONS.get(op);
-    if (lane) return this.#operate(lane(this.#code.byte()));
-    if (op === 0x0c) return this.#push("v128", number("v128", this.#code.littleEndian(16)));
+    if (lane) {
+      this.#operate(lane(this.#code.byte()));
+      return;
+    }
+    if (op === 0x0c) {
+      this.#push("v128", number("v128", this.#code.littleEndian(16)));
+      return;
+    }
     if (op === 0x0d) {
       const picked = Array.from({ length: 16 }, () => `i32 ${this.#code.byte()}`).join(", ");
       const [a, b] = this.#popMany(2);
-      return this.#pushNew("v128", `shufflevector ${VECTOR} ${a}, ${VECTOR} ${b}, <16 x i32> <${picked}>`);
+      this.#pushNew("v128", `shufflevector ${VECTOR} ${a}, ${VECTOR} ${b}, <16 x i32> <${picked}>`);
+      return;
     }
     if (op === 0x0b) {
       const place = this.#place();
       const [address, value] = this.#popMany(2);
-      return this.#store(VECTOR, value!, place, address!);
+      this.#store(VECTOR, value!, place, address!);
+      return;
     }
-    const load = VECTOR_LOADS[op];
+    const load = VECTOR_LOADS.get(op);
     if (load) {
       const value = this.#load(load.stored, this.#place(), this.#pop());
-      return this.#push("v128", this.#widened(value, load));
+      this.#push("v128", this.#widened(value, load));
+      return;
     }
     if (op >= 0x54 && op <= 0x5b) {
       const { type, lane: of } = LANES_IN_MEMORY[op & 3]!;
@@ -747,15 +832,18 @@ class FunctionTranslation {
       const index = this.#code.byte();
       const [address, vector] = this.#popMany(2);
       const lanes = this.#define(`bitcast ${VECTOR} ${vector} to ${type}`);
-      if (op >= 0x58)
-        return this.#store(of, this.#define(`extractelement ${type} ${lanes}, i32 ${index}`), place, address!);
+      if (op >= 0x58) {
+        this.#store(of, this.#define(`extractelement ${type} ${lanes}, i32 ${index}`), place, address!);
+        return;
+      }
       const value = this.#load(of, place, address!);
       const changed = this.#define(`insertelement ${type} ${lanes}, ${of} ${value}, i32 ${index}`);
-      return this.#pushNew("v128", `bitcast ${type} ${changed} to ${VECTOR}`);
+      this.#pushNew("v128", `bitcast ${type} ${changed} to ${VECTOR}`);
+      return;
     }
     throw new NativeUnsupportedError(`the vector instruction 0xfd ${op}`);
   }
-  #widened(value: string, { stored, then }: (typeof VECTOR_LOADS)[number]): string {
+  #widened(value: string, { stored, then }: VectorLoad): string {
     if (!then) return value;
     if (typeof then === "object")
       return this.#define(

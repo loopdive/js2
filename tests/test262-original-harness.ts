@@ -107,6 +107,8 @@ const PROJECT_ROOT = join(import.meta.dirname ?? ".", "..");
 const HARNESS_ROOT = join(PROJECT_ROOT, "test262", "harness");
 const RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-fyi-runtime.js");
 const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js");
+/** (#9225) The flag `CanBlockIsFalse`, on a host that has the entry (`src/shared/contracts/agent-entries.ts`). */
+const CANNOT_BLOCK = "try { __js2wasm_agent_cannot_block(); } catch (error) {}\n";
 const sourceCache = new Map<string, string>();
 
 function cachedSource(path: string): string {
@@ -194,6 +196,8 @@ export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = "")
       { name: "__js2wasm_test262_agents__.js", source: cachedSource(AGENT_RUNTIME_PATH) },
       { name: "__js2wasm_test262_agent_programs__.js", source: agentProgramsSource(body) },
     );
+  if (meta.flags?.includes("CanBlockIsFalse"))
+    parts.push({ name: "__js2wasm_test262_cannot_block__.js", source: CANNOT_BLOCK });
   for (const include of meta.includes ?? []) {
     parts.push({ name: include, source: harnessSource(include) });
   }

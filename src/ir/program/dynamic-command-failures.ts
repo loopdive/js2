@@ -2,7 +2,7 @@
 /**
  * (#9157) What ends a command in failure although its own code goes on, as in node: a rejected promise that nothing
  * reacted to once the jobs have run (HostPromiseRejectionTracker, §27.2.1.9), and a module whose `await` nothing can
- * settle. In any other program both are for the host to judge.
+ * settle. A program that its host enters again throws the rejection to it; in any other both are for the host to judge.
  *
  * The agent's head holds the rejected promises, the last one first: each record names the one before. A reaction of a
  * promise that is rejected already joins its list of reactions, which is otherwise empty, so whether somebody reacted
@@ -11,7 +11,7 @@
 import { HOST_EXIT, STREAM } from "../../shared/contracts/host-io.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
+import { HEAD, agentHead, holdsRejections, setElement } from "./dynamic-agent-head.js";
 import { printLine } from "./dynamic-console-line.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -29,7 +29,7 @@ export function noteRejection(
   promise: IrValueId,
   count: IrValueId,
 ): IrInstr[] {
-  if (!b.program.objects.isCommand) return [];
+  if (!holdsRejections(b.program.objects)) return [];
   const [none, unhandled, head, rejection] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const before = argumentOf(b, head, HEAD.rejection);
   return [
@@ -51,7 +51,7 @@ export function noteReaction(
   state: IrValueId,
   reaction: IrValueId,
 ): IrInstr[] {
-  if (!b.program.objects.isCommand) return [];
+  if (!holdsRejections(b.program.objects)) return [];
   const [rejected, isRejected] = [b.fresh(), b.fresh()];
   return [
     numberConst(PROMISE_STATE.rejected, rejected),
@@ -83,19 +83,22 @@ const isPresent = (b: ObjectStaticBuilders, value: IrValueId, result: IrValueId)
   ];
 };
 
-/** Empties the list in `head`; the first promise in it that nothing reacted to into `first` (null: none). */
+/**
+ * The first promise in the list in `head` that nothing reacted to into `first`; from now on it counts as handled. Without
+ * one (null) the list is empty afterwards.
+ */
 function takeUnhandled(b: ObjectStaticBuilders, head: IrValueId, first: IrValueId): IrInstr[] {
   const [place, found] = [b.slot("rejection", VALUE), b.slot("unhandled rejection", VALUE)];
-  const [none, current, more, rejection, unhandled] = Array.from({ length: 5 }, b.fresh);
+  const [none, current, more, rejection, unhandled, present] = Array.from({ length: 6 }, b.fresh);
   const last = argumentOf(b, head, HEAD.rejection);
   const promise = argumentOf(b, rejection!, REJECTION.promise);
   const before = argumentOf(b, rejection!, REJECTION.before);
+  const markHandled = (rejected: IrValueId): IrInstr => realmCall("js.object.promise-react", [rejected, none!]);
   return [
     ...last.instrs,
     writeSlot(place, last.value),
     nullConst(none!),
     writeSlot(found, none!),
-    ...setElement(b, head, HEAD.rejection, none!),
     {
       kind: "while.loop",
       cond: [readSlot(place, current!, CARRIER), ...isPresent(b, current!, more!)],
@@ -105,19 +108,22 @@ function takeUnhandled(b: ObjectStaticBuilders, head: IrValueId, first: IrValueI
         ...promise.instrs,
         ...before.instrs,
         ...isUnhandled(b, promise.value, unhandled!),
-        statementIf(unhandled!, [writeSlot(found, promise.value)]),
+        // The question took the reactions of a handled one.
+        statementIf(unhandled!, [writeSlot(found, promise.value)], [markHandled(promise.value)]),
         writeSlot(place, before.value),
       ],
       result: null,
       resultType: null,
     },
     readSlot(found, first, CARRIER),
+    ...isPresent(b, first, present!),
+    statementIf(present!, [markHandled(first)], setElement(b, head, HEAD.rejection, none!)),
   ];
 }
 
 /** Once the jobs have run: throws the reason of the first promise that was rejected and that nothing reacted to. */
 export function throwUnhandledRejection(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
-  if (!b.program.objects.isCommand) return [];
+  if (!holdsRejections(b.program.objects)) return [];
   const [head, first, present, reason] = Array.from({ length: 4 }, b.fresh);
   return [
     ...agentHead(b, instr, head!),

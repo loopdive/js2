@@ -57,18 +57,12 @@ this goes to stderr
 
 ## Reading STDIN
 
-Read file descriptor 0 with `readSync` from `node:fs`, until it returns 0:
+Read the whole input at once with `readFileSync` from `node:fs`:
 
 ```ts
-import { readSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-const chunk = new Uint8Array(4096);
-const decoder = new TextDecoder();
-let input = "";
-let n = 0;
-while ((n = readSync(0, chunk, 0, chunk.length, null)) > 0) {
-  input += decoder.decode(chunk.subarray(0, n), { stream: true });
-}
+const input = readFileSync(0, "utf8");
 process.stdout.write(input);
 ```
 
@@ -77,8 +71,18 @@ $ echo "some input" | wasmtime program.wasm
 some input
 ```
 
-This compiles to a WASI `fd_read` loop. The older `readStdin()` builtin compiles
-but fails at run time today
+Read it as it arrives with `process.stdin`, by its events or with `for await`:
+
+```ts
+process.stdin.setEncoding("utf8");
+let lines = 0;
+for await (const text of process.stdin) lines += text.split("\n").length - 1;
+console.log(String(lines));
+export {};
+```
+
+`readSync(0, bytes, 0, bytes.length, null)` fills a buffer of your own and answers 0 at the
+end. The older `readStdin()` builtin compiles but fails at run time today
 ([#8918](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8918-wasi-build-drops-host-functions-with-a-warning)).
 
 ## Writing arbitrary files
@@ -87,6 +91,8 @@ but fails at run time today
 The runtime must grant directory access with `--dir`:
 
 ```ts
+import { writeFileSync } from "node:fs";
+
 export function main(): void {
   writeFileSync("out.txt", "file contents");
 }
@@ -97,6 +103,28 @@ $ wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y --dir . progra
 $ cat out.txt
 file contents
 ```
+
+## `process` and `node:fs`
+
+The IR path, the default, has these members. A program that names another one is refused with
+its name.
+
+| Module    | Members                                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `process` | `argv`, `env`, `exit`, `exitCode`, `stdin`, `stdout`, `stderr`, `nextTick`, `platform`, `cwd`                                |
+| `node:fs` | `readFileSync`, `writeFileSync`, `appendFileSync`, `existsSync`, `openSync`, `closeSync`, `readSync`, `writeSync`            |
+
+- `process.argv` begins with `"wasi"` and the name of the program, `process.platform` is
+  `"wasi"`, and `process.cwd()` is `/`.
+- Texts are read and written as UTF-8, Latin-1 or `hex`. Bytes arrive as a `Uint8Array` whose
+  `toString()` decodes them, without the other methods of Node's `Buffer`.
+- Errors have Node's `code` and message, such as `ENOENT: no such file or directory, open 'x'`.
+- `readSync` and `writeSync` go on from where the file is: they take no `position`.
+- `process.stdin` has `on`, `once`, `off` and their long names, `read`, `pause`, `resume`,
+  `isPaused`, `destroy`, `setEncoding`, `fd`, `readableEnded` and `for await`; the events are `data`, `readable`,
+  `end` and `close`. `stdout` and `stderr` have `write` and `fd`. There is no `pipe`.
+- A `process.nextTick` callback runs among the promise jobs, in the order they were made.
+- `stdout.write` and `stderr.write` are done when they return.
 
 ## Running the output across runtimes
 
@@ -135,7 +163,7 @@ source uses `readSync`/`writeSync` from `node:fs`), there are two ways to run it
 
 | Operation         | JS you write                     | WASI mechanism           |
 | ----------------- | -------------------------------- | ------------------------ |
-| Read all of STDIN | `readSync(0, …)` in a loop       | `fd_read` on fd 0        |
+| Read all of STDIN | `readFileSync(0, "utf8")`        | `fd_read` on fd 0        |
 | Write STDOUT      | `console.log(...)`               | `fd_write` on fd 1       |
 | Write STDERR      | `console.warn` / `console.error` | `fd_write` on fd 2       |
 | Write a file      | `writeFileSync(path, data)`      | `path_open` + `fd_write` |

@@ -347,6 +347,24 @@ function classifyIntrinsicHostImport(descriptor: ImportDescriptor, environment?:
       return environment === "none"
         ? policy("platform-capability", "clock", 4577, false, "explicit standalone embedder clock capability")
         : policy("platform-capability", "clock", 4398, true, "wall-clock capability");
+    case "monotonic_now":
+      return policy(
+        "platform-capability",
+        "monotonic-clock",
+        9257,
+        false,
+        "explicit embedder clock that never goes back",
+      );
+    case "wake_after":
+      return policy(
+        "platform-capability",
+        "wake",
+        9257,
+        false,
+        "explicit embedder timer that enters the program again",
+      );
+    case "page_exchange":
+      return policy("platform-capability", "page", 9168, false, "explicit embedder page capability");
     case "declared_global":
       // (#6890) `global_console` is the console capability read as a VALUE.
       return intent.name === "console"

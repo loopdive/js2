@@ -168,7 +168,7 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`; it needs `binaryen`. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
-| `--wit` | Also write a WIT interface file for the Component Model. |
+| `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |
 | `--mode production` | Set `process.env.NODE_ENV` to `"production"` at compile time. |
 | `--define K=V` | Replace an identifier with a literal before compiling. |
 

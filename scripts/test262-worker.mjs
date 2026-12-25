@@ -1235,6 +1235,10 @@ function compileTargetFromMessage(target) {
   return target === "linear" || target === "wasi" || target === "standalone" ? target : undefined;
 }
 
+/** A lane whose module needs no host: the standalone target, and linear memory on the Prepared path. */
+const isHostFreeLane = (target, preparedRequest) =>
+  target === "standalone" || (target === "linear" && preparedRequest !== undefined);
+
 function summarizeImportName(desc) {
   if (!desc || typeof desc !== "object") return undefined;
   const moduleName = desc.module ?? desc.moduleName ?? desc.module_name ?? "env";
@@ -1617,7 +1621,8 @@ async function doCompile(
   // section, and the exec path below calls it right after `setInstance` so
   // top-level code runs against a fully-wired runtime. Aligned with
   // compiler-fork-worker.mjs + tests/test262-runner.ts (#1251 both-paths
-  // rule). Wasi/linear targets keep their own `_start` init model.
+  // rule). Wasi and the ordinary linear target keep their own `_start` init model; a Prepared
+  // linear program takes the standalone rule below.
   // compileMulti fixture graphs follow the same host rule after #3505: its
   // progressively accumulated dependency-order initializers retain only the
   // final `__module_init` export, so the graph can be wired before that one
@@ -1641,7 +1646,7 @@ async function doCompile(
   // explicit __module_init call site; the scoring rule is byte-identical, so
   // rows are re-LABELLED (error text), not re-scored by policy.
   const deferOpt =
-    (target && target !== "standalone") || (!originalHarness && inferModuleStrictArguments)
+    (target && !isHostFreeLane(target, preparedRequest)) || (!originalHarness && inferModuleStrictArguments)
       ? {}
       : { deferTopLevelInit: true };
   if (moduleGraph) {
@@ -2442,11 +2447,11 @@ process.on("message", async (msg) => {
   // Standalone verdicts must describe binaries that can actually run without
   // the JS harness. Do not satisfy leaked imports through buildImports and then
   // report the resulting execution as a pass.
-  if (target === "standalone" && compileMetadata.imports?.length > 0) {
+  if (isHostFreeLane(target, preparedRequest) && compileMetadata.imports?.length > 0) {
     sendOwnedResult({
       id,
       status: "compile_error",
-      error: `standalone target emitted host imports: ${compileMetadata.imports.join(", ")} (#2961)`,
+      error: `${target} target emitted host imports: ${compileMetadata.imports.join(", ")} (#2961)`,
       compileMs,
       ...compileMetadata,
     });
