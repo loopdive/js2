@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7560 — `Function.prototype.apply` on the Prepared path, a rung of the realm's built-in caller (#7557): its list is
-// CreateListFromArrayLike, read through [[Get]] in index order. A String object as the list and a list above the
-// limit are the run-time abort. `bind` is tests/issue-7560-bind.test.ts.
+// CreateListFromArrayLike, read through [[Get]] in index order. A list above the limit is the run-time abort. `bind` is tests/issue-7560-bind.test.ts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program but the third group's calls a function expression, as the
@@ -131,8 +130,9 @@ var out = String(Object.prototype.hasOwnProperty.apply(o, { length: 1, 0: "x" })
 });
 
 describe("#7560 — what ends at the run-time abort", () => {
-  it.each([
-    ["a String object as the list", 'var f = function () { return 1; }; f.apply({}, new String("xy"));'],
-    ["a list longer than the limit", "var f = function () { return 1; }; f.apply({}, { length: 20000 });"],
-  ])("%s", async (_label, body) => aborts(body), SLOW);
+  it.each([["a list longer than the limit", "var f = function () { return 1; }; f.apply({}, { length: 20000 });"]])(
+    "%s",
+    async (_label, body) => aborts(body),
+    SLOW,
+  );
 });

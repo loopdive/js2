@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { STRING_ELEMENTS, arrayLikeElements, type ElementsOf } from "./dynamic-array-like.js";
+import { arrayLikeElements, type ElementsOf } from "./dynamic-array-like.js";
 import { splicing } from "./dynamic-array-splice.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
@@ -44,7 +44,7 @@ const copying =
         const length = b.fresh();
         return [...elements.length(object, length), ...copy(b, call, object, length)(r)];
       };
-    return elements.receive(read, result, STRING_ELEMENTS);
+    return elements.receive(read, result);
   };
 
 /** Writes by `put` the value `valueAt` answers for each index from `from` before `to`, in order. */

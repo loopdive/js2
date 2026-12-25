@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #7694: Array.prototype.indexOf on the Prepared standalone path, beside String.prototype.indexOf's rung.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -72,9 +72,5 @@ it("borrows indexOf on array-likes and converts fromIndex only for a non-empty r
     out += ":" + String(f.call(["x", "y"], "y")) + String(String.prototype.indexOf.call("xyz", "z"));
   `));
 
-it("aborts indexOf on a String: the realm lacks its index properties", () =>
-  abortsAtRunTime(
-    `var out = Array.prototype.indexOf.call("abc", "b");`,
-    runnerOptions(),
-    "Array.prototype.indexOf on a String: the realm lacks its index properties",
-  ));
+it("reads the characters of a String", () =>
+  agreesWithNode(`var out = String(Array.prototype.indexOf.call("abc", "b"));`, true, runnerOptions(), freshRealmOut));

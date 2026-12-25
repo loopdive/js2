@@ -32,6 +32,8 @@ export interface KeyedCollection {
   readonly weak: boolean;
   readonly members: readonly Member[];
   readonly native: readonly CollectionMethod[];
+  /** (#9201) The methods of the constructor itself, each with an algorithm. */
+  readonly statics: readonly Member[];
   /** A member that is another member's function object (§24.2.3.8: `Set.prototype.keys` is `values`). */
   readonly aliases?: readonly (readonly [name: string, target: CollectionMethod])[];
 }
@@ -71,6 +73,9 @@ export const SET_ALGEBRA_METHODS = [
 export type SetAlgebraMethod = (typeof SET_ALGEBRA_METHODS)[number];
 const SET_ALGEBRA = SET_ALGEBRA_METHODS.map((name): Member => [name, 1]);
 
+/** (#9201) §24.1.2.1 Map.groupBy. */
+export const MAP_GROUP_BY = "groupBy";
+
 /** The collections in selector order: `js.object.create-collection`'s selector is a collection's index here. */
 export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
   {
@@ -91,6 +96,7 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
       "set",
       "values",
     ],
+    statics: [[MAP_GROUP_BY, 2]],
   },
   {
     name: "Set",
@@ -98,6 +104,7 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ["add", 1], ...SET_ALGEBRA],
     native: ["add", "clear", "delete", "entries", "forEach", "has", "values", ...SET_ALGEBRA_METHODS],
+    statics: [],
     aliases: [["keys", "values"]],
   },
   {
@@ -106,8 +113,16 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     weak: true,
     members: [...LOOKUPS, ...KEYED],
     native: ["delete", "get", "getOrInsert", "getOrInsertComputed", "has", "set"],
+    statics: [],
   },
-  { name: "WeakSet", keyed: false, weak: true, members: [...LOOKUPS, ["add", 1]], native: ["add", "delete", "has"] },
+  {
+    name: "WeakSet",
+    keyed: false,
+    weak: true,
+    members: [...LOOKUPS, ["add", 1]],
+    native: ["add", "delete", "has"],
+    statics: [],
+  },
 ]);
 export type KeyedCollectionName = KeyedCollection["name"];
 

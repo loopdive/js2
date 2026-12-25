@@ -5,7 +5,7 @@
 // script var, a literal). Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts).
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 // node runs each program in a fresh realm: some write a built-in prototype.
@@ -146,21 +146,16 @@ var out = f({ 0: "z" });`,
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
-describe("#7693 — a borrowed method boxes no string beside a String method's name", () => {
-  // Spelling .slice holds String.prototype but makes no String object: a borrowed method that would box the string
-  // aborts, as on a program that holds neither.
+describe("#7693 — a borrowed method beside a String method's name", () => {
+  // (#9345) The call may pass a string, so the program holds String objects.
   const program = (call: string) =>
     `function id(x) { return x; }
 function t(s) { return s.slice(1); }
-var S = id("abc"); var r = ${call} + t(S);`;
+var S = id("abc"); var out = ${call} + t(S);`;
   it.each([
-    ["join", "Array.prototype.join.call(S)", "Array.prototype.join receiver needs an unheld primitive wrapper"],
-    [
-      "join with a separator",
-      'Array.prototype.join.call(S, "-")',
-      "Array.prototype.join receiver needs an unheld primitive wrapper",
-    ],
-  ])("%s aborts", (_label, call, reason) => abortsAtRunTime(program(call), runnerOptions(), reason), SLOW);
+    ["join", "Array.prototype.join.call(S)"],
+    ["join with a separator", 'Array.prototype.join.call(S, "-")'],
+  ])("%s reads the string's characters", (_label, call) => agrees(program(call)), SLOW);
   // A held Object.prototype.valueOf boxes a primitive (#7557), so the program may hold String objects.
   it(
     "Object.prototype.valueOf boxes it",

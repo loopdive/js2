@@ -62,7 +62,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     { properties: [data(ERROR_STACK_TRACE_LIMIT, { kind: "number", value: 10 }, true, true, true)], rows: [] },
   ],
   "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
-  "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };
 
