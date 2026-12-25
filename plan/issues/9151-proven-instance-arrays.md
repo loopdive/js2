@@ -79,6 +79,17 @@ a little less, so their differences are the noise of the box.
   regexp, and for 210 random programs, which answer as node does. The 805 programs of `scripts/prepared-byte-identity.mts` keep the bytes
   they have with #9045 and #9115 merged. Acorn gives 23 of 23 equal syntax trees.
 
+### Review (2026-12-25)
+
+An independent review with targeted programs and several hundred random ones, against node and the parent, found and fixed:
+
+- A program did not compile where two classes with equal fields had a string or an array in the struct that they share.
+- `D.length = 5;` for a function `D`, and a store that a read-only property of a prototype prevents, were read as constants.
+- `push` with several arguments had the code for long arrays once per argument: 240 arguments took 24 s and 352 kB, and take
+  6 s and 140 kB now. It also stopped at the first element beyond the longest array, where the language stores all of them.
+
+The five programs of the table keep their bytes.
+
 ### Left out
 
 - Instances kept as properties of a constructor (`Strength.WEAKEST`) are read by name: about 8 % of deltablue.
