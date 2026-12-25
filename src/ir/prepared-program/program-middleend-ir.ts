@@ -18,6 +18,7 @@ import { scalarizeRecords } from "../passes/scalar-records.js";
 import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
+import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
@@ -181,8 +182,8 @@ export function optimizePreparedIrProgramIr(
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
       const searched = backend === "linear" ? hygiene(searchInRuns(batched)) : batched;
-      const slotless = hygiene(slotsToValues(searched));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(slotless) : slotless));
+      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(searched))));
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
     }),
   };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });

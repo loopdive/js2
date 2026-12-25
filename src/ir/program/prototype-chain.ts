@@ -123,7 +123,8 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
- * that defines derived classes ({@link heritageWalkTest}).
+ * that defines derived classes ({@link heritageWalkTest}). (#9020) A program that may change a function's
+ * [[Prototype]] walks the links as they are.
  */
 function functionChainAnswer(
   b: InheritanceBuilders,
@@ -133,6 +134,7 @@ function functionChainAnswer(
   r: IrValueId,
 ): IrInstr[] {
   const { program } = b;
+  if (program.objects.setsPrototypeOf) return [realmCall("js.object.function-inherits", [fn, prototype], r)];
   const yes: Arm = (s) => [booleanConst(true, s)];
   // Function.prototype's own [[Prototype]] is the root.
   const functionPrototype = (s: IrValueId): IrInstr[] => {
@@ -142,8 +144,7 @@ function functionChainAnswer(
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
   // exact while no function's chain reaches one of `FUNCTION_KINDS`' prototypes or %Function% further up: (#8167) a class
   // whose heritage is a generator function throws (no constructor), one that names `Function` as its heritage is
-  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one, and
-  // Object.setPrototypeOf of a function aborts
+  // refused at select (its `extends` clause), one of a held %GeneratorFunction% has that as its immediate one
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
   const parentTest = (id: string) => () =>
     identityTest(b, instr, id, prototype, (s) => {
