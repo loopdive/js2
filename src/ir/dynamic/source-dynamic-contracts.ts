@@ -73,8 +73,6 @@ import {
   type UnboundGlobalName,
   mayReadComputedKey,
   programGlobalNames,
-  type GlobalNamesByKey,
-  scriptVarOfRealmGlobal,
   globalMemberValues,
   unchangedGlobalMember,
   isGlobalPropertyWrite,
@@ -111,10 +109,9 @@ import {
   stripParens,
 } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
-import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
+import { varOfRealmGlobalRefusal } from "../realm/var-of-realm-global.js";
 import { scriptFunctionProperties } from "../realm/script-function-properties.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
-import { scriptVarEntries } from "../realm-library/demand.js";
 import { libraryGlobals, ownSources, partOf, programParts } from "../realm-library/program-parts.js";
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
 import { detachedGlobalFunctions } from "../realm/global-function-values.js";
@@ -972,14 +969,9 @@ export function programDynamicContracts(
   const sharedFunctionOwner =
     sharedFunctionInitializer ??
     (builtinCaller || needsSharedFunctions(imports, facts) ? sharedFunctionFallback : undefined);
-  const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
-    ownStartup,
-    sourceGoal,
-    own,
-    repeatedGlobals,
-    propertyVars ? [] : libraryGlobals(sourceFiles),
-    globalNames,
-  );
+  const scripts = ownStartup.filter((source) => sourceGoal(source) !== "module");
+  const unbacked = propertyVars ? [] : libraryGlobals(sourceFiles);
+  const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(scripts, own, repeatedGlobals, unbacked, globalNames);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -1298,41 +1290,6 @@ function landsInCarrier(
   // Behind a literal spread the argument's place is not the parameter's.
   const parameter = callee.parameters[countedArguments(parent.arguments)?.indexOf(value) ?? -1];
   return parameter !== undefined && sourceDynamicParameter(checker, policy, callee, parameter)?.kind === "dynamic";
-}
-
-/**
- * Refuses by the name of a script `var` that binds a global of the realm: (#7354 G1) a bare one the realm serves, which
- * the top level owns, or (#8718) the early read of any, which its function owns. (#8373) And a `var` of a name in
- * `unbacked`, the libraries' globals where no script variable is a property, (#8679) or one without a value of a
- * built-in the global object stores for a key code may write: the `var`'s home and the property are one binding.
- */
-function varOfRealmGlobalRefusal(
-  startupSources: readonly ts.SourceFile[],
-  goalOf: ReturnType<typeof planSourceGoal>,
-  sources: readonly ts.SourceFile[],
-  repeated: RepeatedGlobals,
-  unbacked: readonly string[],
-  { live }: GlobalNamesByKey,
-): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
-  const scripts = startupSources.filter((source) => goalOf(source) !== "module");
-  const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
-  const propertyVar = scripts
-    .flatMap(scriptVarEntries)
-    .find(({ name }) => unbacked.includes(name.text) || live.has(name.text));
-  return (declaration, aborted) => {
-    const bare = declaration ? undefined : (scriptVarOfRealmGlobal(sources, repeated) ?? propertyVar)?.name;
-    const name = bare ?? earlyRead(declaration, aborted);
-    if (!name) return;
-    const text = name.getText();
-    throw ownRefusal(
-      new IrUnsupportedError(
-        "type-resolution-unsupported",
-        "build",
-        `script var '${text}' binds the global's existing ${text}, which this path does not read through it`,
-      ),
-      name,
-    );
-  };
 }
 
 /**

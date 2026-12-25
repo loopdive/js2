@@ -1237,7 +1237,9 @@ function globalObjectKeys(
     readsNames ||
     bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
     startup.some((plan) => plan.readsUnstoredGlobalKey);
-  if (stored.length || readsUnstored || bindingKeys.length) held.add(GLOBAL_OBJECT_ID);
+  // (#8781) Another realm's entry answers its copy of the global object.
+  const makesRealms = uses.some(({ feature }) => feature === "js.object.create-realm");
+  if (stored.length || readsUnstored || bindingKeys.length || makesRealms) held.add(GLOBAL_OBJECT_ID);
   if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
