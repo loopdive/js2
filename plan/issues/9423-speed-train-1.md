@@ -56,9 +56,8 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
 
 - **Web 1 (#9421)**: one test each in `test262-prepared-entry.test.ts`; both stay.
 - **Eval 1 (#9422)**: `receivesGlobalObject` with the literal functions beside this branch's `receivesObject`; `holdsScalar` stays;
-  `addGlobals` takes the block functions' `var`s. `scriptVarProperties` lost two helpers and is below the size limit.
+  `addGlobals` takes the block functions' `var`s. `scriptVarProperties` lost a helper and is below the size limit.
 - **Built-ins 1 (#9419)** with eval 1: `globalPropertyStorage` replaces `updatedScriptProperty`, which did the same.
   `ordinaryCreate` keeps the one test for an ordinary prototype (#9328), and its other arm links a proxy as #9419 does. The held
   globals count a member of a script's `this` (#9422) and a member that `globalThis` itself is asked for (#9345).
-  Both together also store a global function's bare name (`parseInt = 12`), which #9419 alone refuses: its refusal row is now
-  two rows that agree with Node.
+- **Texts and JSON (#9434)**, which holds the web, eval and small PRs: its own answers to the same conflicts are taken.

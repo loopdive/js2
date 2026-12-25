@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8980) The JavaScript form of a TypeScript program, with the way back to the places of its source. */
 import type { MultiTypedAST } from "../checker/index.js";
-import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import { ts } from "../ts-api.js";
 import { STARTUP_STATEMENT } from "../value-bridge-handles.js";
 import { type EditedText, editText, type Place, type TextEdit } from "./edited-text.js";

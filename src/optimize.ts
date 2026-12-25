@@ -3,8 +3,8 @@
  * Post-processing pass using Binaryen's wasm-opt optimizer.
  *
  * Tries two strategies in order:
- * 1. The `binaryen` npm package (if installed as an optional peer dependency)
- * 2. A system `wasm-opt` binary on PATH
+ * 1. A `wasm-opt` executable, see `wasm-opt-path.ts` for which one
+ * 2. The `binaryen` npm package in this process (an optional peer dependency)
  *
  * If neither is available, returns the original binary unchanged and emits a warning.
  *
@@ -33,6 +33,8 @@ import { withFullInliningBudget } from "./emit/inlining-budget.js";
 import { emittedFunctionBodies } from "./wasm/code-immediates.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
+import { getSyncNodeLoader } from "./env.js";
+import { resolveWasmOptPath } from "./wasm-opt-path.js";
 
 export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
@@ -51,85 +53,16 @@ let _nodeImports: NodeImports | null = null;
 
 const _wasmOptCompactImportsSupport = new Map<string, boolean>();
 
-// #6478 — resolving the wasm-opt executable costs a `which` spawn plus, when
-// that misses, a `--version` spawn of binaryen's bundled `bin/wasm-opt` (a
-// 10 MB Node script: ~290 ms measured on a 4-core container). `wasmOptPath`
-// used to be a per-call local, so every compile in a pooled process paid it
-// again. Memoise it keyed by `process.env.PATH`: the resolution depends on
-// nothing else, and a changed PATH (tests swap in a fake wasm-opt; a host may
-// install one mid-process) must re-probe rather than serve a stale answer.
-// `path: null` = probed under that PATH and no usable binary.
-let _resolvedWasmOptPath: { envPath: string | undefined; path: string | null } | undefined;
-
-async function getNodeImports() {
-  if (_nodeImports) return _nodeImports;
-  const [cp, fs, path, os] = await Promise.all([
-    import("node:child_process"),
-    import("node:fs"),
-    import("node:path"),
-    import("node:os"),
-  ]);
-  _nodeImports = {
-    execFileSync: cp.execFileSync,
-    writeFileSync: fs.writeFileSync,
-    readFileSync: fs.readFileSync,
-    rmSync: fs.rmSync,
-    mkdtempSync: fs.mkdtempSync,
-    join: path.join,
-    tmpdir: os.tmpdir,
-  };
-  return _nodeImports;
-}
-
-// Sync fallback for Node.js environments (avoids changing the public API).
-// `require` is undefined inside ESM modules, and Vite/Rollup will refuse to
-// resolve bare `require("node:child_process")` in browser bundles. Detect a
-// Node-like runtime and use `createRequire` to materialize a CJS `require`
-// for the four built-in modules we need. #1580: the previous body silently
-// returned null in ESM contexts, which made `optimize: true` fall through to
-// the "wasm-opt not available" warning even when the binary was on PATH.
+/** The Node modules this file needs, or null in a browser. Never a static import: the playground bundles this file. */
 function getNodeImportsSync() {
   if (_nodeImports) return _nodeImports;
-  // Bail in browser-like contexts. `optimizeBinary` should only be invoked
-  // from Node code paths; the async variant handles browser playgrounds.
-  if (typeof process === "undefined" || !process.versions || !process.versions.node) {
-    return null;
-  }
+  const load = getSyncNodeLoader();
+  if (!load) return null;
   try {
-    // #1580: the previous body used `require("node:child_process")` directly,
-    // which is a ReferenceError in ESM. That made `optimize: true` always
-    // fall through to the "wasm-opt not available" warning when called from
-    // any ESM caller (including `tsx` runs and the scripts/ benchmark
-    // generators) even when wasm-opt was on PATH. Use `node:module`'s
-    // synchronous `createRequire` via `process.getBuiltinModule` (Node ≥ 22)
-    // so the same code path works in CJS hosts, ESM hosts, and esbuild
-    // bundles. Vite/Rollup won't statically follow the dynamic getter, so
-    // browser bundles still tree-shake this whole function away (it's
-    // gated on `process.versions.node` above).
-    // Build a synchronous `require` via Node's built-in
-    // `node:module#createRequire`. We must reach `node:module` without using
-    // `require()` itself (it's a ReferenceError in ESM). Node ≥ 22 exposes
-    // `process.getBuiltinModule` for synchronous access to a built-in
-    // module — that's the only primitive that works in both CJS and ESM
-    // hosts without falling back to `eval`, and it's available in every
-    // Node version this project supports.
-    let req: NodeRequire | undefined;
-    const getBuiltin = (process as unknown as { getBuiltinModule?: (name: string) => unknown }).getBuiltinModule;
-    if (typeof getBuiltin === "function") {
-      const moduleNs = getBuiltin("node:module") as typeof import("node:module") | undefined;
-      if (moduleNs && typeof moduleNs.createRequire === "function") {
-        // Anchor the require resolver at the project root (process.cwd).
-        // We don't depend on `import.meta.url` here — synchronous code can
-        // run in either CJS or ESM, and the resolver only needs a starting
-        // directory to walk node_modules from.
-        req = moduleNs.createRequire(`file://${process.cwd()}/`);
-      }
-    }
-    if (!req || typeof req !== "function") return null;
-    const cp = req("node:child_process") as typeof import("node:child_process");
-    const fs = req("node:fs") as typeof import("node:fs");
-    const path = req("node:path") as typeof import("node:path");
-    const os = req("node:os") as typeof import("node:os");
+    const cp = load("node:child_process") as typeof import("node:child_process");
+    const fs = load("node:fs") as typeof import("node:fs");
+    const path = load("node:path") as typeof import("node:path");
+    const os = load("node:os") as typeof import("node:os");
     _nodeImports = {
       execFileSync: cp.execFileSync,
       writeFileSync: fs.writeFileSync,
@@ -701,75 +634,6 @@ function optimizeWithBinaryenModule(
   }
 }
 
-/**
- * Resolve the wasm-opt executable, memoised per process (#6478).
- *
- * Priority order:
- *   1. PATH lookup via `which` (covers system installs and npx-launched
- *      processes where node_modules/.bin is already on PATH).
- *   2. The `binaryen` npm package's bundled `bin/wasm-opt`. This is the
- *      common case for any project that lists `binaryen` as an (optional)
- *      dependency — it always ships a platform-appropriate binary. #1580:
- *      without this fallback `node script.mjs` (no npx) reaches optimize
- *      but `which` returns "not found", and we silently skip optimization.
- *
- * The `--version` probe on the binaryen candidate is kept — it is what proves
- * the candidate is runnable — but it now runs once per process instead of
- * once per compile (it spawns a 10 MB Node script: ~290 ms).
- */
-function resolveWasmOptPath(n: NodeImports): string | null {
-  const envPath = typeof process !== "undefined" ? process.env?.PATH : undefined;
-  if (_resolvedWasmOptPath !== undefined && _resolvedWasmOptPath.envPath === envPath) {
-    return _resolvedWasmOptPath.path;
-  }
-
-  let wasmOptPath: string | undefined;
-  try {
-    const p = n.execFileSync("which", ["wasm-opt"], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    if (p) wasmOptPath = p;
-  } catch {
-    // not on PATH — try the binaryen package below
-  }
-  if (!wasmOptPath) {
-    // Resolve binaryen's bin/wasm-opt via Node's module resolver so this
-    // works regardless of the caller's cwd.
-    try {
-      // Get a sync require we can use to resolve packages — same
-      // `process.getBuiltinModule` path as `getNodeImportsSync`. Works in
-      // both CJS and ESM hosts without relying on `eval` or a lexical
-      // `require` binding.
-      let req: NodeRequire | undefined;
-      const getBuiltin = (process as unknown as { getBuiltinModule?: (name: string) => unknown }).getBuiltinModule;
-      if (typeof getBuiltin === "function") {
-        const moduleNs = getBuiltin("node:module") as typeof import("node:module") | undefined;
-        if (moduleNs && typeof moduleNs.createRequire === "function") {
-          req = moduleNs.createRequire(`file://${process.cwd()}/`);
-        }
-      }
-      if (req && typeof req.resolve === "function") {
-        // `binaryen/package.json` resolves cleanly even when binaryen is a
-        // peer/optional dep with an ESM-only main entry. From there derive
-        // the bin path.
-        const pkgJsonPath = req.resolve("binaryen/package.json");
-        const wasmOptCandidate = n.join(pkgJsonPath, "..", "bin", "wasm-opt");
-        // Probe by spawning --version (don't fs.access; that's an extra
-        // sync system call and execFileSync below will surface a clear
-        // error if the file is missing).
-        n.execFileSync(wasmOptCandidate, ["--version"], {
-          stdio: ["ignore", "ignore", "ignore"],
-          timeout: 5_000,
-        });
-        wasmOptPath = wasmOptCandidate;
-      }
-    } catch {
-      // resolution or probe failed — fall through to "not available"
-    }
-  }
-
-  _resolvedWasmOptPath = { envPath, path: wasmOptPath ?? null };
-  return _resolvedWasmOptPath.path;
-}
-
 // (#4157 entry 31) 600s, was 60s: acorn-scale modules with the inline caches
 // enabled exceed 60s under -O4, and a timeout silently shipped the UNOPTIMIZED
 // binary — measured as a phantom +57% size.
@@ -968,7 +832,7 @@ function optimizeWithSystemBinary(
   const n = getNodeImportsSync();
   if (!n) return null; // Not in Node.js environment (browser)
 
-  const wasmOptPath = resolveWasmOptPath(n);
+  const wasmOptPath = resolveWasmOptPath();
   if (!wasmOptPath) return null;
 
   // Binaryen 132 added compact imports to --all-features. Capability-probe
