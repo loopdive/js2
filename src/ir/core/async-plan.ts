@@ -101,6 +101,10 @@ export interface IrAsyncState {
  * generator plan, a `return(v)` delivered at a resume inside the region enters the `returnEntry` of the innermost
  * handler that has one (a `finally`, which runs before the generator completes), binding `v`; with none, the generator
  * completes with `v`.
+ *
+ * `live` are the values the catch entry needs beside the thrown one. A frame keeps them where a suspend's are, written
+ * as they are defined: from locals, each would reach the entry over the exception edge of every call in the region, and
+ * an engine's compile time grows with their product.
  */
 export interface IrAsyncHandler {
   readonly id: IrAsyncHandlerId;
@@ -108,6 +112,7 @@ export interface IrAsyncHandler {
   readonly entry: IrAsyncStateId;
   readonly returnEntry?: IrAsyncStateId;
   readonly parent: IrAsyncHandlerId | null;
+  readonly live: readonly IrValueId[];
 }
 
 interface IrSuspendBase {
@@ -224,9 +229,11 @@ export function handlerReturnEntry(
   )?.returnEntry;
 }
 
-/** (#8137) The states a native frame enters from a suspend, which restore what the suspend kept. */
+/** (#8137) The states a native frame enters from its fields, which restore what is kept there. */
 export interface FrameEntries {
-  /** Each state a resume or a `return(v)` enters, with the live values of the suspends that enter it. */
+  /** The states a resume or a `return(v)` enters. */
+  readonly resumed: ReadonlySet<IrAsyncStateId>;
+  /** Each state so entered with the live values of the suspends that enter it, each catch entry with its handler's. */
   readonly restores: ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>>;
   /** Each resumed state at which a `return(v)` enters a return entry, and that entry. */
   readonly returnTo: ReadonlyMap<IrAsyncStateId, IrAsyncStateId>;
@@ -238,6 +245,7 @@ export function frameEntries(plan: IrAsyncPlan): FrameEntries {
   const handlers = new Map(plan.handlers.map((handler) => [handler.id, handler] as const));
   const states = new Map(plan.states.map((state) => [state.id, state] as const));
   const restores = new Map<IrAsyncStateId, Set<IrValueId>>();
+  const resumed = new Set<IrAsyncStateId>();
   const returnTo = new Map<IrAsyncStateId, IrAsyncStateId>();
   const unsupported: IrAsyncStateId[] = [];
   const restoreAt = (state: IrAsyncStateId, live: readonly IrValueId[]): void => {
@@ -245,25 +253,30 @@ export function frameEntries(plan: IrAsyncPlan): FrameEntries {
     for (const value of live) restore.add(value);
     restores.set(state, restore);
   };
+  const resumeAt = (state: IrAsyncStateId, live: readonly IrValueId[]): void => {
+    resumed.add(state);
+    restoreAt(state, live);
+  };
+  for (const { entry, live } of plan.handlers) restoreAt(entry, live);
   for (const { id, terminator } of plan.states) {
     if (terminator.kind !== "suspend") continue;
     const next = states.get(terminator.resume.state);
     if (next?.resume?.source !== "fulfilled" || next.resume.value !== terminator.resume.value) unsupported.push(id);
-    restoreAt(terminator.resume.state, terminator.live);
+    resumeAt(terminator.resume.state, terminator.live);
     const returned = handlerReturnEntry(handlers, next?.handler);
     if (returned === undefined) continue;
     returnTo.set(terminator.resume.state, returned);
-    restoreAt(returned, terminator.live);
+    resumeAt(returned, terminator.live);
   }
-  return { restores, returnTo, unsupported };
+  return { resumed, restores, returnTo, unsupported };
 }
 
 /**
  * (#8137) Whether a frame binds `state`'s resumed value: a suspend enters each resume state but a catch entry, which
- * continues the activation that threw, whose values are still in its locals.
+ * continues the activation that threw.
  */
 export function frameBindsResume(state: IrAsyncState, entries: FrameEntries): boolean {
-  return !state.resume || (state.resume.source === "rejected") !== entries.restores.has(state.id);
+  return !state.resume || (state.resume.source === "rejected") !== entries.resumed.has(state.id);
 }
 
 export interface IrAsyncGotoTerminator {

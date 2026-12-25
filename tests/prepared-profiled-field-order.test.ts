@@ -156,6 +156,9 @@ it("declines mutable seeds and fails closed at a reference boundary", () => {
   expect(orderProfiledFields(mod, profile())).toBe(mod);
   mod.globals[0]!.mutable = false;
   mod.exports.push({ name: "view", desc: { kind: "global", index: 2 } });
+  expect(orderProfiledFields(mod, profile())).not.toBe(mod);
+  mod.tags.push({ name: "thrown", typeIdx: mod.types.push({ kind: "func", params: [eq], results: [] }) - 1 });
+  mod.exports.push({ name: "thrown", desc: { kind: "tag", index: 0 } });
   expect(orderProfiledFields(mod, profile())).toBe(mod);
 });
 

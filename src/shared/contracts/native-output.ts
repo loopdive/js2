@@ -71,9 +71,13 @@ function thrownSlots(
 export const thrownKinds = (exports: Exports | undefined, payload: unknown): string[] =>
   thrownSlots(exports, payload, [0, 1])?.filter((text) => text !== undefined) ?? [];
 
-/** (#9346) `Name: message`, or the thrown string, from a module of the IR path, which has no `__exn_render_prepare`. */
+/**
+ * (#9346) `Name: message`, or the thrown string, from a module of the IR path, which has no `__exn_render_prepare`.
+ * (#9509) An error without a `name` is called by its constructor's: test262's `Test262Error` has only that one.
+ */
 export function irThrownText(exports: Exports | undefined, payload: unknown): string | null {
   if (exports?.__exn_render_prepare) return null;
-  const [text, name, message] = thrownSlots(exports, payload, [3, 0, 2]) ?? [];
+  const [text, ownName, message, constructorName] = thrownSlots(exports, payload, [3, 0, 2, 1]) ?? [];
+  const name = ownName ?? constructorName;
   return text ?? (name === undefined && message === undefined ? null : `${name ?? "Error"}: ${message ?? ""}`);
 }

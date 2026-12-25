@@ -122,8 +122,8 @@ function verifyPhysicalSnapshot(before: ReturnType<typeof physicalSnapshot>, res
 
 function artifacts(source: string, backend: Backend): ArtifactResult {
   const result = runPreparedIrPipelinePresentation(input({ "./entry.ts": source }, backend));
-  expect(result.kind, JSON.stringify(result)).toBe("artifacts");
-  if (result.kind !== "artifacts") throw new Error("genuine Boolean presentation was refused");
+  if (result.kind !== "artifacts")
+    throw new Error(`genuine Boolean presentation was refused: ${JSON.stringify(result)}`);
   expect(result.artifacts.success, JSON.stringify(result.artifacts.errors)).toBe(true);
   expect(result.artifacts.errors).toEqual([]);
   expect(WebAssembly.validate(new Uint8Array(result.artifacts.binary))).toBe(true);
@@ -400,7 +400,8 @@ describe("#3525 genuine prepared Boolean materialization boundary", () => {
           type: "boolean",
         })),
       );
-      expect(result.startup).toEqual({ kind: "none", hasTopLevelStatements: false });
+      // (#9058) The name `__proto__` brings Object.prototype's accessor, which the start puts in place.
+      expect(result.startup).toMatchObject({ kind: "wasm-start" });
     });
     const TYPED_VALUE = "read as a value has a typed parameter";
     const UNSUPPORTED_TYPE = "unsupported type in Phase 1 (bad)";

@@ -1,10 +1,11 @@
 ---
 id: 6906
 title: "Extract generic string operations from the IR lowering dispatcher"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-07
-updated: 2026-10-07
+updated: 2026-12-25
 assignee: ttraenkler/codex-ir-string-independent-architecture-20261007
 branch: codex/6865-string-independent-architecture-20261007
 priority: high
@@ -381,3 +382,7 @@ not refresh or overwrite that main change; root reviews subsequent
 integration independently. All original failed/baseline receipts remain
 historical, the normal signed checkpoint remains subject to root review,
 and publication/queue admission remains root-controlled.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 6578 (`e02ed67eb9`, 2026-10-07).

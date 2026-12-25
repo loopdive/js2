@@ -1,10 +1,11 @@
 ---
 id: 7514
 title: "Legacy argument handling reads a shadowed `undefined` as the global (`x === undefined`, `g(undefined)`)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-30
+updated: 2026-12-25
 priority: low
 horizon: s
 task_type: bug
@@ -46,3 +47,7 @@ Route each site through #7439's `undefinedReadOf(id) !== "shadowed"`, in the sam
 
 1. Both programs above give node's answers on gc and standalone, default and legacy.
 2. Unshadowed programs are byte-identical on a test262 sample.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7514.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

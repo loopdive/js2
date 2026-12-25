@@ -1,7 +1,9 @@
 ---
 id: 7737
 title: "Bind this on named calls through the Prepared dispatcher"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-12-03
 assignee: ttraenkler/codex
 priority: high
@@ -32,3 +34,7 @@ The source and runtime must share one dispatch route, one ToObject conversion
 and one String index guard for constant and computed accesses. Keep the
 existing size budgets and check that ordinary and shadowing properties remain
 readable and writable when an implicit wrapper is possible.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7981 (`a364d3aed6`, 2026-12-08).

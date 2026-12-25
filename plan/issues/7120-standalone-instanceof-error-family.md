@@ -1,7 +1,9 @@
 ---
 id: 7120
 title: "Standalone generic instanceof misses Error-family membership (a native error is not `instanceof Error` through a dynamic target)"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 assignee: ttraenkler/session-d
 created: 2026-10-22
 sprint: current
@@ -113,3 +115,7 @@ No status flips, and no changed failure reason in any of the 150 files. The fix 
   every file of the error-related directories plus a random sample. No
   regression.
 - Node-compared tests.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `5d5e2b078e` (2026-11-06).

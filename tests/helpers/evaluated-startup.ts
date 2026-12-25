@@ -145,13 +145,13 @@ export function describeEvaluatedStartup(target: Backend): void {
       );
       expect(startsAtRunTime).toBe(true);
     });
-    it("leaves a string of many pieces that is larger than the program", async () => {
+    it("leaves a string that is larger than the program", async () => {
       const { binary, startsAtRunTime } = await compile(
-        `let a = ""; for (let i = 0; i < 9000; i++) a += String.fromCharCode(97 + (i % 26)); function run() { return a.length; }`,
+        `let a = ""; for (let i = 0; i < 90000; i++) a += String.fromCharCode(97 + (i % 26)); function run() { return a.length; }`,
         target,
       );
       expect(startsAtRunTime).toBe(true);
-      expect(instantiate(binary)()).toBe(9000);
+      expect(instantiate(binary)()).toBe(90000);
     });
     it("copies without end", async () => {
       const { startsAtRunTime } = await compile(

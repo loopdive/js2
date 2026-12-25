@@ -1,10 +1,10 @@
 ---
 id: 4527
 title: "axios: class rest dispatch bridge is fixed; finish the remaining dynamic callback ABI"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-16
-updated: 2026-08-26
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -493,3 +493,7 @@ original `settle` rows and both original `spread` rows. All **33/33 selected
 modules compile and validate**. Separately, **414 registrations in 16 deferred
 files** remain unavailable infrastructure and are not included in the 231
 scored rows.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-26. The open points above are unchanged.

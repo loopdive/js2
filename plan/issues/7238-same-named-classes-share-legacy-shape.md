@@ -1,10 +1,11 @@
 ---
 id: 7238
 title: "Two same-named classes in one file still share one legacy shape (wrong value or trap); #4646 does not cover it"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-05
-updated: 2026-11-05
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -46,3 +47,7 @@ in one place, the class-name → emitted-name allocator, rather than at each use
 
 **Test:** `tests/equivalence/issue-7238-*.test.ts` with the three probes on 3
 lanes, asserting node's value.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7238.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

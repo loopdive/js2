@@ -829,6 +829,37 @@ admin-merging a few green low-risk PRs (repeated pushes to `main` rebuild
 all groups on fresh bases) — **not** a ruleset disable/re-enable, which can
 deepen the wedge. See the `project_dev_session_infra_gotchas` fix ladder.
 
+### The labels `priority` and `queue-check` (#9498)
+
+**`priority`** — while an open PR carries it, `auto-enqueue` leaves every other PR
+that conflicts with it out of the queue (#9579: a real merge conflict between the
+two heads; sharing a file is not enough). All other PRs keep landing, and labelled
+PRs go first. The log of the sweep names the PR waited for:
+`skip (waits-for-priority:#9337 (they conflict; shared: …))`.
+
+- It counts while the PR is **open**, also as a draft or on `hold`: a PR that fell out
+  of the queue is overtaken exactly then. Take the label off a PR that is not
+  going to land soon.
+- To push to a queued PR, set `hold` (it takes the PR out of the queue) instead of
+  closing it: a closed PR holds nobody back.
+- It does not remove PRs that are queued already, and an enqueue by hand is not checked.
+
+**`queue-check`** — runs the queue's own checks on a PR before it is queued: `CI` with
+every ratchet and changed test file, and test262 against main as the queue compares
+it. `scripts/queue-check.mjs` merges the PR into the current main on the branch
+`queue-check/<PR>` and starts both workflows there. The results are the statuses
+`queue check: CI` and `queue check: test262` on the PR's head. The label comes off at once;
+set it again for another check.
+
+- Set it **while the PR is a draft or on `hold`**, so that it is not queued meanwhile.
+  Pending or red statuses also keep `auto-enqueue` away until the next push.
+- A check takes as many runners as one queue entry (about 260 runner-minutes), so
+  use it for a PR that combines others or changes much of the compiler.
+- GitHub lets no workflow token push a changed workflow file. For such a PR run
+  `node scripts/queue-check.mjs start <PR>` with your own login; a cloud session may not do
+  it (its GitHub proxy refuses to create branches and statuses).
+- It proves the state it tested. The queue still tests the final merge.
+
 ### `needs-manual-enqueue` — a PR that will never auto-enqueue (#3584)
 
 `mergeStateStatus` is computed **relative to the querying token**. `BLOCKED`

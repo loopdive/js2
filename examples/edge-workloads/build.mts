@@ -77,11 +77,22 @@ const binaryen = (tool: string, ...args: string[]): string =>
     maxBuffer: 2 ** 30,
   });
 
-/** Joins the compiled `program` and `shopify/adapter.wat` to one module that exports only `run`. */
-function linkFunction(program: string, output: string): void {
-  const [adapter, merged, text] = ["adapter.wasm", "merged.wasm", "merged.wat"].map((name) => `${output}.${name}`);
-  binaryen("wasm-as", join(HERE, "shopify/adapter.wat"), "-o", adapter!);
-  binaryen("wasm-merge", program, "program", adapter!, "adapter", "-o", merged!);
+/** What joins a program of a target to Shopify, next to it in `shopify/`: later parts call earlier ones. */
+const ADAPTERS: Record<Target, readonly string[]> = {
+  standalone: ["adapter"],
+  linear: ["memory-texts", "adapter"],
+};
+
+/** Joins the compiled `program` and its target's `ADAPTERS` to one module that exports only `run`. */
+function linkFunction(program: string, target: Target, output: string): void {
+  const [merged, text] = ["merged.wasm", "merged.wat"].map((name) => `${output}.${name}`);
+  let joined = program;
+  for (const part of ADAPTERS[target]) {
+    const adapter = `${output}.${part}.wasm`;
+    binaryen("wasm-as", join(HERE, "shopify", `${part}.wat`), "-o", adapter);
+    binaryen("wasm-merge", joined, "program", adapter, part, "-o", merged!);
+    joined = merged!;
+  }
   // The program's exports have done their part, and keep the optimizer from dropping what only they reach.
   const module = binaryen("wasm-dis", merged!).replace(/^ \(export "__.*\n/gm, "");
   writeFileSync(text!, module);
@@ -93,7 +104,7 @@ async function buildFunction(workload: string): Promise<void> {
   for (const target of TARGETS) {
     const program = `${outputOf(workload, target)}.program.wasm`;
     await compileTo(source, program, { target, optimize: true, prefer: "compact" });
-    linkFunction(program, `${outputOf(workload, target)}.wasm`);
+    linkFunction(program, target, `${outputOf(workload, target)}.wasm`);
   }
   // What Shopify's own build makes of the same file, up to the call of Javy (`bench.mts`).
   await bundle({

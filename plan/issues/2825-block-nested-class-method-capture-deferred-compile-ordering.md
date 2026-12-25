@@ -3,7 +3,9 @@ id: 2825
 title: "Bug C (class-method half, spec'd): block-nested class compiled eagerly, so captured-globals promotion never fires for an outer block-let"
 parent: 2818
 related: [2820, 2818, 2826, 2811, 2669, 1672]
-status: blocked
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-06-29
 priority: high
 feasibility: hard
@@ -272,3 +274,7 @@ Needs a **narrower** approach: a targeted promotion for the specific
 block-nested-class-capturing-a-block-`let` shape that does NOT re-order global
 class-body compile timing. Fix + diagnosis preserved on branch
 `issue-2825-class-method-capture` (head `2f835ee`); PR #2300 closed. → architect re-spec.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/2825.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

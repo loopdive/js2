@@ -1,10 +1,11 @@
 ---
 id: 3905
 title: "class instance fields: an uninitialized field reads null instead of undefined, and a deleted field still reads (as NaN) — both lanes"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -137,3 +138,7 @@ other assertions too, so the count is a **ceiling, not a yield**.
 `probe-field4.js` (driver `.tmp/3647/run.mts`, which calls `runTest262File` for
 host and standalone in turn). `probe-field4.js` prints the exact values quoted
 above through a `Test262Error` message channel.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3905.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

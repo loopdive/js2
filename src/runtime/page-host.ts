@@ -205,7 +205,10 @@ export class PageHost {
     const args = wires.map((wire) => this.fromProgram(wire));
     if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
     if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-    if (typeof receiver[member] !== "function") throw new TypeError(`${member} is not a function of the page's object`);
+    if (typeof receiver[member] !== "function") {
+      const owner = receiver === this.given ? "what the program has of its window" : "the page's object";
+      throw new TypeError(`${member} is not a function of ${owner}`);
+    }
     const value = this.toProgram(
       operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
     );
