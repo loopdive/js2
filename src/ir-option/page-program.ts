@@ -6,7 +6,6 @@ import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
 import type { JavaScriptProgram } from "./javascript-program.js";
-import { isGuarded, valueSymbol } from "./name-reads.js";
 import {
   CALLED_BY_PAGE,
   type LibraryPart,
@@ -15,18 +14,22 @@ import {
   pageLibrary,
   type PageNames,
 } from "./page-library.js";
+import { pageReads, type PageWarning } from "./page-reads.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
 
-export interface PageUse extends PageNames {
+/** What joins a program that needs its page. */
+interface JoinedPage extends PageNames {
   /** The page's globals that each file reads. */
   readonly files: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-const kindOf = (declaration: ts.Node): MemberKind => (ts.isMethodSignature(declaration) ? "method" : "property");
+export interface PageUse {
+  readonly joined?: JoinedPage;
+  readonly warnings: readonly PageWarning[];
+}
 
-const isAmbient = (declaration: ts.Declaration): boolean =>
-  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
+const kindOf = (declaration: ts.Node): MemberKind => (ts.isMethodSignature(declaration) ? "method" : "property");
 
 interface PageMember {
   readonly kind: MemberKind;
@@ -50,17 +53,18 @@ function pageMembers(library: ts.SourceFile): Map<string, PageMember> {
   return all;
 }
 
-/** The parts of the library that a program needs which uses what `declared` says, `texts` being its own. */
-function libraryParts(declared: readonly string[], texts: readonly string[]): Set<LibraryPart> {
+/** Adds the parts of the library that the page's declaration `text` calls for. */
+function addParts(parts: Set<LibraryPart>, text: string): void {
+  if (/\bPromise\b/.test(text)) parts.add("promises");
   // A stream stays an object of the page.
-  const hasBytes = (text: string): boolean =>
-    /\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""));
-  const parts = new Set<LibraryPart>();
-  if (texts.some((text) => /\binstanceof\b/.test(text))) parts.add("classes");
-  if (declared.some((text) => /\bPromise\b/.test(text))) parts.add("promises");
-  if ([...declared, ...texts].some(hasBytes)) parts.add("bytes");
-  return parts;
+  if (/\b(?:ArrayBuffer|Uint8Array)\b/.test(text.replace(/ReadableStream<.*>/g, ""))) parts.add("bytes");
 }
+
+/** Whether `node` reads a member of the window by the window's name. */
+const isOfWindow = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) &&
+  ts.isIdentifier(node.expression) &&
+  (node.expression.text === "window" || node.expression.text === "self");
 
 /** The name of the member that `node` reads or writes. */
 function memberName(node: ts.Node): ts.Identifier | ts.StringLiteralLike | undefined {
@@ -79,86 +83,39 @@ function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
 }
 
-/**
- * Answers what a name means as a global of the page: a name the realm has not, and whose value stays the same object,
- * because a program reads it once.
- */
-function pageGlobals(checker: ts.TypeChecker): (name: string) => ts.Symbol | undefined {
-  const known = new Map<string, ts.Symbol | undefined>();
-  const find = (name: string): ts.Symbol | undefined => {
-    if (GLOBAL_VALUE_NAMES.has(name)) return undefined;
-    const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
-    // A script's own declaration joins the library's.
-    const ofPage = global?.declarations?.find(isDomDeclaration);
-    const isOfPage = (declaration: ts.Declaration): boolean => isDomDeclaration(declaration) || isAmbient(declaration);
-    if (!ofPage || !global!.declarations!.every(isOfPage)) return undefined;
-    const { flags } = checker.getTypeOfSymbolAtLocation(global!, ofPage);
-    return flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection) ? global : undefined;
-  };
-  return (name) => {
-    if (!known.has(name)) known.set(name, find(name));
-    return known.get(name);
-  };
-}
+const isUint8 = (name: string): boolean => name === "ArrayBuffer" || name === "Uint8Array";
 
-/**
- * What the program uses of its page, or nothing when it needs none. A program that asks with `typeof` first runs
- * without a page too, so it only gets one with `forPage`.
- */
-export function pageUse({ sourceFiles, checker }: MultiTypedAST, forPage: boolean): PageUse | undefined {
-  const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
-  const globalOf = pageGlobals(checker);
-  let needed = forPage;
-  const readBy = (file: ts.SourceFile): Set<string> => {
-    const names = new Set<string>();
-    const visit = (node: ts.Node): void => {
-      if (ts.isIdentifier(node)) {
-        const global = globalOf(node.text);
-        if (global && valueSymbol(node, checker) === global) {
-          names.add(node.text);
-          needed ||= !isGuarded(node);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    return names;
-  };
-  const files = new Map(
-    own.map((file) => [file.fileName, readBy(file)] as const).filter(([, names]) => names.size > 0),
-  );
-  if (files.size === 0 || !needed) return undefined;
+/** What the program uses of its page, or nothing when it needs none. */
+export function pageUse(ast: MultiTypedAST, forPage: boolean): PageUse {
+  const { checker } = ast;
+  const own = ast.sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
+  const { files, globals, declarationOf, library, warnings } = pageReads(own, checker, forPage);
+  if (!library) return { warnings };
 
-  const [anyGlobal] = [...files.values()][0]!;
-  const all = pageMembers(globalOf(anyGlobal!)!.declarations!.find(isDomDeclaration)!.getSourceFile());
+  const all = pageMembers(library);
   const members = new Map<string, MemberKind>();
+  const realm = new Set<string>();
+  const parts = new Set<LibraryPart>();
   const visit = (node: ts.Node): void => {
-    const name = memberName(node);
-    // The name says what the member is, also where the checker does not know the object.
-    const kind =
-      name && (all.get(name.text)?.kind ?? (namesEntry(node, checker) || globalOf(name.text) ? "property" : undefined));
-    if (kind) members.set(name.text, kind);
+    const name = memberName(node)?.text;
+    if (name !== undefined) {
+      // The name says what the member is, also where the checker does not know the object.
+      const kind = all.get(name)?.kind ?? (namesEntry(node, checker) || declarationOf(name) ? "property" : undefined);
+      if (kind) members.set(name, kind);
+      else if (GLOBAL_VALUE_NAMES.has(name) && isOfWindow(node)) realm.add(name);
+    }
+    if (node.kind === ts.SyntaxKind.InstanceOfKeyword) parts.add("classes");
+    if (ts.isIdentifier(node) && isUint8(node.text)) parts.add("bytes");
     ts.forEachChild(node, visit);
   };
   own.forEach(visit);
-  const globals = new Set([...files.values()].flatMap((names) => [...names]));
-  const declared = [
-    ...[...members.keys()].map((name) => all.get(name)?.declared ?? ""),
-    ...[...globals].flatMap((name) =>
-      globalOf(name)!
-        .declarations!.filter((of) => isDomDeclaration(of) && !ts.isInterfaceDeclaration(of))
-        .map((of) => of.getText()),
-    ),
-  ];
-  const parts = libraryParts(
-    declared,
-    own.map(({ text }) => text),
-  );
-  return { files, globals, members, parts };
+  for (const name of members.keys()) addParts(parts, all.get(name)?.declared ?? "");
+  for (const name of globals) addParts(parts, declarationOf(name)!.getText());
+  return { warnings, joined: { files, globals, members, realm, parts } };
 }
 
 /** Joins the page library to the program. */
-export function joinPage({ files, nameOf }: JavaScriptProgram, use: PageUse): void {
+export function joinPage({ files, nameOf }: JavaScriptProgram, use: JoinedPage): void {
   for (const [file, globals] of use.files) {
     const names = [...globals].map((name) => `${pageGlobal(name)} as ${name}`).join(", ");
     // Behind the program's own text, whose lines stay where they are.

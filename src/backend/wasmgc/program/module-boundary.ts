@@ -10,16 +10,16 @@
 //                    state = STARTED; call each start-up unit in order; state = EVALUATED
 //   entry of f       if state != EVALUATED: __module_closed()
 //                    f(arguments...)
-//   entry of the page's calls (#9298), which start-up can cause: closed only while state == FRESH
+//   entry that opens at the start (#9298): closed only while state == FRESH
 //   __module_closed  unreachable
 //
-// A start-up that throws or traps leaves STARTED, so from then on every entry and `__module_init` trap. Program code
+// A start-up that throws or traps leaves STARTED, so from then on `__module_init` and every entry trap, but for the
+// page's: a browser runs the handlers of a script that failed too. Program code
 // calls units directly and never passes an entry. The writers below are the readers' template: a reader accepts a
 // body only when rebuilding it from the functions it calls gives the same instructions.
 import { walkInstructionDag, walkInstructions } from "../../../wasm/model/instruction-walk.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
-import { CALL_BACK } from "../../../shared/contracts/page-abi.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   ExportableReservation,
@@ -35,8 +35,6 @@ import { importCount, physicalFunctionIndex } from "../../../wasm/physical/valid
 const FRESH = 0;
 const STARTED = 1;
 const EVALUATED = 2;
-/** The export the page calls answers from the start on: `button.click()` in start-up code runs its handler. */
-const opensAtStart = (exportName: string): boolean => exportName === CALL_BACK;
 const NO_VALUES: PhysicalFunctionSignature = { params: [], results: [] };
 
 export interface ModuleBoundaryRequest {
@@ -45,9 +43,9 @@ export interface ModuleBoundaryRequest {
   readonly invocation: "wasm-start" | "deferred-export";
   /** Set when the module keeps its own life cycle: each unit the host may call, with the signature it was reserved with. */
   readonly exported?: readonly {
-    readonly name: string;
     readonly unit: FunctionReservation;
     readonly signature: PhysicalFunctionSignature;
+    readonly opensAtStart: boolean;
   }[];
 }
 
@@ -99,11 +97,11 @@ export function reserveModuleBoundary(tx: PhysicalModuleReservations, request: M
     );
     const closed = tx.reserveFunction("physical:module-boundary:closed", "__module_closed", NO_VALUES, "program");
     const entries = new Map<FunctionReservation, BoundaryEntry>();
-    for (const { name, unit, signature } of request.exported) {
+    for (const { unit, signature, opensAtStart } of request.exported) {
       if (entries.has(unit)) continue;
       const key = `physical:module-boundary:entry:${unit.key}`;
       const token = tx.reserveFunction(key, `${unit.object.name}:entry`, signature, "program");
-      entries.set(unit, { token, arity: signature.params.length, opensAtStart: opensAtStart(name) });
+      entries.set(unit, { token, arity: signature.params.length, opensAtStart });
     }
     guard = { state, closed, entries };
   }
@@ -169,14 +167,14 @@ export function startupAdapterCalls(
 }
 
 /**
- * The unit an entry calls, as a physical index: `undefined` unless the body is exactly the entry of `exportName`
- * written for `guard` and the entry has the unit's function type.
+ * The unit an entry calls, as a physical index: `undefined` unless the body is exactly the entry written for
+ * `guard` and `opensAtStart` and the entry has the unit's function type.
  */
 export function boundaryEntryTarget(
   module: PhysicalModuleStorage,
   fn: WasmFunction,
   guard: NonNullable<ModuleBoundaryReceipt["guard"]>,
-  exportName: string,
+  opensAtStart: boolean,
 ): number | undefined {
   const [closed, unit] = calledFunctions(fn.body);
   const refs = guardRefs(module, guard, closed);
@@ -184,9 +182,7 @@ export function boundaryEntryTarget(
   const arity = fn.body.filter((instruction) => instruction.op === "local.get").length;
   const target = physicalFunctionIndex(module, unit);
   const sameType = definedFunction(module, target)?.typeIdx === fn.typeIdx;
-  return sameType && sameBody(fn, entryBody(unit, { arity, opensAtStart: opensAtStart(exportName) }, refs))
-    ? target
-    : undefined;
+  return sameType && sameBody(fn, entryBody(unit, { arity, opensAtStart }, refs)) ? target : undefined;
 }
 
 /**

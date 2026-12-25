@@ -18,6 +18,7 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
+import type { PageWarning } from "./page-reads.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { otherResults } from "./result-types.js";
 
@@ -40,6 +41,12 @@ const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
 
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
   return { message, line: 1, column: 1, severity, file };
+}
+
+function warningRow({ at, message }: PageWarning): CompileError {
+  const source = at.getSourceFile();
+  const { line, character } = source.getLineAndCharacterOfPosition(at.getStart(source));
+  return { message, line: line + 1, column: character + 1, severity: "warning", file: source.fileName };
 }
 
 /** What the caller asked for and this path does not have. */
@@ -156,7 +163,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
 
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
-  const page = pageUse(ast, options.platform === "web");
+  const { joined: page, warnings } = pageUse(ast, options.platform === "web");
   if (page) joinPage(javaScript, page);
   const entry =
     page || ts.isExternalModule(ast.entryFile)
@@ -183,6 +190,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       ...lostExports(ast, targets),
       ...result.errors.map((error) => javaScript.locate(error)),
       ...unsupportedWarnings(result, program.entry),
+      ...warnings.map(warningRow),
     ],
     // The bridge adds a statement and exports of its own.
     hasMain: targets.some(({ exportName }) => exportName === "main"),

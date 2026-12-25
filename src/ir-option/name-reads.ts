@@ -2,6 +2,13 @@
 /** (#9177, #9298) What a name in the source stands for, for names whose value the host may have. */
 import { ts } from "../ts-api.js";
 
+/** Whether `name` stands in a type such as `typeof fetch`. */
+function isInTypeQuery(name: ts.Identifier): boolean {
+  let { parent }: ts.Node = name;
+  while (ts.isQualifiedName(parent)) parent = parent.parent;
+  return ts.isTypeQueryNode(parent);
+}
+
 /** What the identifier reads, or nothing where it only names a type, a member or a declaration. */
 export function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | "none" | undefined {
   const { parent } = name;
@@ -10,7 +17,8 @@ export function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Sy
     const ofGlobalObject = ts.isIdentifier(parent.expression) && parent.expression.text === "globalThis";
     return ofGlobalObject ? undefined : "none";
   }
-  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name)) return "none";
+  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name) || isInTypeQuery(name))
+    return "none";
   const symbol = checker.getSymbolAtLocation(name);
   return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }

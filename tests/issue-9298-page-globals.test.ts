@@ -4,6 +4,7 @@
 // backends.
 import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { compile } from "../src/index.js";
 import { build, run } from "./helpers/web-page.js";
 
 // A compile keeps the worker busy for seconds; its reports need a turn.
@@ -19,8 +20,23 @@ export function make(): string {
 }
 export function kinds(): string {
   const button: unknown = document.createElement("button");
-  return [button instanceof HTMLButtonElement, button instanceof HTMLInputElement, {} instanceof Node,
+  return [button instanceof HTMLButtonElement, button instanceof Element, button instanceof HTMLInputElement, {} instanceof Node,
     new Event("x") instanceof Event].join();
+}
+export function failures(): string {
+  let found = "";
+  try { document.querySelector("!!"); } catch (error) {
+    found += [error instanceof DOMException, (error as Error).name].join();
+  }
+  return found + (new RangeError("own") instanceof DOMException) + window.Math.max(1, 2);
+}
+export function random(): string {
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  return bytes.join();
+}
+export function leak(): void {
+  window.addEventListener("storage", (event) => { document.body.title = "area " + event.storageArea; });
 }
 export function store(): string {
   localStorage.setItem("a", "1");
@@ -66,7 +82,13 @@ describe.each(["standalone", "linear"] as const)("#9298 the globals of a page on
   const localStorage = new JSDOM("", { url: "https://example.test" }).window.localStorage;
   let page: ReturnType<typeof run>;
   beforeAll(async () => {
-    page = run(await build(PROGRAM, target), { fetch, localStorage, TextDecoder });
+    page = run(await build(PROGRAM, target), {
+      fetch,
+      localStorage,
+      TextDecoder,
+      // An object of the embedder's own.
+      crypto: { getRandomValues: (bytes: Uint8Array) => bytes.set([7, 8, 255]) },
+    });
   }, 120_000);
 
   it("makes events", () => {
@@ -74,7 +96,24 @@ describe.each(["standalone", "linear"] as const)("#9298 the globals of a page on
   });
 
   it("knows the classes of the page", () => {
-    expect(page.api.kinds!()).toBe("true,false,false,true");
+    expect(page.api.kinds!()).toBe("true,true,false,false,true");
+  });
+
+  it("tells the page's errors from the program's, and finds the realm in the window", () => {
+    expect(page.api.failures!()).toBe("true,SyntaxErrorfalse2");
+  });
+
+  it("takes back the bytes that the page wrote", () => {
+    expect(page.api.random!()).toBe("7,8,255");
+  });
+
+  it("does not hand over the storage of the page with an event", () => {
+    const { window, root, api } = page;
+    const other = new JSDOM("", { url: "https://example.test" }).window;
+    api.leak!();
+    const event = Object.assign(new window.Event("storage"), { storageArea: other.sessionStorage });
+    window.dispatchEvent(event);
+    expect(root.title).toBe("area null");
   });
 
   it("stores what the embedder's storage takes", () => {
@@ -109,15 +148,26 @@ it("#9298 gives a program that has the whole page all of its window", async () =
     window.name = "mine";
     sessionStorage.setItem("k", "v");
     return location.search + navigator.language + document.title;
+  }
+  export function stored(): string {
+    try { return "" + localStorage.getItem("a"); } catch (error) { return (error as Error).name; }
   }`;
-  const { api, window } = run(await build(source, "standalone"), {}, page);
+  const result = await build(source, "standalone");
+  const { api, window } = run(result, {}, page);
   expect(api.f!()).toBe("?b=cen-US");
   expect([window.name, window.sessionStorage.getItem("k")]).toEqual(["mine", "v"]);
+  expect(api.stored!()).toBe("null");
+  // A page without an origin has no storage, which only the program that reads it learns.
+  expect(run(result, {}, new JSDOM("<section></section>")).api.stored!()).toBe("SecurityError");
 });
 
 it("#9298 needs a page only where the program does not ask for it first", async () => {
   const source = 'export const f = (): string => (typeof window === "undefined" ? "none" : window.location.href);';
-  expect((await build(source, "standalone")).imports).toEqual([]);
+  const without = await compile(source, { ir: true, target: "standalone" });
+  expect(without.imports).toEqual([]);
+  expect(without.errors.map(({ message, line, column }) => [message, line, column])).toEqual([
+    [expect.stringMatching(/^The program asks for 'window' .* platform: "web" gives it one\.$/), 1, 74],
+  ]);
   expect((await build(source, "standalone", { platform: "web" })).imports).toHaveLength(1);
 });
 
@@ -130,4 +180,32 @@ it.each(["standalone", "linear"] as const)("#9298 runs a handler that start-up c
     export const seen = (): string => steps;`;
   const result = await build(source, target, { deferTopLevelInit: true });
   expect(run(result).api.seen!()).toBe("click;after");
+});
+
+it("#9298 leaves a script the names it declares, and a type its name", async () => {
+  const script = `class Node { constructor(value) { this.value = value; } }
+    const history = [1];
+    history.push(new Node(3).value);
+    if (history[1] !== 3) throw new Error("wrong");`;
+  const options = { ir: true, target: "standalone" } as const;
+  const result = await compile(script, { ...options, fileName: "a.js" });
+  expect(result.imports).toEqual([]);
+  new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+  const typed = await compile("export type F = typeof fetch; export const f = (): number => 2;", options);
+  expect(typed.imports).toEqual([]);
+});
+
+it("#9298 says which uses of a page's global it does not have", async () => {
+  const source = `export function f(): number {
+    location = "#x" as string & Location;
+    globalThis.document;
+    document.body.click();
+    return innerWidth;
+  }`;
+  const { errors } = await compile(source, { ir: true, target: "standalone" });
+  expect(errors.map(({ message, line }) => `${line}: ${message}`)).toEqual([
+    "2: This assignment does not reach the page. Write 'window.location' for the page's 'location'.",
+    "3: The IR path does not support 'globalThis.document' yet. Write 'document'.",
+    "5: The IR path does not support 'innerWidth' yet. Write 'window.innerWidth'.",
+  ]);
 });

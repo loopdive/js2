@@ -27,16 +27,25 @@ export interface PageNames {
   readonly globals: ReadonlySet<string>;
   /** The names that objects of a page have. */
   readonly members: ReadonlyMap<string, MemberKind>;
+  /** The realm's globals that the program reads as members of its window, such as `window.Math`. */
+  readonly realm: ReadonlySet<string>;
   readonly parts: ReadonlySet<LibraryPart>;
 }
 
 /** What only some programs need of the library, because each part brings much of the realm along. */
 export type LibraryPart = "classes" | "promises" | "bytes";
 
-const CLASSES = `  Object.defineProperty(member, Symbol.hasInstance, {
-    value: (value) => value instanceof PageObject && ask("instance", object.${B}id, name, toPage(value)),
+/** The page's errors arrive as the program's, but for the class that only the page has. */
+const CLASSES = {
+  method: `  Object.defineProperty(member, Symbol.hasInstance, {
+    value: (value) => value instanceof PageObject
+      ? ask("instance", object.${B}id, name, toPage(value))
+      : name === "DOMException" && value instanceof Error && value.${B}dom === true,
   });
-`;
+`,
+  error: `  if (dom) Object.defineProperty(error, "${B}dom", { value: true });
+`,
+};
 
 const PROMISES = `  if (value.p !== undefined)
     return new Promise((...settle) => ask("settle", value.p, ...settle.map(toPage)));
@@ -48,7 +57,15 @@ const BYTES = {
 `,
   fromPage: `  if (value.b !== undefined) return bufferOf(value.b, value.t);
 `,
+  /** The page writes into a copy of the bytes it is given. */
+  written: `  if (written) args.forEach((value, index) => { if (written[index] !== null) write(value, written[index]); });
+`,
   helpers: `
+function write(target, text) {
+  const bytes = target instanceof ArrayBuffer ? new Uint8Array(target) : target;
+  for (let index = 0; index < bytes.length; index++) bytes[index] = text.charCodeAt(index);
+}
+
 function textOf(bytes) {
   let text = "";
   for (let index = 0; index < bytes.length; index++) text += String.fromCharCode(bytes[index]);
@@ -57,13 +74,13 @@ function textOf(bytes) {
 
 function bufferOf(text, name) {
   const bytes = new Uint8Array(text.length);
-  for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
+  write(bytes, text);
   return name === "ArrayBuffer" ? bytes.buffer : bytes;
 }
 `,
 };
 
-export const pageLibrary = ({ globals, members, parts }: PageNames): string => `
+export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
 ${[...members].map(([name, kind]) => accessor(name, kind)).join("\n")}
@@ -73,16 +90,19 @@ const objects = [];
 const functions = [];
 const numbers = new Map();
 
-function call(object, name, args) {
-  return ask("call", object.${B}id, name, args.map(toPage));
+function run(operation, object, name, args) {
+  const { value, written } = exchange([operation, object.${B}id, name, args.map(toPage)]);
+${parts.has("bytes") ? BYTES.written : ""}  return fromPage(value);
 }
+
+const call = (object, name, args) => run("call", object, name, args);
 
 /** A function of the page, which may be a class. */
 function method(object, name) {
   const member = function (...args) {
-    return ask(new.target ? "new" : "call", object.${B}id, name, args.map(toPage));
+    return run(new.target ? "new" : "call", object, name, args);
   };
-${parts.has("classes") ? CLASSES : ""}  return member;
+${parts.has("classes") ? CLASSES.method : ""}  return member;
 }
 
 function objectOf(id) {
@@ -104,7 +124,7 @@ function toPage(value) {
   if (typeof value !== "object" || value === null) return value;
   if (value instanceof PageObject) return { o: value.${B}id };
   if (Array.isArray(value)) return value.map(toPage);
-  if (value instanceof Error) return { e: [String(value.name), String(value.message)] };
+  if (value instanceof Error) return { e: [String(value.name), String(value.message), false] };
 ${parts.has("bytes") ? BYTES.toPage : ""}  return { r: copyOf(value, toPage) };
 }
 
@@ -115,10 +135,12 @@ function copyOf(record, convert) {
 }
 
 ${parts.has("bytes") ? BYTES.helpers : ""}
-function errorOf([name, message]) {
-  const error = new (name === "TypeError" ? TypeError : Error)(String(message));
-  error.name = name;
-  return error;
+const errors = { TypeError, RangeError, SyntaxError };
+
+function errorOf([name, message, dom]) {
+  const error = new (errors[name] ?? Error)(String(message));
+  if (error.name !== name) error.name = name;
+${parts.has("classes") ? CLASSES.error : ""}  return error;
 }
 
 function fromPage(value) {
@@ -141,7 +163,9 @@ let waiting = 0;
 /** The compiler puts the import in place of a call of this. */
 function ${EXCHANGE_CALL}(unit) { return unit; }
 
-function ask(...request) {
+const ask = (...request) => fromPage(exchange(request).value);
+
+function exchange(request) {
   const text = JSON.stringify(request);
   for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(+text.charCodeAt(index));
   waiting++;
@@ -149,12 +173,13 @@ function ask(...request) {
   waiting--;
   let answer = "";
   for (let index = 0; index < length; index++) answer += String.fromCharCode(${EXCHANGE_CALL}(${unitAt(0)} - index));
-  const { value, error } = JSON.parse(answer);
-  if (error === undefined) return fromPage(value);
-  throw fromPage(error);
+  const reply = JSON.parse(answer);
+  if (reply.error !== undefined) throw fromPage(reply.error);
+  return reply;
 }
 
-${[...globals].map((name) => `export const ${pageGlobal(name)} = ask("get", ${WINDOW}, ${JSON.stringify(name)});`).join("\n")}
+${[...globals].map((name) => `export const ${pageGlobal(name)} = ask("global", ${JSON.stringify(name)});`).join("\n")}
+${realm.size > 0 ? `Object.assign(objectOf(${WINDOW}), { ${[...realm].join(", ")} });` : ""}
 
 function ${RUN_REALM_JOBS}() {}
 

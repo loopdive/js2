@@ -17,13 +17,12 @@ import {
 } from "../shared/contracts/page-abi.js";
 import type { DomCapabilityRoot } from "./dom-capability-adapter.js";
 import { hostError } from "./thrown-value.js";
+import { bytesOf, type Holder, isError, isHolder, isList, isRecord, tagOf, textOfBytes } from "./page-values.js";
 import { callsOutside, DomSubtree, setsOutside } from "./dom-containment.js";
 
 export type PageRoot = Element | ShadowRoot | Document | DomCapabilityRoot;
 
 export type PageGlobals = Readonly<Record<string, unknown>>;
-
-type Holder = Record<string, any>;
 
 export interface PageHostOptions {
   /** Without one the program has no `document`. */
@@ -35,12 +34,6 @@ export interface PageHostOptions {
   /** Runs after a call the page makes, which may have settled a promise that JavaScript waits for. */
   afterCall(exports: Record<string, Function>): void;
 }
-
-/** Lists the page keeps up to date; a program gets the entries of now, as an array. */
-const LISTS = new Set(["NodeList", "HTMLCollection", "DOMRectList", "FileList", "RadioNodeList"]);
-
-const isHolder = (value: unknown): value is Holder =>
-  value !== null && (typeof value === "object" || typeof value === "function");
 
 /** What the page's document makes for a program that lives in an element. A range, say, would reach around that. */
 const MAKERS = new Set([
@@ -58,10 +51,10 @@ const MAKERS = new Set([
  */
 const PART_OF_WINDOW = new RegExp(
   `^(?:${[
-    "[A-Z]\\w*(?:Element|Event|Observer)",
-    "Event|EventTarget|Node|Text|Comment|DocumentFragment|ShadowRoot|DOMException|Image|Option",
+    "(?:[A-Z]\\w*)?(?:Element|Event|Observer)",
+    "EventTarget|Node|Text|Comment|DocumentFragment|ShadowRoot|DOMException|Image|Option",
     "AbortController|Blob|FormData|Headers|TextDecoder|TextEncoder|URL|URLSearchParams",
-    "getComputedStyle|matchMedia|getSelection|performance|atob|btoa",
+    "getComputedStyle|matchMedia|performance|atob|btoa",
     "(?:add|remove)EventListener|(?:request|cancel)AnimationFrame|(?:set|clear)(?:Interval|Timeout)|queueMicrotask",
     "(?:inner|outer)(?:Height|Width)|devicePixelRatio|scroll[XY]",
   ].join("|")})$`,
@@ -71,36 +64,25 @@ const PART_OF_WINDOW = new RegExp(
 const MOVERS =
   /^(?:append|appendChild|prepend|insertBefore|insertAdjacentElement|replaceChild|replaceChildren|replaceWith|after|before)$/;
 
-/** Whether `value` is a record of data, such as parsed JSON, and no object with a class. */
-function isRecord(value: Holder): boolean {
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === null || Object.getPrototypeOf(prototype) === null;
+const DOCUMENT_NODE = 9;
+
+const isObject = (value: unknown): value is Holder => isHolder(value) && typeof value === "object";
+
+/** Stands for an object of the page that cannot be read, such as the storage of a page without an origin. */
+class Unreadable {
+  constructor(readonly reason: unknown) {}
 }
-
-const tagOf = (value: Holder): string => Object.prototype.toString.call(value).slice(8, -1);
-
-const isError = (value: Holder): boolean => tagOf(value) === "Error" || tagOf(value) === "DOMException";
-
-/** The bytes of a buffer, as `page-abi.ts` sends them. */
-function wireOfBytes(value: Holder, tag: string): Wire {
-  const view = value as Uint8Array;
-  const bytes = tag === "ArrayBuffer" ? new Uint8Array(value as ArrayBuffer) : view;
-  return { b: Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""), t: tag };
-}
-
-function bytesOf(text: string, tag: string): ArrayBuffer | Uint8Array {
-  const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
-  return tag === "ArrayBuffer" ? bytes.buffer : bytes;
-}
-
-const isList = (value: Holder): boolean => Array.isArray(value) || LISTS.has(tagOf(value));
 
 /** `document` for a program that lives in `root`. */
 function documentOf(root: PageRoot): Holder {
-  if ("body" in root) return root;
+  if (!("nodeType" in root) || root.nodeType === DOCUMENT_NODE) return root;
   const byId = (id: unknown): Element | null => root.querySelector(`[id=${JSON.stringify(String(id))}]`);
   return { body: root, getElementById: byId };
 }
+
+type CallRequest = Extract<PageRequest, readonly ["call" | "new", ...unknown[]]>;
+
+const isCall = (request: PageRequest): request is CallRequest => request[0] === "call" || request[0] === "new";
 
 export class PageHost {
   private readonly document: Holder | undefined;
@@ -109,6 +91,8 @@ export class PageHost {
   /** What the program finds in its window before all else. */
   private readonly given: Holder;
   private readonly body: Holder | undefined;
+  /** Whether the program has the page to itself. */
+  private readonly isWhole: boolean;
   private readonly part: DomSubtree | undefined;
   private readonly objects: Holder[] = [];
   private readonly numbers = new Map<Holder, number>();
@@ -123,6 +107,7 @@ export class PageHost {
 
   constructor(private readonly options: PageHostOptions) {
     const { root, globals = {} } = options;
+    this.isWhole = root !== undefined && "nodeType" in root && root.nodeType === DOCUMENT_NODE;
     if (root) {
       this.document = documentOf(root);
       this.body = this.document.body as Holder;
@@ -137,7 +122,8 @@ export class PageHost {
     this.given = Object.fromEntries(bound);
     this.window = window ?? this.given;
     Object.assign(this.given, { document: this.document, window: this.window, self: this.window });
-    this.objects.push(this.document ?? {}, this.window);
+    // What the embedder gives is the program's as it is.
+    this.objects.push(this.document ?? {}, this.window, ...Object.values(globals).filter(isObject));
     this.objects.forEach((object, number) => this.numbers.set(object, number));
   }
 
@@ -160,7 +146,7 @@ export class PageHost {
   private answer(request: PageRequest): PageReply {
     this.answering++;
     try {
-      return { value: this.perform(request) };
+      return isCall(request) ? this.run(request) : { value: this.perform(request) };
     } catch (error) {
       return { error: this.toProgram(error) };
     } finally {
@@ -168,8 +154,14 @@ export class PageHost {
     }
   }
 
-  private perform(request: PageRequest): Wire {
+  private perform(request: Exclude<PageRequest, CallRequest>): Wire {
     switch (request[0]) {
+      case "global":
+        try {
+          return this.read(WINDOW, request[1]);
+        } catch (error) {
+          return { o: this.numberOf(new Unreadable(error)) };
+        }
       case "settle": {
         const [, id, resolve, reject] = request;
         (this.object(id) as Promise<unknown>).then(this.fromProgram(resolve) as any, this.fromProgram(reject) as any);
@@ -183,12 +175,8 @@ export class PageHost {
         return this.finish(() => {
           throw this.fromProgram(request[1]);
         });
-      case "get": {
-        const [, id, member] = request;
-        const value = this.receiver(id, member)[member];
-        const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
-        return isMethod ? { o: id, m: member } : this.toProgram(value);
-      }
+      case "get":
+        return this.read(request[1], request[2]);
       case "set": {
         const [, id, member, value] = request;
         const receiver = this.receiver(id, member);
@@ -197,31 +185,30 @@ export class PageHost {
         receiver[member] = this.fromProgram(value);
         return null;
       }
-      case "call": {
-        const [, id, member, wires] = request;
-        const receiver = this.receiver(id, member);
-        const args = wires.map((wire) => this.fromProgram(wire));
-        if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
-        if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
-        if (typeof receiver[member] !== "function")
-          throw new TypeError(`${member} is not a function of the page's object`);
-        return this.toProgram(receiver[member](...args));
-      }
-      case "new": {
-        const [, id, member, wires] = request;
-        const made = this.receiver(id, member)[member];
-        return this.toProgram(
-          Reflect.construct(
-            made,
-            wires.map((wire) => this.fromProgram(wire)),
-          ),
-        );
-      }
       case "instance": {
         const [, id, member, value] = request;
         return this.fromProgram(value) instanceof this.receiver(id, member)[member];
       }
     }
+  }
+
+  private read(id: number, member: string): Wire {
+    const value = this.receiver(id, member)[member];
+    const isMethod = typeof value === "function" && !this.functionNumbers.has(value);
+    return isMethod ? { o: id, m: member } : this.toProgram(value);
+  }
+
+  private run([operation, id, member, wires]: CallRequest): PageReply {
+    const receiver = this.receiver(id, member);
+    const args = wires.map((wire) => this.fromProgram(wire));
+    if (receiver === this.body && callsOutside(member, args)) throw this.outside(member);
+    if (MOVERS.test(member) && args.includes(this.body)) throw this.outside(member);
+    if (typeof receiver[member] !== "function") throw new TypeError(`${member} is not a function of the page's object`);
+    const value = this.toProgram(
+      operation === "new" ? Reflect.construct(receiver[member], args) : receiver[member](...args),
+    );
+    const written = args.map((arg) => (isHolder(arg) ? textOfBytes(arg) : undefined) ?? null);
+    return written.some((text) => text !== null) ? { value, written } : { value };
   }
 
   /** Says how the call that the page is making ends. */
@@ -232,11 +219,6 @@ export class PageHost {
 
   private outside(member: string): Error {
     return new Error(`The program may not change what is outside its element, as "${member}" does`);
-  }
-
-  /** Whether the program has the page to itself. */
-  private get isWhole(): boolean {
-    return this.document !== undefined && this.document === this.options.root;
   }
 
   /**
@@ -256,6 +238,7 @@ export class PageHost {
   /** The object the program knows as `id`, which the page may have moved since. */
   private object(id: number): Holder {
     const object = this.objects[id]!;
+    if (object instanceof Unreadable) throw object.reason;
     if (!this.isReachable(object)) throw new Error("The page has moved this node out of the program's element");
     return object;
   }
@@ -272,6 +255,8 @@ export class PageHost {
   /** Whether the program may have `object`: not a window, and no node of the page outside its element. */
   private isReachable(object: Holder): boolean {
     if (object === this.document || object === this.window) return true;
+    // An event names the storage of the page.
+    if (tagOf(object) === "Storage" && !this.isWhole) return this.numbers.has(object);
     return this.part?.isNode(object) ? this.part.holds(object) : object.window !== object;
   }
 
@@ -283,11 +268,11 @@ export class PageHost {
     }
     if (!isHolder(value))
       return typeof value === "bigint" || typeof value === "symbol" ? String(value) : (value as Wire);
-    const tag = tagOf(value);
     if (isList(value)) return Array.from(value as unknown as unknown[], (entry) => this.toProgram(entry));
-    if (tag === "ArrayBuffer" || tag === "Uint8Array") return wireOfBytes(value, tag);
-    if (isError(value)) return { e: [String(value.name), String(value.message)] };
-    if (tag === "Promise") return { p: this.numberOf(value) };
+    const bytes = textOfBytes(value);
+    if (bytes !== undefined) return { b: bytes, t: tagOf(value) };
+    if (isError(value)) return { e: [String(value.name), String(value.message), tagOf(value) === "DOMException"] };
+    if (tagOf(value) === "Promise") return { p: this.numberOf(value) };
     if (!this.numbers.has(value) && isRecord(value))
       return { r: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.toProgram(entry)])) };
     return this.isReachable(value) ? { o: this.numberOf(value) } : null;
@@ -297,7 +282,10 @@ export class PageHost {
     if (wire === null || typeof wire !== "object") return wire;
     if ("o" in wire) return this.object(wire.o as number);
     if ("f" in wire) return this.functionOf(wire.f as number);
-    if ("e" in wire) return hostError(...(wire.e as [string, string]));
+    if ("e" in wire) {
+      const [name, message] = wire.e as readonly [string, string, boolean];
+      return hostError(name, message);
+    }
     if ("b" in wire) return bytesOf(wire.b as string, wire.t as string);
     if ("v" in wire) return wire.v === "undefined" ? undefined : Number(wire.v);
     if ("r" in wire)

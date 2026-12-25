@@ -46,14 +46,16 @@ export type Wire =
   | { readonly p: number }
   /** A function of the program. */
   | { readonly f: number }
-  /** An error: its name and message. */
-  | { readonly e: readonly [name: string, message: string] }
+  /** An error: its name and message, and whether it is a `DOMException`. */
+  | { readonly e: readonly [name: string, message: string, dom: boolean] }
   /** The bytes of a buffer, a character each, and the name of its class. */
   | { readonly b: string; readonly t: string }
   /** A plain object, copied. */
   | { readonly r: Readonly<Record<string, Wire>> };
 
 export type PageRequest =
+  /** The global of the page. One whose reading fails fails again at each use, as it would where the program reads it. */
+  | readonly [operation: "global", name: string]
   | readonly [operation: "get", object: number, member: string]
   | readonly [operation: "set", object: number, member: string, value: Wire]
   | readonly [operation: "call" | "new", object: number, member: string, args: readonly Wire[]]
@@ -68,5 +70,7 @@ export type PageRequest =
   /** What it threw. */
   | readonly [operation: "throw", value: Wire];
 
-/** What the request answers or throws. */
-export type PageReply = { readonly value: Wire } | { readonly error: Wire };
+/** What the request answers or throws. `written` has the bytes after a call, for each argument that has any. */
+export type PageReply =
+  | { readonly value: Wire; readonly written?: readonly (string | null)[] }
+  | { readonly error: Wire };

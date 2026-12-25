@@ -38,15 +38,25 @@ web page code on this path (2026-12-25).
 - **Handlers during the start** (`module-boundary.ts`, #8016): with `deferTopLevelInit` the page's calls are open as
   soon as start-up runs. Without it there is no instance to call yet, and the error says so.
 - A program that asks with `typeof window` first runs without a page, so it gets no import for it, unless it is
-  compiled with `platform: "web"` or reads another global of the page without asking.
+  compiled with `platform: "web"` or reads another global of the page without asking. This is new for `document` too.
+- A name that a script of the program declares or assigns is the program's, also where the checker joins it with the
+  page's (`class Node {}`).
+- A global that cannot be read, such as `localStorage` of a page without an origin, throws where the program uses it.
 - **Size:** promises, bytes and `instanceof` bring much of the realm along (61, 150 and 38 KB), so the library has
   them only where the program's names or text call for them.
-- **Reuse:** `name-reads.ts` holds the two questions about a name that #9177 asks as well.
+- **Said, not silent:** a program without a page because it only asks with `typeof`, an assignment to a page's global,
+  a bare `innerWidth` and `globalThis.document` each get a warning that names the way that works.
+- **Reuse:** `name-reads.ts` holds the two questions about a name that #9177 asks as well; its copy goes when both are
+  on main.
 
 ## Limits
 
 - Bare globals that hold a number or text (`innerWidth`, `scrollY`, `name`): write `window.innerWidth`.
 - Members of a class itself, such as `URL.createObjectURL`, and subclasses such as `extends HTMLElement`.
+- `Uint8Array` and `ArrayBuffer` are copied both ways around a call, so `crypto.getRandomValues` fills the program's
+  array. Other typed arrays throw. Records are copies: what a listener changes in `event.detail` is lost.
+- An object of the page is not iterable (`for (const entry of new URLSearchParams(…))`), except for the lists of nodes.
+- `pageGlobals` can only have names that the DOM library declares.
 - A property the program invents on `window` stays in the program.
 - A promise of the program that is handed to the page arrives as an empty record.
 - Each request to the page that answers an object keeps that object as long as the instance (#9168).
@@ -60,5 +70,7 @@ web page code on this path (2026-12-25).
 ## Result
 
 `tests/issue-9298-page-globals.test.ts` on both backends; the tests of #9168 pass. A program with one
-`document.body.click()` takes 220 KB on WasmGC and 308 KB on linear memory (216 and 303 KB before), and compiles as
-fast (2.3 s).
+`document.body.click()` takes 224 KB on WasmGC and 314 KB on linear memory (216 and 303 KB before), and compiles as
+fast.
+
+An independent review found twelve points; all are fixed or named under Limits.

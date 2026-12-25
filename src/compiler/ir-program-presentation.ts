@@ -41,7 +41,7 @@ import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
@@ -1160,7 +1160,7 @@ function exportReaches(
 ): boolean {
   if (!guard) return desc.index === unit;
   const entry = mod.functions[desc.index - importCount(mod, "func")];
-  return entry !== undefined && boundaryEntryTarget(mod, entry, guard, name) === unit;
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard, opensAtStart(name)) === unit;
 }
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;
