@@ -5,12 +5,12 @@
  * that no function captures it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStoreTarget } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, surePushes } from "../arrays/array-length-proof.js";
-import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
+import { sameVector, type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
 import { vectorIndexProof, type VectorIndexProgram } from "./vector-index-proof.js";
 
 /** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
@@ -135,13 +135,6 @@ export function someVectorUse(
     return forEachChild(node, isAsked) === true;
   };
   return isAsked(root);
-}
-
-/** The vector itself: a method that answers its receiver (`a.reverse()`) names no other. */
-function sameVector(vector: ts.Expression): ts.Expression {
-  const node = skipOuterExpressions(vector);
-  const called = vectorMethodCall(node);
-  return called?.method.result === "receiver" ? sameVector(called.receiver) : node;
 }
 
 /** What a plain assignment puts into `target`. An update or a compound assignment stores a number it computed. */

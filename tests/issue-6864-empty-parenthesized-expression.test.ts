@@ -31,10 +31,10 @@ function noArtifacts(result: Pick<CompileResult, "binary" | "wat" | "dts" | "imp
 function missingExpression(result: CompileResult, expectedFile: string): void {
   expect(result.success).toBe(false);
   noArtifacts(result);
-  const error = result.errors.find((e) => e.severity === "error" && /parenthesized expression/i.test(e.message));
+  const error = result.errors.find((e) => e.severity === "error" && e.message === "Expression expected");
   expect(error).toBeDefined();
   expect(error!.line).toBe(2);
-  expect(error!.column).toBe(10);
+  expect(error!.column).toBe(11);
   expect(error!.file).toBe(expectedFile);
 }
 function privateInput(source: string, target: "standalone" | "linear", sourceMap: boolean) {
@@ -104,8 +104,8 @@ describe("parser-recovered empty parenthesized expression", () => {
         expect(result.kind).toBe("output-failed");
         if (result.kind !== "output-failed") throw new Error(`unexpected private result ${result.kind}`);
         noArtifacts(result.artifacts);
-        const error = result.errors.find((e) => e.severity === "error" && /parenthesized expression/i.test(e.message));
-        expect(error).toMatchObject({ line: 2, column: 10, file: "failed.ts" });
+        const error = result.errors.find((e) => e.severity === "error" && e.message === "Expression expected");
+        expect(error).toMatchObject({ line: 2, column: 11, file: "failed.ts" });
         for (const spy of [gc, gcMulti, linear, linearMulti]) expect(spy).not.toHaveBeenCalled();
       });
     }

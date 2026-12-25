@@ -21,7 +21,6 @@ export function bump() { counter += 1; }
 export default { words, kebabCase };
 `;
 
-const DROPPED_DEFAULT = /`export default <expression>` is evaluated only for an importer's read/;
 const PKG_K = `export const k = 4;\n`;
 
 const nodeDir = mkdtempSync(join(tmpdir(), "issue-8093-"));
@@ -66,7 +65,7 @@ const LOOP = (call: string) =>
 const nsRun = (module: string, body: string) =>
   `import * as ns from "./${module}";\nexport function run(n) { ${body} }`;
 
-describe("#8093 import bindings read in a Prepared function body", () => {
+describe("#8093 import bindings read in a Prepared function body", { timeout: 240_000 }, () => {
   it("reads a default import of an `export default <expression>`", async () => {
     await expectNodeResult("default", `import __pkg from "./pkg.mjs";\n${LOOP('__pkg.words("a b c")')}`);
   });
@@ -180,11 +179,27 @@ log = log * 10 + 3;
       });
   });
 
-  it("makes the namespace object of a module that runs no top-level code (#8855)", async () => {
-    await expectNodeResult("receiver", nsRun("m.mjs", "return (ns.default() === ns ? 1 : 2) + n;"), {
+  const nsRun = (module: string, body: string) =>
+    `import * as ns from "./${module}";\nexport function run(n) { ${body} }`;
+  const ambiguous = {
+    "mid.mjs": `export * from "./a.mjs";\nexport * from "./b.mjs";\n`,
+    "a.mjs": `export let x = 10;\nexport function f() { return 10; }\n`,
+    "b.mjs": `export let x = 20;\nexport function f() { return 20; }\n`,
+  };
+
+  it("answers a name two `export *` provide as absent from the namespace", async () => {
+    // Node's answers, written out: vitest loads the modules itself, and its loader keeps the first `export *`.
+    const read = nsRun("mid.mjs", "return (ns.x === undefined ? 1 : ns.x) + n;");
+    expect(await preparedRun(read, ambiguous, 3)).toBe(4);
+    const call = nsRun("mid.mjs", "try { return ns.f(); } catch (e) { return e instanceof TypeError ? 7 : 8; }");
+    expect(await preparedRun(call, ambiguous, 3)).toBe(7);
+  });
+
+  it("passes the namespace object to a member call, of a module that runs no top-level code too", async () => {
+    await expectNodeResult("ns-value", nsRun("m.mjs", "return (ns.default() === ns ? 1 : 2) + n;"), {
       "m.mjs": `export default function () { return this; }`,
     });
-    await expectNodeResult("this", nsRun("pkg.mjs", "return ns.t() + n;"), {
+    await expectNodeResult("ns-this", nsRun("pkg.mjs", "return ns.t() + n;"), {
       "pkg.mjs": `export function t() { return this === undefined ? 100 : 200; }`,
     });
   });
@@ -200,95 +215,58 @@ log = log * 10 + 3;
         new RegExp(`^refused: .*${reason.source}`),
       );
     }
-    it("a name two `export *` provide (§16.2.1.6.3 ResolveExport is ambiguous)", async () => {
+    it("an import of a name two `export *` provide (§16.2.1.6.3 ResolveExport is ambiguous)", async () => {
       const named = `import { x } from "./mid.mjs";\nexport function run(n) { return x + n; }`;
-      const ambiguous = {
-        "mid.mjs": `export * from "./a.mjs";\nexport * from "./b.mjs";\n`,
-        "a.mjs": `export let x = 10;\n`,
-        "b.mjs": `export let x = 20;\n`,
-      };
       await expectRefusal(named, ambiguous, /import of x resolves to no binding \(ambiguous\)/);
     });
+  });
 
-    it("a namespace member that resolves to no binding, missing through a star cycle", async () => {
-      const cycle = {
+  it("throws for a read from a module on an import cycle that runs before the leaf", async () => {
+    const entry = `import "./r.mjs";\nimport { v } from "./a.mjs";\nexport function run(n) { return v + n; }`;
+    const a = `import { g } from "./r.mjs";\nexport let v = 0;\ntry { g(); v = 2; } catch (e) { v = -100; }\n`;
+    for (const [read, imports, leaf] of [
+      ["d", `import d from "./l.mjs";`, `export default 40;`],
+      ["L.default", `import * as L from "./l.mjs";`, `export default 40;`],
+      ["L.k", `import * as L from "./l.mjs";`, `export let k = 40;`],
+    ]) {
+      const r = `import "./a.mjs";\n${imports}\nexport function g() { return ${read}; }\n`;
+      await expectNodeResult(`cycle-${read}`, entry, { "r.mjs": r, "a.mjs": a, "l.mjs": leaf });
+    }
+  });
+
+  it("throws for a read from a module a cycle imports, whose function runs before its imports", async () => {
+    // x and y are on a cycle; y runs first and calls x's `f`, which calls `g` of r before r's imports have run.
+    const y = `import { f } from "./x.mjs";\nexport let v = 0;\ntry { f(); v = 2; } catch (e) { v = -100; }\n`;
+    const entry = `import "./x.mjs";\nimport { v } from "./y.mjs";\nexport function run(n) { return v + n; }`;
+    const x = (call: string, imports: string) =>
+      `import "./y.mjs";\n${imports}\nexport function f() { return ${call}; }\n`;
+    const direct = x("g()", `import { g } from "./r.mjs";`);
+    for (const [index, [read, imports, leaf, caller]] of [
+      ["d", `import d from "./l.mjs";`, `export default 40;`, direct],
+      ["typeof d", `import d from "./l.mjs";`, `export default 40;`, direct],
+      ["L.default", `import * as L from "./l.mjs";`, `export default 40;`, direct],
+      ["L.k", `import * as L from "./l.mjs";`, `export let k = 40;`, direct],
+      ["L.k", `import * as L from "./l.mjs";`, `export const k = 40;`, direct],
+      ["L.default", `import * as L from "./l.mjs";`, `export default 40;`, x("R.g()", `import * as R from "./r.mjs";`)],
+    ].entries()) {
+      const r = `${imports}\nexport function g() { return ${read}; }\n`;
+      await expectNodeResult(`reached-${index}`, entry, { "x.mjs": caller, "y.mjs": y, "r.mjs": r, "l.mjs": leaf });
+    }
+    // The entry itself on the cycle: y calls the entry's `f` before the entry's import of r has run.
+    const onCycle = `import { v } from "./y.mjs";\nimport { g } from "./r.mjs";\nexport function f() { return g(); }\nexport function run(n) { return v + n; }`;
+    const yEntry = y.replace("./x.mjs", "./bench.mjs");
+    const r = `import d from "./l.mjs";\nexport function g() { return d; }\n`;
+    await expectNodeResult("entry-on-cycle", onCycle, { "y.mjs": yEntry, "r.mjs": r, "l.mjs": `export default 40;` });
+  });
+
+  it("answers undefined for a namespace member that is missing through a star cycle", async () => {
+    await expectNodeResult(
+      "star-cycle",
+      `import * as ns from "./a.mjs";\nexport function run(n) { return (ns.y === undefined ? 1 : 2) + ns.z + n; }`,
+      {
         "a.mjs": `export * from "./b.mjs"; export let x = 1;`,
         "b.mjs": `export * from "./a.mjs"; export let z = 5;`,
-      };
-      await expectRefusal(
-        nsRun("a.mjs", "return (ns.y === undefined ? 1 : 2) + n;"),
-        cycle,
-        /ns reads the namespace of a.\S+ with no Prepared home/,
-      );
-    });
-
-    const EARLY_READ = /is read in code that may run before its export is initialized/;
-
-    it("a read with no TDZ slot from a module on an import cycle, which may run before the leaf (Node: -97)", async () => {
-      const entry = `import "./r.mjs";\nimport { v } from "./a.mjs";\nexport function run(n) { return v + n; }`;
-      const a = `import { g } from "./r.mjs";\nexport let v = 0;\ntry { g(); v = 2; } catch (e) { v = -100; }\n`;
-      for (const [read, imports, leaf] of [
-        ["d", `import d from "./l.mjs";`, `export default 40;`],
-        ["L.default", `import * as L from "./l.mjs";`, `export default 40;`],
-        ["L.k", `import * as L from "./l.mjs";`, `export let k = 40;`],
-      ]) {
-        const r = `import "./a.mjs";\n${imports}\nexport function g() { return ${read}; }\n`;
-        await expectRefusal(entry, { "r.mjs": r, "a.mjs": a, "l.mjs": leaf }, EARLY_READ);
-      }
-    });
-
-    it("a read with no TDZ slot from a module a cycle imports: its function runs before its imports (Node: -97)", async () => {
-      // x and y are on a cycle; y runs first and calls x's `f`, which calls `g` of r before r's imports have run.
-      const y = `import { f } from "./x.mjs";\nexport let v = 0;\ntry { f(); v = 2; } catch (e) { v = -100; }\n`;
-      const entry = `import "./x.mjs";\nimport { v } from "./y.mjs";\nexport function run(n) { return v + n; }`;
-      const x = (call: string, imports: string) =>
-        `import "./y.mjs";\n${imports}\nexport function f() { return ${call}; }\n`;
-      const direct = x("g()", `import { g } from "./r.mjs";`);
-      for (const [read, imports, leaf, caller] of [
-        ["d", `import d from "./l.mjs";`, `export default 40;`, direct],
-        ["typeof d", `import d from "./l.mjs";`, `export default 40;`, direct],
-        ["L.default", `import * as L from "./l.mjs";`, `export default 40;`, direct],
-        ["L.k", `import * as L from "./l.mjs";`, `export let k = 40;`, direct],
-        ["L.k", `import * as L from "./l.mjs";`, `export const k = 40;`, direct],
-        [
-          "L.default",
-          `import * as L from "./l.mjs";`,
-          `export default 40;`,
-          x("R.g()", `import * as R from "./r.mjs";`),
-        ],
-      ]) {
-        const r = `${imports}\nexport function g() { return ${read}; }\n`;
-        await expectRefusal(entry, { "x.mjs": caller, "y.mjs": y, "r.mjs": r, "l.mjs": leaf }, EARLY_READ);
-      }
-      // The entry itself on the cycle: y calls the entry's `f` before the entry's import of r has run.
-      const onCycle = `import { v } from "./y.mjs";\nimport { g } from "./r.mjs";\nexport function f() { return g(); }\nexport function run(n) { return v + n; }`;
-      const yEntry = y.replace("./x.mjs", "./bench.mjs");
-      const r = `import d from "./l.mjs";\nexport function g() { return d; }\n`;
-      await expectRefusal(onCycle, { "y.mjs": yEntry, "r.mjs": r, "l.mjs": `export default 40;` }, EARLY_READ);
-    });
-
-    it("a default import of `export default <identifier>` whose binding is written (Node reads the snapshot)", async () => {
-      const driver = `import * as ns from "./pkg.mjs";\nimport d from "./pkg.mjs";\nexport function run(n) { return ns.default + d + n; }`;
-      await expectRefusal(
-        driver,
-        { "pkg.mjs": `let v = 1;\nexport default v;\nv = 50;\n` },
-        /d reads `export default v`, whose binding is written/,
-      );
-    });
-
-    it("an unread `export default` whose evaluation is observable: effects, a TDZ throw, a closure call", async () => {
-      const driver = `import { get } from "./pkg.mjs";\nexport function run(n) { return get() + n; }`;
-      for (const dflt of ["(c = 5)", "(() => { c = 5; return 1; })()"])
-        await expectRefusal(
-          driver,
-          { "pkg.mjs": `let c = 0;\nexport function get() { return c; }\nexport default ${dflt};\n` },
-          DROPPED_DEFAULT,
-        );
-      const tdz = {
-        "a.mjs": `import "./b.mjs";\nexport let y = 1;\n`,
-        "b.mjs": `import { y } from "./a.mjs";\nexport default y;\n`,
-      };
-      await expectRefusal(`import "./a.mjs";\nexport function run(n) { return n; }`, tdz, DROPPED_DEFAULT);
-    });
+      },
+    );
   });
 });

@@ -50,21 +50,31 @@ function smallProgramRows(rows) {
     }));
 }
 
-function wasmtimeRows(rows) {
-  const speed = (name, scenario) => {
-    const row = rows.find((candidate) => candidate.name === name && candidate.scenario === scenario);
-    return row ? relative(row.jsUs, row.wasmUs) : null;
-  };
+/** One row per name of a file that holds each scenario as a row of its own; `coldScenario` is the one shown as cold. */
+function scenarioRows(rows, coldScenario, describe) {
+  const find = (name, scenario) => rows.find((row) => row.name === name && row.scenario === scenario);
+  const speed = (row) => (row ? relative(row.jsUs, row.wasmUs) : null);
   return [...new Set(rows.map(({ name }) => name))].map((name) => ({
-    program: name,
-    build: "WasmGC",
-    warm: speed(name, "warm"),
-    cold: speed(name, "cold"),
+    ...describe(name),
+    warm: speed(find(name, "warm")),
+    cold: speed(find(name, coldScenario)),
+    problem: stops(find(name, "warm")?.error),
   }));
 }
 
+const wasmtimeRows = (rows) => scenarioRows(rows, "cold", (program) => ({ program, build: "WasmGC" }));
+
+/** (#9235) Every lane but JavaScript itself, which is the scale. */
+const acornRows = ({ benchmarks }) =>
+  scenarioRows(
+    benchmarks.filter(({ name }) => !name.startsWith("JavaScript")),
+    "first",
+    (build) => ({ program: "Acorn", build }),
+  );
+
 /** Every series: the file CI publishes, and how it becomes rows. */
 export const SERIES = {
+  acorn: { file: "acorn-benchmark.json", rows: acornRows },
   octane: { file: "octane.json", rows: octaneRows },
   npm: { file: "npm-compat-perf.json", rows: npmRows },
   small: { file: "latest.json", rows: smallProgramRows },

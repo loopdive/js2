@@ -212,7 +212,7 @@ function buildModule(importCount: number) {
   fillNativeStringLiteralResources(tx, strings);
   fillNativeStringFlattenResources(tx, pack);
   expect(requireCompletedNativeStringFlatten(tx, pack, strings)).toBe(pack);
-  expect(pack.copyTree.object.locals).toHaveLength(7);
+  expect(pack.copyTree.object.locals).toHaveLength(12);
   expect(tx.physicalIndex(pack.copyTree)).toBe(importCount);
   expect(tx.physicalIndex(pack.utf8Decoder!)).toBe(importCount + 1);
   expect(tx.physicalIndex(pack.flatten)).toBe(importCount + 2);
@@ -441,7 +441,7 @@ describe("legacy ordered pending-object registration, no provisional executable 
       expect(r.pending[0]).toEqual({ name: "__str_copy_tree", body: 0, locals: 0 });
       expect(r.captured[0]).toBe(r.ctx.mod.functions[0]);
       expect(r.captured[0]!.body.length).toBeGreaterThan(0);
-      expect(r.captured[0]!.locals).toHaveLength(7);
+      expect(r.captured[0]!.locals).toHaveLength(12);
       expect(r.selections).toHaveLength(2);
       expect(r.selections[0]).toBe(r.selections[1]);
       expect(r.selections[0]).toEqual(
@@ -483,7 +483,7 @@ describe("legacy ordered pending-object registration, no provisional executable 
         const state = reserve(),
           { pack, strings } = state;
         const binding = { kind: "present" as const, handle: pack.utf8Decoder!.handle };
-        expect(buildStringCopyTreeDefinition(strings.layout, pack.worklist.typeIndex, binding).locals).toHaveLength(7);
+        expect(buildStringCopyTreeDefinition(strings.layout, pack.worklist.typeIndex, binding).locals).toHaveLength(12);
         expect(() =>
           buildStringCopyTreeDefinition({ ...strings.layout, [field]: invalid }, pack.worklist.typeIndex, binding),
         ).toThrow("decoder requires UTF8 layout");

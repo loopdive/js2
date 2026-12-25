@@ -37,7 +37,7 @@ the page did not look like the homepage. Each table and chart had its own scale,
   and the line for V8 stands at the same place in every table.
 - The source is read from the file that is timed, instead of a copy in the page.
 - Removed, because nothing uses them any more: `perf-benchmark-chart.js`, `wasmtime-benchmarks.js`, `benchmark-tints.js`
-  (now in `benchmark-bar.js`) and the view `all` of `<benchmark-speeds>`. With the old chart goes its button "Run Browser
+  (now in `benchmark-bar.js`). With the old chart goes its button "Run Browser
   Benchmark".
 
 Acceptance: every series of the old page is on the new one, with warm and cold; links from the homepage still work; no
@@ -45,7 +45,7 @@ horizontal scrolling at 390 px.
 
 ## Result
 
-The page is less than half as high as before (7,954 instead of 20,074 px at 1280 px width). Octane, the optimizer
+The page is less than half as high as before (8,942 instead of 20,074 px at 1280 px width). Acorn's runtimes, Octane, the optimizer
 comparison, Wasmtime and eval have no trend, because CI keeps no history for them.
 
 Tests: `tests/issue-9457.test.ts`, `tests/issue-9456-benchmark-trends.test.ts`, `tests/issue-1764.test.ts`,

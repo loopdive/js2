@@ -259,6 +259,7 @@ pre {
   td.build,
   .problem,
   .detail {
+    width: auto;
     grid-column: 1 / -1;
   }
   tbody th.program {

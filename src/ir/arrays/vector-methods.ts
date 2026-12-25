@@ -4,6 +4,7 @@
  * is the only place that names them for the proof of such vectors (`dynamic/source-number-vectors.ts`); their lowering
  * (`vector-method-lowering.ts`) has one entry for each. A method that is not here keeps the realm array.
  */
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
 /**
@@ -123,4 +124,11 @@ export function vectorMethodCall(node: ts.Node): VectorMethodCall | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
   const method = NUMBER_VECTOR_METHODS.get(node.expression.name.text);
   return method && { call: node, receiver: node.expression.expression, method };
+}
+
+/** The vector itself: a method that answers its receiver (`a.reverse()`) names no other. */
+export function sameVector(vector: ts.Expression): ts.Expression {
+  const node = skipOuterExpressions(vector);
+  const called = vectorMethodCall(node);
+  return called?.method.result === "receiver" ? sameVector(called.receiver) : node;
 }

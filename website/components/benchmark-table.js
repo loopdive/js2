@@ -1,4 +1,4 @@
-// <benchmark-table section="octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="cold warm trend">
+// <benchmark-table section="acorn|octane|npm|small-programs|kernels|wasmtime|eval|overview" columns="cold warm trend">
 //
 // The one form of every section on the benchmark page: a program per row, cold left of warm, the trend beside them. A
 // program with a source or a trend opens to show both. `cold`, `warm`, `prepared` and `size` say in a few words what

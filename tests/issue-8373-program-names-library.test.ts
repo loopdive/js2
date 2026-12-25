@@ -265,9 +265,9 @@ for (var k in this) if (k === "Toolbox" || k === "x") add(k);`);
       `var Toolbox; with ({ q: 1 }) { Toolbox = q; } add(this.Toolbox); add(delete this.Toolbox); add("Toolbox" in this);`,
     );
     await yieldToRpc();
-    expect(await refusal(`eval("1"); Function("return 1")(); var Toolbox; typeof Toolbox;`)).toEqual([
-      expect.stringContaining("script var 'Toolbox' binds the global's existing Toolbox"),
-    ]);
+    await agrees(
+      `add(eval("1")); add(Function("return 2")()); var Toolbox; add(typeof Toolbox); add(this.Toolbox === Toolbox);`,
+    );
   },
   TIMEOUT,
 );
