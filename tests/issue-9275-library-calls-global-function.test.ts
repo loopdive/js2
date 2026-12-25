@@ -2,9 +2,13 @@
 //
 // #9275 — the library behind `console.log` calls `parseInt`, which costs a program that writes computed keys nothing.
 
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { drainAndCaptureNativeStdout } from "../scripts/test262-native-drain.mjs";
 import { compile } from "../src/index.js";
+import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+
+// The self-checks would keep the test worker silent for longer than vitest waits.
+beforeAll(() => setPreparedValidation(false));
 
 it("#9275 reads a global function the console library calls, and the library keeps it where the program replaces it", async () => {
   const source = `const table = {}; function set(target, key, value) { target[key] = value; }
