@@ -37,7 +37,7 @@ import {
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
-import { reachable, sharedPart } from "./provenance.js";
+import { handedTo, reachable, sharedPart } from "./provenance.js";
 
 const fromOutside = (at: ts.Node): Known => open("value from outside the file", at, From.given);
 
@@ -165,6 +165,11 @@ export class Outside {
   /** Code outside the file gets the values for good. */
   giveAway(value: Known): void {
     if (this.flow.audit) this.#given.add(sharedPart(value));
+  }
+
+  /** A call of `callee`, of which nothing is known, gets the values. Finding what is among them walks all they hold. */
+  passTo(callee: Known, values: Known): void {
+    if (this.flow.audit) this.giveAway(handedTo(callee, values));
   }
 
   /** What code outside the file gives: with an audit, also what it got from the file. */

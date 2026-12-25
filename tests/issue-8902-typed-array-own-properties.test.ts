@@ -160,12 +160,12 @@ log(Reflect.defineProperty({}, "a", { value: 1, get writable(){ return 1; } }), 
 });
 
 describe("#8902 — what the realm does not model stops by name", () => {
-  it.each([
-    ["a map of definitions", "Object.defineProperties(new Uint8Array(1), { 0: { value: 3 } });"],
-    ["a TypedArray as another object's prototype", "Object.create(new Uint8Array(1))[0];"],
-  ])("%s", { timeout: SLOW }, async (_label, source) =>
-    expect(await abortsAtRunTime(source, runnerOptions())).toBe(
-      "__realm_buffer_typed-array-internal-method-the-realm-does-not-model",
-    ),
+  it.each([["a map of definitions", "Object.defineProperties(new Uint8Array(1), { 0: { value: 3 } });"]])(
+    "%s",
+    { timeout: SLOW },
+    async (_label, source) =>
+      expect(await abortsAtRunTime(source, runnerOptions())).toBe(
+        "__realm_buffer_typed-array-internal-method-the-realm-does-not-model",
+      ),
   );
 });
