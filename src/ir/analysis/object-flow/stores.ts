@@ -7,19 +7,21 @@ import { ts as api } from "../../../ts-api.js";
 import { topStatementOf } from "./clock.js";
 import type { Evaluation } from "./evaluation.js";
 import { isNullish, join, keep, type Known, objectsOf, only, UNDEFINED } from "./known.js";
-import { Cell } from "./objects.js";
+import type { Cell } from "./objects.js";
 import type { Certainty } from "./property-values.js";
 import { isAlwaysRunBy, statementOf } from "./start-up.js";
 import { storeWhereMissing } from "./store-where-missing.js";
 
 export class Stores {
   /** The objects of every `with`. */
-  readonly scopeObjects = new Cell();
+  readonly scopeObjects: Cell;
 
   constructor(
     private readonly evaluation: Evaluation,
     private readonly source: ts.SourceFile,
-  ) {}
+  ) {
+    this.scopeObjects = evaluation.flow.cell();
+  }
 
   assign(target: ts.Expression | ts.BindingName, value: Known): void {
     if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target)) {
