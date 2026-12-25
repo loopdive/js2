@@ -4,10 +4,11 @@
  * returns, and a result that changed its form would need the frame. So functions that return each other's results give
  * them in one form.
  */
+import { nodesOf } from "../../shared/syntax-nodes.js";
 import { ts } from "../../ts-api.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
-import { nodesOf, type SealedCallable } from "./sealed-callables.js";
+import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { DYNAMIC, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
 
@@ -71,8 +72,9 @@ export function chainedResults(
   return new Map([...chains].map(([callable, chain]) => [callable, forms.get(chain)!]));
 }
 
+const isCall = (node: ts.Node): node is ts.CallExpression | ts.TaggedTemplateExpression =>
+  ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node);
+
 /** The calls whose results `fn` itself returns as they are. */
 const returnedCalls = (fn: ts.Node): readonly ts.Expression[] =>
-  (nodesOf(fn, (node) => ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node)) as ts.Expression[]).filter(
-    (call) => isReturnedCall(call) && codeAround(call) === fn,
-  );
+  nodesOf(fn, isCall).filter((call) => isReturnedCall(call) && codeAround(call) === fn);

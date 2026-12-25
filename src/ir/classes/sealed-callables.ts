@@ -9,6 +9,7 @@ import type { ts } from "../../ts-api.js";
 import { bodyReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { findConstructorImplementation, isTopLevelClass } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
+import { nodesOf } from "../../shared/syntax-nodes.js";
 import { isInside } from "../analysis/loop-shape.js";
 import type { Context } from "../analysis/object-flow/contexts.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
@@ -188,21 +189,6 @@ function isFromAround(name: ts.Identifier, fn: ts.Node, known: KnownTypes): bool
 const looksAtItsCall = (node: ts.Node): boolean =>
   api.isMetaProperty(node) || (api.isIdentifier(node) && node.text === "eval");
 
-/** Every such node in the code, but none behind a node that `isApart`. */
-export function nodesOf(
-  code: ts.Node,
-  isSuch: (node: ts.Node) => boolean,
-  isApart: (node: ts.Node) => boolean = () => false,
-): ts.Node[] {
-  const found: ts.Node[] = [];
-  const visit = (node: ts.Node): void => {
-    if (isSuch(node)) found.push(node);
-    if (!isApart(node)) api.forEachChild(node, visit);
-  };
-  visit(code);
-  return found;
-}
-
-/** The same in the code itself and in the arrow functions in it, which share its `this` and its `arguments`. */
-const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): ts.Node[] =>
+/** The nodes of the code itself and of the arrow functions in it, which share its `this` and its `arguments`. */
+const ownNodesOf = (code: ts.Node, isSuch: (node: ts.Node) => boolean): readonly ts.Node[] =>
   nodesOf(code, isSuch, (node) => api.isFunctionLike(node) && !api.isArrowFunction(node));
