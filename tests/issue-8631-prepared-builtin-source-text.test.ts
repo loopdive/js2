@@ -47,6 +47,24 @@ describe("#8631 — the source text of a built-in function", () => {
       "a deleted Function.prototype.toString",
       `delete Function.prototype.toString; Object.prototype.a = 1; var out = "" + Error + String(frame);`,
     ],
+    // (#9269) A realm holds a constructor in part, but it knows which keys the constructor lacks.
+    [
+      "constructors, in a program whose realm holds the root's methods",
+      `Object.prototype.a = 1;
+       var out = frame("" + Map) + frame(String(Object)) + [Uint8Array, Promise, Array].map((c) => frame(\`\${c}\`)) + Number(Map);`,
+    ],
+    [
+      "a constructor with conversion methods of its own, and one whose prototype has them",
+      `Object.prototype.a = 1;
+       Set.toString = function () { return "own " + (this === Set); }; Map.valueOf = function () { return 7; };
+       Object.getPrototypeOf(Int8Array).toString = function () { return "inherited"; };
+       var out = String(Set) + (Map + 1) + \`\${Int8Array}\` + frame(String(Map));`,
+    ],
+    [
+      "a class that extends a constructor",
+      `Object.prototype.a = 1; class A extends Uint8Array {} class B extends Map { static toString() { return "B!"; } }
+       var out = String(A) + B;`,
+    ],
   ])("answers as node for %s", async (_name, body) => {
     await agreesWithNode(FRAME + body, true, runnerOptions(), freshRealmOut);
   });
@@ -60,10 +78,5 @@ describe("#8631 — the source text of a built-in function", () => {
   it("keeps the abort of a function of a TypeScript source", async () => {
     const options = { ...runnerOptions(), fileName: "test.ts" };
     await abortsAtRunTime(`var f = function () {}; var out = "" + f;`, options, UNKNOWN_TEXT);
-  });
-
-  it("names the abort of a constructor whose own properties the realm does not all know", async () => {
-    const reason = "ToPrimitive of a built-in function whose own properties the realm does not all know";
-    await abortsAtRunTime("Object.prototype.a = 1; var out = String(Map);", runnerOptions(), reason, freshRealmOut);
   });
 });

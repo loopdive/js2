@@ -40,7 +40,6 @@ import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js
 import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
 import { functionToString } from "./dynamic-function-methods.js";
 import { functionSourceText } from "./dynamic-function-operations.js";
-import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
@@ -503,7 +502,6 @@ const SOURCE_TEXT = {
   default: "+ of a function: its source text, which the closure does not carry",
   order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
-const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
 const ROOTLESS_CHAIN =
@@ -601,17 +599,8 @@ export function conversionBuilders(
         }),
       ],
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
-      ...(holdsFamily(program, "object")
-        ? {
-            functionMethod:
-              (callee: IrValueId, key: IrValueId, method: Arm): Arm =>
-              (r) => {
-                const partial = unmodelledKeyPath(builders, instr, callee, key, false);
-                const unknown: Arm = (s) => builders.abort(instr, PARTIAL_FUNCTION, s);
-                return [...partial.instrs, branch(partial.unmodelled, unknown, method, r, CARRIER)];
-              },
-          }
-        : { rootToString: rootToString(instr) }),
+      rootHoldsMethods: holdsFamily(program, "object"),
+      ...(holdsFamily(program, "object") ? {} : { rootToString: rootToString(instr) }),
       ...(holdsFamily(program, "date")
         ? {
             isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
