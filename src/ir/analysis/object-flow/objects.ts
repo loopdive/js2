@@ -289,7 +289,13 @@ export class AbstractObject {
   /** The one moment at which this object gets a value for `name`, as a plain property and from the file's own code. */
   onlyStore(name: string): number | undefined {
     const isPlain = !this.isHandedOut && !this.isFixed(name) && this.names() !== undefined;
-    return isPlain && this.origin.isOnlyOne() ? this.#properties.onlyStore(name) : undefined;
+    return isPlain && this.origin.isOnlyOne() && !this.#isGiven(name) ? this.#properties.onlyStore(name) : undefined;
+  }
+
+  /** Whether a read can find `name` without a store in this object: a store then fails where that is read-only. */
+  #isGiven(name: string): boolean {
+    const isAbove = [...this.chain()].some((above) => above !== this && above.offers(name));
+    return isAbove || this.prototypes.open !== undefined || this.shape.inherent?.(name) !== undefined;
   }
 
   /** Whether an object that inherits from this one can find something here under `name`. */
