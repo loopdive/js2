@@ -76,5 +76,6 @@ does not keep the others from running.
 
 Limits, unchanged: a program aborts at `Object.getOwnPropertySymbols(globalThis)`, `Object.getOwnPropertyDescriptors(globalThis)`,
 a proxy of `globalThis` whose keys it lists, and a list of the keys after `globalThis[5] = 1`.
+In a script, a built-in made enumerable is listed after the declared names, where Node lists it before them.
 
 Not here: lit and react-dom, whose own runners still name the old path.
