@@ -8,24 +8,22 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 
-/** `create` makes the RegExp object, a `carrier`, of the literal with a number below `count`. */
+/**
+ * `create` makes the RegExp object, a `carrier`, of the literal with a number below `count`. As that numbering is the
+ * program's, so are the objects made: a program on a library keeps its own beside the library's.
+ */
 export function reserveSharedRegExpLiterals(
   tx: PhysicalModuleReservations,
   key: string,
-  { carrier, create, count }: { carrier: TypeReservation; create: FunctionReservation; count: number },
+  { carrier, create }: { readonly carrier: TypeReservation; readonly create: FunctionReservation },
+  count: number,
 ) {
   const regexp = { kind: "ref_null", typeIdx: carrier.typeIndex } as const;
-  const array = tx.reserveType(key + ":array", createVectorBackingArrayType("__shared_regexps", regexp));
-  const made = tx.reserveGlobal(
-    key + ":made",
-    "__shared_regexps",
-    { kind: "ref_null", typeIdx: array.typeIndex },
-    true,
-  );
-  const shared = tx.reserveFunction(key + ":get", "__realm_regexp_shared", {
-    params: [{ kind: "i32" }],
-    results: [{ kind: "externref" }],
-  });
+  const array = tx.reserveType(key + ":array", createVectorBackingArrayType("__shared_regexps", regexp), "program");
+  const objects = { kind: "ref_null", typeIdx: array.typeIndex } as const;
+  const made = tx.reserveGlobal(`${key}:made:${create.key}`, "__shared_regexps", objects, true, "program");
+  const signature = { params: [{ kind: "i32" }], results: [{ kind: "externref" }] } as const;
+  const shared = tx.reserveFunction(`${key}:get:${create.key}`, "__realm_regexp_shared", signature, "program");
 
   function fill(): void {
     const index = tx.physicalIndex(made);

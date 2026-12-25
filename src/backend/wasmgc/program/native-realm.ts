@@ -638,8 +638,8 @@ function reserveKernelRegExp(
   { features }: HeldFamilies,
   { layouts }: KernelLayouts,
 ) {
-  const { key, intrinsics } = pack.requirements.description,
-    regexpLiterals = pack.strings.regexp?.literals;
+  const { key, intrinsics } = pack.requirements.description;
+  const { literals: regexpLiterals, words } = pack.strings.regexp ?? {};
   const regexpUses = {
     test: features.includes("js.object.regexp-match") || features.includes("js.object.try-regexp-test"),
     exec: features.includes("js.object.regexp-exec"),
@@ -649,10 +649,10 @@ function reserveKernelRegExp(
   };
   // (#7699) A RegExp constructed from strings compiles its pattern at run time.
   const regexpCompiler =
-    pack.strings.regexp && features.includes("js.object.construct-regexp")
+    regexpLiterals && words && features.includes("js.object.construct-regexp")
       ? reserveNativeRegExpPatternCompiler(tx, key + ":regexp-compiler", {
-          words: pack.strings.regexp.words,
-          carrier: pack.strings.regexp.literals.carrier,
+          words,
+          carrier: regexpLiterals.carrier,
           flatten,
           texts: pack.strings.strings.literals.map(({ text }) => text),
         })
@@ -668,16 +668,8 @@ function reserveKernelRegExp(
       })
     : undefined;
   const regexpMatch =
-    regexp && pack.strings.regexp && Object.values(regexpUses).includes(true)
-      ? reserveNativeRealmRegExpMatch(
-          tx,
-          key + ":regexp-vm",
-          regexp,
-          pack.strings.regexp.literals,
-          pack.strings.regexp.words,
-          flatten,
-          regexpUses,
-        )
+    regexp && regexpLiterals && words && Object.values(regexpUses).includes(true)
+      ? reserveNativeRealmRegExpMatch(tx, key + ":regexp-vm", regexp, regexpLiterals, words, flatten, regexpUses)
       : undefined;
   // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
   const heldAccessors = heldRegExpAccessors(intrinsics);
@@ -687,11 +679,7 @@ function reserveKernelRegExp(
   // (#9231) The RegExp of a literal that js2 asks by itself.
   const regexpShared =
     regexp && regexpLiterals && features.includes("js.object.shared-regexp")
-      ? reserveSharedRegExpLiterals(tx, key + ":regexp-shared", {
-          carrier: regexp.carrier,
-          create: regexp.create,
-          count: regexpLiterals.programs.length,
-        })
+      ? reserveSharedRegExpLiterals(tx, key + ":regexp-shared", regexp, regexpLiterals.programs.length)
       : undefined;
   return { regexp, regexpMatch, regexpCompiler, regexpAccessors, regexpShared };
 }

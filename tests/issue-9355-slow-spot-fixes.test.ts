@@ -67,7 +67,7 @@ const NO_FIX = [
   ],
   ["a comparison with a text", "compares values of unknown type", "export function f(k) { return k === 'add'; }"],
   ["a parameter that gets numbers", BOX, "export function f(a) { for (let i = 0; i < 9; i++) a = i; return a; }"],
-  ["a variable of the module", BOX, "let c = 0; export function set(v) { c = Number(v); }"],
+  ["a variable of the module", BOX, "let c; export function set(v) { c = Number(v); }"],
   ["a result that other modules take", BOX, "export function h(n) { return n ? 1 : 'a'; }"],
 ] as const;
 
