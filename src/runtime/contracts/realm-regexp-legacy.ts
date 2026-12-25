@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8150) The legacy static accessors of %RegExp% in the realm catalog (`RegExp.$1`, `RegExp.input`, …; the legacy RegExp
- * features proposal). (#9215) The program answers them (`regexp-legacy-statics.ts`).
+ * features proposal). (#9215) The program answers them for a receiver other than %RegExp% (`regexp-legacy-statics.ts`);
+ * for %RegExp% itself the algorithm is unavailable.
  */
 import {
   accessor,
@@ -30,9 +31,9 @@ export const REGEXP_LEGACY_PROPERTIES: readonly NativeRealmProperty[] = [...REGE
 );
 export const REGEXP_LEGACY_ROWS: readonly NativeRealmIntrinsic[] = [...REGEXP_LEGACY_ACCESSORS].flatMap(
   ([name, { get, set }]) => [
-    accessorFunction("get", get, name, `RegExp.${name}`, ["GetLegacyRegExpStaticProperty"], "native"),
+    accessorFunction("get", get, name, `RegExp.${name}`, ["GetLegacyRegExpStaticProperty"]),
     ...(set === undefined
       ? []
-      : [accessorFunction("set", set, name, `RegExp.${name}`, ["SetLegacyRegExpStaticProperty"], "native")]),
+      : [accessorFunction("set", set, name, `RegExp.${name}`, ["SetLegacyRegExpStaticProperty"])]),
   ],
 );
