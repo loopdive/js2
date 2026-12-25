@@ -2,7 +2,7 @@
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 import {
-  HELD_STRING_FUNCTION_NAMES,
+  isNumberStringFunctionName,
   REALM_STRING_FUNCTION_NAMES,
   type RealmStringFunctionName,
 } from "../../shared/contracts/realm-string-functions.js";
@@ -94,9 +94,6 @@ export function prepareNumberConversionResolver(
   return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
 }
 
-const isHeldStringFunction = (name: string): boolean =>
-  (HELD_STRING_FUNCTION_NAMES as readonly string[]).includes(name);
-
 /**
  * (#7354 Str2) The Prepared program's conversion plans: `Number(v)`, `String(v)`, (#7350 B3a) `Boolean(v)` and
  * (#7354 T) `isNaN(v)`, `Number(v)`'s ToNumber and a NaN test (§19.2.3). from-ast asks the `String` question of the
@@ -127,7 +124,7 @@ export function prepareConversionResolvers(
   const typed = [
     stringCall,
     ...Object.values(calls),
-    ...stringFunctionCalls.filter(([name]) => !isHeldStringFunction(name)).map(([, admits]) => admits),
+    ...stringFunctionCalls.filter(([name]) => isNumberStringFunctionName(name)).map(([, admits]) => admits),
   ];
   const answersTyped = (call: ts.CallExpression): boolean => typed.some((admits) => admits(call));
   return {

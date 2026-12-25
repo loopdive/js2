@@ -194,7 +194,7 @@ import {
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
 import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
-import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { REALM_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import {
   GLOBAL_FUNCTION_IDS,
   GLOBAL_NUMBER_PREDICATES,
@@ -552,7 +552,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
     ...(holdsFamily(program, "globalFunction")
       ? [
-          ...HELD_STRING_FUNCTION_NAMES.map((name) =>
+          ...REALM_STRING_FUNCTION_NAMES.map((name) =>
             identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
           ),
           ...GLOBAL_NUMBER_PREDICATES.map((name) =>
