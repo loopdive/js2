@@ -113,6 +113,7 @@ import {
   buildUint8ArrayDecodedLengthDefinition,
 } from "../../../runtime/wasmgc/values/realm-uint8-array-decode.js";
 import { buildUint8ArrayEncodeDefinition } from "../../../runtime/wasmgc/values/realm-uint8-array-encode.js";
+import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
@@ -212,8 +213,11 @@ const GETTERS = (["ArrayBuffer", "DataView", "TypedArray", "SharedArrayBuffer"] 
  */
 const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, TypedArrayAccess>>> = {
   "js.object.get": "get",
+  "js.object.get-index": "get",
   "js.object.set": "set",
+  "js.object.set-index": "set",
   "js.object.has": "has",
+  "js.object.has-index": "has",
   "js.object.has-own": "has",
   "js.object.reflect-array-length": "element-unmodelled",
   "js.object.descriptor-define": "element-unmodelled",
@@ -222,6 +226,7 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.create-with-prototype": "object-unmodelled",
   "js.object.set-prototype-link": "prototype-unmodelled",
   "js.object.delete": "delete",
+  "js.object.delete-index": "delete",
 };
 
 /**
@@ -534,7 +539,7 @@ export function withTypedArrayAccessOf(
   return withTypedArrayAccess(
     typedArrayAccessOperands(buffers, typed, values),
     access,
-    declaration(feature).params.length,
+    { params: declaration(feature).params.length, indexed: takesIndex(feature) },
     definition,
   );
 }

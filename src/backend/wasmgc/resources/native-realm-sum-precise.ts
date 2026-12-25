@@ -43,3 +43,21 @@ export function reserveNativeRealmSumPrecise(
     fill,
   });
 }
+
+/** Where the program calls Math.sumPrecise: its exact sum. */
+export interface SumPreciseDependencies {
+  readonly sumPrecise?: NonNullable<ReturnType<typeof reserveNativeRealmSumPrecise>>;
+}
+
+const row = (name: "create" | "add" | "result") => ({
+  binds: ({ sumPrecise }: SumPreciseDependencies) => {
+    if (!sumPrecise) throw new Error("native realm sum: missing exact sum");
+    return sumPrecise[name];
+  },
+});
+/** The rows of the exact sum's contracts. */
+export const SUM_PRECISE_ROWS = {
+  "js.object.sum-precise-new": row("create"),
+  "js.object.sum-precise-add": row("add"),
+  "js.object.sum-precise-result": row("result"),
+} as const;

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary } from "../compiler/console-library.js";
+import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -625,18 +626,17 @@ function present(
       );
     const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
     // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-    const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
-      libraries = supplies;
+    const compileWith = (joined: readonly RealmLibrarySupply[]): CompileResult => {
+      libraries = joined;
       const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
       const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
       return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
         presentAnalyzed(request, graph, ast, added),
       );
     };
-    const demanded =
-      singleSource && options.realmLibraries
-        ? demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text))
-        : [];
+    // The libraries are JavaScript.
+    const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+    const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
     const result = compileWith(demanded);
     // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
     const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;

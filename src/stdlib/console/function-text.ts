@@ -12,7 +12,7 @@ const isClass = (value: Function): boolean =>
 export function functionText(value: Function, name: string | null, tag: string): string {
   const tagged = tag === "" || tag === name ? "" : ` [${tag}]`;
   if (isClass(value)) {
-    const own = (hasOwn.call(value, "name") && value.name) || "(anonymous)";
+    const own = (hasOwn(value, "name") && value.name) || "(anonymous)";
     const parent = name === null ? "[null prototype]" : getPrototypeOf(value).name;
     const kind = name === null || name === "Function" ? "" : ` [${name}]`;
     return `[class ${own}${kind}${tagged}${parent ? ` extends ${parent}` : ""}]`;
