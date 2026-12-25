@@ -15812,9 +15812,10 @@ function bindSealedInputs(
     const { text } = parameter.name as ts.Identifier;
     const given = { value: parameters[index]!, storage: signature.parameters[index]! };
     const { initializer } = parameter;
-    const makeDefault = (): IrValueId => lowerDynamicStoreOperand(initializer!, cx);
     const { value: passed, storage } = initializer
-      ? orDefault(builder, given, cx.resolver!.sealedSites!.storageAfterDefault(parameter), makeDefault)
+      ? orDefault(builder, given, cx.resolver!.sealedSites!.storageAfterDefault(parameter), () =>
+          lowerDynamicStoreOperand(initializer, cx),
+        )
       : given;
     const content = typed(storage);
     // A string has neither a slot nor a cell: a reassigned one is a dynamic value, whose next one can be any.

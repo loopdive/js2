@@ -116,11 +116,23 @@ describe("#9547 defaults of parameters", { timeout: 120_000 }, () => {
     ["a function", `class A { constructor(b = 1, a = function () { return b; }) { this.a = a(); } }`],
     ["`this`", `function A(a = this) { this.a = a === this; }`],
     ["`arguments`", `function A(a = arguments.length) { this.a = a; }`],
+    ["a private field", `class A { static #n = 4; constructor(a = A.#n) { this.a = a; } }`],
+    ["a private method", `class A { static #f() { return 4; } constructor(a = A.#f()) { this.a = a; } }`],
+    ["a private brand check", `class A { static #n = 4; constructor(a = #n in A) { this.a = a; } }`],
+    ["a store in a private field", `class A { static #n = 4; constructor(a = A.#n++) { this.a = a; } }`],
     ["a store", `var n = 0; class A { constructor(a = (n = n + 1)) { this.a = a + n; } }`],
   ])("a default that needs %s answers the same", async (_, code) => {
     const source = testOf(
       code,
       "[caught(function () { return new A().a; }), caught(function () { return new A(1).a; })]",
+    );
+    expect((await run(source)).answer).toBe(engineAnswerOf(source));
+  });
+
+  it("a private field as the default of a method", async () => {
+    const source = testOf(
+      `class A { static #n = 4; constructor(a = 1) { this.a = a; } m(k = A.#n) { return k + this.a; } }`,
+      "[new A().m(), new A(1).m(2)]",
     );
     expect((await run(source)).answer).toBe(engineAnswerOf(source));
   });

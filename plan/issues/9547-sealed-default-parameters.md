@@ -58,6 +58,12 @@ Still general: a default with a function, a class, `this`, `arguments`, a store,
 parameter. three.js itself needs more before it gains: the getters and setters of `Quaternion` and `Euler` (setters keep a class
 general), and class expressions with a name of their own (`var V = class _V { … }`), which esbuild makes of its classes.
 
+## Review
+
+An agent with fresh context ran about 125 programs against the engine. It found one regression: a private name in a default
+(`constructor(a = A.#n)`) was not refused, because `isClassCode` looked in the body only. Fixed, with tests. `orDefault` stays beside
+`lowerDynamicDefault`: the test for undefined and the slot of a proven type are not those of a dynamic value.
+
 ## Tests
 
 `tests/issue-9547-sealed-defaults.test.ts`.

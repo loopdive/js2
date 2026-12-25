@@ -29,11 +29,6 @@ import { fromContent, intoContent, isInstance, unboxed } from "./sealed-values.j
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { throwIfNullish } from "./present-values.js";
 
-interface SealedEntryOptions {
-  readonly readThis: (builder: IrFunctionBuilder) => IrValueId;
-  readonly isOnlyCalledDirectly: boolean | undefined;
-}
-
 /** The types of a function's own body. */
 export interface SealedSignature {
   readonly self: SlotStorage | undefined;
@@ -242,7 +237,13 @@ export function callFromEntry(
   return intoContent(builder, value, DYNAMIC);
 }
 
-/** That entry for a closure, a function of its own with the closure's contract. */
+/** What a closure's entry takes from the code around the closure. */
+interface SealedEntryOptions {
+  readonly readThis: (builder: IrFunctionBuilder) => IrValueId;
+  readonly isOnlyCalledDirectly: boolean | undefined;
+}
+
+/** The entry (`callFromEntry`) of a closure: a function of its own with the closure's contract. */
 export function liftSealedEntry(
   body: IrFuncRef,
   closure: IrClosureSignature,

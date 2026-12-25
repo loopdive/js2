@@ -134,8 +134,9 @@ const isAlwaysApart = (fn: SealedFunction, context: Context | undefined): boolea
 const readsThis = (fn: SealedFunction): boolean => bodyReferencesOwnThis(fn.body) || leadingSuper(fn) !== undefined;
 
 /** Whether the code holds a function or class, which each of several bodies with this text would have to make. */
-const makesFunctions = ({ body }: SealedFunction): boolean =>
-  nodesOf(body, (node) => api.isFunctionLike(node) || api.isClassLike(node)).length > 0;
+const makesFunctions = ({ body }: SealedFunction): boolean => nodesOf(body, isFunctionOrClass).length > 0;
+
+const isFunctionOrClass = (node: ts.Node): boolean => api.isFunctionLike(node) || api.isClassLike(node);
 
 const isArguments = (node: ts.Node): boolean => api.isIdentifier(node) && node.text === "arguments";
 
@@ -177,8 +178,7 @@ function hasPlainDefault(
     return declaration !== undefined && isInside(declaration, fn) && declaration.pos >= pos;
   };
   const needsMore = (node: ts.Node): boolean =>
-    api.isFunctionLike(node) ||
-    api.isClassLike(node) ||
+    isFunctionOrClass(node) ||
     node.kind === api.SyntaxKind.ThisKeyword ||
     isSuper(node) ||
     looksAtItsCall(node) ||
@@ -196,7 +196,7 @@ const isClassCode = (fn: ts.Node): fn is ClassCode & { readonly body: ts.Block }
   (api.isMethodDeclaration(fn) || api.isConstructorDeclaration(fn)) &&
   fn.body !== undefined &&
   isTopLevelClass(fn.parent) &&
-  nodesOf(fn.body, api.isPrivateIdentifier).length === 0 &&
+  [...fn.parameters, fn.body].every((code) => nodesOf(code, api.isPrivateIdentifier).length === 0) &&
   nodesOf(fn.body, isSuper).every(({ parent }) => parent === leadingSuper(fn));
 
 const isSuper = ({ kind }: ts.Node): boolean => kind === api.SyntaxKind.SuperKeyword;

@@ -73,7 +73,10 @@ interface StoredValue {
   readonly storage: SlotStorage;
 }
 
-/** (#9547) A parameter that arrives as `given`, once its default is taken; `storage` holds it then. */
+/**
+ * (#9547) A parameter that arrives as `given`, once its default is taken; `storage` holds it then. `lowerDynamicDefault`
+ * does this for a dynamic value, where neither the test nor the slot depends on a proven type.
+ */
 export function orDefault(
   builder: IrFunctionBuilder,
   given: StoredValue,
