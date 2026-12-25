@@ -214,6 +214,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       calls,
       declarationOf: oracle.aliasedValueDeclarationOf.bind(oracle),
       isBuiltinConstructor: isPristineGlobal,
+      // The memory of a module's variable has a fixed length, which its type alone (`proven-types.ts`) does not ask for.
       keepsInitializer: (variable) =>
         (isInitializedLocal(variable) || bufferIn(variable) !== undefined) &&
         otherWrites(variable.name as ts.Identifier)?.length === 0,

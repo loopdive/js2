@@ -107,7 +107,7 @@ function arraysOf({ blocks }: IrFunction) {
     }
     positions.delete(buffer);
   };
-  const addLiteral = (instr: IrInstr, buffer: readonly IrInstr[]): void => {
+  const addArray = (instr: IrInstr, buffer: readonly IrInstr[]): void => {
     if (instr.kind === "buffer.value") buffers.set(instr.result!, instr.buffer);
     if (instr.kind !== "vec.new_fixed" || asVal(instr.elementType)?.kind !== "f64") return;
     const position = positions.get(buffer)!;
@@ -123,7 +123,7 @@ function arraysOf({ blocks }: IrFunction) {
     if (array.lastUse !== undefined) array.lastUse = positions.get(array.buffer);
   };
   // A block may stand before the one whose values it uses.
-  for (const { instrs } of blocks) walk(instrs, addLiteral);
+  for (const { instrs } of blocks) walk(instrs, addArray);
   if (arrays.size === 0) return { arrays, buffers };
   for (const { instrs } of blocks) walk(instrs, addUses);
   for (const block of blocks) for (const value of collectTerminatorUses(block)) arrays.delete(value);
@@ -155,12 +155,12 @@ function withBuffers(
         return buffer.contents ? [] : elementWrites(buffer, instr);
       }
       case "vec.get": {
-        const buffer = instr.inBounds && buffers.get(instr.vec);
+        const buffer = buffers.get(instr.vec);
         return buffer ? { ...base, kind: "buffer.get", buffer, index: instr.index } : instr;
       }
       case "vec.set": {
-        const { vec, index, newValue, inBounds } = instr;
-        const buffer = inBounds && buffers.get(vec);
+        const { vec, index, newValue } = instr;
+        const buffer = buffers.get(vec);
         return buffer ? { ...base, kind: "buffer.set", buffer, index, newValue } : instr;
       }
       case "vec.len": {

@@ -57,17 +57,30 @@ answers; Octane and Acorn are not slower.
 
 ## Results
 
-Matrices of 200 × 200, Node 25, 2026-12-25, best run, together with #9461 (base d93a200e20):
+Matrices of 200 × 200, Node 25, 2026-12-25, best run. The arrays are the module's and go to the function that multiplies:
 
-| arrays of the module | before | after |
+| | before | after |
 | --- | --- | --- |
-| passed to the function, linear memory | 363 ms | 32 ms |
-| passed to the function, WasmGC | 379 ms | 33 ms |
+| `const` arrays, loops with `let`, linear memory | 561 ms | 32 ms |
+| the same on WasmGC | 375 ms | 36 ms |
+| all with `var`, together with #9461, linear memory | 363 ms | 32 ms |
+| the same on WasmGC | 379 ms | 33 ms |
 
 What is left is the index: `i * n + j` with a parameter `n` is computed as f64. PR 9055 makes it an integer; with that
 branch `const` arrays, which took 32 ms too, take 5.7 ms on linear memory and 6.5 ms on WasmGC.
 
+`check:speed`: Octane and Acorn compile to the same code. About 1,200 random programs, compiled for both backends (235 of
+them by the author, 1,000 by the review), answer what Node answers; a tenth to a third of them have no realm array left.
+
+## Review
+
+An adversarial review with fresh context found one wrong answer: a module that imports itself called a function under its
+other name before the `var` had its array, and read the numbers. Such a module keeps its realm array now, with a test. It
+also found a needless test in `staticArrays` and gaps in this file; both are fixed.
+
 ## Not in here
 
-- Arrays that a module exports, stores in an object or hands to a callback.
+- Arrays that a module exports, stores in an object, gives a second name at its top level or hands to a callback, an
+  arrow function, a nested function or a method, and those used in an `async` function or a generator.
+- A `var` in a module that imports itself.
 - A view of a named `ArrayBuffer`, and a passed one of `new ArrayBuffer(…)`.

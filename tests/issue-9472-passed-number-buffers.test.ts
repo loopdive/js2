@@ -97,6 +97,7 @@ const REALM: Record<string, Program> = {
     `const X = new Int32Array([1, 2]); const K = new Int32Array(1); function put(a, i, v) { a[K[i]] = v; }`,
     `put(X, 3, 9); return X[K[3]] === 9 ? 1 : 2;`,
   ],
+  "it has another name in the module": [`${SUM} const X = new Int32Array([1, 2]); const Y = X;`, `return sum(Y);`],
   "it is passed to a callback": [
     `const X = new Int32Array([1, 2]);`,
     `let s = 0; [X].forEach((a) => { s += a[1]; }); return s;`,
@@ -107,6 +108,15 @@ const REALM: Record<string, Program> = {
   ],
 };
 
+/** What the module's own import, under another name, reads before the declaration. */
+const SELF_IMPORT = (body: string) => `import { g } from "./main.js";
+  let r = g();
+  function sum(a) { return a[0] + a.length; }
+  function f() { try { return ${body}; } catch (e) { return 9; } }
+  var X = new Int32Array([3]);
+  export { f as g };
+  export function run() { return +(r * 10 + f()); }`;
+
 describe.each<Backend>(["wasmgc", "linear"])("#9472 module arrays passed on (%s)", (backend) => {
   it.each(Object.entries(PASSED))("memory of numbers: %s", async (_name, program) => {
     const source = sourceOf(program);
@@ -115,5 +125,8 @@ describe.each<Backend>(["wasmgc", "linear"])("#9472 module arrays passed on (%s)
   it.each(Object.entries(REALM))("a realm array: %s", async (_name, program) => {
     const source = sourceOf(program);
     expect((await build(source, backend)).value).toBe(expected(source));
+  });
+  it("a realm array: a module that imports itself calls a function too early", async () => {
+    expect((await build(SELF_IMPORT("sum(X)"), backend)).value).toBe(94);
   });
 });
