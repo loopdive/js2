@@ -161,9 +161,9 @@ const inPhase = (calls: readonly ImportCall[], phase: ImportPhase): readonly Imp
 const targetsOf = (named: NamedModules): readonly ImportTarget[] =>
   [...named].map(([module, names]) => ({ module, specifiers: [...names] }));
 
-/** The string of the `const` that `name` reads, if its initializer spells it. */
-function constantText(checker: ts.TypeChecker, name: ts.Identifier): string | undefined {
-  const declaration = checker.getSymbolAtLocation(name)?.valueDeclaration;
+/** The string of the `const` that `expression` reads, if its initializer spells it. */
+function constantText(checker: ts.TypeChecker, expression: ts.Expression): string | undefined {
+  const declaration = ts.isIdentifier(expression) && checker.getSymbolAtLocation(expression)?.valueDeclaration;
   return declaration &&
     ts.isVariableDeclaration(declaration) &&
     (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0 &&
@@ -182,7 +182,7 @@ const NAMES_FILE = /^(?:\.{0,2}\/|file:)/;
 const isComputed = (checker: ts.TypeChecker, { arguments: [specifier] }: ImportCall): boolean => {
   if (!specifier) return true;
   if (ts.isStringLiteralLike(specifier)) return false;
-  const text = constantStringValue(specifier, (name) => constantText(checker, name));
+  const text = constantStringValue(specifier, (expression) => constantText(checker, expression));
   return text === undefined || NAMES_FILE.test(text);
 };
 
