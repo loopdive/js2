@@ -148,9 +148,10 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
 /** Whether every instance finds one value under `key` on its prototypes, which was there before the first instance. */
 export function keepsInherited(instance: AbstractObject, key: string): boolean {
   if (instance.names()!.includes(key)) return false;
-  const chain = [...instance.chain()];
-  const isOneChain = chain.every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
   const isSettled = (above: AbstractObject): boolean =>
-    !above.isHandedOut && !above.listed && (!above.offers(key) || above.lastStore(key) < instance.born);
-  return isOneChain && chain.every((object) => object === instance || isSettled(object));
+    !above.isHandedOut &&
+    !above.listed &&
+    !above.isRemoved(key) &&
+    (!above.offers(key) || above.lastStore(key) < instance.born);
+  return instance.hasOneChain && [...instance.chain()].every((object) => object === instance || isSettled(object));
 }

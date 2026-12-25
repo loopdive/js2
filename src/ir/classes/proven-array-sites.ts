@@ -177,7 +177,7 @@ class ProvenArray {
       F64,
       (others) => {
         const given = unboxed(builder, builder.emitDynMemberGet(others, lengthKey(builder)), F64);
-        // The same number. It says that a length is a uint32, so that a counter up to it can be an integer (#9400).
+        // `>>> 0` keeps the number. It tells the range analysis that this is a uint32, as every length is (#9400).
         const other = builder.emitBinary("js.shr_u", given, number(builder, 0), F64);
         return builder.emitSelect(builder.emitBinary("f64.gt", other, length, I32), other, length, F64);
       },

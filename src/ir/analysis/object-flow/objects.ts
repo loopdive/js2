@@ -401,6 +401,11 @@ export class AbstractObject {
     return found;
   }
 
+  /** Whether each object of the chain has one known prototype for good, or none. */
+  get hasOneChain(): boolean {
+    return [...this.chain()].every(({ prototypes }) => prototypes.types.size <= 1 && !prototypes.open);
+  }
+
   accessors(accessor: Accessor): Known {
     return join(...this.#accessors[accessor].values());
   }
