@@ -28,14 +28,20 @@ interface Lifetime {
  * follows it in the same instruction list or below it. A list is entered only at its head, so the write runs before
  * each of them: the local never shows its default value, an enclosing loop's next round writes it again, and a
  * non-nullable one stays valid. Within one lifetime only a loop below the write jumps back.
+ *
+ * `unsharable` are the other locals the body accesses. A local in neither has no use.
  */
-function sharableLifetimes(body: NeutralInstr[], parameters: number): Lifetime[] {
+function localLifetimes(
+  body: NeutralInstr[],
+  parameters: number,
+): { sharable: Lifetime[]; unsharable: ReadonlySet<number> } {
   const lifetimes = new Map<number, Lifetime>();
   const unsharable = new Set<number>();
   const visited = new WeakSet<NeutralInstr[]>();
   let position = 0;
 
   function keepSlot(local: number): void {
+    if (local < parameters) return;
     unsharable.add(local);
     lifetimes.delete(local);
   }
@@ -76,28 +82,25 @@ function sharableLifetimes(body: NeutralInstr[], parameters: number): Lifetime[]
     }
   }
   visit(body, undefined, false);
-  return [...lifetimes.values()];
+  return { sharable: [...lifetimes.values()], unsharable };
 }
 
 const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
 
-/** Give locals of one type whose lifetimes do not overlap the same slot. */
+/** Give locals of one type whose lifetimes do not overlap the same slot, and those without a use none. */
 function shareLocalSlots(fn: WasmFunction<NeutralInstr>, parameters: number): WasmFunction<NeutralInstr> {
-  const lifetimes = sharableLifetimes(fn.body, parameters);
-  if (lifetimes.length < 2) return fn;
+  const { sharable, unsharable } = localLifetimes(fn.body, parameters);
   const locals: LocalDef[] = [];
   const slots = new Map<number, number>();
   const definition = (local: number): LocalDef => fn.locals[local - parameters]!;
   const addSlot = (local: number): number => parameters + locals.push(definition(local)) - 1;
 
-  const sharable = new Set(lifetimes.map((life) => life.local));
-  for (let local = parameters; local < parameters + fn.locals.length; local++)
-    if (!sharable.has(local)) slots.set(local, addSlot(local));
+  for (const local of [...unsharable].sort((a, b) => a - b)) slots.set(local, addSlot(local));
 
   const free = new Map<string, number[]>();
-  const byEnd = [...lifetimes].sort((a, b) => a.end - b.end);
+  const byEnd = [...sharable].sort((a, b) => a.end - b.end);
   let ended = 0;
-  for (const { local, start } of lifetimes) {
+  for (const { local, start } of sharable) {
     for (; byEnd[ended]!.end < start; ended++) {
       const done = byEnd[ended]!.local;
       const kind = slotKind(definition(done).type);
