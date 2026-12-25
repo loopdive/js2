@@ -135,6 +135,12 @@ export interface OptimizeOptions {
 }
 
 const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
+/**
+ * (#9464) Nothing is copied into a function past this many bytes, by Binaryen's estimate, and its own limit is twice as
+ * high. Such a function sets something up and runs once, and each copy brings locals, over which some passes take
+ * quadratic time: 302 s for the 4 MB of Node's `process` on linear memory.
+ */
+const ENLARGED_CALLER = ["--inline-max-combined-binary-size", 200_000] as const;
 
 /** What the compile options ask of Binaryen: nothing without a level or a preference. */
 export function requestedOptimization({
@@ -170,13 +176,14 @@ function optimizerRun({ level = 3, prefer }: OptimizeOptions): OptimizerRun {
 
 /**
  * The `wasm-opt` options of a run, for a command line that also has `others`. Binaryen refuses an option it gets twice,
- * and `JS2WASM_INLINE_HINTS` may hold the limit already.
+ * and `JS2WASM_INLINE_HINTS` may hold a limit already.
  */
 export function optimizerArgs(options: OptimizeOptions, others: readonly string[] = []): readonly string[] {
   const { option, copiedCallee } = optimizerRun(options);
   const isBinaryenDefault = copiedCallee === buildLimits(undefined).copiedCallee;
-  const isTaken = others.some((other) => other.startsWith(COPIED_CALLEE_OPTION));
-  return isBinaryenDefault || isTaken ? [option] : [option, `${COPIED_CALLEE_OPTION}=${copiedCallee}`];
+  const limits = [...(isBinaryenDefault ? [] : [[COPIED_CALLEE_OPTION, copiedCallee] as const]), ENLARGED_CALLER];
+  const free = limits.filter(([name]) => !others.some((other) => other.startsWith(name)));
+  return [option, ...free.map(([name, limit]) => `${name}=${limit}`)];
 }
 
 /** Result of {@link optimizeBinaryAsync}. */
