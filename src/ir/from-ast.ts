@@ -57,6 +57,7 @@ import {
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
+  lowerPassedBuffer,
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
@@ -4596,7 +4597,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "module-binding": {
         const constant = cx.resolver?.sealedSites?.constantOf(expr);
         return constant === undefined
-          ? lowerResolvedModuleBindingRead(expr.text, read.binding, cx)
+          ? (lowerPassedBuffer(expr, numberBufferHost(cx)) ??
+              lowerResolvedModuleBindingRead(expr.text, read.binding, cx))
           : cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
       }
       case "realm-intrinsic":

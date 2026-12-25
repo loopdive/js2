@@ -82,7 +82,7 @@ export class ProgramRanges {
     const key = "target" in access ? irGlobalBindingKey(access.target.binding) : `buffer|${access.buffer.id}`;
     let place = this.places.get(key);
     if (!place) {
-      const initial = buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+      const initial = initialRange(buffer);
       place = { join: new RangeJoin(), initial, buffer, writes: [], readers: new Set() };
       place.join.update(initial, true);
       this.places.set(key, place);
@@ -114,6 +114,12 @@ export function mapWithRanges(
 }
 
 const ZERO: Found = { min: 0, max: 0 };
+
+function initialRange(buffer: IrNumberBuffer | undefined): Found {
+  // What is stored through the value of a buffer is not known here.
+  if (buffer?.isValue) return storedRange(buffer, null)!;
+  return buffer?.contents ? storedRange(buffer, contentsRange(buffer.contents))! : ZERO;
+}
 
 function contentsRange(contents: readonly number[]): Found {
   const areIntegers = contents.every((value) => Number.isSafeInteger(value) && !Object.is(value, -0));

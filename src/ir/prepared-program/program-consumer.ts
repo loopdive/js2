@@ -1370,7 +1370,8 @@ function materializePhysicalProgram(
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
-  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, role);
+  const vectorOf = (element: ValType) => resolveNativeVectorForElement(vectorTypes, element);
+  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, vectorOf, role);
   const start = reserveProgramStart(plan, slots, physicalSignature, reservations, role);
   const { boundary } = start;
 

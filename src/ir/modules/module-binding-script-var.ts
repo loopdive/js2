@@ -38,7 +38,12 @@ import {
 } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { functionVarStores, isRedeclaredScriptFunction } from "./script-function-bindings.js";
-import { isTopLevelStatementDeclaration, isTopLevelVarList } from "../../shared/var-declaration-lists.js";
+import {
+  isResourceDeclarationList,
+  isTopLevelStatementDeclaration,
+  isTopLevelVarList,
+  isVarDeclarationList,
+} from "../../shared/var-declaration-lists.js";
 
 /**
  * Every write of the script var `declaration` anywhere in its source (its own initializer included), or `undefined`
@@ -184,6 +189,31 @@ export function scriptVarReadsFollowInitializer(
     const fn = ts.findAncestor(node.parent, isHoistedFunction);
     return fn ? !callableBefore(fn, statementEnd, callable) : node.pos >= statementEnd;
   });
+}
+
+/**
+ * A module's own variable, which every read finds with the value of its initializer (#8886): the module exports it
+ * nowhere here and has no code that finds names at run time. A `let` or `const` read too early throws; a `var` must not
+ * be read then, nor be declared again. Writes are the caller's question.
+ */
+export function isInitializedInModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+  const { name, parent: list } = declaration;
+  const file = declaration.getSourceFile();
+  if (
+    !ts.isIdentifier(name) ||
+    !isTopLevelStatementDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(list) ||
+    isResourceDeclarationList(list) ||
+    (list.parent as ts.VariableStatement).modifiers?.length ||
+    !ts.isExternalModule(file) ||
+    hasDynamicScope(file)
+  )
+    return false;
+  if (!isVarDeclarationList(list)) return true;
+  return (
+    checker.getSymbolAtLocation(name)?.declarations?.length === 1 &&
+    scriptVarReadsFollowInitializer(checker, declaration as NamedVariableDeclaration)
+  );
 }
 
 /**

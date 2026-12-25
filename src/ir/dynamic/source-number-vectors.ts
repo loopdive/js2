@@ -52,12 +52,8 @@ import { normalCompletion } from "./normal-completion.js";
 import { isUpdate, type NumberConsumption, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
-import {
-  NO_NUMBER_BUFFERS,
-  type NumberBufferProgram,
-  type SourceNumberBuffers,
-  sourceNumberBuffers,
-} from "./source-number-buffers.js";
+import { moduleNumberBuffers, type ModuleVariables } from "./module-number-buffers.js";
+import { NO_NUMBER_BUFFERS, type SourceNumberBuffers, sourceNumberBuffers } from "./source-number-buffers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 
 export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsArguments"> {
@@ -96,7 +92,7 @@ export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsAr
 export interface NumberVectorProgram
   extends
     Pick<NumberSources, "carries" | "otherWrites">,
-    Pick<NumberBufferProgram, "isPristineGlobal">,
+    Omit<ModuleVariables, "oracle">,
     Pick<NumberConsumption, "convertsArguments"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
@@ -207,17 +203,20 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     (files: readonly ts.SourceFile[]) =>
       !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
+  const bufferIn = moduleNumberBuffers(program);
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
     solved,
-    isPristineGlobal,
+    bufferIn,
     typedArrays: typedArrayFlow({
       sources: sourceFiles,
       calls,
       declarationOf: oracle.aliasedValueDeclarationOf.bind(oracle),
       isBuiltinConstructor: isPristineGlobal,
-      keepsInitializer: (variable) => isInitializedLocal(variable) && otherWrites(variable.name)?.length === 0,
+      keepsInitializer: (variable) =>
+        (isInitializedLocal(variable) || bufferIn(variable) !== undefined) &&
+        otherWrites(variable.name as ts.Identifier)?.length === 0,
     }),
     isNumber,
     isNumberOrMissing,
