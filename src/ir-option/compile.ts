@@ -7,7 +7,7 @@
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
-import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
+import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates, sourceFailsToParse } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { isValueBridgeFile, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget } from "../target-profile.js";
@@ -18,6 +18,7 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { otherResults } from "./result-types.js";
@@ -32,6 +33,8 @@ export interface IrPathProgram {
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
   return { message, line: 1, column: 1, severity, file };
 }
+
+const isTypeScriptSource = ({ fileName }: ts.SourceFile): boolean => isTypeScriptName(fileName);
 
 const withoutRoot = (name: string): string => name.replace(/^(?:\.{0,2}\/)+/, "");
 
@@ -54,16 +57,42 @@ function requestLacks({ files }: IrPathProgram, options: CompileOptions): Lack[]
   return [...refusedOptions(options), ...reasons.map((what) => ({ what }))];
 }
 
-/** The checker's errors in the TypeScript sources, as the legacy compiler grades them. */
-function typeErrors(ast: MultiTypedAST, files: IrPathProgram["files"]): CompileError[] {
-  return ast.diagnostics
-    .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && isTypeScriptName(file.fileName))
+/** The checker's errors in the sources `judged` names, as the legacy compiler grades them. */
+function checkerErrors(
+  { diagnostics, checker }: MultiTypedAST,
+  files: IrPathProgram["files"],
+  judged: (source: ts.SourceFile) => boolean,
+): CompileError[] {
+  return diagnostics
+    .filter(({ file, category }) => file && category === ts.DiagnosticCategory.Error && judged(file))
     .map((diagnostic) => ({
       ...placeIn(files, diagnostic.file!, diagnostic.start ?? 0),
       message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
-      severity: diagnosticSeverity(diagnostic, ast.checker),
+      severity: diagnosticSeverity(diagnostic, checker),
       code: diagnostic.code,
     }));
+}
+
+/**
+ * (#9363) The errors of a program that is no JavaScript, or undefined. The gates are the legacy compiler's: syntax and
+ * types of each TypeScript source, syntax alone of a JavaScript entry. Other JavaScript is a dependency's.
+ */
+function sourceErrors(
+  ast: MultiTypedAST,
+  files: IrPathProgram["files"],
+  options: CompileOptions,
+): CompileError[] | undefined {
+  const judged = (source: ts.SourceFile): boolean => isTypeScriptSource(source) || source === ast.entryFile;
+  const fails = (source: ts.SourceFile): boolean =>
+    isTypeScriptSource(source)
+      ? sourceFailsCompileGates(source, ast, options)
+      : sourceFailsToParse(source, ast, options);
+  const sources = ast.sourceFiles.filter(judged);
+  if (!sources.some(fails)) return undefined;
+  const early = sources.flatMap((source) =>
+    sourceEarlyErrors(source, options).map((error) => ({ ...error, file: placeIn(files, source, 0).file })),
+  );
+  return [...checkerErrors(ast, files, judged), ...early];
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
@@ -171,10 +200,8 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     },
     program.resolutions,
   );
-  const errors = typeErrors(ast, files);
-  const fails = (source: ts.SourceFile): boolean =>
-    isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
-  if (ast.sourceFiles.some(fails)) return failResult(errors);
+  const refusal = sourceErrors(ast, files, options);
+  if (refusal) return failResult(refusal);
 
   const targets = programExports(ast, options);
   const lost = lostExports(ast, targets);
@@ -198,7 +225,7 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   const own: CompileResult = {
     ...result,
     errors: [
-      ...errors,
+      ...checkerErrors(ast, files, isTypeScriptSource),
       ...lost.map((symbol) => ({
         ...entryRow(
           program.entry,
