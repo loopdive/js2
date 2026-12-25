@@ -37,8 +37,6 @@ import {
   ANY,
   type Arguments,
   argumentsFrom,
-  Cell,
-  Growth,
   INDEX,
   isIndexName,
   type Key,
@@ -46,6 +44,7 @@ import {
   SYMBOL,
   UNSPELLED,
 } from "./objects.js";
+import { Cell, Growth } from "./growth.js";
 import { Outside } from "./outside.js";
 
 /** Methods that operators and built-ins call without the file spelling it. */

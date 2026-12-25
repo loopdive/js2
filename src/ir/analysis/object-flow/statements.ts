@@ -36,10 +36,14 @@ export class Statements {
 
   /** Runs a statement of the file, and then the functions that it calls and that have a context for the call. */
   readonly atTop = (node: ts.Statement): void => {
-    const { clock, contexts } = this.evaluation.flow;
-    clock.during(node, () => this.statement(node));
+    const { clock, contexts, functions, growth } = this.evaluation.flow;
+    growth.walk(node, () => clock.during(node, () => this.statement(node)));
     for (const context of contexts.startedBy(node))
-      contexts.within(context, () => clock.during(node, () => this.evaluation.definitions.body(context.fn)));
+      contexts.within(context, () =>
+        growth.walk(functions.activation(context.fn), () =>
+          clock.during(node, () => this.evaluation.definitions.body(context.fn)),
+        ),
+      );
   };
 
   readonly statement = (node: ts.Node): void => {

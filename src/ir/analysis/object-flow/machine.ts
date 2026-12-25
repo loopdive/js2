@@ -4,8 +4,9 @@
 import type ts from "typescript";
 import type { Audit } from "./audit.js";
 import type { Clock } from "./clock.js";
+import type { Cell, Growth } from "./growth.js";
 import type { Known } from "./known.js";
-import type { AbstractObject, Arguments, Cell, Growth, Key, Shape } from "./objects.js";
+import type { AbstractObject, Arguments, Key, Shape } from "./objects.js";
 import type { Outside } from "./outside.js";
 
 /** What the tables ask of the analysis. */

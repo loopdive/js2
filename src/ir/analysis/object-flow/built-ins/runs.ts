@@ -3,9 +3,10 @@
 // (#8869, #9067) Runs the functions of the language. A callback can be such a function too, down to one that calls
 // itself, so that what one of them calls runs again only where something can have changed.
 import { AFTER_THE_FILE } from "../clock.js";
+import { Cell, Growth } from "../growth.js";
 import { join, type Known, UNDEFINED } from "../known.js";
 import type { Machine } from "../machine.js";
-import { type Arguments, Cell, Growth } from "../objects.js";
+import type { Arguments } from "../objects.js";
 import type { Call } from "./calls.js";
 
 /** What one function gets and gives at one place, over all its calls there. */

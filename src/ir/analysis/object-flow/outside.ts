@@ -27,13 +27,13 @@ import {
   ANY,
   type Arguments,
   argumentsFrom,
-  type Cell,
   INDEX,
   isIndex,
   isIndexName,
   type Key,
   SYMBOL,
 } from "./objects.js";
+import { type Cell, Found, FoundMap } from "./growth.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { CONVERSIONS } from "./conversions.js";
 import type { ProgramFlow } from "./program-flow.js";
@@ -71,10 +71,10 @@ export class Outside {
   readonly #handedOut = new Map<AbstractObject, Cell>();
   readonly #anyHandedOut: AbstractObject;
   /** (#9067) What `gatherShared` found, by the key that it is stored under. */
-  readonly #shared = new Map<Key, Cell>();
+  readonly #shared: FoundMap<Key, Cell>;
   /** (#9067) What the file gave to code outside it, which can come back from there. */
   readonly #given: Cell;
-  #isCalled = false;
+  readonly #isCalled: Found<boolean>;
   /** The first moment at which it can be used from outside. */
   readonly #since = new Map<AbstractObject, number>();
   readonly #touched = new Set<AbstractObject>();
@@ -90,6 +90,8 @@ export class Outside {
   ) {
     this.anything = fromOutside(source);
     this.#given = flow.cell();
+    this.#shared = new FoundMap(flow.growth);
+    this.#isCalled = new Found(flow.growth, false);
     this.#anyHandedOut = new AbstractObject(
       { at: "outside", site: "outside", isOnlyOne: () => false },
       { name: OBJECT, isIterable: true },
@@ -115,13 +117,13 @@ export class Outside {
 
   /** Whether anything but the file reads what the file stores as `key` of a built-in object. */
   mayRead(key: Key): boolean {
-    return this.#isCalled || READ_BY_BUILT_INS.has(key) || (typeof key === "string" && isIndexName(key));
+    return this.#isCalled.value || READ_BY_BUILT_INS.has(key) || (typeof key === "string" && isIndexName(key));
   }
 
   /** Code outside the file runs with these values, and with what the file adds to built-in objects. */
   call(self: Known, args: Arguments): void {
-    if (!this.#isCalled) this.flow.growth.count++;
-    this.#isCalled = true;
+    if (!this.#isCalled.value) this.flow.growth.count++;
+    this.#isCalled.value = true;
     const given = join(self, argumentsFrom(args, 0));
     this.handOut(given);
     // It calls a function by itself with any `this`, and not only as a method.
@@ -143,7 +145,7 @@ export class Outside {
 
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
-    const keys = [...this.#shared.keys()].filter(
+    const keys = [...this.#shared.entries.keys()].filter(
       (each) =>
         each === key ||
         each === ANY ||
@@ -163,8 +165,7 @@ export class Outside {
   #share(key: Key, value: Known): void {
     const shared = sharedPart(value, From.host | From.reached | From.code);
     if (shared === NONE) return;
-    if (!this.#shared.has(key)) this.#shared.set(key, this.flow.cell());
-    this.#shared.get(key)!.add(shared);
+    this.#shared.at(key, this.flow.cell).add(shared);
   }
 
   /** Code outside the file gets the values for good. */

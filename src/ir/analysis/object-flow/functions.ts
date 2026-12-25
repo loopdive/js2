@@ -7,6 +7,7 @@ import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
 import { fieldsFromTheStart, isFieldOfThis, type NewObject, type Start } from "./constructor-fields.js";
+import { type Cell, Found } from "./growth.js";
 import {
   From,
   isNullish,
@@ -24,7 +25,7 @@ import {
   STRING,
   type Type,
 } from "./known.js";
-import { type AbstractObject, argument, type Arguments, argumentsFrom, type Cell, type Shape } from "./objects.js";
+import { type AbstractObject, argument, type Arguments, argumentsFrom, type Shape } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import type { Context } from "./contexts.js";
 import { type FunctionNode, hasModifier, isFunction } from "./source-index.js";
@@ -34,7 +35,7 @@ import { isStoredAsPrototype } from "./start-up.js";
 export interface Activation {
   isReached: boolean;
   /** The first moment at which it runs. */
-  since: number;
+  readonly since: Found<number>;
   readonly self: Cell;
   readonly parameters: readonly Cell[];
   readonly all: AbstractObject;
@@ -80,7 +81,7 @@ export class Functions {
     const parameters = api.isFunctionLike(fn) ? fn.parameters : [];
     const made: Activation = {
       isReached: false,
-      since: AFTER_THE_FILE,
+      since: new Found(this.flow.growth, AFTER_THE_FILE),
       self: this.flow.cell(),
       parameters: parameters.map(this.flow.cell),
       all: this.flow.objectAt(fn, "arguments", {
@@ -99,9 +100,12 @@ export class Functions {
 
   /** Walks the body at the first moment that it runs, unless a statement at the top of the file has run it. */
   whenReached(fn: ts.Node, walk: () => void): void {
-    const { current } = this.flow.contexts;
+    const { clock, contexts, growth } = this.flow;
+    const { current } = contexts;
     if (current?.fn === fn && current.statement) return;
-    if (this.isReached(fn)) this.flow.clock.at(this.activation(fn).since, walk);
+    if (!this.isReached(fn)) return;
+    const activation = this.activation(fn);
+    growth.walk(activation, () => clock.at(activation.since.value, walk));
   }
 
   isReached(fn: ts.Node): boolean {
@@ -114,8 +118,8 @@ export class Functions {
     const activation = this.activation(fn);
     if (!activation.isReached) this.flow.growth.count++;
     activation.isReached = true;
-    if (now < activation.since) {
-      activation.since = now;
+    if (now < activation.since.value) {
+      activation.since.value = now;
       this.flow.growth.count++;
     }
     activation.self.add(self);

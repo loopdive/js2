@@ -3,6 +3,7 @@
 // (#9067) What a function of the language does that a key which is not spelled leads to: all that any of them can do,
 // at once. The tables describe each by itself, but running all of them for each such call takes too long.
 import type { BuiltIns } from "../built-ins.js";
+import type { Cell } from "../growth.js";
 import {
   BOOLEAN,
   From,
@@ -16,7 +17,7 @@ import {
   STRING,
   UNDEFINED,
 } from "../known.js";
-import { ANY, argumentsFrom, type Cell } from "../objects.js";
+import { ANY, argumentsFrom } from "../objects.js";
 import type { Call } from "./calls.js";
 
 /** Ends the path of the object that stands for all functions of another. */

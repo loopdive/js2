@@ -29,13 +29,13 @@ import {
   argument,
   type Arguments,
   argumentsFrom,
-  type Cell,
   type Code,
   INDEX,
   type Key,
   type Shape,
   SYMBOL,
 } from "./objects.js";
+import { type Cell, FoundSet } from "./growth.js";
 import { GLOBAL_OBJECT } from "./audit.js";
 import { ANY_FUNCTION, AnyFunctions } from "./built-ins/any-function.js";
 import { ARRAYS } from "./built-ins/arrays.js";
@@ -83,7 +83,7 @@ export class BuiltIns {
   /** The places whose built-in functions run, each called by the one before. */
   readonly #running: ts.Node[] = [];
   /** Those where one of them called another, or itself. */
-  readonly #reentered = new Set<ts.Node>();
+  readonly #reentered: FoundSet<ts.Node>;
   readonly #anyFunctions = new AnyFunctions(this);
   readonly #rows = new Map<string, Row>(
     [ARRAYS, STRINGS, COLLECTIONS, PROMISES, OBJECTS_AND_FUNCTIONS].flatMap((table) => Object.entries(table)),
@@ -94,6 +94,7 @@ export class BuiltIns {
     /** The keys that an argument of a call spells. */
     readonly keysAt: (at: ts.Node | undefined, index: number, value: Known) => readonly Key[],
   ) {
+    this.#reentered = new FoundSet(machine.growth);
     this.runs = new Runs(machine);
     for (const [result, owners] of RESULTS)
       for (const [owner, names] of Object.entries(owners))

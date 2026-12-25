@@ -29,7 +29,8 @@ import {
   type Type,
   UNDEFINED,
 } from "./known.js";
-import { type AbstractObject, ANY, type Arguments, Cell, INDEX, type Key, SYMBOL } from "./objects.js";
+import { type AbstractObject, ANY, type Arguments, INDEX, type Key, SYMBOL } from "./objects.js";
+import type { Cell } from "./growth.js";
 import { decided } from "./conditions.js";
 import { Definitions } from "./definitions.js";
 import { Statements } from "./statements.js";
@@ -104,7 +105,13 @@ export class Evaluation {
   }
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
-  readonly valueOf = (node: ts.Expression): Known => this.#values.get(skipOuterExpressions(node)) ?? NONE;
+  readonly valueOf = (node: ts.Expression): Known => this.#valuesOf(skipOuterExpressions(node));
+
+  /** Made also where nothing has come yet, so that whoever reads that learns of what comes. */
+  #valuesOf(key: object): Cell {
+    if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
+    return this.#values.get(key)!;
+  }
 
   /** The same in the current context alone, where the code belongs to it. */
   valueHere(outer: ts.Expression): Known {
@@ -181,10 +188,7 @@ export class Evaluation {
 
   #record(node: ts.Expression, given: Known): Known {
     const value = this.refine(node, given);
-    for (const key of new Set([node, this.flow.contexts.copy(node, node)])) {
-      if (!this.#values.has(key)) this.#values.set(key, this.flow.cell());
-      this.#values.get(key)!.add(value);
-    }
+    for (const key of new Set([node, this.flow.contexts.copy(node, node)])) this.#valuesOf(key).add(value);
     return value;
   }
 

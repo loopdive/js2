@@ -2,8 +2,9 @@
 //
 // (#8944) Which objects can be turned into text or a number: only those run a `toString` or `valueOf` that no call in
 // the file spells.
+import { Cell } from "./growth.js";
 import { join, type Known, NONE, objectsOf } from "./known.js";
-import { type AbstractObject, type Arguments, argumentsFrom, Cell, type Key } from "./objects.js";
+import { type AbstractObject, type Arguments, argumentsFrom, type Key } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { isFunction } from "./source-index.js";
 
