@@ -7349,6 +7349,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/console-output.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/runtime/value-bridge.ts",
       "state": "unmigrated",
       "layer": "legacy-host"
