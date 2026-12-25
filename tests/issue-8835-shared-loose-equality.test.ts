@@ -4,7 +4,7 @@
 // The answers are checked against node, the sharing is read from the emitted module.
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -71,10 +71,11 @@ var out = [eq(1n, 1n), eq(1n, 2n), eq(1n, null), eq(1n, 1), eq("2", 2n), eq(1.5,
   eq(s, s), eq(s, Symbol("s")), eq(s, 1), eq("s", s), eq({}, s)].join();`,
     ],
     [
-      "a proxy is equal to itself alone",
+      "a proxy is no other object, and converts beside a primitive",
       `function eq(a, b) { return a == b; }
-var target = {}, p = new Proxy(target, {});
-var out = [eq(p, p), eq(p, target), eq(target, p), eq(p, null)].join();`,
+var log = "", target = {}, p = new Proxy(target, {});
+var one = new Proxy({ valueOf: function () { return 1; } }, { get: function (o, key) { log += String(key); return o[key]; } });
+var out = [eq(p, p), eq(p, target), eq(target, p), eq(p, null), eq(p, 1), eq("[object Object]", p), eq(one, 1), log].join();`,
     ],
     [
       "both sides can only be objects: this, literals, a proxy",
@@ -86,15 +87,6 @@ var out = [o.same(), o.not(), o.other(o), o.other({}), o.other(1), a == a, a != 
   local()].join();`,
     ],
   ])("%s", async (_, source) => agreesWithNode(source, freshRealmOut(source)), SLOW);
-
-  it(
-    "aborts by the name of the comparison where a proxy would be converted",
-    async () => {
-      const source = `function eq(a, b) { return a == b; }\nvar out = eq(new Proxy({}, {}), 1);`;
-      await abortsAtRunTime(source, runnerOptions(), "dyn.eq of a Proxy", freshRealmOut);
-    },
-    SLOW,
-  );
 
   it(
     "stays the identity in place where both sides can only be objects",
