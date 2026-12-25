@@ -362,14 +362,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.init-function": declaration("js.object.init-function", [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN], []),
   // (#7354 C2) Whether the second value is on the first's [[Prototype]] chain (OrdinaryHasInstance's walk).
   "js.object.inherits": declaration("js.object.inherits", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.function-inherits": declaration("js.object.function-inherits", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.same-value": declaration("js.object.same-value", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // [[GetPrototypeOf]] of an ordinary or function object (`Object.getPrototypeOf`): its link, `null` at the root.
   "js.object.get-prototype-of": declaration("js.object.get-prototype-of", [EXTERNAL], [EXTERNAL]),
   // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
   // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
   "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
-  // (#8167) The same step's link of the derived class's constructor (a source closure) to its heritage (a
-  // constructor), which becomes the constructor's [[Prototype]].
+  // (#8167) The same step's link of the derived class's constructor to its heritage, and (#9020, #9189) of any source
+  // closure or bound function to a new [[Prototype]]: a function, an ordinary object or `null`.
   "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),
   // (#7354 O1) The realm's half of the `Object` statics, after the caller's kind tests and ToPropertyKey: an object
   // (ordinary or function), a canonical key, and the descriptor object ToPropertyDescriptor reads, then
@@ -382,6 +383,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  // (#9125) `descriptor-define` of a data property whose attributes are known: its value and its descriptor word.
+  "js.object.define-element-data": declaration(
+    "js.object.define-element-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
+    [],
+  ),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
   "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),

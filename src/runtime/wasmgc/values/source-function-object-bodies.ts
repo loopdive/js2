@@ -245,9 +245,9 @@ function generatorOr(
 
 /**
  * (#8167) `js.object.link-constructor-heritage(closure, heritage)`: ClassDefinitionEvaluation's link of a derived
- * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13): the closure's bag becomes a
- * `$DerivedConstructorBag` of the same own properties that holds the heritage as the closure's [[Prototype]]. (#8368)
- * Where the realm keeps source texts (`sourceBag`), it holds the closure's too, or null.
+ * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13), or (#9020) `Object.setPrototypeOf`'s
+ * of any source function, or `bind`'s of its new function: the closure's bag becomes a `$DerivedConstructorBag` of the
+ * same own properties that holds the new prototype. (#8368) Where the realm keeps source texts (`sourceBag`), it holds the closure's too, or null.
  */
 export function buildLinkConstructorHeritageDefinition(
   kernel: BuiltinFunctionPrototypeOperands,
@@ -290,7 +290,7 @@ const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, b
       { op: "object.as", type: sourceBag },
       { op: "record.get", type: sourceBag, field: kernel.firstSlot },
     ],
-    else: [{ op: "value.null" }],
+    else: linkedText(kernel, [get(bag)], [{ op: "value.null" }]),
   },
 ];
 

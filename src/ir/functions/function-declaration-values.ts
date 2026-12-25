@@ -17,7 +17,7 @@
  * reassigned declaration (`imported-functions.ts`).
  */
 import { runInitializer } from "../classes/class-initializer-units.js";
-import { defaultDerivedConstruction, derivedConstruction } from "../classes/derived-constructors.js";
+import { defaultDerivedConstruction, derivedConstruction, parentSource } from "../classes/derived-constructors.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
@@ -29,7 +29,7 @@ import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../../shared/contracts/dynamic-call-helpers.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId, irSourceGlobalRef } from "../abi-bindings.js";
-import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import type { IrDirectCallSignature, IrFromAstResolver, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { takeNewTarget } from "./this-binding.js";
 import { isImportMeta, isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { IrFunctionBuilder } from "../builder.js";
@@ -570,7 +570,7 @@ function refuse(declaration: ts.FunctionDeclaration, why: string): never {
 export interface FunctionValueHost extends LiftedFunctionHost {
   readonly builder: IrFunctionBuilder;
   /** (#7489) The program's code strictness, for a function object's own `caller` (`emitFunctionObjectInit`). */
-  readonly resolver?: Parameters<typeof emitFunctionObjectInit>[3];
+  readonly resolver?: Parameters<typeof emitFunctionObjectInit>[3] & Pick<IrFromAstResolver, "changesPrototypes">;
 }
 
 /** The module-init prologue: each declaration's closure, stored in its home. */
@@ -649,14 +649,16 @@ function liftTrampoline(
       return index < 0 ? undefined : builder.emitClosureCap(self!, index, captureTypes[index]!);
     };
     const heritage = held("heritage");
+    const functionObject = () => dynamicFunctionObject(builder, self!, signature);
+    const source = heritage !== undefined ? parentSource(heritage, functionObject, cx.resolver) : undefined;
     const record = held("record");
     const initializer = value.initializers?.instance ?? held("initializer");
     const initialize = (instance: IrValueId) =>
       initializer !== undefined && runInitializer(builder, initializer, instance, record);
-    if (initializer !== undefined && heritage === undefined) initialize(builder.emitDynCurrentThis(true));
+    if (initializer !== undefined && source === undefined) initialize(builder.emitDynCurrentThis(true));
     if (!value.unit && !roles.includes("code")) {
-      if (heritage === undefined) return [builder.emitDynUndefined()];
-      const instance = defaultDerivedConstruction(builder, heritage, newTarget!);
+      if (source === undefined) return [builder.emitDynUndefined()];
+      const instance = defaultDerivedConstruction(builder, source, newTarget!, cx.resolver);
       initialize(instance);
       return [instance];
     }
@@ -669,11 +671,12 @@ function liftTrampoline(
       const leading = [
         ...environment,
         ...(contract.leadingClassRecord ? [record!] : []),
-        ...(contract.leadingFunctionObject ? [dynamicFunctionObject(builder, self!, signature)] : []),
+        ...(contract.leadingFunctionObject ? [functionObject()] : []),
       ];
       return boxIntoCarrier(builder, run([...leading, ...args]), contract.returnType);
     };
-    if (heritage !== undefined) return [derivedConstruction(builder, heritage, newTarget!, call)];
+    if (source !== undefined)
+      return [derivedConstruction(builder, contract.leadingDerivedFrame!, source, newTarget!, call)];
     return [call(contract.leadingNewTarget ? [newTarget!] : [])];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, captureTypes);
