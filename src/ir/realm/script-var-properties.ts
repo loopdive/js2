@@ -43,6 +43,8 @@ export interface ScriptVarPropertyInput {
   readonly functions: ReadonlySet<ts.FunctionDeclaration>;
   /** (#8813) Some call reaches the sloppy function without a receiver: its `this` is the global object there. */
   readonly receivesGlobalObject: (fn: ts.Node) => boolean;
+  /** (#8635) The program is a library or on one: another Script reads and writes the same global object. */
+  readonly sharesGlobalObject: boolean;
 }
 
 /** Connect names to their property on the global object: a Script's var declarations, and what a write creates. */
@@ -58,6 +60,7 @@ export function scriptVarProperties({
   libraryNames,
   functions,
   receivesGlobalObject,
+  sharesGlobalObject,
 }: ScriptVarPropertyInput) {
   // Eval and Annex B declarations are asked of it alone: a module's bind nothing on the global object.
   const script = startup[0]!;
@@ -91,7 +94,7 @@ export function scriptVarProperties({
     let withGlobalObject = false;
     let dynamicCode = false;
     let globalDescriptor = false;
-    let globalEscapes = false;
+    let globalEscapes = sharesGlobalObject;
     const spell = (key: string) => {
       observed.add(key);
       spelled.add(key);

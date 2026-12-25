@@ -1,14 +1,27 @@
 # Isolated files
 
-`compileIsolated` (`src/isolate/`) compiles a program to one Wasm module in which every file, each file of an npm package
-included, has its own memory, table, globals, exception tag and JavaScript built-ins. What a file imports from another
-becomes a call through a small channel. This page says what that protects, what it relies on and what it leaves open.
+`compileIsolated` (`src/isolate/`) compiles a program to one Wasm module in which every **box** has its own memory, table,
+globals, exception tag and JavaScript built-ins. A box is one file, or with `boxOf: packageOf` one npm package, with the
+app as a box of its own. What a box imports from another becomes a call through a small channel. This page says what that
+protects, what it relies on and what it leaves open. No outside audit has been done.
+
+One box per package costs less and works for more code: its files share functions, classes and regular expressions, which
+cannot cross between boxes, and may import each other. One box per file also separates the files of a package.
+
+## What is promised
+
+Code inside the module cannot break out: not from one box into another, and not from the module to the host. The code can
+be hostile, down to the bytes of its box.
+
+The JavaScript host around the module is outside this promise. It creates the instance, sees every value that goes in or
+comes out, and could replace the module, so nothing inside can protect itself from it. After an export has thrown anything, the host must not use that instance any
+more: the channel may hold a message that was never meant for the host.
 
 ## How it is built
 
-1. Each file is compiled **alone** by the Prepared path (Linear backend). For the files it imports it sees stand-ins.
-2. The optimizer runs on each compiled file **alone**.
-3. The linker joins them. Every index is decoded and mapped, so a file's code keeps naming its own memory.
+1. Each box is compiled **alone** by the Prepared path (Linear backend). For what it imports it sees stand-ins.
+2. The optimizer runs on each compiled box **alone**.
+3. The linker joins them. Every index is decoded and mapped, so a box's code keeps naming its own memory.
 4. `checkContainment` reads the **finished bytes**. Nothing changes them afterwards. V8 may still inline calls between
    the files while it runs the module, which is why no build step has to do it.
 
@@ -16,21 +29,30 @@ becomes a call through a small channel. This page says what that protects, what 
 
 An index in Wasm is a constant in the code, not a value that a program computes. So one pass over the code is enough:
 
-- A file's functions, globals, tables and data name only what belongs to the same file. The exceptions are the three
-  functions of the channel (`begin`, `put`, `take`) and the functions of the files it imports in its source.
+- Every type, function, table, memory, global, tag, element segment and data segment belongs to exactly one box, to the
+  channel or to the bridge. The only addition is a start function that does nothing but call the start function of each box.
+- A box's functions, globals, tables and data name only what belongs to the same box. The exceptions are the four
+  functions of the channel (`begin`, `put`, `end`, `take`) and, for each import in its source, one function of the bridge.
+  Those are looked up in the module that owns them, not where the compiled code says that its import leads.
 - Only numbers cross. No function that crosses takes or returns a reference.
 - The module has no import. There is no network, file system, clock or environment to reach.
-- The host sees functions of the entry file only, and no memory.
+- The host sees functions of the box with the entry file only, and no memory.
 
 An instruction, a section or a type the decoder does not know stops the build.
 
-## What a file can still do
+The **bridge** (`src/isolate/bridge.ts`) has a function for each call between boxes. It turns an exception that leaves a
+box into a trap, which no Wasm code can catch. Without it, an exception could stop the box in the middle halfway through
+its work while the box behind it goes on.
+
+## What a box can still do
 
 - **See what it is handed.** A tampered `isLuhnNumber` sees the card number that it is asked to check.
 - **Lie.** It can return a wrong result, and its result can carry what it was handed.
-- **Call the files it imports**, with any arguments.
+- **Call what it imports**, with any arguments. A package may import any file of another package by its name, as in
+  Node, internal ones too; `package.json` is not read. It cannot import a file of the app: a relative path that leaves
+  the package is refused.
 - **Stop or starve the program:** an endless loop, memory until the engine refuses, a trap that ends the whole call.
-  After a trap the instance should be thrown away.
+  After that the host has to throw the instance away.
 - **Measure time**, if the host gives it a clock, and use what shared caches of the processor reveal.
 
 ## What has to be right
@@ -38,23 +60,30 @@ An instruction, a section or a type the decoder does not know stops the build.
 | Trusted | Why |
 |---|---|
 | The WebAssembly engine | It enforces memory bounds and types |
-| `src/link/` | It reports which index range belongs to which file, and it does the check |
-| `src/isolate/channel.ts` | Three functions that are the only shared state |
+| `src/link/` | It reports which index range belongs to which box, and it does the check |
+| `src/isolate/channel.ts`, `bridge.ts` | The channel is the only shared state, the bridge the only way to call |
 | The host | It decides which imports to give (today none) and instantiates the checked bytes |
 
-The compiler and the optimizer do **not** have to be right for isolation: they run on one file at a time, before the
-check. A bug in them can break the file it happens in. The same holds for the codec (`src/isolate/membrane.ts`), which is
-compiled into each file: it protects its own file from strange input, not the others from its file.
+The compiler and the optimizer do **not** have to be right to keep a box out of another's memory: they run on one box at a
+time, before the check. A bug in them can break the box it happens in. The same holds for the codec
+(`src/isolate/membrane.ts`), which is compiled into each box: it protects its own box from strange input and from others
+that would write into its messages.
 
 ## Channel
 
-The channel is a list of numbers in its own memory. `begin` empties it, `put` appends, `take` reads the next one. `take`
-stops the program at the end of the list. A caller always calls `begin` first, so a file cannot read what others
-exchanged before.
+The channel holds one message, a list of numbers in its own memory. `begin` starts it, `put` appends, `end` completes it,
+`take` reads the next number of a complete message. Every other order stops the program: a message cannot be begun while
+another is open or has not been read to its end. So no box can add to, replace or read what others exchange, whatever its
+code does.
 
-Values are copied: numbers, strings, booleans, `null`, `undefined`, `Uint8Array`, arrays and plain objects. Functions, class
-instances, regular expressions and proxies throw a `TypeError`. A property named `__proto__` is refused. An error arrives
-with its name and message.
+Reading a value can run code: a getter of an object that is passed may call another box, which uses the same channel. So
+a box builds its message in its own memory first, and takes a whole message before it looks at it. If the box has
+replaced built-ins that this code uses with functions that call other boxes, the channel stops the program.
 
-So a program differs from ordinary JavaScript where files share an object and change it, or pass callbacks. Files that
+Values are copied: numbers, strings, booleans, `null`, `undefined`, `Uint8Array` (if a file of the program names it),
+arrays and plain objects. Functions, class instances and regular expressions throw a `TypeError`. A proxy or an object
+with getters is read once and arrives as a plain object. A property named `__proto__` is refused. An error arrives with its
+name and message. A function with any number of parameters takes at most eight arguments from another box, more throw.
+
+So a program differs from ordinary JavaScript where boxes share an object and change it, or pass callbacks. Boxes that
 import each other in a circle are refused, because one could be entered again in the middle of a call.
