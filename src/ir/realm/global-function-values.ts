@@ -6,6 +6,7 @@ import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } fro
 import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 
 /**
@@ -54,8 +55,11 @@ export function liveGlobalFunctionNames(
 ): (name: ts.Identifier) => boolean {
   const unseeded = new Set(unseededGlobalFunctions(checker, sourceFiles, new Set()));
   if (sourceFiles.some((file) => sourceDirectEvalCallees(file).length > 0)) unseeded.add("eval");
+  // The checker resolves a script's own `let parseInt` to the library's function.
+  const hidden = new Set(sourceFiles.flatMap(scriptGlobalLexicalNames).map(({ text }) => text));
   return (name) =>
     GLOBAL_FUNCTION_IDS.has(name.text) &&
     !unseeded.has(name.text) &&
+    !hidden.has(name.text) &&
     identifierValueSymbol(checker, name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile) === true;
 }
