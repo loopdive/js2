@@ -33,7 +33,6 @@ export interface HandleBridge {
 }
 
 const TABLE = `
-function ${RUN_REALM_JOBS}() {}
 let ${B}values = [];
 let ${B}numbers = new Map();
 function ${B}keep(value) {
@@ -140,7 +139,11 @@ export function handleBridge(
     sources.add(`import { ${exportName} as ${localName} } from ${program};\n`);
   }
   sources.add(STARTUP_STATEMENT);
-  for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target);
+  sources.add(`function ${RUN_REALM_JOBS}() {}\n`);
+  // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued.
+  const asTask = (call: string): string =>
+    names(QUEUES_JOBS) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
+  for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
   if (bridged.length > 0) addValueFunctions(sources, bridged, names);
@@ -157,8 +160,7 @@ function addValueFunctions(
   // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
   const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
   sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper, text: packedTextHelpers }));
-  // Only a function that handles values can run the jobs a call queued, hence the table's length.
-  helper("run_jobs", {}, "number", `${RUN_REALM_JOBS}(); return ${B}values.length;`);
+  helper("run_jobs", {}, "void", `${RUN_REALM_JOBS}();`);
   // The IR path tells typed arrays apart, so the caller need not know the declared type.
   const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
   if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
@@ -171,13 +173,19 @@ function addValueFunctions(
   );
 }
 
-function addNumberFunction(sources: BridgeSources, { exportName, localName, scalars }: BridgedExport): void {
+const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
+
+function addNumberFunction(
+  sources: BridgeSources,
+  { exportName, localName, scalars }: BridgedExport,
+  asTask: (call: string) => string,
+): void {
   const { params, result } = scalars!;
   const names = params.map((_, index) => `a${index}`);
   const args = params.map((type, index) => (type === "boolean" ? `a${index} !== 0` : `a${index}`));
   const call = `${localName}(${args.join(", ")});`;
-  if (result === "void") sources.number(exportName, names, "void", call);
-  else sources.number(exportName, names, "number", `return ${call}`);
+  if (result === "void") sources.number(exportName, names, "void", asTask(call));
+  else sources.number(exportName, names, "number", asTask(`return ${call}`));
 }
 
 /** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */

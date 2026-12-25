@@ -621,6 +621,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
+  // (#8920) The environment's time (`host-time.ts`).
+  "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
+  "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
+  "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  // (#9168) What a program exchanges with its page (`page-abi.ts`).
+  "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

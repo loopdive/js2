@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import type { DomCapabilityRoot } from "./runtime/dom-capability-adapter.js";
+import { PageHost, type PageRoot } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -169,7 +169,8 @@ import {
 import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } from "./runtime/host-to-primitive.js";
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
-import { splitValueBridge } from "./runtime/value-bridge.js";
+import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { settleAfterCall, splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
 /**
@@ -2407,23 +2408,7 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
     const convertedMessage = _nativeStringToHost(rawMessage, exports);
     const name = convertedName === _MISS ? "Error" : String(convertedName);
     const message = convertedMessage === _MISS ? undefined : String(convertedMessage);
-    const constructors: Record<string, new (message?: string) => Error> = {
-      Error,
-      EvalError,
-      RangeError,
-      ReferenceError,
-      SyntaxError,
-      TypeError,
-      URIError,
-    };
-    let result: Error;
-    if (name === "AggregateError" && typeof AggregateError === "function") {
-      result = message === undefined ? new AggregateError([]) : new AggregateError([], message);
-    } else {
-      const ErrorCtor = constructors[name] ?? Error;
-      result = message === undefined ? new ErrorCtor() : new ErrorCtor(message);
-      if (!(name in constructors)) result.name = name;
-    }
+    const result = hostError(name, message);
     _nativeErrorHostCache.set(value, result);
     _hostProxyReverse.set(result, value);
     return result;
@@ -2436,7 +2421,9 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
 export function moduleExceptionToHost(error: unknown, exports: Record<string, Function>): unknown {
   const payload = normalizeModuleCallbackException(error, { getExports: () => exports }, "module-tag-payload");
   const translated = _nativeErrorToHost(payload, exports);
-  return translated === _MISS ? payload : translated;
+  if (translated !== _MISS) return translated;
+  const isOwnObject = payload !== error && _isWasmStruct(payload);
+  return (isOwnObject ? readThrownValue(payload, exports) : undefined) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
@@ -4046,7 +4033,7 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  * closure, and string wiring.
  */
 export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
-  domRoot?: Element | ShadowRoot | DomCapabilityRoot;
+  domRoot?: PageRoot;
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4169,6 +4156,12 @@ export function buildImports(
   // parent registries — initialized in `instanceState` above (was module-level,
   // which crossed and retained concurrently-live instances).
 
+  const pageHost = (): PageHost =>
+    new PageHost({
+      root: options?.domRoot,
+      exports: callbackState.getExports,
+      afterCall: settleAfterCall,
+    });
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
@@ -4188,6 +4181,7 @@ export function buildImports(
     fn =
       domBinding ??
       clockBinding ??
+      (imp.intent.type === "page_exchange" ? pageHost().exchange : undefined) ??
       resolveImport(
         imp.intent,
         deps,
@@ -4485,7 +4479,7 @@ export function wrapExports(
     return closureVerdictKnown ? true : hasVecLen;
   };
 
-  const { wrapped, remaining } = splitValueBridge(rawExports, marshal === "copy");
+  const { wrapped, remaining, afterCall } = splitValueBridge(rawExports, marshal === "copy");
   for (const key of remaining) {
     const val = (rawExports as Record<string, any>)[key];
     // Pass non-callable exports (Globals, Memory, Tag) through unchanged.
@@ -4555,6 +4549,7 @@ export function wrapExports(
       try {
         result = (val as Function).apply(this, marshalled);
         scheduleNativeMicrotaskCheckpoint(exportsForMarshal); // (#6982)
+        afterCall();
       } catch (error) {
         throw moduleExceptionToHost(error, exportsForMarshal);
       }

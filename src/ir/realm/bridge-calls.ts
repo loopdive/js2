@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The calls by which the value bridge's source (`value-bridge-handles.ts`) reaches the realm. In any other file
- * the names mean nothing.
+ * The calls by which the sources that `ir-option/compile.ts` joins to a program reach its realm and its host. In any
+ * other file the names mean nothing.
  *
  * - (#8980) `RUN_REALM_JOBS()` runs the realm's queued promise jobs: a caller outside the module has no other way to run
  *   what a call queued.
+ * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
  * - (#9300) `TEXT_CALLS` fill and read a string one code unit at a time, without a string per unit.
  */
 import { ts } from "../../ts-api.js";
+import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
 import { isValueBridgeFile, RUN_REALM_JOBS, TEXT_CALLS } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -30,6 +32,7 @@ interface RealmCall {
 }
 
 const REALM_CALLS: ReadonlyMap<string, RealmCall> = new Map([
+  [EXCHANGE_CALL, { contract: PAGE_EXCHANGE, params: [F64], result: F64 }],
   [TEXT_CALLS.create, { contract: "js.object.string-buffer", params: [F64], result: TEXT }],
   [TEXT_CALLS.put, { contract: "js.object.string-buffer-put", params: [TEXT, F64, F64], result: null }],
   [TEXT_CALLS.unitAt, { contract: "js.object.string-char-code-at", params: [TEXT, I32], result: F64 }],

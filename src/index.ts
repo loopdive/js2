@@ -104,6 +104,7 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
+  | { type: "page_exchange" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -496,12 +497,12 @@ export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 
 /**
- * Options controlling a compile: target backend, string representation,
- * optimization, diagnostics, host/platform surface, and output artifacts.
- * Every field is optional; the defaults produce a browser-oriented WasmGC
- * module.
+ * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
+ * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  */
 export interface CompileOptions extends PreparedProfileOptions {
+  /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
+  environment?: "wasi";
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
@@ -1013,12 +1014,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   deferTopLevelInit?: boolean;
   /**
-   * (#7453) Harness opt-in, like `hostBridge: "always"`: also export
-   * `__exn_render_kind(payload, slot) -> i32`: the thrown payload's `name`
-   * (slot 0) or `constructor.name` (slot 1), written to the buffer
-   * `__exn_render_char` reads, or -1 when that slot has no string answer. The
-   * test262 runner's runtime-negative verdict reads it. Default false →
-   * byte-identical output.
+   * (#7453) Harness opt-in, like `hostBridge: "always"`; always on with
+   * `ir: true` (#9181). Also export `__exn_render_kind(payload, slot) -> i32`:
+   * a text of the thrown payload (its slots: `thrown-value-abi.ts`), written to
+   * the buffer `__exn_render_char` reads, or -1 when that slot has no string
+   * answer. The test262 runner's runtime-negative verdict reads it. Default
+   * false → byte-identical output.
    */
   exceptionKindExport?: boolean;
   /**

@@ -52,6 +52,7 @@ import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { defersTopLevelInit } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -108,6 +109,11 @@ export interface PreparedProfileOptions {
    * Enabled by default. Set to false to compile without the cache.
    */
   experimentalCompactRecordParentCache?: boolean;
+  /**
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
+   * stands still and there is no page.
+   */
+  hostServices?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -427,7 +433,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    defersTopLevelInit(options) !== input.deferTopLevelInit ||
     (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(

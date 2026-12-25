@@ -99,17 +99,26 @@ function stepsOf(body: readonly Instr[]): number {
   return steps;
 }
 
+/** Whether `LiveCode` took the function's code, because nothing calls it once the start is done. */
+export const isDropped = ({ body }: WasmFunction): boolean => body.length === 1 && body[0]!.op === "unreachable";
+
 /** The functions that can still run, found from the ones that something outside the code names. */
 export class LiveCode {
   readonly #module: PhysicalModuleStorage;
   readonly #useGlobal: (index: number) => void;
   readonly #functions = new Set<number>();
   readonly #pending: number[] = [];
+  #throws = false;
 
   /** `useGlobal` hears of the globals that this code names, each as often as it does. */
   constructor(module: PhysicalModuleStorage, useGlobal: (index: number) => void = () => {}) {
     this.#module = module;
     this.#useGlobal = useGlobal;
+  }
+
+  /** Whether code that was looked at has a `throw`. */
+  get throws(): boolean {
+    return this.#throws;
   }
 
   reach(handle: FuncHandle): void {
@@ -121,6 +130,7 @@ export class LiveCode {
 
   look(code: readonly Instr[]): void {
     walkInstructionDag(code, (instr) => {
+      if (instr.op === "throw") this.#throws = true;
       if (instr.op === "call" || instr.op === "return_call" || instr.op === "ref.func") this.reach(instr.funcIdx);
       if (instr.op === "global.get" || instr.op === "global.set") this.#useGlobal(instr.index);
     });

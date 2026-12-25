@@ -278,7 +278,7 @@ const blocking: WaitMode = {
       booleanOf("f64.lt", timeout, infinity, finite),
       b.branch(
         finite,
-        (s) => [...(mayHoldWaiters(b.program) ? passTime(b, instr, timeout) : []), ...carriedText(b, "timed-out")(s)],
+        (s) => [...passTime(b, instr, timeout), ...carriedText(b, "timed-out")(s)],
         (s) => b.abort(instr, "Atomics.wait without a timeout, which no other agent ends", s),
         r,
         CARRIER,

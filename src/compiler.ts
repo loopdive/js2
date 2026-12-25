@@ -1318,6 +1318,14 @@ function finalizePipelineModule(
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
   const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject, library } = output;
+  const fail = (message: string): CompileResult => {
+    pushSourceAnchoredDiagnostic(errors, diagnosticAnchor, message, "error");
+    return failResult(errors, telemetry);
+  };
+  if (options.environment === "wasi" && targetProfile.target !== "wasi" && !input.preparedStartup)
+    return fail(
+      'Compile option environment: "wasi" needs the IR pipeline (#8920); the ordinary one has target: "wasi"',
+    );
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
@@ -1337,17 +1345,24 @@ function finalizePipelineModule(
     try {
       stampAllocationOwners(mod, options.standaloneAllocationOwnerExport);
     } catch (error) {
-      pushSourceAnchoredDiagnostic(
-        errors,
-        diagnosticAnchor,
-        `Allocation provenance: ${error instanceof Error ? error.message : String(error)}`,
-        "error",
-      );
-      return failResult(errors, telemetry);
+      return fail(`Allocation provenance: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   widenNonDefaultableTypes(mod);
   if (finalization) finalization.receipt = completePreparedPresentationFinalization(finalization.token);
+
+  const emitFailed = (e: unknown): CompileResult => {
+    if (isWasmException(e)) throw e;
+    return fail(`Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  };
+  /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
+  let encodingModule = mod;
+  try {
+    if (input.preparedStartup)
+      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
+  } catch (e) {
+    return emitFailed(e);
+  }
 
   // #4401/#6979 — The native semantic regime is the only ECMAScript
   // implementation, so no WasmGC profile publishes a module that recovered a
@@ -1357,20 +1372,21 @@ function finalizePipelineModule(
   // valid imports; everything else classifies `unknown` and is rejected here,
   // before binary/WAT/helper emission, so an unsupported construct is a compile
   // diagnostic rather than a module that depends on a retired runtime path.
-  const imports = buildImportManifest(mod);
-  const hostImportInventory = buildHostImportInventory(mod, imports, input.codegenOptions.link, targetEnvironment);
+  const imports = buildImportManifest(encodingModule);
+  const hostImportInventory = buildHostImportInventory(
+    encodingModule,
+    imports,
+    input.codegenOptions.link,
+    targetEnvironment,
+  );
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
       const details = forbidden.map((entry) => `${entry.module}::${entry.name} (${entry.reason})`).join(", ");
-      pushSourceAnchoredDiagnostic(
-        errors,
-        diagnosticAnchor,
+      return fail(
         `The host-semantic implementation was removed (#6979); this module would need retired host imports: ` +
           `${details}. The construct has no native lowering yet — a native regime gap belongs to #5385.`,
-        "error",
       );
-      return failResult(errors, telemetry);
     }
   }
 
@@ -1378,11 +1394,11 @@ function finalizePipelineModule(
   let preparedCapabilities: ReturnType<typeof buildCapabilityRequirements> | undefined;
   if (wit) {
     const view = preparedPresentationWitView(wit.presentation, emitted);
-    preparedCapabilities = buildCapabilityRequirements(mod, hostImportInventory, targetEnvironment);
+    preparedCapabilities = buildCapabilityRequirements(encodingModule, hostImportInventory, targetEnvironment);
     const rendered = renderPreparedWit(view, {
       ...(typeof options.wit === "object" ? options.wit : {}),
-      imports: mod.imports,
-      types: mod.types,
+      imports: encodingModule.imports,
+      types: encodingModule.types,
       capabilities: preparedCapabilities,
     });
     if (rendered.kind === "unsupported") {
@@ -1394,11 +1410,8 @@ function finalizePipelineModule(
 
   // Step 3: Emit binary (with source map collection if enabled).
   let binary: Uint8Array;
-  let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup)
-      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
     if (library) {
       binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
     } else if (relocatableObject) {
@@ -1412,14 +1425,7 @@ function finalizePipelineModule(
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
     }
   } catch (e) {
-    if (isWasmException(e)) throw e;
-    pushSourceAnchoredDiagnostic(
-      errors,
-      diagnosticAnchor,
-      `Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
-      "error",
-    );
-    return failResult(errors, telemetry);
+    return emitFailed(e);
   }
 
   // #2527 — retain a link-time proof for the frozen GC type ABI. This check
@@ -1431,22 +1437,10 @@ function finalizePipelineModule(
     runtimeRecGroupFingerprint = getRuntimeRecGroupFingerprint(mod);
     const drift = runtimeRecGroupDrift(binary, runtimeRecGroupFingerprint);
     if (drift) {
-      pushSourceAnchoredDiagnostic(
-        errors,
-        diagnosticAnchor,
-        `emitted WebAssembly does not contain the canonical runtime rec-group — ${drift}`,
-        "error",
-      );
-      return failResult(errors, telemetry);
+      return fail(`emitted WebAssembly does not contain the canonical runtime rec-group — ${drift}`);
     }
   } catch (e) {
-    pushSourceAnchoredDiagnostic(
-      errors,
-      diagnosticAnchor,
-      `runtime rec-group ABI verification failed: ${e instanceof Error ? e.message : String(e)}`,
-      "error",
-    );
-    return failResult(errors, telemetry);
+    return fail(`runtime rec-group ABI verification failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   // Step 3b: Optimize — applied by the async entry adapters via applyOptimize,
@@ -1477,7 +1471,7 @@ function finalizePipelineModule(
 
   const hostImportSummary = summarizeHostImportInventory(hostImportInventory);
   const capabilityRequirements =
-    preparedCapabilities ?? buildCapabilityRequirements(mod, hostImportInventory, targetEnvironment);
+    preparedCapabilities ?? buildCapabilityRequirements(encodingModule, hostImportInventory, targetEnvironment);
   const capabilityProviderDiagnostics = validatePlatformCapabilityRequirements(
     capabilityRequirements,
     targetEnvironment,
@@ -1497,8 +1491,8 @@ function finalizePipelineModule(
     const witOpts = typeof options.wit === "object" ? options.wit : undefined;
     witOutput = generateWit(entryAst, {
       ...witOpts,
-      imports: mod.imports,
-      types: mod.types,
+      imports: encodingModule.imports,
+      types: encodingModule.types,
       capabilities: capabilityRequirements,
     });
   }
