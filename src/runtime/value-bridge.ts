@@ -5,6 +5,7 @@
  * which copies the arguments into the module and the result out of it.
  */
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
+import { hostError } from "./thrown-value.js";
 import {
   isValueBridgeName,
   TYPED_ARRAY_NAMES,
@@ -279,12 +280,7 @@ class ValueBridge {
 
   private error(handle: Handle, remember: (value: Error) => Error, seen: Map<Handle, unknown>): Error {
     const name = String(this.read(handle, "name", seen));
-    const Native = (globalThis as Exports)[name];
-    const known = typeof Native === "function" && (Native === Error || Native.prototype instanceof Error);
-    const error = remember(
-      new (known && name !== "AggregateError" ? Native : Error)(this.read(handle, "message", seen)),
-    );
-    if (error.name !== name) Object.defineProperty(error, "name", { value: name, configurable: true, writable: true });
+    const error = remember(hostError(name, this.read(handle, "message", seen) as string));
     return this.properties(handle, error, seen);
   }
 
@@ -304,7 +300,8 @@ class ValueBridge {
     release(Math.max(0, ...kept));
   }
 
-  private checkpoint(): void {
+  /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for. */
+  checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
     const jobs = this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`];
     if (jobs) this.run(jobs);
@@ -336,12 +333,13 @@ class ValueBridge {
 /**
  * Splits a module's exports: `wrapped` holds the bridged ones by their public names, `remaining` the names that
  * `wrapExports` treats as before. The bridge copies values, so a caller that asked for handles or live views gets
- * the module's own exports.
+ * the module's own exports. A call of a remaining export has to be followed by `afterCall`: it may have settled a
+ * promise that an earlier call answered.
  */
 export function splitValueBridge(
   exports: Exports,
   copies: boolean,
-): { wrapped: Record<string, any>; remaining: string[] } {
+): { wrapped: Record<string, any>; remaining: string[]; afterCall: () => void } {
   const wrapped: Record<string, any> = Object.create(null);
   const names = Object.keys(exports);
   const bridge = new ValueBridge(exports);
@@ -353,5 +351,9 @@ export function splitValueBridge(
         ? bridge.callScalar(exports[key], types!, args)
         : bridge.call(exports[key], form === "rest", types!, args);
   }
-  return { wrapped, remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)) };
+  return {
+    wrapped,
+    remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)),
+    afterCall: () => bridge.checkpoint(),
+  };
 }

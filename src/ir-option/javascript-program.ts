@@ -2,6 +2,7 @@
 /** (#8980) The JavaScript form of a TypeScript program, with the way back to the places of its source. */
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { hasStaticModifier } from "../codegen/ast-modifiers.js";
 import { collectModuleInitPopulation, isModuleInitDefaultExport } from "../ir/modules/module-init.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
@@ -60,6 +61,18 @@ function defaultExportEdits(statement: ts.Statement): TextEdit[] {
     [statement.getStart(), statement.expression.getStart(), `const ${name} = `],
     [statement.getEnd(), statement.getEnd(), `; export { ${name} as default };`],
   ];
+}
+
+/** Whether the statements or the static class members of `source` do something when the program starts. */
+export function runsAtStart(source: ts.SourceFile): boolean {
+  const initializes = (member: ts.ClassElement): boolean =>
+    ts.isClassStaticBlockDeclaration(member) ||
+    (ts.isPropertyDeclaration(member) && hasStaticModifier(member) && member.initializer !== undefined);
+  return (
+    !source.isDeclarationFile &&
+    (collectModuleInitPopulation(source).length > 0 ||
+      source.statements.some((statement) => ts.isClassDeclaration(statement) && statement.members.some(initializes)))
+  );
 }
 
 /** The source with the exports the IR path takes; every line stays where it is. */

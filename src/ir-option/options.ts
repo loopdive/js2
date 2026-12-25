@@ -1,28 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9142) What `compile(source, { ir: true })` does with each compile option. The type demands a row for every option,
+ * (#9142) What the IR path does with each compile option. The type demands a row for every option,
  * so a new one is not ignored by accident.
  */
 import type { CompileOptions } from "../index.js";
+import type { ts } from "../ts-api.js";
 
 interface Refusal {
   /** Values that ask for nothing this path lacks: the defaults, given explicitly. */
   readonly accepted: readonly unknown[];
-  readonly instead: string;
+  readonly instead?: string;
 }
 
 /**
  * - `read`: `compile.ts` or the module resolver in front of it reads the option.
  * - `forwarded`: the Prepared compile gets it, and checks it itself.
  * - `removed`: no path has it any more; `rejectRemovedOptions` throws for the values that asked for it.
- * - `no effect`: a hint, a debugging aid or a switch inside the ordinary code generator. On the ordinary path too, the
+ * - `no effect`: a hint, a debugging aid or a switch inside the legacy code generator. On the legacy compiler too, the
  *   program's answers and exports and the compile's messages and result fields are the same without it.
  */
 type OptionRule = "read" | "forwarded" | "removed" | "no effect" | Refusal;
 
-const refused = (instead: string, ...accepted: unknown[]): Refusal => ({ accepted, instead });
+const refused = (instead?: string, ...accepted: unknown[]): Refusal => ({ accepted, instead });
 
-const ORDINARY = "Leave out 'ir' (--ir) to use it.";
+/** How to get at what only the legacy compiler has. */
+export const LEGACY = "Use 'ir: false' (--no-ir) for the legacy compiler.";
+const LEGACY_OR_WITHOUT =
+  "Use 'ir: false' (--no-ir) for the legacy compiler, or 'ir: true' (--ir) to compile the program without it.";
 const INTERNAL = "Leave it out: it is for the compiler's own provider builds.";
 const GOAL = "Leave it out: a file with an import or export is a module, any other a script.";
 
@@ -36,29 +40,29 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   externals: "read",
 
   // What the module offers its host.
-  abi: refused(ORDINARY, "default"),
+  abi: refused(undefined, "default"),
   hostBridge: refused("Leave it out: wrapCompiledExports() carries strings, arrays and objects.", "auto", "off"),
-  wit: refused(ORDINARY, false),
-  link: refused(ORDINARY),
+  wit: refused(undefined, false),
+  link: refused(),
   deferTopLevelInit: "forwarded",
-  exceptionKindExport: refused(ORDINARY, false),
-  testRuntime: refused(ORDINARY, false),
+  exceptionKindExport: refused(undefined, false),
+  testRuntime: refused(undefined, false),
   strictNoHostImports: "no effect", // The module imports nothing.
   runtimeEvalProvider: "no effect", // The same: code from a text throws.
 
   // Linear memory.
-  allocator: refused(ORDINARY, "bump"),
-  linearHeapAllocator: refused(ORDINARY, "bump"),
-  linearExternImports: refused(ORDINARY),
-  linearImportMemory: refused(ORDINARY),
-  linearLinkedHeap: refused(ORDINARY),
+  allocator: refused(undefined, "bump"),
+  linearHeapAllocator: refused(undefined, "bump"),
+  linearExternImports: refused(),
+  linearImportMemory: refused(),
+  linearLinkedHeap: refused(),
 
   // One realm out of several modules.
-  standaloneGlobalThisImport: refused(ORDINARY),
-  standaloneScriptVarBindings: refused(ORDINARY, false),
-  standaloneAllocationOwnerExport: refused(ORDINARY),
-  standaloneMicrotaskNotifyImport: refused(ORDINARY),
-  packageLinking: refused("Use false: this path compiles packages into the one module.", true, false),
+  standaloneGlobalThisImport: refused(),
+  standaloneScriptVarBindings: refused(undefined, false),
+  standaloneAllocationOwnerExport: refused(),
+  standaloneMicrotaskNotifyImport: refused(),
+  packageLinking: refused("Use false (off): this path compiles packages into the one module.", true, false),
   packageCacheDir: "no effect",
 
   // Which programs compile, and as what.
@@ -66,10 +70,10 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   skipSemanticDiagnostics: "forwarded",
   enforceJsEarlyErrors: "forwarded",
   strictJsSyntax: refused("Use 'enforceJsEarlyErrors', which stops on every early error.", false),
-  safe: refused(ORDINARY, false),
+  safe: refused(undefined, false),
   allowedGlobals: "no effect", // Only `safe` reads this one and the next.
   allowedExternMembers: "no effect",
-  hardened: refused(ORDINARY, false),
+  hardened: refused(undefined, false),
   tsconfig: refused("Leave it out: this path checks types with its own settings.", false),
   scriptGoal: refused(GOAL, false),
   entryScriptGoal: refused(GOAL, false),
@@ -82,14 +86,14 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   optimize: "read",
   preserveDebugNames: "read",
   omitFunctionSource: "forwarded",
-  utf8Storage: refused(ORDINARY, false),
+  utf8Storage: refused(undefined, false),
   sourceMap: "forwarded",
   sourceMapUrl: "forwarded",
   emitWat: "forwarded",
   emitWatOnlyFunctions: "forwarded",
   validate: "forwarded",
-  moduleName: "no effect", // The ordinary path names the file by it in messages, this one by `fileName` only.
-  trackIrOutcomes: refused(ORDINARY, false),
+  moduleName: "no effect", // The legacy compiler names the file by it in messages, this one by `fileName` only.
+  trackIrOutcomes: refused(undefined, false),
 
   // Profiles and experiments of the Prepared compile.
   propertyReadProfiling: "forwarded",
@@ -100,9 +104,9 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   fieldOrderProfile: "forwarded",
   experimentalCompactRecordParentCache: "forwarded",
 
-  // How the ordinary path generates code.
-  experimentalIR: refused("Leave out one of the two: it asks for the older path.", true),
-  disableIrFirst: "no effect", // Without it the ordinary path reports `irFirstSkipped`, this one never does.
+  // How the legacy compiler generates code.
+  experimentalIR: refused("Leave it out: it asks for the legacy compiler.", true),
+  disableIrFirst: "no effect", // Without it the legacy compiler reports `irFirstSkipped`, this one never does.
   fast: "no effect",
   simd: "no effect",
   honestAnyBoxing: "no effect",
@@ -139,13 +143,14 @@ const RULES = Object.entries(OPTION_RULES) as [keyof CompileOptions, OptionRule]
 const isEmpty = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.length === 0);
 
 /** The sentence for whatever this path refuses. */
-export const unsupported = ({ what, instead }: Lack): string =>
-  [`The IR path does not support ${what} yet.`, instead].filter(Boolean).join(" ");
+export const unsupported = ({ what, instead, at }: Lack): string =>
+  [`The IR path does not support ${what} yet.`, instead, at ? LEGACY_OR_WITHOUT : LEGACY].filter(Boolean).join(" ");
 
-/** Something the caller asks for and this path does not have. */
+/** Something the caller asks for and this path does not have; for a need of the program its place, for an option a hint. */
 export interface Lack {
   readonly what: string;
   readonly instead?: string;
+  readonly at?: ts.Node;
 }
 
 /** Each option that asks for something this path does not have. */
