@@ -40,6 +40,7 @@ Target structure, in `src/ir/eval/`:
   the limits (steps, rounds of a loop, depth of calls, characters).
 - `reached-texts.ts` gives the texts per call and replaces both `guessed-texts.ts` and `known-function-texts.ts`, which
   go. What it answers stays a candidate and no proof: the written code still compares.
+- `run-texts.ts` answers which texts one call may run and which names they mean; `eval-name-places.ts` keeps the places.
 - `src/frontend/eval/engine-parse.ts` is new: the parser of the engine that runs the compiler, as a second witness for a
   SyntaxError next to TypeScript's diagnostics. It parses and never runs the text.
 - `eval-declaration-edits.ts` writes patterns, lists that mix the caller's names with the text's own, and
@@ -51,7 +52,16 @@ trial run did not see still ends the program; no predicate exists twice.
 
 ## Result
 
-RESULT_PLACEHOLDER
+Measured on 2026-12-25 with the compiled realm library, this branch merged with main `391de9730`, against main
+`552b9ba5a3`:
+
+- `staging/` files with `eval` or `Function` that failed or stood next to one that did (269): 77 passed, now 176. None
+  is lost. Of the 176 files of the problem 98 pass.
+- The other 6,788 test262 files that name `eval` or a function constructor: the rewritten source of 496 of them differs
+  from main's. All of these ran: four were lost and are back (a `var`
+  read before its value, a spread of a list that is not known); the rest passes, or fails on main too.
+- The trial run takes 0.2 to 1 s on the largest test programs and stops at 2 million steps. A file that calls neither
+  `eval` nor a function constructor has none.
 
 ## Left over
 

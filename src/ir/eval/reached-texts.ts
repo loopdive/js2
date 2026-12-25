@@ -13,7 +13,7 @@ import { type BuiltIn, UNKNOWN, type Value } from "./trial/values.js";
 
 /** More candidates than this at one site are a table of programs, which each would join the compiled one. */
 const MAX_TEXTS = 16;
-/** (#9264) The table one file may have, in texts and in their characters: its sites share it. */
+/** (#9264) The tables one file may have, in texts and in their characters. */
 const MAX_TEXTS_OF_FILE = 640;
 const MAX_CHARACTERS_OF_FILE = 24_000;
 
@@ -53,11 +53,13 @@ function reachedIn(file: ts.SourceFile): ReadonlyMap<ts.Node, ReachedTexts> {
     const texts = keyword ? convertedArguments(args, caller) : typeof args[0] === "string" ? [args[0]] : undefined;
     if (texts) row.texts.set(JSON.stringify(texts), texts);
   });
-  const all = [...rows.values()].flatMap(({ texts }) => [...texts.keys()]);
-  const isLarge = all.length > MAX_TEXTS_OF_FILE || all.join("").length > MAX_CHARACTERS_OF_FILE;
-  const isTable = ({ texts }: Row) => texts.size > MAX_TEXTS && isLarge;
+  const isTable = ({ texts }: Row) => texts.size > MAX_TEXTS;
+  const listed = [...rows.values()].filter(isTable).flatMap(({ texts }) => [...texts.keys()]);
+  const isLarge = listed.length > MAX_TEXTS_OF_FILE || listed.join("").length > MAX_CHARACTERS_OF_FILE;
   return new Map(
-    [...rows].map(([site, row]) => [site, { ...row, texts: isTable(row) ? [] : [...row.texts.values()] }] as const),
+    [...rows].map(
+      ([site, row]) => [site, { ...row, texts: isLarge && isTable(row) ? [] : [...row.texts.values()] }] as const,
+    ),
   );
 }
 

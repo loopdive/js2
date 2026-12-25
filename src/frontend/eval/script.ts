@@ -257,9 +257,10 @@ const NEWER_SYNTAX = /@|\b(?:using|accessor|import)\b|\(\?[^:=!]|\/[a-z]*v/;
 /**
  * The engine that runs the compiler rejects the text, and either TypeScript's parse has an error as well or no syntax is
  * new to the engine: one alone may be wrong about a form the other knows better. The engine does not see what the code
- * around a direct eval allows.
+ * around a direct eval allows. A character that Unicode has not assigned yet may become a letter.
  */
 const engineProvesError = (sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean =>
+  !/\p{Cn}/u.test(sourceFile.text) &&
   (!NEWER_SYNTAX.test(sourceFile.text) ||
     scriptHasStaticSyntaxError(sourceFile, goal) ||
     hasScriptOnlyEarlyError(sourceFile)) &&

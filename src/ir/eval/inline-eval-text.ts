@@ -62,7 +62,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
     else edits.push(callReplacement(node as ts.CallExpression | ts.NewExpression, text));
   };
   const writtenCall = (call: ts.CallExpression | ts.NewExpression): string | undefined => {
-    if (call.arguments?.some(suspendsCaller)) return undefined;
+    if (call.arguments?.some(suspendsCaller) || facts.isHostsEval(call)) return undefined;
     const made = facts.isOnlyScript ? functionConstructorCall(call, rewrite) : undefined;
     if (made !== undefined) return made;
     if (ts.isNewExpression(call)) return madeFunction(call);

@@ -42,10 +42,10 @@ export function tryOut(file: ts.SourceFile, reach: Reach): void {
 
 class TrialRun implements Run {
   private steps = 0;
-  private depth = 0;
   private readonly expressions = new Expressions(this);
   private readonly uncalled = new Map<ts.Node, Fn>();
   private readonly called = new Set<ts.Node>();
+  private depth = 0;
   private readonly varNames = new Map<ts.Node, ReadonlySet<string>>();
 
   constructor(readonly reach: Reach) {}

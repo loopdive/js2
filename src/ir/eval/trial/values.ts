@@ -18,6 +18,9 @@ export class List {
 /** An object, or the members of a function. */
 export class Obj {
   readonly members = new Map<string, Value>();
+
+  /** `maker`: the function whose `new` made it. */
+  constructor(readonly maker?: Fn) {}
 }
 
 /** A function of the source. */

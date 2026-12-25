@@ -222,7 +222,7 @@ export class Expressions implements Caller {
 
   private constructed(node: ts.NewExpression, scope: Scope): Value {
     const callee = this.value(node.expression, scope);
-    const made = new Obj();
+    const made = new Obj(callee instanceof Fn ? callee : undefined);
     const result = this.callAt(node, callee, this.listed(node.arguments ?? [], scope), made);
     return callee instanceof Fn && (isPrimitive(result) || result === UNKNOWN) ? made : result;
   }
@@ -269,8 +269,7 @@ export class Expressions implements Caller {
   private combined(operator: string, left: Value, right: Value): Value {
     if (operator === ",") return right;
     if (left === UNKNOWN || right === UNKNOWN) return UNKNOWN;
-    if (operator === "instanceof")
-      return right instanceof BuiltIn && right.path === "Array" ? left instanceof List : UNKNOWN;
+    if (operator === "instanceof") return isInstance(left, right);
     if (operator === "in") return right instanceof Obj && isPrimitive(left) ? right.members.has(String(left)) : UNKNOWN;
     if (/^[!=]==?$/.test(operator) && !(isPrimitive(left) && isPrimitive(right))) {
       if (left instanceof BuiltIn || right instanceof BuiltIn) return UNKNOWN;
@@ -316,4 +315,10 @@ export class Expressions implements Caller {
     }
     return value instanceof Fn ? value.node.getText() : "[object Object]";
   }
+}
+
+function isInstance(value: Value, of: Value): boolean | Unknown {
+  if (of instanceof BuiltIn && of.path === "Array") return value instanceof List;
+  if (!(of instanceof Fn)) return UNKNOWN;
+  return isPrimitive(value) ? false : (value instanceof Obj && value.maker?.node === of.node) || UNKNOWN;
 }

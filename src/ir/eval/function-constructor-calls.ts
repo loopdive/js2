@@ -4,8 +4,8 @@
  * `AsyncGeneratorFunction` (§27.3, §27.7, §27.4), which a program reaches as the `constructor` of a function's
  * prototype, and `Function` where it is reached in that way.
  *
- * Which constructor a callee holds is what the trial run sees (`reached-texts.ts`), and that of a class's heritage a guess
- * from the first value its variable gets or from its name. The written code compares it with the realm's constructor of
+ * Which constructor a callee holds is what the trial run sees (`reached-texts.ts`), and where that did not get to the call,
+ * or for a class's heritage, a guess from the first value its variable gets or from its name. The written code compares it with the realm's constructor of
  * that kind, so a wrong one costs nothing.
  */
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -37,7 +37,9 @@ export function heldConstructorTexts(call: FunctionSite): HeldConstructorTexts |
   if (!ts.isNewExpression(call) && (call.questionDotToken || !isBareName(callee))) return undefined;
   // `converted-function-call.ts` takes the calls of the global by its name.
   if (namesFunction(callee)) return undefined;
-  const { keywords, texts } = reachedTexts(call);
+  const { keywords: reached, texts } = reachedTexts(call);
+  const first = reached.size ? undefined : keywordOfConstructor(callee);
+  const keywords = first ? new Set([first]) : reached;
   if (keywords.size === 0) return undefined;
   const constant = argumentTexts(call, true);
   return {
