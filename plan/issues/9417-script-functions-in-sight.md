@@ -97,9 +97,7 @@ Measured on 2026-12-25, x64 cloud machine, Node 25.9.0, `-O4`.
   RegExp and Box2D are the same as on main, and the analysis is not slower. Crypto loses two
   proven types (a store under a computed key into an array that nothing is known of may now change
   `String.prototype`), and its code is byte for byte the one of main on both backends.
-
-- `tests/helpers/prepared-print-agreement.ts` now prints texts: a dynamic value handed to
-  `console.log` made each test program hold the whole console library, which took minutes.
+- Every fourth of the 1,446 files again on the state after the second review: none lost.
 
 ## Not covered
 
