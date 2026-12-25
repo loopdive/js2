@@ -1,0 +1,111 @@
+{
+  "generatedAt": "2026-12-25T15:33:31.369Z",
+  "js2Commit": "488f8d0f6d563e5de8c8290886003b05991ef0ee",
+  "octaneCommit": "570ad1ccfe86e3eecba0636c8f932ac08edec517",
+  "node": "v25.7.0",
+  "compilerPath": "prepared-ir",
+  "programs": [
+    {
+      "bench": "richards",
+      "name": "Richards",
+      "wasmUs": 48.187,
+      "jsUs": 48.906,
+      "coldWasmUs": 3219.8639999999978,
+      "coldJsUs": 1868.9070000000002
+    },
+    {
+      "bench": "deltablue",
+      "name": "DeltaBlue",
+      "wasmUs": 118.724,
+      "jsUs": 36.037,
+      "coldWasmUs": 4972.768000000002,
+      "coldJsUs": 3502.420000000001
+    },
+    {
+      "bench": "crypto",
+      "name": "Crypto",
+      "wasmUs": 3062.573,
+      "jsUs": 793.665,
+      "coldWasmUs": 21161.473,
+      "coldJsUs": 8181.063999999999
+    },
+    {
+      "bench": "raytrace",
+      "name": "RayTrace",
+      "wasmUs": 523.275,
+      "jsUs": 389.43,
+      "coldWasmUs": 10531.457999999997,
+      "coldJsUs": 7668.811000000005
+    },
+    {
+      "bench": "navier-stokes",
+      "name": "NavierStokes",
+      "wasmUs": 3433.329,
+      "jsUs": 2046.316,
+      "coldWasmUs": 67381.131,
+      "coldJsUs": 47631.600999999995
+    },
+    {
+      "bench": "splay",
+      "name": "Splay",
+      "wasmUs": 1869.949,
+      "jsUs": 117.279,
+      "coldWasmUs": 267437.778,
+      "coldJsUs": 55419.122
+    },
+    {
+      "bench": "regexp",
+      "name": "RegExp",
+      "wasmUs": 28791.133,
+      "jsUs": 4925.646,
+      "coldWasmUs": 507666.32399999996,
+      "coldJsUs": 32204.128999999994
+    },
+    {
+      "bench": "earley-boyer",
+      "name": "EarleyBoyer",
+      "wasmUs": 22208.123,
+      "jsUs": 1069.814,
+      "coldWasmUs": 107081.13700000002,
+      "coldJsUs": 19080.842999999997
+    },
+    {
+      "bench": "box2d",
+      "name": "Box2D",
+      "wasmUs": 71160.41,
+      "jsUs": 2320.297,
+      "coldWasmUs": 190830.949,
+      "coldJsUs": 39530.096999999994
+    },
+    {
+      "bench": "zlib",
+      "name": "zlib",
+      "error": "RuntimeError: unreachable"
+    },
+    {
+      "bench": "code-load",
+      "name": "CodeLoad",
+      "error": "RuntimeError: unreachable"
+    },
+    {
+      "bench": "typescript",
+      "name": "Typescript",
+      "error": "RuntimeError: unreachable"
+    },
+    {
+      "bench": "mandreel",
+      "name": "Mandreel",
+      "error": "ir/from-ast: assignment to undeclared identifier \"Mandreel_window\" in <module-init>"
+    }
+  ],
+  "excluded": [
+    {
+      "bench": "pdfjs",
+      "reason": "GPL, 1.4 MB, new Function, canvas stubs"
+    },
+    {
+      "bench": "gbemu",
+      "reason": "GPL, 500 KB, canvas/window stubs"
+    }
+  ]
+}
