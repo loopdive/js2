@@ -26,7 +26,7 @@ import {
   type TypeOracle,
 } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
-import { identifierWritesOf, type IdentifierWrite } from "../../shared/binding-writes.js";
+import { identifierWritesOf, skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 
 type HeterogeneousBindingOracle = Pick<
   TypeOracle,
@@ -86,22 +86,33 @@ function assignmentWidens(
 }
 
 /**
- * (#8391) `initializer` is of one JavaScript type, and `write` stores a value known to be of another, on some path at
- * least. Unlike in {@link assignmentWidens} a value of unknown type is no evidence: the locals ask separately whether
+ * (#8391) The first value, an initializer or (#9382) its type, is of one JavaScript type, and `write` stores a value
+ * known to be of another, on some path at least. Unlike in {@link assignmentWidens} a value of unknown type is no evidence: the locals ask separately whether
  * a store is the dynamic value.
  */
 export function storeRetypes(
   source: HeterogeneousBindingQuerySource,
-  initializer: ts.Expression,
+  first: ts.Expression | JsTag,
   write: IdentifierWrite,
 ): boolean {
   const oracle = queryOracle(source);
-  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
+  const [initialTag, ...otherTags] = typeof first === "string" ? [first] : jsTagsOfFact(oracle.typeFactOf(first));
   if (initialTag === undefined || otherTags.length > 0) return false;
+  // (#9408) The checker gives a sum of a Boolean no type, but no sum is a Boolean.
+  if (initialTag === "boolean" && write.kind === "value" && isSum(write.expr)) return true;
   const stored = identifierWriteFact(oracle, write);
   const storedTags =
     stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
   return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
+}
+
+/** `a + b` or `a += b`. */
+function isSum(expression: ts.Expression): boolean {
+  const node = skipOuterExpressions(expression);
+  return (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
+  );
 }
 
 /** True when `expression` is a literal `void <expr>`, ignoring parentheses. */

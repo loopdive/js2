@@ -23,6 +23,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { workflowStep } from "./helpers/workflow-step.js";
 
 const workflow = readFileSync(new URL("../.github/workflows/npm-compat-refresh.yml", import.meta.url), "utf-8");
 const deployPages = readFileSync(new URL("../.github/workflows/deploy-pages.yml", import.meta.url), "utf-8");
@@ -49,6 +50,16 @@ describe("#4217 — the site serves the artifact the refresh publishes", () => {
     const on = deployPages.slice(deployPages.indexOf("on:"), deployPages.indexOf("permissions:"));
     expect(on).toMatch(/push:\s*\n\s*branches:\s*\n\s*-\s*main/);
     expect(on.slice(on.indexOf("push:"), on.indexOf("workflow_run:"))).not.toContain("paths");
+  });
+
+  it("a hung deploy ends by itself, so the queued one can start (#9385)", () => {
+    const jobs = deployPages
+      .slice(deployPages.indexOf("\njobs:"))
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .slice(1);
+    expect(jobs).toHaveLength(2);
+    for (const job of jobs) expect(job).toMatch(/\n {4}timeout-minutes: \d+\n/);
+    expect(workflowStep(deployPages, "Checkout")).toMatch(/\n {8}timeout-minutes: \d+\n/);
   });
 
   it("does not dispatch deploy-pages from the refresh run itself", () => {

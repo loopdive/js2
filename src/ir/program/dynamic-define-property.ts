@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * [[DefineOwnProperty]] as the statics of `Object` and `Reflect` and a proxy's forward run it: DefinePropertyOrThrow
- * (§7.3.8) and the Boolean the operation answers, of an ordinary object, an array, (#8902) a TypedArray and a proxy.
+ * (§7.3.8) and the Boolean the operation answers, of an ordinary object, an array, (#8902) a TypedArray, (#9295) a String
+ * object and a proxy.
  */
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
-import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
+import { descriptorFlag, ordinaryAttributes, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import { allowsChange } from "./descriptor-compatibility.js";
 import { constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -14,7 +15,6 @@ import { dataObject, namedKey, realmCall, typeErrorAnswer } from "./dynamic-real
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { unlessStringObject, unlessUnheldOwnKey, type OwnPropertyKey } from "./own-property-guards.js";
-import { byProxy } from "./proxy-dispatch.js";
 import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
 
 /** The TypeError message of a proxy whose `trap` answers false. */
@@ -66,25 +66,35 @@ export const orThrow =
   };
 
 /**
- * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
- * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
+ * Whether a String object takes the descriptor `fields` for its character `key` (§10.4.3.2 step 2): only one that
+ * changes nothing, so no define follows, which would store a second property of that key.
  */
-export function unlessUnheldKey(
+const characterTakes =
+  (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, key: IrValueId, fields: IrValueId): Arm =>
+  (r) => {
+    const current = b.fresh();
+    return [
+      realmCall("js.object.own-descriptor", [object, key], current),
+      ...allowsChange(b, instr, current, fields)(r),
+    ];
+  };
+
+/** The define of `property` by where `object` keeps it: a TypedArray's element, a String object's character, or stored. */
+const byStorage = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  property: OwnPropertyKey | undefined,
-  then: Arm,
-): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, property, then);
-  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
-}
+  property: OwnPropertyKey,
+  { stored, element, character }: Readonly<Record<"stored" | "element" | "character", Arm>>,
+): Arm => {
+  const other = unlessStringObject(b, instr, b.program, object, property, stored, character);
+  return whereTypedArrayElement(b, object, property, () => element, other, CARRIER);
+};
 
 /**
  * DefinePropertyOrThrow(object, key, ToPropertyDescriptor(attributes)) on an object that is no proxy (the realm's
- * define throws the TypeError where it fails), then `then`. `operand` is the value the key was converted from.
- * (#8166) Attributes that are a proxy are the run-time abort: the realm's ToPropertyDescriptor reads an ordinary
- * object's fields.
+ * define throws the TypeError where it fails, else {@link byStorage}'s arm), then `then`. `operand` is the value the key
+ * was converted from.
  */
 export const definePropertyOrThrow = (
   b: ObjectStaticBuilders,
@@ -96,29 +106,37 @@ export const definePropertyOrThrow = (
   operand: IrValueId = key,
 ): Arm => {
   const property = { key, known: constantArgumentOf(b.definitions, operand) };
-  const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
-  const defineElement: Arm = (r) => {
-    const [fields, defined] = [b.fresh(), b.fresh()];
-    const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
-    return [
-      ...toPropertyDescriptor(b, attributes, fields),
-      ...defineTypedArrayElement(object, key, fields)(defined),
-      b.branch(defined, then, refused, r, CARRIER),
-    ];
-  };
-  const define = whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
-  const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
-  const described = b.kinds.kindsOf(attributes).includes("proxy")
-    ? byProxy(
-        b,
-        instr,
-        attributes,
-        () => proxy,
-        () => define,
-        CARRIER,
-      )
-    : define;
-  return unlessUnheldKey(b, instr, object, property, described);
+  const described = ordinaryAttributes(b, instr, attributes);
+  const realmDefine: Arm = (r) => [
+    realmCall("js.object.descriptor-define", [object, key, described.value]),
+    ...then(r),
+  ];
+  /** The define of a key that is no stored property: `done` answers whether the object took the descriptor. */
+  const defineUnstored =
+    (done: (fields: IrValueId) => Arm, message: string): Arm =>
+    (r) => {
+      const [fields, defined] = [b.fresh(), b.fresh()];
+      const refused: Arm = (s) => typeErrorAnswer(b, instr, message, s);
+      return [
+        ...toPropertyDescriptor(b, described.value, fields),
+        ...done(fields)(defined),
+        b.branch(defined, then, refused, r, CARRIER),
+      ];
+    };
+  const defineElement = defineUnstored(
+    (fields) => defineTypedArrayElement(object, key, fields),
+    "Cannot redefine an element of a typed array",
+  );
+  const defineCharacter = defineUnstored(
+    (fields) => characterTakes(b, instr, object, key, fields),
+    "Cannot redefine a character of a String object",
+  );
+  const define = byStorage(b, instr, object, property, {
+    stored: realmDefine,
+    element: defineElement,
+    character: defineCharacter,
+  });
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, (r) => [...described.instrs, ...define(r)]);
 };
 
 /** Whether `key` is the string "length", into `result`. */
@@ -143,7 +161,7 @@ const arrayGrows =
  * [[DefineOwnProperty]](`key`, `fields`) of an object that is no proxy, its Boolean boxed; `operand` is the value the key
  * was converted from. `fields` is ToPropertyDescriptor's answer ({@link toPropertyDescriptor}), read before the object
  * is asked anything, as a getter of the attributes may change the object. (#8902) A new property of an object that is
- * not extensible is `false`, and a TypedArray's element has its own steps.
+ * not extensible is `false`, and what the object does not store has its own steps ({@link byStorage}).
  */
 export const ordinaryDefine = (
   b: ObjectStaticBuilders,
@@ -171,7 +189,8 @@ export const ordinaryDefine = (
     ];
   };
   const element = boxed(defineTypedArrayElement(object, key, fields));
-  const defined = whereTypedArrayElement(b, object, property, () => element, boxed(define), CARRIER);
+  const character = boxed(characterTakes(b, instr, object, key, fields));
+  const defined = byStorage(b, instr, object, property, { stored: boxed(define), element, character });
   return unlessUnheldOwnKey(b, instr, b.program, object, property, defined);
 };
 
@@ -198,7 +217,9 @@ const definePossible =
         const allows = b.fresh();
         return [...allowed(allows), b.branch(allows, define, otherwise, s, BOOLEAN)];
       };
-    const change = where(allowsChange(b, instr, descriptor, fields), (s) => [booleanConst(false, s)]);
+    const isExport: Arm | undefined =
+      b.program.objects.moduleNamespaces && ((s) => [realmCall("js.object.is-export", [object, key], s)]);
+    const change = where(allowsChange(b, instr, descriptor, fields, isExport), (s) => [booleanConst(false, s)]);
     const readOnlyLength: Arm = (s) =>
       b.abortAs(instr, "Reflect.defineProperty of a new property of an array whose length is read-only", s, BOOLEAN);
     const add: Arm = (s) => [b.branch(array, where(arrayGrows(b, instr, object), readOnlyLength), define, s, BOOLEAN)];
@@ -220,19 +241,21 @@ const definePossible =
 /** ToPropertyDescriptor's TypeError message for a value that is no object. */
 export const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";
 
-/**
- * (#8166) ToPropertyDescriptor's check of `attributes` before `then`: the TypeError where it is no object (the kind
- * chain's abort where it is a proxy).
- */
+/** (#8166) `then` with the fields of ToPropertyDescriptor(`attributes`); the TypeError where they are no object. */
 export const describedBy =
-  (b: ObjectStaticBuilders, instr: IrInstr, attributes: IrValueId, then: Arm): Arm =>
-  (result) =>
-    b.splitKinds(
-      instr,
-      attributes,
-      (kind) => IS_OBJECT[kind],
-      then,
-      () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
-      result,
-      CARRIER,
-    );
+  (b: ObjectStaticBuilders, instr: IrInstr, attributes: IrValueId, then: (fields: IrValueId) => Arm): Arm =>
+  (result) => {
+    const [described, fields] = [ordinaryAttributes(b, instr, attributes), b.fresh()];
+    return [
+      ...described.instrs,
+      ...b.splitKinds(
+        instr,
+        described.value,
+        (kind) => IS_OBJECT[kind],
+        (r) => [...toPropertyDescriptor(b, described.value, fields), ...then(fields)(r)],
+        () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
+        result,
+        CARRIER,
+      ),
+    ];
+  };

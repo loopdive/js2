@@ -5,6 +5,7 @@ import { outlineFailureArms, outlineTypeErrorThrows } from "../src/backend/wasmg
 import { emitBinaryWithSourceMap } from "../src/emit/binary.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { SOURCE_POS } from "../src/wasm/model/instructions.js";
 import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 
@@ -173,7 +174,7 @@ it("keeps typed spills, unmatched reloads, unsupported effects and escaping retu
   }
 });
 
-it("preserves separate throw positions and positions on a potentially elided reload", () => {
+it("shares arms of different places, whose calls keep the place of what they replace", () => {
   for (const target of ["throw", "reload"]) {
     const { m, arms } = fixture();
     for (const [i, arm] of arms.entries()) {
@@ -181,12 +182,16 @@ it("preserves separate throw positions and positions on a potentially elided rel
       assert(first.op === "if");
       const marked = target === "throw" ? first.then.at(-1)! : arm.at(-1)!;
       assert(marked.op === "throw" || marked.op === "local.get");
-      marked.sourcePos = { file: "input.js", line: 101 + i * 10, column: 1 };
+      marked[SOURCE_POS] = { file: "input.js", line: 101 + i * 10, column: 1 };
     }
     const lines = (module: NeutralModule) =>
-      emitBinaryWithSourceMap(gcProgram(module)).sourceMapEntries.map((entry) => entry.sourcePos.line);
+      emitBinaryWithSourceMap(gcProgram(module)).sourceMapEntries.flatMap(({ sourcePos }) =>
+        sourcePos ? [sourcePos.line] : [],
+      );
     assert.deepEqual(lines(m), [101, 111]);
-    assert.deepEqual(lines(outlineFailureArms(m)), [101, 111]);
+    const out = outlineFailureArms(m);
+    assert.equal(out.functions.length, m.functions.length + 1);
+    assert.deepEqual(lines(out), [101, 111]);
   }
 });
 
@@ -343,7 +348,7 @@ function throwFixture() {
     );
   }
   const otherTag = { op: "throw", tagIdx: 1 } as const;
-  const marked = { op: "throw", tagIdx: 0, sourcePos: { file: "input.js", line: 42, column: 1 } } as const;
+  const marked = { op: "throw", tagIdx: 0, [SOURCE_POS]: { file: "input.js", line: 42, column: 1 } } as const;
   m.functions.push(fn("other", 0, [global(1), call(0), otherTag]), fn("marked", 0, [global(1), call(0), marked]));
   return m;
 }
@@ -352,9 +357,9 @@ it("outlines repeated single throws and retains catch payloads, handlers, and me
   const m = throwFixture();
   const out = outlineTypeErrorThrows(m, { construct: 0, tag: 0 });
   assert.equal(out.functions.length - m.functions.length, 5);
-  for (const fn of out.functions.slice(m.functions.length - 2, m.functions.length)) {
-    assert.deepEqual(fn.body[1], call(0));
-  }
+  const [other, marked] = out.functions.slice(m.functions.length - 2);
+  assert.deepEqual(other!.body[1], call(0));
+  assert.deepEqual(marked!.body[0]![SOURCE_POS], { file: "input.js", line: 42, column: 1 });
   for (const mod of [m, out]) {
     const binary = Uint8Array.from(emitGc(mod));
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(binary));

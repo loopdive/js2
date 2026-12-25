@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9177) What a program needs that the IR path lacks, above all things of its host: a module of this path imports nothing.
+ * (#9177) What a program needs that the IR path lacks, above all things of its host: a module of this path imports only clocks,
+ * a wake-up call and the page.
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
@@ -10,8 +11,10 @@ import {
   STANDALONE_ABSENT_GLOBAL_NAMES,
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { isTypeScriptName } from "./javascript-program.js";
+import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
+import { isTypeScriptName, ownSources } from "./javascript-program.js";
+import { isGuarded, valueSymbol } from "./name-reads.js";
+import { isBareProcess, type SystemUse } from "./system-program.js";
 
 /** What a program asks for, in words, and the first place that does. */
 export interface ProgramNeed {
@@ -49,78 +52,17 @@ function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
 }
 
 /** The names Node, Deno and Bun define beyond the ones the checker's library or {@link HOST_ONLY_GLOBAL_NAMES} has. */
-const RUNTIME_NAMES: ReadonlySet<string> = new Set([
-  "Buffer",
-  "setImmediate",
-  "clearImmediate",
-  "__dirname",
-  "__filename",
-  "Deno",
-  "Bun",
-]);
+const RUNTIME_NAMES: ReadonlySet<string> = new Set(["Buffer", "__dirname", "__filename", "Deno", "Bun"]);
 
 const HOST_NAMES = [HOST_ONLY_GLOBAL_NAMES, STANDALONE_ABSENT_GLOBAL_NAMES, RUNTIME_NAMES];
 
 /** Whether the realm lacks the global `name`, which the page's or Node's has. */
 function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
+  if (LIBRARY_GLOBALS.has(name)) return false;
   if (HOST_NAMES.some((names) => names.has(name))) return true;
   if (GLOBAL_VALUE_NAMES.has(name)) return false;
   const global = checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
   return global?.declarations?.some(isDomDeclaration) === true;
-}
-
-/** What the identifier reads, or nothing where it only names a type, a member or a declaration. */
-function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | "none" | undefined {
-  const { parent } = name;
-  if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
-  if (ts.isPropertyAccessExpression(parent) && parent.name === name) {
-    const object = skipOuterExpressions(parent.expression);
-    return ts.isIdentifier(object) && object.text === "globalThis" ? undefined : "none";
-  }
-  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name)) return "none";
-  if (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) return "none";
-  const symbol = checker.getSymbolAtLocation(name);
-  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-}
-
-const SHORT_CIRCUITS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-]);
-
-const asksFor = (node: ts.Node, name: string): boolean =>
-  (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) ||
-  ts.forEachChild(node, (child) => asksFor(child, name)) === true;
-
-/** Whether an `if` in front of the statement asks for `name` and leaves. */
-function followsGuard(statement: ts.Node, name: string): boolean {
-  const { parent } = statement;
-  if (!ts.isBlock(parent) && !ts.isSourceFile(parent)) return false;
-  const leaves = (branch: ts.Statement): boolean => {
-    const last = ts.isBlock(branch) ? branch.statements.at(-1) : branch;
-    return last !== undefined && (ts.isReturnStatement(last) || ts.isThrowStatement(last));
-  };
-  return parent.statements
-    .slice(0, parent.statements.indexOf(statement as ts.Statement))
-    .some((before) => ts.isIfStatement(before) && leaves(before.thenStatement) && asksFor(before.expression, name));
-}
-
-/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
-function isGuarded(name: ts.Identifier): boolean {
-  if (ts.isTypeOfExpression(name.parent)) return true;
-  for (let node: ts.Node = name; node.parent; node = node.parent) {
-    const { parent } = node;
-    const question = ts.isIfStatement(parent)
-      ? parent.expression
-      : ts.isConditionalExpression(parent)
-        ? parent.condition
-        : ts.isBinaryExpression(parent) && SHORT_CIRCUITS.has(parent.operatorToken.kind)
-          ? parent.left
-          : node;
-    if (question !== node && asksFor(question, name.text)) return true;
-    if (followsGuard(node, name.text)) return true;
-  }
-  return false;
 }
 
 /** Whether `file` reads the imported `name` as a value: in TypeScript an import that only names types leaves no trace. */
@@ -157,25 +99,42 @@ function missingModule(specifier: ts.Expression, checker: ts.TypeChecker): Progr
   return inProgram ? [] : [{ what: `the module ${specifier.getText()}`, at: specifier }];
 }
 
-/** The modules that imports, re-exports and `import()` of a text load and the program does not have. */
-function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): ProgramNeed[] {
+/** The modules that imports and re-exports load and neither the program nor the library of `system` has. */
+function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: SystemUse | undefined): ProgramNeed[] {
+  const served = system?.imports.get(file.fileName);
+  const isServed = (statement: ts.Statement): boolean =>
+    ts.isImportDeclaration(statement) && served?.has((statement.moduleSpecifier as ts.StringLiteral).text) === true;
   return file.statements.flatMap((statement) =>
     (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
     statement.moduleSpecifier &&
+    !isServed(statement) &&
     loadsModule(statement, file, checker)
       ? missingModule(statement.moduleSpecifier, checker)
       : [],
   );
 }
 
-/** (#9042) The generators a module declares at its top: calling one throws until a module graph gives them a prototype. */
-const moduleGenerators = (file: ts.SourceFile): ProgramNeed[] =>
-  (ts.isExternalModule(file) ? file.statements.filter(ts.isFunctionDeclaration) : [])
-    .filter(({ asteriskToken }) => asteriskToken !== undefined)
-    .map((at) => ({ what: `the generator '${at.name?.text ?? "default"}' of a module`, at }));
+/** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
+function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
+  const { parent } = name;
+  if (ts.isExpressionWithTypeArguments(parent)) return `a class that extends '${name.text}'`;
+  const isOwnMember =
+    ts.isPropertyAccessExpression(parent) &&
+    parent.expression === name &&
+    checker.getTypeAtLocation(name).getConstructSignatures().length > 0;
+  return isOwnMember ? `'${name.text}.${parent.name.text}'` : undefined;
+}
 
-/** The needs, each once. */
-export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNeed[] {
+/**
+ * The needs, each once. `ofPage` names the globals that the program gets from its page, and `system` what a command
+ * gets of `process` and `node:fs`.
+ */
+export function programNeeds(
+  ast: MultiTypedAST,
+  ofPage: ReadonlySet<string>,
+  system: SystemUse | undefined,
+): ProgramNeed[] {
+  const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
@@ -195,7 +154,10 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNe
   const isCandidate = (name: string): boolean => {
     let known = candidates.get(name);
     if (known === undefined)
-      candidates.set(name, (known = !ofScripts.has(name) && (ambient.has(name) || isHostGlobal(name, checker))));
+      candidates.set(
+        name,
+        (known = !ofScripts.has(name) && (ambient.has(name) || ofPage.has(name) || isHostGlobal(name, checker))),
+      );
     return known;
   };
   const needs = new Map<string, ProgramNeed>();
@@ -205,16 +167,21 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST): ProgramNe
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && isCandidate(node.text)) {
       const symbol = valueSymbol(node, checker);
-      if (symbol !== "none" && !comesFromProgram(symbol) && !isGuarded(node)) add({ what: `'${node.text}'`, at: node });
+      // A property of `globalThis` has no symbol: the page's globals are names only.
+      const isOfPage = symbol !== undefined && ofPage.has(node.text);
+      const what = isOfPage ? lacksOfPage(node, checker) : `'${node.text}'`;
+      const isServed = system !== undefined && isBareProcess(node);
+      if (what && symbol !== "none" && !isServed && !comesFromProgram(symbol) && !isGuarded(node))
+        add({ what, at: node });
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
       if (node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
         missingModule(node.arguments[0], checker).forEach(add);
     ts.forEachChild(node, visit);
   };
-  for (const file of sourceFiles) {
-    if (file.isDeclarationFile) continue;
-    [...missingModules(file, checker), ...moduleGenerators(file)].forEach(add);
+  system?.missing.forEach(add);
+  for (const file of ownSources(ast)) {
+    missingModules(file, checker, system).forEach(add);
     visit(file);
   }
   return [...needs.values()];

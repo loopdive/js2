@@ -18,6 +18,7 @@ import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -26,6 +27,7 @@ const wideFields = (object: string) =>
   Array.from({ length: RECORD_WIDTH }, (_, i) => `${object}.wide${i} = ${i};`).join(" ");
 const setup = `
   "use strict";
+  ${ORDINARY_INSTANCES}
   var out = "";
   function note(value) { out += "|" + value; }
   function keys(value) {

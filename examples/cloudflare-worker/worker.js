@@ -7,7 +7,10 @@ import handler from "./handler.wasm";
 const ERRNO_SUCCESS = 0;
 const ERRNO_BADF = 8;
 
-/** The WASI Preview 1 calls the module can make: read fd 0, write fds 1 and 2, exit. */
+/** The other calls that the module knows, for files and clocks. A Worker has neither, and the handler makes none. */
+const unavailable = Object.fromEntries(WebAssembly.Module.imports(handler).map(({ name }) => [name, () => ERRNO_BADF]));
+
+/** The WASI Preview 1 calls of the handler: read fd 0, write fds 1 and 2, exit. */
 function wasi(input, output, memory) {
   let read = 0;
   const buffers = (iovs, count) => {
@@ -22,6 +25,7 @@ function wasi(input, output, memory) {
     return ERRNO_SUCCESS;
   };
   return {
+    ...unavailable,
     fd_read(fd, iovs, count, readPointer) {
       if (fd !== 0) return ERRNO_BADF;
       const start = read;

@@ -32,7 +32,7 @@ const FAMILIES = [
   ]),
   family("write", "Property write / define helpers", [
     SO +
-      "(set|try-initialize-fresh|try-initialize-fresh-three|try-copy-own-data|try-copy-four-own-data|try-replace-data-pair|descriptors-define)",
+      "(set|try-write-own-data|try-initialize-fresh|try-initialize-fresh-three|try-copy-own-data|try-copy-four-own-data|try-replace-data-pair|descriptors-define)",
     "__ordinary_object_(define_data|data_body|insert|grow|define_accessor|accessor_body|define_attributes)",
     "NR:builtins:(defineData|defineAccessor|defineAttributes|writeOwn|writeOwnStrict|deleteOwn|preventExtensions|setPrototypeOf)",
     "NR:source-objects:helper:toPropertyDescriptor",

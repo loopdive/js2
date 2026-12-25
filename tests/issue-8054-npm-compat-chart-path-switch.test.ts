@@ -42,8 +42,6 @@ function render(lanes: object, history: object) {
 const lane = { status: "measured", wasmUs: 2, nodeUs: 1, ratio: 0.5 };
 const speedChart = (history: object) =>
   render({ standaloneDynamic: lane }, history).querySelector(".standalone-dynamic-chart svg")!;
-const hostToggle = (lanes: object) =>
-  render(lanes, { runs: [] }).querySelector('button[data-target-value="host"]')!.textContent;
 
 const run = (day: number, compilerPath?: string) => ({
   generatedAt: `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`,
@@ -65,11 +63,6 @@ describe("#8054 npm-compat speed history across the Prepared switch", () => {
     const svg = speedChart({ runs: [run(1, "prepared-ir"), run(2, "prepared-ir")] });
     expect(svg.querySelectorAll("line title")).toHaveLength(0);
     expect(svg.querySelector('path[fill="none"]')!.getAttribute("d")!.match(/M /g)).toHaveLength(1);
-  });
-
-  it("labels the JS-host view as ended when the current report has no JS-host lane", () => {
-    expect(hostToggle({ standaloneDynamic: lane })).toBe("JS host (ended)");
-    expect(hostToggle({ jsHost: lane, standaloneDynamic: lane })).toBe("JS host");
   });
 });
 

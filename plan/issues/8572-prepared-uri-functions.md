@@ -58,8 +58,8 @@ One algorithm, one name list, one contract table. Nothing here asks for a single
 | realm | `native-realm-requirements.ts` | the family with its contracts; it throws `%URIError%`, as the Array family throws `%RangeError%` |
 | calls | `dynamic-prototype-methods.ts`, `builtin-method-algorithms.ts` | one rung per name, one algorithm: ToString of the first argument, then the contract |
 
-A later function of a string becomes a value by moving its name into `HELD_STRING_FUNCTION_NAMES` (`escape` and
-`unescape` are next). `parseInt`, `parseFloat`, `isNaN`, `isFinite` and `eval` as values are #8213's (PR 8298).
+A later function of a string becomes a value by adding its name to `REALM_STRING_FUNCTION_NAMES` (#8928, which also made
+values of `parseInt` and `parseFloat`). `isNaN`, `isFinite` and `eval` as values are #8213's (PR 8298).
 
 ### Acceptance
 

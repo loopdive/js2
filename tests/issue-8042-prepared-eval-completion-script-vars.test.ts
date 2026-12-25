@@ -7,12 +7,7 @@ import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import {
-  preparedScriptOptions,
-  preparedScriptRefusal,
-  runPreparedScript,
-  TEST262_SCRIPT,
-} from "./helpers/prepared-script-run.js";
+import { preparedScriptOptions, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agrees = async (source: string) => {
   expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
@@ -78,24 +73,22 @@ describe("#8042 literal eval completion values", () => {
     ],
   ])("preserves %s in strict direct eval", (_label, source) => agrees(source), 30000);
 
-  it("counts the inherited directive and separator in the single-chunk budget", async () => {
+  it("runs a text on both sides of the single-chunk budget with the inherited directive and separator", async () => {
     const source = (count: number) =>
       `"use strict"; var v = eval("${";".repeat(count)}"); if (v !== undefined) throw 7;`;
     await agrees(source(14));
-    expect(await preparedScriptRefusal(source(15), "test.js", TEST262_SCRIPT)).toBeTruthy();
+    await agrees(source(15));
   }, 30000);
 
   // A multi-source compile finds sites without the standalone rules: pairing must number them by the same rules.
-  it("refuses, without a pairing invariant, a strict entry's direct eval beside an indirect one in a multi-source compile", async () => {
+  it("compiles, without a pairing invariant, a strict entry's direct eval beside an indirect one in a multi-source compile", async () => {
     const result = await compileMultiAfterRpc(
       { "test.js": '"use strict"; eval("1"); (0, eval)("2");' },
       "test.js",
       preparedScriptOptions("test.js", TEST262_SCRIPT),
     );
-    expect(requiredPreparedEmission(result)).toBeUndefined();
-    expect(result.errors.map(({ message }) => message)).toEqual([
-      "ir/from-ast: eval statement has no eval provider in <module-init>",
-    ]);
+    expect(result.errors).toEqual([]);
+    expect(requiredPreparedEmission(result)).toBeDefined();
   });
 
   it.each([
@@ -103,9 +96,7 @@ describe("#8042 literal eval completion values", () => {
     ["an expression statement inside a statement", 'if (eval("if (true) 3;") !== 3) throw 1;'],
     ["an expression statement before a final declaration-only statement", 'if (eval("4; {}") !== 4) throw 1;'],
     ["a text that declares a var", 'if ((0, eval)("var q = 1") !== undefined) throw 1;'],
-  ])("refuses %s", async (_label, source) => {
-    expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toBeDefined();
-  });
+  ])("runs %s as node does", (_label, source) => agrees(source), 30000);
 
   it.each([
     [
@@ -145,7 +136,5 @@ describe("#8042 literal eval completion values", () => {
       "a script that enumerates the global object",
       'var f; for (var k in this) if (k === "f") f = 0; eval("{ function f() { return 1; } }"); if (f() !== 1) throw 1;',
     ],
-  ])("refuses %s", async (_label, source) => {
-    expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toMatch("unmodelled binding");
-  });
+  ])("runs %s as node does", (_label, source) => agrees(source), 30000);
 });

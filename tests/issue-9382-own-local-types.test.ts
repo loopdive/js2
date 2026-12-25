@@ -74,6 +74,13 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
      let d = out.length === 0; d = 1; let e = 1; e = out.length === 0;
      out.push(typeof a, a, typeof b, b, typeof c, c, typeof d, d, typeof e, e);`,
   ),
+  "sums TypeScript has no type for, then another type": seen(
+    ``,
+    `const yes = out.length === 0; let a = yes + 1; a = "s"; let b = yes + yes; const change = () => { b = "q"; }; change();
+     let c = yes + 1; c = yes; let d = yes + 1; if (out.length > 5) d = null; let e = yes + 1; e += yes; e++;
+     let f = yes ? yes + 1 : 1; f = "t"; let g = d; g = "u";
+     out.push(typeof a, a, typeof b, b, typeof c, c, typeof d, d, typeof e, e, typeof f, f, typeof g, g);`,
+  ),
   "what may be missing": seen(
     `const list = [1, 2, 3], floats = new Float64Array(2);`,
     `const a = list[7]; const b = floats[9]; const c = [].pop(); const d = floats[1]; const n = list.length > 2 ? 1 : undefined;

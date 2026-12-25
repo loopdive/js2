@@ -12,29 +12,21 @@
  *     height="260">
  *   </t262-conformance-trend>
  *
- * The STANDALONE lane is the primary series: the thick white line with the
- * gradient fill, the point dots and the peak label. The JS-host lane was
- * retired on 2026-10-12 (#6979 S7-e, stakeholder decision recorded in #5385):
- * it is drawn as a subdued, dashed background series that ends at the
- * retirement date, carries no dots or peak label, and is labelled "JS-host
- * lane, retired 2026-10-12" in the legend. There is no lane switch any more
- * (the old `mode` attribute is ignored). A lane is never substituted for the
- * other — a host curve under a "standalone" label is exactly the
- * quietly-wrong number #4362 set out to kill — so a lane with no history is
- * simply absent from the plot and marked "(no history yet)" in the legend.
+ * The last scope (all of test262, #9306) has a line of its own: it starts at
+ * the first run that measured staging and Intl, so no line mixes two totals.
+ *
+ * The main series is the backend the page shows (WasmGC or linear memory, see
+ * t262-view-state.js): the thick white line with the gradient fill, the point
+ * dots and the peak label. Three lanes are drawn behind it, without a link,
+ * because no view shows them in detail (#9212):
+ *   - the other backend, a long-dashed line;
+ *   - direct codegen, the older compiler path;
+ *   - the JS host, retired on 2026-10-12 (#6979 S7-e). It ends there.
+ * A lane is never substituted for another — a host curve under another label is
+ * exactly the quietly-wrong number #4362 set out to kill — so a lane without a
+ * measurement is absent from the plot and marked "not measured yet".
  * Each legend entry carries its lane's newest figure with the commit and date
  * of the run that measured it, because the lanes come from different runs.
- *
- * The standalone IR-only lane (overall scope only) is a dotted line under the
- * standalone one: the share of tests that pass with every unit compiled by the
- * IR, no legacy fallback (`ir_only_pass` in standalone-index.json). Runs
- * recorded before the history carried that field have no value, so the line
- * starts at its first measured run instead of ramping up from zero.
- *
- * The other compiler path (#7656) is a thin long-dashed line: the standalone
- * history of the path the page's detailed views are NOT showing (direct codegen
- * under the IR view, IR under the direct one), from that path's own history
- * file. Its legend entry links to the view that shows that path in detail.
  *
  * Requires <trend-chart> (components/trend-chart.js) to be loaded; the data is
  * applied via customElements.whenDefined so load order does not matter.
@@ -43,24 +35,20 @@ import { T262_EDITION_SCOPE_RANK, t262IsEditionScope, t262NormalizeEditionLabel 
 import { es5IrCheckpoints } from "./t262-es5-checkpoints.js";
 
 const CONFORMANCE_PROJECT_START = new Date("2026-02-27T00:00:00Z");
+const MIN_RATE = 5;
+const FROM_FIRST_RUN = { anchorAtProjectStart: false };
 
-// One file per (scope kind × lane). The two lanes are separate FILES rather
-// than two series in one file because they are produced by different CI jobs at
-// different times — see scripts/append-run-history.mjs.
-const LANE_FILES = {
+// One file per scope kind. The JS host has its own; the other lanes publish
+// theirs under one name in separate folders (t262-view-state.js, dataUrl).
+const RUNS_FILE = {
   overall: { host: "index.json", standalone: "standalone-index.json" },
   edition: { host: "editions-index.json", standalone: "standalone-editions-index.json" },
 };
 
-const LANE_LABEL = {
+const BACKGROUND_LABEL = {
+  direct: "Direct codegen (older compiler path)",
   host: "JS host, retired 2026-10-12",
-  standalone: "Standalone",
-  irOnly: "Standalone IR-only (no legacy fallback)",
 };
-
-// The compiler path the page's detailed views do NOT show (#7656): its own
-// runs, at their own dates, drawn beside the selected path's.
-const PATH_NAME = { true: "IR path", false: "direct codegen" };
 
 // The JS-host test262 lane's last measurement day. Its frozen snapshot is
 // still published (scripts/preserve-frozen-host-baseline.mjs), but no run
@@ -85,23 +73,15 @@ const formatHistoryLabel = (date) =>
   `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 const runsCache = new Map();
-// `ir` names the compiler path whose history is read. The default is the path
-// this document was loaded for, not the URL's: a lane switch rewrites the URL
-// without reloading, and the drawn line must not change path under its label.
-export const t262FetchRuns = (url, ir = globalThis.t262ViewState?.documentIr) => {
-  const key = `${ir}:${url}`;
+// `source` names the lane whose history is read: a backend, or "direct".
+export const t262FetchRuns = (url, source) => {
+  const key = `${source}:${url}`;
   if (!runsCache.has(key)) {
     runsCache.set(
       key,
       (async () => {
         try {
-          let data;
-          if (globalThis.t262ViewState) data = await globalThis.t262ViewState.fetchData(url, "runs", ir);
-          else {
-            const response = await fetch(url);
-            if (!response.ok) return null;
-            data = await response.json();
-          }
+          const data = await globalThis.t262ViewState.fetchData(url, "runs", source);
           return Array.isArray(data) ? data : null;
         } catch {
           return null;
@@ -152,15 +132,22 @@ export function t262EditionScopeExtract(scope, runs) {
   };
 }
 
-// A checkpoint covers the whole cumulative ES5 scope. Mix it into the
-// existing IR series only at that scope, including when IR is the comparison path.
-export function t262StandaloneHistory(runs, extract, scope, ir, options) {
-  if (scope !== "ES5" || ir !== true) return t262BuildHistoryPoints(runs, extract, options);
+/** A run's count of all of test262. A run from before staging and Intl were measured (#9306) has none. */
+export const t262AllTestsExtract = (run) =>
+  run?.summary?.by_category?.staging?.total > 0
+    ? { pass: run.full_summary.pass, total: run.full_summary.total, timestampRaw: run.timestamp }
+    : null;
+
+// A checkpoint covers the whole cumulative ES5 scope of the WasmGC lane, so it
+// is a point of that lane at that scope only.
+export function t262BackendHistory(runs, extract, scope, backend) {
   const observations = (runs ?? []).map(extract);
-  for (const { timestamp, pass, total } of es5IrCheckpoints) {
-    observations.push({ timestampRaw: timestamp, pass, total });
+  if (scope === "ES5" && backend === "wasmgc") {
+    for (const { timestamp, pass, total } of es5IrCheckpoints) {
+      observations.push({ timestampRaw: timestamp, pass, total });
+    }
   }
-  return t262BuildHistoryPoints(observations, (observation) => observation, options);
+  return t262BuildHistoryPoints(observations, (observation) => observation, FROM_FIRST_RUN);
 }
 
 /**
@@ -168,12 +155,13 @@ export function t262StandaloneHistory(runs, extract, scope, ir, options) {
  * `{ pass, total, timestampRaw }` or null to skip the run — that indirection is
  * what lets the same gap-filling / stale-endpoint / sparse-run handling serve
  * the overall history AND one ES edition's slice of an editions index.
- * `minRate` drops runs below that pass rate (a broken run, for a pass-rate
- * lane); `anchorAtProjectStart` starts the line at zero on the project's first
- * day. A lane whose history begins late, such as IR-only, turns both off.
+ * A run below a pass rate of 5% is a broken run and is dropped.
+ * `anchorAtProjectStart` starts the line at zero on the project's first day; a
+ * lane whose history begins late turns it off, because a line at zero would
+ * claim a measurement.
  * Returns null when there isn't enough real data to draw.
  */
-export function t262BuildHistoryPoints(runs, extract, { minRate = 5, anchorAtProjectStart = true } = {}) {
+export function t262BuildHistoryPoints(runs, extract, { anchorAtProjectStart = true } = {}) {
   if (!Array.isArray(runs)) return null;
 
   const extracted = runs
@@ -199,7 +187,7 @@ export function t262BuildHistoryPoints(runs, extract, { minRate = 5, anchorAtPro
         rate: run.total > 0 ? (run.pass / run.total) * 100 : 0,
       };
     })
-    .filter((point) => point.total > 0 && point.rate >= minRate);
+    .filter((point) => point.total > 0 && point.rate >= MIN_RATE);
 
   // A run whose corpus suddenly shrank by a quarter is a partial/aborted run,
   // not a conformance cliff — drop it rather than plotting the dive.
@@ -229,7 +217,8 @@ export function t262BuildHistoryPoints(runs, extract, { minRate = 5, anchorAtPro
   }
 
   // Hold the last measured value out to "now" when the newest run is stale, so
-  // the line doesn't stop short and imply the project went quiet.
+  // the line doesn't stop short and imply the project went quiet. A single
+  // measurement is held out too: it needs a second point to be visible.
   const lastRun = extracted.at(-1);
   if (lastRun) {
     const ts = String(lastRun.timestampRaw || "");
@@ -238,10 +227,10 @@ export function t262BuildHistoryPoints(runs, extract, { minRate = 5, anchorAtPro
     const now = new Date();
     if (
       Number.isFinite(lastRate) &&
-      lastRate >= minRate &&
+      lastRate >= MIN_RATE &&
       lastDate instanceof Date &&
       Number.isFinite(lastDate.getTime()) &&
-      now.getTime() - lastDate.getTime() > 12 * 60 * 60 * 1000
+      (points.length === 1 || now.getTime() - lastDate.getTime() > 12 * 60 * 60 * 1000)
     ) {
       points.push({
         label: formatHistoryLabel(now),
@@ -375,27 +364,24 @@ class T262ConformanceTrend extends HTMLElement {
           letter-spacing: 0.04em;
         }
         .item { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-        .item a { color: inherit; }
-        .item[hidden] { display: none; }
-        /* Standalone is the thick white line; the retired JS-host lane is a
-           thin, dashed, dim background line. The legend mirrors that
-           weighting so the two curves are told apart without a colour key. */
+        /* The legend mirrors the weight and dashes of the lines, so the curves
+           are told apart without a colour key. */
         .swatch { width: 18px; height: 0; border-top: 2px solid rgba(255, 255, 255, 0.9); }
         .item[data-lane="host"] .swatch {
           border-top-width: 1px;
           border-top-style: dashed;
           border-top-color: rgba(255, 255, 255, 0.5);
         }
-        .item[data-lane="irOnly"] .swatch {
-          border-top-style: dotted;
+        .item[data-lane="otherBackend"] .swatch {
+          border-top-style: dashed;
           border-top-color: rgba(255, 255, 255, 0.75);
         }
-        .item[data-lane="otherPath"] .swatch {
+        .item[data-lane="direct"] .swatch {
           border-top-width: 1.5px;
-          border-top-style: dashed;
+          border-top-style: dotted;
           border-top-color: rgba(255, 255, 255, 0.65);
         }
-        .item[data-lane="standalone"] { color: var(--t262-trend-text, #fff); }
+        .item[data-lane="selected"] { color: var(--t262-trend-text, #fff); }
         .item[data-available="false"] { opacity: 0.4; }
         .note { font-size: 0.9em; letter-spacing: 0.02em; }
         .empty {
@@ -406,27 +392,18 @@ class T262ConformanceTrend extends HTMLElement {
         .empty[hidden] { display: none; }
       </style>
       <trend-chart class="chart" mode="step" x-key="time"></trend-chart>
-      <div class="empty" hidden>No conformance history available yet.</div>
+      <div class="empty" hidden>No measurement is available yet.</div>
       <div class="legend">
-        <span class="item" data-lane="standalone" data-available="true">
-          <span class="swatch"></span><span class="label"></span><span class="note"></span>
-        </span>
-        <span class="item" data-lane="irOnly" data-available="true">
-          <span class="swatch"></span><span class="label"></span><span class="note"></span>
-        </span>
-        <span class="item" data-lane="otherPath" data-available="true">
-          <span class="swatch"></span><a class="label"></a><span class="note"></span>
-        </span>
-        <span class="item" data-lane="host" data-available="true">
-          <span class="swatch"></span><span class="label"></span><span class="note"></span>
-        </span>
+        ${["selected", "otherBackend", "direct", "host"]
+          .map(
+            (lane) =>
+              `<span class="item" data-lane="${lane}"><span class="swatch"></span><span class="label"></span><span class="note"></span></span>`,
+          )
+          .join("")}
       </div>
     `;
     this._chart = this.shadowRoot.querySelector("trend-chart");
     this._empty = this.shadowRoot.querySelector(".empty");
-    for (const item of this.shadowRoot.querySelectorAll(".item")) {
-      item.querySelector(".label").textContent = LANE_LABEL[item.dataset.lane];
-    }
   }
 
   _queueRender() {
@@ -440,99 +417,62 @@ class T262ConformanceTrend extends HTMLElement {
   async _render(token) {
     const base = (this.getAttribute("runs-base") || "./benchmarks/results/runs").replace(/\/$/, "");
     const scope = this.scope;
-    const isOverallScope = !scope || scope === "overall" || scope === "overall+proposal";
-    const files = isOverallScope ? LANE_FILES.overall : LANE_FILES.edition;
+    const isAllScope = scope === "overall+proposal";
+    const isOverallScope = !scope || scope === "overall" || isAllScope;
+    const files = isOverallScope ? RUNS_FILE.overall : RUNS_FILE.edition;
 
-    const selectedIr = globalThis.t262ViewState?.documentIr;
-    const [hostRuns, standaloneRuns, otherPathRuns] = await Promise.all([
-      // The JS host was only ever measured on the direct path, whatever path the page shows.
-      t262FetchRuns(`${base}/${files.host}`, false),
-      t262FetchRuns(`${base}/${files.standalone}`),
-      selectedIr === undefined ? null : t262FetchRuns(`${base}/${files.standalone}`, !selectedIr),
+    // One document shows one backend: the switch loads a new page.
+    const { BACKENDS, DIRECT, read } = globalThis.t262ViewState;
+    const selected = read().backend;
+    const other = Object.keys(BACKENDS).find((backend) => backend !== selected);
+    const extractFor = (runs) =>
+      isAllScope
+        ? t262AllTestsExtract
+        : isOverallScope
+          ? // A backend's history row is its report's metadata, so its counts sit under `summary`.
+            (run) => ({
+              pass: run?.pass ?? run?.summary?.pass,
+              total: run?.total ?? run?.summary?.total,
+              timestampRaw: run?.timestamp,
+            })
+          : t262EditionScopeExtract(scope, runs);
+    const loadLane = async (file, source, label, build) => {
+      const runs = await t262FetchRuns(`${base}/${file}`, source);
+      const extract = extractFor(runs);
+      return { label, points: build(runs, extract), latest: t262LatestMeasurement(runs, extract) };
+    };
+    const loadBackend = (backend) =>
+      loadLane(files.standalone, backend, BACKENDS[backend].label, (runs, extract) =>
+        t262BackendHistory(runs, extract, scope, backend),
+      );
+    const [selectedLane, otherBackend, direct, host] = await Promise.all([
+      loadBackend(selected),
+      loadBackend(other),
+      loadLane(files.standalone, DIRECT, BACKGROUND_LABEL.direct, (runs, extract) =>
+        t262BuildHistoryPoints(runs, extract, FROM_FIRST_RUN),
+      ),
+      loadLane(files.host, DIRECT, BACKGROUND_LABEL.host, (runs, extract) =>
+        t262ClipLaneAt(t262BuildHistoryPoints(runs, extract), T262_HOST_LANE_RETIRED_AT),
+      ),
     ]);
     if (token !== this._renderToken) return;
 
-    const extractFor = (runs) =>
-      isOverallScope
-        ? // An IR history row is its report's metadata, so its counts sit under `summary`.
-          (run) => ({
-            pass: run?.pass ?? run?.summary?.pass,
-            total: run?.total ?? run?.summary?.total,
-            timestampRaw: run?.timestamp,
-          })
-        : t262EditionScopeExtract(scope, runs);
-
-    const extractHost = extractFor(hostRuns);
-    const extractStandalone = extractFor(standaloneRuns);
-    const extractOtherPath = extractFor(otherPathRuns);
-    const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extractHost), T262_HOST_LANE_RETIRED_AT);
-    // Both standalone paths start at their first measured run: the lanes behind
-    // them cover the time before it, and a line at zero would claim a measurement.
-    const fromFirstRun = { anchorAtProjectStart: false };
-    const standalonePoints = t262StandaloneHistory(standaloneRuns, extractStandalone, scope, selectedIr, fromFirstRun);
-    const otherPathPoints = t262StandaloneHistory(
-      otherPathRuns,
-      extractOtherPath,
-      scope,
-      selectedIr === false,
-      fromFirstRun,
-    );
-    // Only the overall standalone history records `ir_only_pass`.
-    const irOnlyPoints = isOverallScope
-      ? t262BuildHistoryPoints(
-          standaloneRuns,
-          (run) =>
-            run?.ir_only_pass === undefined
-              ? null
-              : { pass: run.ir_only_pass, total: run.total, timestampRaw: run.timestamp },
-          { minRate: 0, anchorAtProjectStart: false },
-        )
-      : null;
+    const lanes = { selected: selectedLane, otherBackend, direct, host };
     const points = t262MergeConformanceLanes(
-      {
-        standaloneRate: standalonePoints,
-        irOnlyRate: irOnlyPoints,
-        otherPathRate: otherPathPoints,
-        hostRate: hostPoints,
-      },
-      { endsAt: { hostRate: T262_HOST_LANE_RETIRED_AT } },
+      Object.fromEntries(Object.entries(lanes).map(([lane, { points }]) => [lane, points])),
+      { endsAt: { host: T262_HOST_LANE_RETIRED_AT } },
     );
-
-    const lanePoints = {
-      host: hostPoints,
-      standalone: standalonePoints,
-      irOnly: irOnlyPoints,
-      otherPath: otherPathPoints,
-    };
-    const latest = {
-      host: t262LatestMeasurement(hostRuns, extractHost),
-      standalone: t262LatestMeasurement(standaloneRuns, extractStandalone),
-      otherPath: t262LatestMeasurement(otherPathRuns, extractOtherPath),
-    };
     for (const item of this.shadowRoot.querySelectorAll(".item")) {
-      const lane = item.dataset.lane;
-      const available = !!lanePoints[lane];
-      if (selectedIr !== undefined && lane === "standalone")
-        item.querySelector(".label").textContent = `${LANE_LABEL.standalone} · ${PATH_NAME[selectedIr]}`;
-      if (lane === "otherPath" && selectedIr !== undefined) {
-        const link = item.querySelector(".label");
-        link.textContent = `${LANE_LABEL.standalone} · ${PATH_NAME[!selectedIr]}`;
-        link.title = "Show this path in detail";
-        const { edition } = globalThis.t262ViewState.read();
-        link.href = globalThis.t262ViewState.linkTo(location.pathname + location.hash, {
-          mode: "standalone",
-          edition,
-          ir: !selectedIr,
-        });
-      }
-      // The IR path's own runs carry no IR-only count: all of their passes are IR-only.
-      item.hidden = (lane === "irOnly" && !available) || (lane === "otherPath" && selectedIr === undefined);
-      item.dataset.available = String(available);
-      const showsIr = (lane === "standalone" && selectedIr === true) || (lane === "otherPath" && selectedIr === false);
-      item.querySelector(".note").textContent = available
-        ? (latest[lane] ? measurementNote(latest[lane]) : "") +
-          (scope === "ES5" && showsIr ? " (line includes development builds)" : "")
-        : "(no history yet)";
+      const { lane } = item.dataset;
+      const { label, latest } = lanes[lane];
+      item.dataset.available = String(!!latest);
+      item.querySelector(".label").textContent = label;
+      item.querySelector(".note").textContent = latest
+        ? measurementNote(latest) +
+          (scope === "ES5" && label === BACKENDS.wasmgc.label ? " (line includes development builds)" : "")
+        : isAllScope && (lane === "direct" || lane === "host")
+          ? "never measured on all of test262"
+          : "not measured yet";
     }
 
     const height = this.getAttribute("height") || "260";
@@ -542,21 +482,18 @@ class T262ConformanceTrend extends HTMLElement {
     if (!points) {
       this._chart.hidden = true;
       this._empty.hidden = false;
-      this._empty.textContent = globalThis.t262ViewState?.read().ir
-        ? "IR conformance history is unmeasured or unavailable."
-        : "No conformance history available yet.";
       return;
     }
     this._empty.hidden = true;
     this._chart.hidden = false;
 
-    // Standalone is listed FIRST: <trend-chart> attaches its point dots and
-    // peak label to seriesDef[0], so the retired host lane gets neither.
+    // The selected backend is listed FIRST: <trend-chart> attaches its point
+    // dots and peak label to seriesDef[0].
     const series = [
-      { key: "standaloneRate", color: "#ffffff", fill: true },
-      { key: "irOnlyRate", color: "#ffffff", lineWidth: 2, lineOpacity: 0.9, dasharray: "2 3" },
-      { key: "otherPathRate", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.65, dasharray: "8 4" },
-      { key: "hostRate", color: "#ffffff", lineWidth: 1, lineOpacity: 0.5, dasharray: "3 3", background: true },
+      { key: "selected", color: "#ffffff", fill: true },
+      { key: "otherBackend", color: "#ffffff", lineWidth: 2, lineOpacity: 0.75, dasharray: "8 4" },
+      { key: "direct", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.65, dasharray: "2 3" },
+      { key: "host", color: "#ffffff", lineWidth: 1, lineOpacity: 0.5, dasharray: "3 3", background: true },
     ];
     this._chart.setAttribute("labels-key", "label");
     this._chart.setAttribute("series", JSON.stringify(series));

@@ -9,11 +9,22 @@ import { sep } from "node:path";
 
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
-import { commonJsProgram, type RequireTarget } from "../node-lib/commonjs.mts";
+import {
+  commonJsProgram,
+  type NodeParts,
+  nodePartsOf,
+  programOnNodeLibrary,
+  type RequireTarget,
+} from "../node-lib/commonjs.mts";
 import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
-import { libraryFiles, provides } from "../node-lib/program.mts";
-import { type ModuleReference, sourceFacts } from "./source-facts.mts";
-import { unverifiedInLibrary } from "./unverified.mts";
+import { libraryFacts } from "../../src/node-library/library-file.ts";
+import { provides, unknownOfProcess } from "../node-lib/program.mts";
+import { givenFiles } from "./given-files.mts";
+import { flagsOf, type ModuleReference, sourceFacts } from "./source-facts.mts";
+import { lacksName, SEEN_AT_END, unverifiedInLibrary } from "./unverified.mts";
+
+/** Node's module that counts what a program still has to do, and hears of its rejections. */
+const TASK_QUEUES = "internal/process/task_queues";
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
 export interface TestProgram {
@@ -22,11 +33,22 @@ export interface TestProgram {
   readonly projectResolutions: ProjectModuleResolutions;
 }
 
+/** A test without ES modules: one script, which prints how it ended (`END`). */
+export interface TestScript {
+  readonly parts: NodeParts;
+  /** The program with Node's modules in it. */
+  whole(): TestProgram;
+  /** The program for a compiled library that has the modules of `parts`. */
+  onLibrary(): string;
+}
+
 export interface TestGraph {
-  readonly program: TestProgram;
+  /** Absent for a program with ES modules, which is `linked`. */
+  readonly script?: TestScript;
+  readonly linked?: TestProgram;
   /** Modules without a source that every load of the program needs, in evaluation order. */
   readonly missingModules: readonly string[];
-  /** Modules without a source, needed only by code that may never run. */
+  /** Modules without a source, needed only by code that may never run: a script tells at its end whether it did. */
   readonly conditionalModules: readonly string[];
   readonly unverified: readonly string[];
   /** The JavaScript files of the graph. */
@@ -54,9 +76,26 @@ function linkedProgram(start: string, root: string, resolver: ModuleResolver): T
   return { files, entryKey: fileKeys.get(resolver.canonicalize(start))!, projectResolutions };
 }
 
+/** What Node's files and `process` in a script, whose own files are `sources`, leave unverified. */
+function doubtsOf(library: NodeLibrary, sources: readonly string[], { modules }: NodeParts): string[] {
+  const unknown = sources.flatMap((file) => unknownOfProcess(library, libraryFacts(file, readFileSync(file, "utf8"))));
+  return [
+    ...modules.flatMap((file) => [...unverifiedInLibrary(file)]),
+    ...unknown.map((member) => `js2's process says nothing about ${member}`),
+  ];
+}
+
+/** Whether nothing in a script settles the doubt `reason`: it lacks the name, or has no part of Node that hears of its end. */
+function isUnseen({ globals, modules }: NodeParts): (reason: string) => boolean {
+  const settled = new Set(globals.map(({ name }) => lacksName(name)));
+  const hearsOfEnd = modules.some(({ id, standIn }) => id === TASK_QUEUES && !standIn);
+  return (reason) => !settled.has(reason) && !(hearsOfEnd && SEEN_AT_END.has(reason));
+}
+
 /**
  * The graph of the test at `entry`. A module is provided when the resolver finds its source inside `checkout`, or when a
- * program without ES modules requires one of Node's own that loads on js2's bindings (`scripts/node-lib`).
+ * program without ES modules requires one of Node's own that loads on js2's bindings (`scripts/node-lib`); a module under
+ * `internal/` only where the test has the option for it.
  */
 export function loadTestGraph(entry: string, checkout: string, library: NodeLibrary): TestGraph {
   const root = realpathSync(checkout);
@@ -72,6 +111,9 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   let esModules = false;
+  const exposesInternals = flagsOf(readFileSync(start, "utf8"))?.includes("--expose-internals") === true;
+  const isBuiltin = (name: string): boolean =>
+    builtinModules.includes(name) || (exposesInternals && name.startsWith("internal/"));
   const builtins = new Set<string>();
   const follow = ({ specifier, required }: ModuleReference, file: string, absent: Absent): void => {
     const target = specifier === COMPUTED_SPECIFIER ? null : resolver.resolve(specifier, file);
@@ -81,8 +123,7 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
       return;
     }
     const builtin = moduleName(specifier);
-    const provided =
-      required && (builtins.has(builtin) || (builtinModules.includes(builtin) && provides(library, builtin)));
+    const provided = required && (builtins.has(builtin) || (isBuiltin(builtin) && provides(library, builtin)));
     if (provided) {
       files.get(file)!.set(specifier, { builtin });
       builtins.add(builtin);
@@ -106,16 +147,26 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   const namesOf = (absent: Absent): string[] =>
     [...absent].flatMap(([name, inScripts]) => (inScripts && !esModules ? [] : [name]));
   const missingModules = namesOf(missing);
-  if (!esModules)
-    for (const file of libraryFiles(library, [...builtins]))
-      for (const reason of unverifiedInLibrary(file)) unverified.add(reason);
-  const script = { files: {} as Record<string, string>, entryKey: "./test.js", projectResolutions: {} };
-  if (!esModules) script.files[script.entryKey] = commonJsProgram(library, files, start, root);
-  return {
-    program: esModules ? linkedProgram(start, root, resolver) : script,
+  const known = {
     missingModules,
     conditionalModules: namesOf(conditional).filter((name) => !missingModules.includes(name)),
-    unverified: [...unverified],
     sources: [...files.keys()].filter((file) => !file.endsWith(".json")),
+  };
+  if (esModules) return { ...known, linked: linkedProgram(start, root, resolver), unverified: [...unverified] };
+  const parts = nodePartsOf(library, files);
+  const entryKey = "./test.js";
+  const given = givenFiles([...files.keys()], root);
+  return {
+    ...known,
+    script: {
+      parts,
+      whole: () => ({
+        files: { [entryKey]: commonJsProgram(library, files, start, root, parts, given) },
+        entryKey,
+        projectResolutions: {},
+      }),
+      onLibrary: () => programOnNodeLibrary(files, start, parts, given),
+    },
+    unverified: [...new Set([...unverified, ...doubtsOf(library, known.sources, parts)])].filter(isUnseen(parts)),
   };
 }

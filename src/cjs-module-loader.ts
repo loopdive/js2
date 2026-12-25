@@ -14,6 +14,7 @@
 
 import { type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
+import { LOADER_EXPORT } from "./shared/contracts/cjs-loader-abi.js";
 import { unsupportedCall } from "./shared/contracts/unsupported-call.js";
 import { ts } from "./ts-api.js";
 
@@ -139,9 +140,11 @@ function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJs
     ),
   ];
   const imports = [...loaders].map(
-    ([specifier, loader]) => `import { __cjs_load as ${loader} } from ${JSON.stringify(specifier)};\n`,
+    ([specifier, loader]) => `import { ${LOADER_EXPORT} as ${loader} } from ${JSON.stringify(specifier)};\n`,
   );
   const requireText = requireFunction(names, loaders, aborts);
+  // No target has the global: it is the default export of Node's module, as there (`node-library/shipped-modules.ts`).
+  if (names.readsProcess) imports.push(`import process from "node:process";\n`);
   return {
     prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
     // A `#!` line is a comment only at the start of a file.
@@ -227,10 +230,17 @@ function isLiteralJson(text: string): boolean {
   return !hasProtoKey;
 }
 
-/** A JSON file as CommonJS source. One that is not valid throws when it is loaded, as in Node. */
-export function jsonAsCommonJs(json: string): string {
+/**
+ * The loader of a JSON file. One that is not valid throws when it is loaded, as in Node. The variable has no type, so a
+ * TypeScript importer can read any member.
+ */
+export function jsonLoader(json: string): string {
   const text = json.trim();
-  return `module.exports = ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`};`;
+  return `let __cjs_value;
+export function __cjs_load() {
+  return (__cjs_value ??= ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`});
+}
+`;
 }
 
 /**

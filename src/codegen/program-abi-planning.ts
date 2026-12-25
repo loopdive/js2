@@ -4,6 +4,7 @@ import { irGlobalBindingKey } from "../ir/abi-bindings.js";
 import { irCallableBindingKey, irSupportFuncRef, irUnitCallableBindingId } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../ir/identity.js";
 import { createIrBindingId } from "../ir/identity-values.js";
+import { isLiftedBodyRole } from "../shared/contracts/identity-values.js";
 import type { IrFuncRef, IrGlobalRef } from "../ir/nodes.js";
 import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { FuncHandle, FuncTypeDef, GlobalDef, WasmFunction } from "../ir/types.js";
@@ -200,7 +201,7 @@ export function planProgramAbiUnitCallable(
   const derived = session.registeredDerivedUnit(unitId);
   if (
     derived &&
-    derived.role !== "lifted-closure" &&
+    !isLiftedBodyRole(derived.role) &&
     derived.role !== "ir-async-state" &&
     derived.role !== "monomorphization-clone"
   ) {

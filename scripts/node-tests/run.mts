@@ -8,7 +8,11 @@
  *
  * One JSONL row per file (`verdict.mts` has the rules), the run's identity in `<out>.run.json` and its figures in
  * `<out>.summary.json`. A second call with the same `--out` measures only the files without a verdict; it refuses rows
- * of another compiler, Node commit or limit (`identity.mts`). LIST has one `<suite>/<file>` per line. Every file gets its own child process.
+ * of another compiler, Node commit or limit (`identity.mts`). LIST has one `<suite>/<file>` per line. Every file gets
+ * its own child process.
+ *
+ * Node's modules are compiled first, once for the run, to `<out>.library`: about ten minutes and 10 GB for all that the
+ * tests of a sample ask for.
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -21,6 +25,7 @@ import { listedFiles, outOfScopeReason, sampleFiles, testFiles } from "./corpus.
 import { CHECKOUT, checkoutProblem, PIN } from "./fetch.mjs";
 import { claimOutput, treeIdentity } from "./identity.mts";
 import { measureFile } from "./measure.mts";
+import { readLibrary, storeLibrary } from "./stored-library.mts";
 import { renderSummary, type Row, summarize } from "./summary.mts";
 import { isMeasured, lostVerdict } from "./verdict.mts";
 
@@ -69,9 +74,9 @@ async function main(): Promise<void> {
   if (problem) throw new Error(`${problem}\nrun: node scripts/node-tests/fetch.mjs`);
   const files = selectFiles(sample, values.seed, values.files);
   const out = resolve(values.out);
+  const compiler = { ...treeIdentity(REPO_ROOT), node: `${PIN.release} ${PIN.commit}` };
   claimOutput(out, {
-    ...treeIdentity(REPO_ROOT),
-    node: `${PIN.release} ${PIN.commit}`,
+    ...compiler,
     engine: process.version,
     timeoutS,
     memoryMb,
@@ -79,12 +84,14 @@ async function main(): Promise<void> {
   recordOutOfScope(files, retainRows<Row>(out, isMeasured), out);
   const list = `${out}.files.txt`;
   writeFileSync(list, `${files.join("\n")}\n`);
+  const library = `${out}.library`;
+  storeLibrary(library, list, compiler);
   await runPool({
     files: list,
     out,
     jobs,
     timeoutMs: timeoutS * 1000,
-    child: [`--max-old-space-size=${memoryMb}`, SELF, "--child"],
+    child: [`--max-old-space-size=${memoryMb}`, SELF, "--child", library],
     cwd: REPO_ROOT,
     recycleAfter: 1,
     lostRow: (file, loss) => ({ file, ...lostVerdict(loss) }),
@@ -96,7 +103,8 @@ async function main(): Promise<void> {
 
 if (process.argv[2] === "--child") {
   const tools = await loadToolchain(REPO_ROOT);
-  await childLoop((file, enter) => measureFile(tools, CHECKOUT, file, enter));
+  const library = readLibrary(process.argv[3]!);
+  await childLoop((file, enter) => measureFile(tools, CHECKOUT, file, enter, library));
 } else {
   await main();
 }

@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-25T01:33:45.211Z",
+  "timestamp": "2026-12-25T16:58:02.830Z",
   "howItWorks": {
     "fib": {
       "name": "fib",
@@ -27,13 +27,13 @@
       "wasmSizeGzip": 102,
       "hostJsGzip": 0,
       "wasmTotalGzip": 102,
-      "jsParseMs": 0.0006,
+      "jsParseMs": 0.0005,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0012,
+      "wasmCompileMs": 0.001,
       "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0012
+      "wasmTotalMs": 0.001
     },
     {
       "name": "loop",
@@ -47,13 +47,13 @@
       "wasmSizeGzip": 95,
       "hostJsGzip": 0,
       "wasmTotalGzip": 95,
-      "jsParseMs": 0.0007,
+      "jsParseMs": 0.0006,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.001,
+      "wasmCompileMs": 0.0008,
       "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.001
+      "wasmTotalMs": 0.0008
     },
     {
       "name": "string",
@@ -63,17 +63,17 @@
       "wasmOptimizeLevel": 4,
       "jsSizeRaw": 140,
       "jsSizeGzip": 126,
-      "wasmSizeRaw": 28350,
-      "wasmSizeGzip": 18727,
+      "wasmSizeRaw": 29143,
+      "wasmSizeGzip": 19021,
       "hostJsGzip": 0,
-      "wasmTotalGzip": 18727,
+      "wasmTotalGzip": 19021,
       "jsParseMs": 0.0006,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0646,
-      "wasmCompileBatchSize": 78,
+      "wasmCompileMs": 0.0462,
+      "wasmCompileBatchSize": 108,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0646
+      "wasmTotalMs": 0.0462
     },
     {
       "name": "array",
@@ -83,17 +83,17 @@
       "wasmOptimizeLevel": 4,
       "jsSizeRaw": 221,
       "jsSizeGzip": 151,
-      "wasmSizeRaw": 142,
-      "wasmSizeGzip": 137,
+      "wasmSizeRaw": 147,
+      "wasmSizeGzip": 139,
       "hostJsGzip": 0,
-      "wasmTotalGzip": 137,
-      "jsParseMs": 0.0007,
+      "wasmTotalGzip": 139,
+      "jsParseMs": 0.0005,
       "jsParseBatchSize": 4096,
-      "wasmCompileMs": 0.0012,
+      "wasmCompileMs": 0.001,
       "wasmCompileBatchSize": 4096,
       "hostJsParseMs": 0,
       "hostJsParseBatchSize": 1,
-      "wasmTotalMs": 0.0012
+      "wasmTotalMs": 0.001
     },
     {
       "name": "dom",

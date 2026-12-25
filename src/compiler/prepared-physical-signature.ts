@@ -47,7 +47,8 @@ function physicalTypes(
       type.kind === "string" ||
       type.kind === "closure" ||
       type.kind === "callable" ||
-      type.kind === "boxed"
+      type.kind === "boxed" ||
+      type.kind === "sealed-instance"
     )
       return undefined;
     else result.push(type);

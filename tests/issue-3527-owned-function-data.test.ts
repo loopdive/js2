@@ -4,7 +4,7 @@ import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
+import { type Instr, SOURCE_POS } from "../src/wasm/model/instructions.js";
 
 function setup() {
   const module = createEmptyModule(),
@@ -165,7 +165,7 @@ describe.sequential("owned function admission", () => {
       tx.freezeReservations();
       const d = {
         locals: [],
-        body: [{ op: "f64.const", value, sourcePos: { file: "owned-fixture.ts", line: 2, column: 3 } }] as Instr[],
+        body: [{ op: "f64.const", value, [SOURCE_POS]: { file: "owned-fixture.ts", line: 2, column: 3 } }] as Instr[],
       };
       if (owned) tx.fillOwnedFunction(token, d);
       else tx.fillFunction(token, d);
@@ -347,7 +347,9 @@ describe.sequential("owned function admission", () => {
     if (kind === "hole") expect(Reflect.deleteProperty(d.payload, "0")).toBe(true);
     if (kind === "symbol") (d.payload[0] as any)[Symbol("x")] = 1;
     if (kind === "extra-index") (d.payload as any).other = 1;
-    expect(() => f.tx.fillOwnedFunction(f.token, d)).toThrow(/owned function data/);
+    // The body takes its GC form before the audit (#8379), which already stops at a hole.
+    const message = kind === "hole" ? /physical module reservations/ : /owned function data/;
+    expect(() => f.tx.fillOwnedFunction(f.token, d)).toThrow(message);
     expect(f.tx.state).toBe("failed");
   });
   it("reports a function header changed by a copy proxy callback at the seal", () => {
