@@ -34,7 +34,8 @@ array of the realm does not. And it starts with holes, which a vector holds as N
   one with a `fill`.
 - `src/ir/dynamic/sized-vectors.ts` (new) answers the two questions with the index proof (#9238):
   - `isWorthItsMemory`: the array has at most 2^20 elements, the limit that a store past the end has too, or a loop
-    behind it in the same block counts by one up to its length. Such a program goes through all places anyway.
+    behind it in the same block counts by one up to its length, stores under its counter each time, and no `return`,
+    `throw` or labelled jump leaves before. Such a program fills all places anyway.
   - `startsWithoutHole`: the first code that names the array is a loop that counts from 0 to its length and does nothing
     with it but store a number under its counter, each time.
 - Any other array is one with gaps, as #8369 has them: a read is proven only where ToNumber is all its user applies.
@@ -53,5 +54,21 @@ array of the realm does not. And it starts with holes, which a vector holds as N
 
 ## Limits
 
-- A program that leaves the function between the allocation and the loop has taken the memory for nothing.
+- A call in the loop that throws ends it early. Then the memory was taken for nothing, and an array of some hundred
+  million elements traps.
+- A short array of which hardly any element is used costs its whole size, as it does in V8.
 - An allocation for `n + 1` elements does not say that `n` is an integer.
+
+## Results
+
+`run(120)`, milliseconds, the best of 16 runs in processes of their own, 2026-12-25, against the state of #9377:
+
+| program                | V8    | standalone before | standalone | linear before | linear |
+| ---------------------- | ----- | ----------------- | ---------- | ------------- | ------ |
+| 256 counters           | 0.78  | 9.20              | 0.87       | 9.46          | 0.77   |
+| sums of a prefix       | 26.66 | 125.26            | 44.36      | 112.46        | 33.89  |
+| filled, then summed up | 19.24 | 122.51            | 14.68      | 110.95        | 7.93   |
+
+- A review with a fresh context found two mistakes that 309 random programs had not: a read in the head of the loop
+  (`for (let i = 0, t = d[2]; …)`) sees the holes, and a loop that a `return` ends early does not fill a long array.
+  Both are fixed and tested.

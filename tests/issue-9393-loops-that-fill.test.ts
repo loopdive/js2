@@ -37,7 +37,7 @@ describeVectorPrograms(
       "6",
     ),
     "one made again in a loop": calls(
-      `let q = 0; for (let j = 0; j < 4; j++) { const d = new Array(n + j); for (let i = 0; i < n + j; i++) d[i] = i + j; for (let i = 0; i < d.length; i++) q = q * 3 % 1009 + d[i]; } return q;`,
+      `let q = 0; for (let j = 0; j < 4; j++) { const m = n + j, d = new Array(m); for (let i = 0; i < m; i++) d[i] = i + j; for (let i = 0; i < d.length; i++) q = q * 3 % 1009 + d[i]; } return q;`,
       "3",
     ),
     "one that grows once it is full": calls(
@@ -47,13 +47,6 @@ describeVectorPrograms(
     "one sorted once it is full": calls(
       `const d = new Array(n); for (let i = 0; i < n; i++) d[i] = i * 7 % 5; d.sort((a, b) => a - b); ${TELL}`,
       "6",
-    ),
-    "a loop that some error leaves": calls(
-      caught(
-        `const d = new Array(n); for (let i = 0; i < n; i++) { if (i > 4) throw new RangeError("x"); d[i] = i; } ${TELL}`,
-      ),
-      "4",
-      "8",
     ),
     "lengths no array has": calls(
       caught(`const d = new Array(n); for (let i = 0; i < n; i++) d[i] = i; ${TELL}`),
@@ -106,6 +99,41 @@ describeVectorPrograms(
     "one a handler sees too early": calls(
       `try { var d = new Array(n); for (let i = 0; i < n; i++) { if (i === 2) throw 1; d[i] = i; } } catch (e) { return d[4] === undefined ? 1 : 2; } return 3;`,
       "6",
+    ),
+    "a loop whose head reads a hole": calls(
+      `const d = new Array(6); let q = 0; for (let i = 0, t = d[2]; i < 6; i++) { if (t === undefined) q++; d[i] = i; } return q;`,
+      "6",
+    ),
+    "a loop whose head asks for some element": calls(
+      `const d = new Array(n); let q = 0; for (let i = 0, t = d.some((v) => true) ? 1 : 2; i < n; i++) { d[i] = i; q += t; } return q;`,
+      "6",
+    ),
+    "a condition that asks for some element": calls(
+      `const d = new Array(6); for (let i = 0; i < (d.some((v) => true) ? 6 : 5); i++) d[i] = i; ${TELL}`,
+      "6",
+    ),
+    "a search in a long one that ends soon": calls(
+      `const d = new Array(n); for (let i = 0; i < n; i++) { d[i] = i * i; if (d[i] > 100) return i; } return -1;`,
+      "3000000000",
+    ),
+    "a long one that few passes store into": calls(
+      `const d = new Array(n); for (let i = 0; i < n; i++) if (i % 10000000 === 0) d[i] = i; return d.length;`,
+      "200000000",
+    ),
+    "a long one that some error leaves": calls(
+      `try { const d = new Array(n); for (let i = 0; i < n; i++) { if (i === 3) throw 1; d[i] = i; } } catch (e) { return 3; } return 4;`,
+      "4000000000",
+    ),
+    "a long one left for the code around it": calls(
+      `outer: { const d = new Array(n); for (let i = 0; i < n; i++) { if (i === 3) break outer; d[i] = i; } } return 5;`,
+      "4000000000",
+    ),
+    "a loop that some error leaves": calls(
+      caught(
+        `const d = new Array(n); for (let i = 0; i < n; i++) { if (i > 4) throw new RangeError("x"); d[i] = i; } ${TELL}`,
+      ),
+      "4",
+      "8",
     ),
   },
 );

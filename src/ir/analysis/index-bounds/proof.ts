@@ -159,9 +159,12 @@ function proofFor(
 
   /** (#9393) `new Array(n)` throws unless `n` is an integer, and not negative. */
   const isMeasuredBy = (statement: ts.Node, claim: Claim): boolean => {
-    if (!ts.isVariableStatement(statement) || !isInside(length.declaration, statement)) return false;
+    if (!ts.isVariableStatement(statement)) return false;
+    const { declarations } = statement.declarationList;
     const measured = changesOf(length)?.find((change) => change.kind === "measures");
-    if (!measured || isChangedIn(statement, claim)) return false;
+    if (!measured || !declarations.includes(length.declaration)) return false;
+    if (declarations.slice(declarations.indexOf(length.declaration)).some((each) => isChangedIn(each, claim)))
+      return false;
     if (claim.kind === "integer") return program.quantityOf(measured.size) === claim.variable;
     const { least, greatest, slack } = claim;
     const { holds } = operandOf(measured.size, measured.node);
@@ -334,7 +337,7 @@ function proofFor(
       case "allocates":
         return holdsAfterParts(node, beforeAllocation(claim, changed, change));
       case "stores": {
-        // The length becomes `index + 1` if it was less.
+        // The length becomes `index + 1` if it was less, and stays if the index is below it.
         const index = operandOf(change.index, node);
         return greatest === changed
           ? isAtLeast(index, least, slack + 1) || holdsAfterParts(node, claim)

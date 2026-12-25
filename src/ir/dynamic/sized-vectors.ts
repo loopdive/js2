@@ -4,7 +4,7 @@
  * not, and its holes are NaN. So the program has to go through all `n` places anyway, and it depends on the loop that
  * does whether a hole is left.
  */
-import { outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isStoreTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isFilledAtOnce, type SizedArray } from "../../shared/sized-arrays.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
@@ -22,7 +22,7 @@ export interface SizedVectorProgram
 }
 
 export interface SizedVectors {
-  /** The array is short, or the program goes through all of its places. */
+  /** The array is short, or a loop stores under each of its places, up to a call that throws. */
   readonly isWorthItsMemory: (array: SizedArray) => boolean;
   /** Each element is a number before anything reads one. */
   readonly startsWithoutHole: (array: SizedArray) => boolean;
@@ -34,6 +34,13 @@ interface CountingLoop {
   readonly counter: ts.VariableDeclaration;
   /** The counter starts at no more than that. */
   readonly start: number;
+}
+
+/** `array[index] = value` */
+interface Store {
+  readonly statement: ts.Statement;
+  readonly index: ts.Expression;
+  readonly value: ts.Expression;
 }
 
 export function sizedVectors(program: SizedVectorProgram): SizedVectors {
@@ -56,28 +63,36 @@ export function sizedVectors(program: SizedVectorProgram): SizedVectors {
     return start && { loop, counter, start: start.max };
   };
 
-  /** The loop stores a number into the element of its counter each time, and does nothing else with the array. */
-  const fills = ({ loop, counter }: CountingLoop, array: ts.VariableDeclaration): boolean => {
-    const isStore = (statement: ts.Statement): boolean => {
-      if (!ts.isExpressionStatement(statement)) return false;
-      const { expression } = statement;
-      if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
-        return false;
-      const { left, right } = expression;
-      return (
-        ts.isElementAccessExpression(left) &&
-        names(left.expression, array) &&
-        names(left.argumentExpression, counter) &&
-        !mentions(right, array) &&
-        !mayBeMissing(right)
-      );
-    };
-    const statements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
-    return (
-      statements.some(isStore) &&
-      statements.every((statement) => isStore(statement) || !mentions(statement, array)) &&
-      jumpsTo(loop, ts.SyntaxKind.ContinueStatement).length === 0
-    );
+  /** `counter`, `counter + 1`, `counter - 1`: another place each time. */
+  const isNextTo = (index: ts.Expression, counter: ts.VariableDeclaration): boolean => {
+    if (!ts.isBinaryExpression(index)) return names(index, counter);
+    const { left, operatorToken, right } = index;
+    const isSum = [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(operatorToken.kind);
+    return isSum && names(left, counter) && ts.isNumericLiteral(right);
+  };
+  /** `node` does more with the array than ask for its length. */
+  const usesElements = (node: ts.Node, array: ts.VariableDeclaration): boolean => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "length" && names(node.expression, array))
+      return isStoreTarget(node);
+    return names(node, array) || forEachChild(node, (part) => usesElements(part, array)) === true;
+  };
+  /** The statements that store into the array each time the loop goes round. */
+  const storesOf = ({ loop }: CountingLoop, array: ts.VariableDeclaration): readonly Store[] => {
+    if (jumpsTo(loop, ts.SyntaxKind.ContinueStatement).length > 0) return [];
+    return statementsOf(loop).flatMap((statement) => {
+      if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) return [];
+      const { left: target, operatorToken, right: value } = statement.expression;
+      const isStore = operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isElementAccessExpression(target);
+      return isStore && names(target.expression, array) ? [{ statement, index: target.argumentExpression, value }] : [];
+    });
+  };
+  /** The loop stores a number into the element of its counter each time, and nothing else in it uses an element. */
+  const fills = (counted: CountingLoop, array: ts.VariableDeclaration): boolean => {
+    const { loop, counter } = counted;
+    const fill = storesOf(counted, array).find(({ index }) => names(index, counter));
+    if (!fill || usesElements(fill.value, array) || mayBeMissing(fill.value)) return false;
+    const others = [loop.initializer!, loop.condition, ...statementsOf(loop)].filter((part) => part !== fill.statement);
+    return !others.some((part) => part !== undefined && usesElements(part, array));
   };
 
   /** The variable that starts as `array`, and that no code before it or outside its block sees. */
@@ -88,20 +103,22 @@ export function sizedVectors(program: SizedVectorProgram): SizedVectors {
   const isFilledByLoop = (array: ts.VariableDeclaration): boolean => {
     const first = codeBehind(array).find((code) => mentions(code, array));
     const counted = first && countingLoop(first);
-    return (
-      counted !== undefined &&
-      counted.start <= 0 &&
-      fills(counted, array) &&
-      isShortAfter(first!, array, counted.counter, 0)
-    );
+    if (!counted || counted.start > 0 || !fills(counted, array)) return false;
+    return isShortAfter(counted.loop, array, counted.counter, 0);
   };
-  const isCountedThrough = (array: ts.VariableDeclaration): boolean =>
-    codeBehind(array).some((code) => {
+  const isCountedThrough = (array: ts.VariableDeclaration): boolean => {
+    const behind = codeBehind(array);
+    const end = behind.findIndex(leavesFunction);
+    return (end < 0 ? behind : behind.slice(0, end)).some((code) => {
       const counted = countingLoop(code);
+      if (!counted || counted.start > mostAhead) return false;
+      const { loop, counter } = counted;
       return (
-        counted !== undefined && counted.start <= mostAhead && isShortAfter(code, array, counted.counter, mostAhead)
+        storesOf(counted, array).some(({ index }) => isNextTo(index, counter)) &&
+        isShortAfter(loop, array, counter, mostAhead)
       );
     });
+  };
 
   return {
     isWorthItsMemory: (array) => {
@@ -117,4 +134,14 @@ export function sizedVectors(program: SizedVectorProgram): SizedVectors {
       return variable !== undefined && isFilledByLoop(variable);
     },
   };
+}
+
+const statementsOf = ({ statement }: ts.ForStatement): readonly ts.Statement[] =>
+  ts.isBlock(statement) ? statement.statements : [statement];
+
+/** A statement in `node` may end the function, or go on behind a block around it. */
+function leavesFunction(node: ts.Node): boolean {
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
+  if (ts.isBreakOrContinueStatement(node) && node.label) return true;
+  return !ts.isFunctionLike(node) && forEachChild(node, leavesFunction) === true;
 }
