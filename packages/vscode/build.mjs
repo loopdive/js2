@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
-const common = { bundle: true, platform: "node", target: "node20", minify: true, keepNames: true, logLevel: "info" };
+const common = { bundle: true, platform: "node", target: "node18", minify: true, keepNames: true, logLevel: "info" };
 
 await Promise.all([
   build({
@@ -24,7 +24,12 @@ await Promise.all([
     external: ["binaryen", "typescript7", "typescript7/*"],
     // TypeScript is CommonJS and asks for these at run time.
     banner: {
-      js: 'import { createRequire as js2CreateRequire } from "node:module"; const require = js2CreateRequire(import.meta.url); const __filename = import.meta.filename, __dirname = import.meta.dirname;',
+      js: [
+        'import { createRequire as js2CreateRequire } from "node:module";',
+        'import { fileURLToPath as js2FileURLToPath } from "node:url";',
+        "const require = js2CreateRequire(import.meta.url);",
+        'const __filename = js2FileURLToPath(import.meta.url), __dirname = js2FileURLToPath(new URL(".", import.meta.url));',
+      ].join("\n"),
     },
   }),
 ]);
