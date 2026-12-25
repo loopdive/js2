@@ -6,7 +6,7 @@
  * read what the exports take and return, and the value bridge (`value-bridge-handles.ts`) carries everything else.
  */
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
+import { normalizeMultiFileName, type ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
@@ -15,7 +15,8 @@ import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test26
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
-import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
+import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
+import { defineText, type EditedText, type Place } from "./edited-text.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
 import { otherResults } from "./result-types.js";
@@ -27,8 +28,16 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator", "prefer"] as const;
-const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
+const FORWARDED = [
+  "target",
+  "platform",
+  "skipSemanticDiagnostics",
+  "allocator",
+  "prefer",
+  "sourceMap",
+  "sourceMapUrl",
+] as const;
+const REFUSED = ["wit", "link", "utf8Storage"] as const;
 
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
   return { message, line: 1, column: 1, severity, file };
@@ -125,13 +134,46 @@ function isAsync(ast: MultiTypedAST, name: string): boolean {
   );
 }
 
+interface DefinedProgram {
+  readonly files: Record<string, string>;
+  /** The place in the user's text, whose file has the name the user gave it. */
+  locate<Row extends Place>(row: Row): Row;
+}
+
+/** The program with the values of `define` in its sources. */
+function definedProgram(files: IrPathProgram["files"], define: CompileOptions["define"]): DefinedProgram {
+  const defined = Object.entries(files).map(([name, original]): [string, EditedText] => [
+    name,
+    define ? defineText(original, define) : { text: original },
+  ]);
+  const placed = new Map(defined.map(([name, { locate }]) => [normalizeMultiFileName(name), { name, locate }]));
+  return {
+    files: Object.fromEntries(defined.map(([name, { text }]) => [name, text])),
+    locate(row) {
+      const source = row.file === undefined ? undefined : placed.get(normalizeMultiFileName(row.file));
+      return source ? { ...(source.locate?.(row) ?? row), file: source.name } : row;
+    },
+  };
+}
+
+/** The source map of the JavaScript form, for the user's files. */
+function userSourceMap(json: string, files: IrPathProgram["files"], locate: DefinedProgram["locate"]): string {
+  const map = relocateSourceMap(
+    JSON.parse(json) as SourceMapV3,
+    ({ file, line, column }) => {
+      if (isBridgeFile(file)) return undefined;
+      const place = locate({ file, line: line + 1, column: column + 1 });
+      return { file: place.file, line: place.line - 1, column: place.column - 1 };
+    },
+    new Map(Object.entries(files)),
+  );
+  return JSON.stringify(map);
+}
+
 export async function compileOnIrPath(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
   const refused = requestErrors(program, options);
   if (refused.length > 0) return failResult(refused);
-  const { define } = options;
-  const files = Object.fromEntries(
-    Object.entries(program.files).map(([name, text]) => [name, define ? applyDefineSubstitutions(text, define) : text]),
-  );
+  const { files, locate: undefine } = definedProgram(program.files, options.define);
   const ast = analyzeMultiSource(
     files,
     program.entry,
@@ -139,13 +181,14 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
     { allowJs: true, skipSemanticDiagnostics: options.skipSemanticDiagnostics, platform: options.platform },
     program.resolutions,
   );
-  const errors = typeErrors(ast);
+  const errors = typeErrors(ast).map(undefine);
   const fails = (source: ts.SourceFile): boolean =>
     isTypeScriptName(source.fileName) && sourceFailsCompileGates(source, ast, options);
   if (ast.sourceFiles.some(fails)) return failResult(errors);
 
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
+  const locate: DefinedProgram["locate"] = (row) => undefine(javaScript.locate(row));
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
   const result = await compileMulti(
     javaScript.files,
@@ -157,14 +200,15 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       unsupportedCode: "throw",
     },
-    (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
+    (place) => (isBridgeFile(place.file) ? {} : locate(place)),
   );
   const own: CompileResult = {
     ...result,
+    sourceMap: result.sourceMap && userSourceMap(result.sourceMap, program.files, locate),
     errors: [
       ...errors,
       ...lostExports(ast, targets),
-      ...result.errors.map((error) => javaScript.locate(error)),
+      ...result.errors.map(locate),
       ...unsupportedWarnings(result, program.entry),
     ],
     dts: generateDts({ sourceFile: ast.entryFile }, { asyncFunctions: { has: (name) => isAsync(ast, name) } }),

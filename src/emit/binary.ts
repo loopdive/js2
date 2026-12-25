@@ -40,10 +40,10 @@ export type { CodeRelocation } from "./index-resolution.js";
 export { encodeInstr } from "./instr-encoding.js";
 export { encodeValType } from "./type-encoding.js";
 
-/** A source map entry: maps a wasm byte offset to a source position */
+/** A source map entry: from this wasm byte offset on, the code comes from `sourcePos`, or from no source. */
 export interface SourceMapEntry {
   wasmOffset: number;
-  sourcePos: SourcePos;
+  sourcePos: SourcePos | undefined;
 }
 
 /** Result of binary emission with source map data */
@@ -394,7 +394,7 @@ function emitCodeSection(
   // Build code section body to determine code section payload offset
   const codeSectionBody = new WasmEncoder();
   // Collect per-function relative offset entries
-  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[] = [];
+  const funcRelativeEntries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[] = [];
 
   codeSectionBody.u32(mod.functions.length); // vector count
   // (#4133) How many defined functions share each name. A local-index breach
@@ -450,6 +450,7 @@ function emitCodeSection(
 
   // Convert relative entries to absolute wasm byte offsets
   for (const entry of funcRelativeEntries) {
+    if (sourceMapEntries.at(-1)?.sourcePos === entry.sourcePos) continue;
     sourceMapEntries.push({
       wasmOffset: codeSectionPayloadStart + entry.instrOffset,
       sourcePos: entry.sourcePos,
@@ -548,7 +549,7 @@ function encodeRecordedFunction(
   f: WasmFunction,
   enc: WasmEncoder,
   bodyStartInSection: number,
-  entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[],
+  entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos | undefined }[],
 ): void {
   const body = new WasmEncoder();
   const recording: BodyRecordingContext = {

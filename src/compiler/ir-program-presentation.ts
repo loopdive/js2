@@ -79,6 +79,7 @@ import {
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
+import { loweringTrace } from "../ir/lowering/lowering-trace.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
@@ -421,11 +422,11 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "option-association",
       "resolved backend/module/storage/startup options disagree with presentation options",
     );
-  if (options.sourceMap || backend.sourceMap || options.abi === "c" || options.optimize)
+  if (options.abi === "c" || options.optimize)
     gap(
       "options",
       "unproved-output-option",
-      "source maps, C ABI and optimization require a separate complete presentation contract",
+      "C ABI and optimization require a separate complete presentation contract",
     );
   const expectedLinks = [...new Set(options.link ?? [])];
   if (
@@ -959,7 +960,8 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     callTargets && capture.backend.mapCallTargetSites && callTargets.sites.some((site) => site.kind === "unit")
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
-  const result = runIrProgramDriver(input, capture.backend);
+  const run = () => runIrProgramDriver(input, capture.backend);
+  const result = capture.backend.sourceMap ? loweringTrace.record(run) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;

@@ -15759,6 +15759,14 @@
       "nextBoundary": "Positions for the IR text (#8838): a structural source node, no TypeScript import; moves with builder.ts."
     },
     {
+      "path": "src/ir/lowering/instruction-positions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "9194",
+      "nextBoundary": "Source positions of emitted instructions (#9194): moves with src/ir/lower-generic.ts, its only caller."
+    },
+    {
       "path": "src/ir/text/annotate-program.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20631,6 +20639,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Moves to the TypeScript frontend together with the analysis whose sources it strips."
+    },
+    {
+      "path": "src/ir-option/edited-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9194",
+      "nextBoundary": "Maps places of an edited source text back to the user's text (#9194). Moves with javascript-program.ts."
     },
     {
       "path": "src/ir-option/compile.ts",
