@@ -153,8 +153,8 @@ describe("#9177 the IR path is the default", () => {
     ],
     [
       "a class of the page the program adds to",
-      "declare global { interface Event { own: number; } } export function f(): number { return new Event('x').own; }",
-      "'Event'",
+      "declare global { interface WebSocket { own: number; } } export function f(): number { return new WebSocket('x').own; }",
+      "'WebSocket'",
     ],
     ["a global of Node", "export function f(): number { return Buffer.from('x').length; }", "'Buffer'"],
   ])("refuses a program that needs what the IR path lacks: %s", async (_name, source, lack) => {

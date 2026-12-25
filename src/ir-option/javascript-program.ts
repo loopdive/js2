@@ -97,7 +97,8 @@ function plainExports(source: ts.SourceFile, checker: ts.TypeChecker): string {
   for (const [start, end, replacement] of edits.reverse()) {
     text = text.slice(0, start) + replacement + text.slice(end);
   }
-  const startsNothing = ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
+  const startsNothing =
+    !source.isDeclarationFile && ts.isExternalModule(source) && collectModuleInitPopulation(source).length === 0;
   return startsNothing ? `${text}\n${STARTUP_STATEMENT}` : text;
 }
 
