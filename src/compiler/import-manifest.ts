@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
@@ -41,6 +42,7 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   // Date
   if (name === "Date_new") return { type: "date_new" };
   if (name === "__date_now") return { type: "date_now" };
+  if (name === EMBEDDER_PAGE.name) return { type: "page_exchange" };
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 
   // Extern classes — check mod.externClasses

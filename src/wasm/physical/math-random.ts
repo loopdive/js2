@@ -6,6 +6,8 @@
  */
 import type { Instr } from "../model/instructions.js";
 
+/** How the name of the state's global ends: a module for a host with an entropy source seeds it at its start. */
+export const MATH_RANDOM_STATE = ":math-random:state";
 /** The state's initial value: any non-zero constant, since a standalone module has no entropy source. */
 export const MATH_RANDOM_SEED = 0x123456789abcdefn;
 
