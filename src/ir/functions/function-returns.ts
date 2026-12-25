@@ -19,21 +19,34 @@ export function everyReturn(body: ts.Block, predicate: (value: ts.Expression | u
   return !statementsThroughReturn(body.statements).some(fails);
 }
 
+/** §15.10.2 HasCallInTailPosition: whether strict code of `fn` returns the result of a call as it is. */
+export const hasTailCall = (fn: ts.FunctionLikeDeclaration, strict: boolean | undefined): boolean =>
+  tailCallsOf(fn, strict).length > 0;
+
 /**
- * §15.10.2 HasCallInTailPosition: whether strict code of `fn` returns the result of a call as it is. Generators and
- * async functions have no such call (step 3 to 6), and [[Construct]] still checks a constructor's result.
+ * The calls whose results strict code of `fn` returns as they are. Generators and async functions have no such call
+ * (§15.10.2, step 3 to 6), and [[Construct]] still checks a constructor's result.
  */
-export function hasTailCall(fn: ts.FunctionLikeDeclaration, strict: boolean | undefined): boolean {
-  if (strict !== true || !fn.body || isClassConstructor(fn) || fn.asteriskToken) return false;
-  if (fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return false;
-  return ts.isBlock(fn.body) ? someReturnedValue(fn.body, endsInCall) : endsInCall(fn.body);
+export function tailCallsOf(fn: ts.FunctionLikeDeclaration, strict: boolean | undefined): readonly TailCall[] {
+  if (strict !== true || !fn.body || isClassConstructor(fn) || fn.asteriskToken) return [];
+  if (fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return [];
+  if (!ts.isBlock(fn.body)) return lastCallsOf(fn.body);
+  const found: TailCall[] = [];
+  everyReturn(fn.body, (value) => {
+    if (value) found.push(...lastCallsOf(value));
+    return true;
+  });
+  return found;
 }
 
-function endsInCall(value: ts.Expression): boolean {
+type TailCall = ts.CallExpression | ts.TaggedTemplateExpression;
+
+/** The calls that `value` can end in, whose result is its own. */
+function lastCallsOf(value: ts.Expression): readonly TailCall[] {
   const expr = skipOuterExpressions(value);
-  if (ts.isConditionalExpression(expr)) return endsInCall(expr.whenTrue) || endsInCall(expr.whenFalse);
-  if (ts.isBinaryExpression(expr)) return PASSES_RIGHT.has(expr.operatorToken.kind) && endsInCall(expr.right);
-  return ts.isCallExpression(expr) || ts.isTaggedTemplateExpression(expr);
+  if (ts.isConditionalExpression(expr)) return [...lastCallsOf(expr.whenTrue), ...lastCallsOf(expr.whenFalse)];
+  if (ts.isBinaryExpression(expr)) return PASSES_RIGHT.has(expr.operatorToken.kind) ? lastCallsOf(expr.right) : [];
+  return ts.isCallExpression(expr) || ts.isTaggedTemplateExpression(expr) ? [expr] : [];
 }
 const PASSES_RIGHT: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
@@ -41,20 +54,6 @@ const PASSES_RIGHT: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.QuestionQuestionToken,
   ts.SyntaxKind.CommaToken,
 ]);
-
-/** Whether a `return` gives the result of `call` as it is, the other side of {@link hasTailCall}. */
-export function isReturnedCall(call: ts.Expression): boolean {
-  let value: ts.Expression = call;
-  for (let { parent } = value; ; { parent } = value) {
-    if (ts.isReturnStatement(parent)) return true;
-    const passes =
-      ts.isParenthesizedExpression(parent) ||
-      (ts.isConditionalExpression(parent) && parent.condition !== value) ||
-      (ts.isBinaryExpression(parent) && parent.right === value && PASSES_RIGHT.has(parent.operatorToken.kind));
-    if (!passes) return false;
-    value = parent as ts.Expression;
-  }
-}
 
 /** Only an unconditional exit of this list. Nested control flow owns its own continuation. */
 export const directFunctionExit = (statement: ts.Statement): boolean =>

@@ -3,16 +3,20 @@
 import { ts } from "../ts-api.js";
 
 /** The nodes of `root` that `is` answers for, in source order, but none behind a node that `isApart`. */
-export function nodesOf<T extends ts.Node = ts.Node>(
+export function nodesOf<T extends ts.Node>(
   root: ts.Node,
-  is: ((node: ts.Node) => node is T) | ((node: ts.Node) => boolean),
-  isApart: (node: ts.Node) => boolean = () => false,
-): readonly T[] {
-  const found: T[] = [];
+  is: (node: ts.Node) => node is T,
+  isApart?: Test,
+): readonly T[];
+export function nodesOf(root: ts.Node, is: Test, isApart?: Test): readonly ts.Node[];
+export function nodesOf(root: ts.Node, is: Test, isApart: Test = () => false): readonly ts.Node[] {
+  const found: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
-    if (is(node)) found.push(node as T);
+    if (is(node)) found.push(node);
     if (!isApart(node)) ts.forEachChild(node, visit);
   };
   visit(root);
   return found;
 }
+
+type Test = (node: ts.Node) => boolean;

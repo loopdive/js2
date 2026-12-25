@@ -50,3 +50,9 @@ Milliseconds, best of 9, interleaved, on a machine with other work, the schedule
   access tests it.
 - A returned call through a value whose function comes back to a method (`return this.steps[n](…)`) keeps a frame per round, with
   and without this change.
+- A function declaration whose result is a number, in a chain with a method that gives a dynamic value, converts that value and
+  so keeps its frame, also without this change.
+- A returned call of a built-in (`return Math.floor(x)`) opens the chain, which then stays dynamic as before.
+
+The independent review compared 230 programs, 135 of them random, with the engine, 71 of them also with 200,000 returned calls. It found no
+fault in this change. "Does this code return a call" is now one walk over the returns (`tailCallsOf`), where a second one went up from each call.

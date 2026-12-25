@@ -29,14 +29,16 @@ const RESULTS: readonly (readonly [string, string, string?, string?])[] = [
   ["an instance or undefined", `node`, `if (n < -5) return undefined;`, ID],
   ["an instance, null or undefined", `node.next`, `if (n < -5) return n < -9 ? undefined : node;`, ID],
   ["a number or nothing", `node.id`, `if (n < -5) return;`],
+  ["a number or null", `node.id`, `if (n < -5) return null;`],
+  ["a number of an array or undefined", `[1.5, node.id][n + 1]`, `if (n < -5) return undefined;`],
   ["values of two types", `node`, `if (n < -5) return 1;`, "result.id"],
 ];
 
 /** Node has no proper tail calls, so its answer is that of a short recursion. */
 async function agreesAtAnyDepth(source: string): Promise<void> {
   const at = (depth: number): string => source.replaceAll("DEPTH", String(depth));
-  const expected = engineAnswerOf(at(101)).replace(/101|51|50/g, "*");
-  expect((await run(at(101))).answer).toBe(engineAnswerOf(at(101)));
+  const expected = engineAnswerOf(at(101));
+  expect((await run(at(101))).answer).toBe(expected);
   const { answer: deep, sealed } = await run(at(DEPTH + 1));
   expect(sealed).toEqual(expect.arrayContaining(source.includes("Ping") ? ["Ping", "Pong"] : ["Walk"]));
   expect(directCalls().length).toBeGreaterThan(0);

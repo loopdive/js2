@@ -4,10 +4,8 @@
  * returns, and a result that changed its form would need the frame. So functions that return each other's results give
  * them in one form.
  */
-import { nodesOf } from "../../shared/syntax-nodes.js";
 import { ts } from "../../ts-api.js";
-import { codeAround } from "../analysis/object-flow/start-up.js";
-import { hasTailCall, isReturnedCall } from "../functions/function-returns.js";
+import { tailCallsOf } from "../functions/function-returns.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import type { SealedFacts } from "./sealed-facts.js";
 import { DYNAMIC, type ReferenceStorage, type SlotStorage } from "./sealed-shapes.js";
@@ -52,13 +50,14 @@ export function chainedResults(
     const [chain, other] = [chainOf(caller), chainOf(callee)];
     if (chain === other) return;
     chain.isOpen ||= other.isOpen;
-    for (const member of other.members) chains.set(member, chain.members.add(member) && chain);
+    for (const member of other.members) {
+      chain.members.add(member);
+      chains.set(member, chain);
+    }
   };
   for (const [callable, { calls }] of facts.bodies) {
-    const { fn } = callable;
-    if (!hasTailCall(fn, isStrict(fn))) continue;
-    for (const call of returnedCalls(fn)) {
-      const known = calls.get(call as ts.CallExpression);
+    for (const call of tailCallsOf(callable.fn, isStrict(callable.fn))) {
+      const known = ts.isCallExpression(call) ? calls.get(call) : undefined;
       if (!known) chainOf(callable).isOpen = true;
       for (const { callable: callee } of known?.targets ?? []) link(callable, callee);
     }
@@ -71,10 +70,3 @@ export function chainedResults(
   const forms = new Map([...new Set(chains.values())].map((chain) => [chain, formOf(chain)]));
   return new Map([...chains].map(([callable, chain]) => [callable, forms.get(chain)!]));
 }
-
-const isCall = (node: ts.Node): node is ts.CallExpression | ts.TaggedTemplateExpression =>
-  ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node);
-
-/** The calls whose results `fn` itself returns as they are. */
-const returnedCalls = (fn: ts.Node): readonly ts.Expression[] =>
-  nodesOf(fn, isCall).filter((call) => isReturnedCall(call) && codeAround(call) === fn);
