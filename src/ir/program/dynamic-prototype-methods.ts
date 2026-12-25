@@ -174,6 +174,7 @@ import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpCompile } from "./regexp-compile.js";
+import { regexpLegacySetterRungs, spelledLegacyGetters } from "./regexp-legacy-statics.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -336,6 +337,7 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       ({ id }) => id,
     ),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+    ...(holdsFamily(program, "regexp") ? spelledLegacyGetters(program.objects) : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
   // through the concrete constructors, not through a global of its own.
@@ -698,6 +700,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8157) The native getters, held as values through a property descriptor's `get`.
     ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    ...(objects.readsDescriptors && holdsFamily(program, "regexp") ? regexpLegacySetterRungs(objects) : []),
     ...(holdsFamily(program, "proxy")
       ? [
           identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),

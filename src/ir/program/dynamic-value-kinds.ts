@@ -353,6 +353,8 @@ export interface ProgramObjects {
    * %Iterator%.
    */
   readonly lazyIteratorNames: ReadonlySet<string>;
+  /** (#9545) The names of %RegExp%'s legacy statics that the source spells as a key or a text. */
+  readonly regexpLegacyNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -500,6 +502,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   lazyIteratorNames: new Set<string>(),
+  regexpLegacyNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   setsPrototypeOf: false,

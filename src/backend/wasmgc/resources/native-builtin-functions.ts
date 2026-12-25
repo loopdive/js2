@@ -153,7 +153,7 @@ export interface NativeBuiltinFunctionDependencies {
   readonly proxies?: TypeReservation;
   /** (#8565) Where the realm holds DisposableStacks: their carrier. */
   readonly disposable?: TypeReservation;
-  /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
+  /** (#7739) The algorithms a held family's resource supplies, by catalog id (`BuiltinFunctionEntryOperands.supplied`). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
 const functionRoles = [

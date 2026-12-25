@@ -984,6 +984,7 @@ const ROWS = {
   },
   ...descriptorReaders(objectStaticOperands),
   "js.object.call-getter": { binds: ({ kernel }) => kernel.functions.method0 },
+  "js.object.call-setter": { binds: ({ kernel }) => kernel.functions.method1 },
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.set-integrity": {

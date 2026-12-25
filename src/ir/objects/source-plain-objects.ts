@@ -110,6 +110,7 @@ import {
 } from "./inherited-member-reads.js";
 import { isSuperProperty } from "./super-syntax.js";
 import { ERROR_PREPARE_STACK_TRACE, ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import { REGEXP_LEGACY_NAMES } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import {
@@ -215,19 +216,22 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   let rawJson = false;
   let recompilesRegExp = false;
   const ofRegExp = new Set<string>();
+  const regexpLegacyNames = new Set<string>();
   return {
     ofPrototypes,
+    spelled: { prototypeMethodNames: ofPrototypes, regexpLegacyNames },
     stringStatics,
     rawJson: () => rawJson,
     recompilesRegExp: () => recompilesRegExp,
     /** The String methods that make a RegExp of their argument, and `exec`. */
     ofRegExp,
-    note(name: string) {
+    note(name: string, node?: ts.Identifier | ts.StringLiteralLike) {
       if (PROTOTYPE_METHOD_NAMES.has(name) || isNativeNumberDecimalFormatMethod(name)) ofPrototypes.add(name);
       if (isNativeStringStatic(name)) stringStatics.add(name);
       rawJson ||= name === "rawJSON";
       recompilesRegExp ||= name === REGEXP_COMPILE_METHOD;
       if (REGEXP_STRING_METHODS.has(name) || name === REGEXP_EXEC_METHOD) ofRegExp.add(name);
+      if (node && spellsRegExpLegacyName(node)) regexpLegacyNames.add(name);
       if (name === "split") families.add("array"); // (#8500) its answer
       if (accessesBigIntElement(name)) families.add("bigint");
       if (name === "getPrototypeOf") families.add("object"); // (#8523) its answer may be the root
@@ -916,7 +920,7 @@ export function programObjects(
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
     if (isNameOrText(node) && !isFoldedTagName(node) && !namesOwnKey(node, lane.declaresMember)) {
-      methodNames.note(node.text);
+      methodNames.note(node.text, node);
       if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
     ts.forEachChild(node, visit);
@@ -1021,7 +1025,7 @@ export function programObjects(
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions: functions || functionValues.length > 0,
     namesSymbol,
-    prototypeMethodNames: methodNames.ofPrototypes,
+    ...methodNames.spelled,
     methodValues,
     lazyIteratorNames,
     globalObject,
@@ -1058,6 +1062,11 @@ const realmReader =
     if (folded && ctor?.family === "object" && member !== "prototype") notesFoldedStatic();
     return folded ? undefined : { ctor, object, member };
   };
+
+/** (#9545) Whether `node` spells a legacy static of %RegExp% as a member's name or as a text. */
+const spellsRegExpLegacyName = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  REGEXP_LEGACY_NAMES.has(node.text) &&
+  (!ts.isIdentifier(node) || (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node));
 
 /** Whether `node` reads the global object: a script's top-level `this`, `globalThis` or a script's property. */
 const readsGlobalObject = (

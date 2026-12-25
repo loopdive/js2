@@ -63,7 +63,6 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
-  REGEXP_LEGACY_STATIC_IDS,
   BIGINT_ID,
   BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
@@ -122,6 +121,7 @@ import {
   ERROR_STACK_SETTER_ID,
   ERROR_PREPARE_STACK_TRACE,
 } from "../../runtime/contracts/realm-error-family.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { withErrorExtensions } from "../../runtime/contracts/realm-error-stack.js";
 import { unstoredOwnKeys } from "../../runtime/contracts/realm-own-misses.js";
 import {
