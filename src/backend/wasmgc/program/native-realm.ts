@@ -6,7 +6,7 @@ import { reserveSharedRegExpLiterals } from "../resources/native-regexp-shared-l
 import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import type { GlobalVariableSlots } from "./global-variable-cells.js";
-import { globalVariableSlots, stringMethodSlots } from "./global-variable-slots.js";
+import { globalVariableSlots, stringMethodSlots } from "./realm-cell-slots.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {

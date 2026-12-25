@@ -49,6 +49,28 @@ var f = Object.freeze(make(0, 1, 2, 3)); put(attempt(function () { f.pos = 1; re
 }); put(log);`,
   ],
   [
+    "a prototype gets a plain value for a key and turns it into a constant or a setter later",
+    `var setter = { set: function (v) { log += "set" + v; }, get: function () { return "got"; }, configurable: true };
+function One(a) { this.pos = a; this.end = 2; this.kind = 3; }
+function Two(a) { this.pos = a; this.end = 2; this.kind = 3; }
+function Three(a) { this.pos = a; this.end = 2; this.kind = 3; }
+makers.push(One, Two, Three); each(); each();
+One.prototype.pos = "base"; each(); Object.defineProperty(One.prototype, "pos", { writable: false }); each();
+Two.prototype.end = "base"; each(); Object.defineProperty(Two.prototype, "end", setter); each();
+Three.prototype.pos = "base"; each(); Object.freeze(Three.prototype); each();
+Object.prototype.end = "base"; each(); Object.defineProperty(Object.prototype, "end", setter); each(); put(log);`,
+  ],
+  [
+    "constructors with more keys than one step takes",
+    `${[19, 23, 24, 30]
+      .map(
+        (n) =>
+          `makers.push(function (a) { ${Array.from({ length: n }, (_, i) => `this.k${i} = ${i % 3 ? i : "a"};`).join(" ")} });`,
+      )
+      .join("\n")} each(); each();
+Object.defineProperty(Object.prototype, "k20", { set: function (v) { log += "k" + v; }, configurable: true }); each(); put(log);`,
+  ],
+  [
     "another prototype, for the constructor or above it",
     `Object.setPrototypeOf(Node.prototype, { set flags(v) { log += "flags" + v; } }); each(); put(log);
 Object.setPrototypeOf(Node.prototype, null); put(Object.keys(make(0, 1, 2, 3)).join());

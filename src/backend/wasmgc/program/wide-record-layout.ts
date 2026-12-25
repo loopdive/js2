@@ -50,8 +50,11 @@ export interface WideLayout extends NativeReceiverSlots {
 /** The two slots where the key was found last, and the shape that an object got with the key last. */
 export const PLACE = { last: 0, before: 1, next: 2 } as const;
 
-/** The shape a new record has, the first and the last one it gets, the keys, and how often these may still change. */
-export const FILL = { from: 0, first: 1, to: 2, keys: 3, left: 4 } as const;
+/**
+ * The shape a new record has, the first and the last one it gets, what these knew of the prototypes when the fill learned
+ * them, the keys, and how often all this may still change.
+ */
+export const FILL = { from: 0, first: 1, to: 2, top: 3, protoSeq: 4, topSeq: 5, keys: 6, left: 7 } as const;
 
 /** A shape is its parent and one key more. */
 export const SHAPE = {
@@ -77,7 +80,7 @@ export const SHAPE = {
 
 const FIRST_ROOM = 4;
 // One object with many keys must not make every later one large.
-export const MAX_ROOM = 24;
+const MAX_ROOM = 24;
 const NOT_ASKED = -1;
 
 export const hashOf = (d: WideLayout) => recordGet(d.hashedString, HASHED_STRING_HASH_FIELD);
@@ -143,6 +146,9 @@ export function wideTypes(d: WideLayout, object: StructTypeDef): TypeDef[] {
         field("from", shape, true),
         field("first", shape, true),
         field("to", shape, true),
+        field("top", nullableRef(d.object), true),
+        field("protoSeq", i32, true),
+        field("topSeq", i32, true),
         // Literals have the type of every text, not that of a hashed one.
         field("keys", nullableRef(d.values)),
         field("left", i32, true),

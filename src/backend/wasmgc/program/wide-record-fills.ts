@@ -12,8 +12,6 @@ import {
   localSlotTable,
   localTee as tee,
   nullableRef,
-  objectAs,
-  objectIs,
   objectNull,
   recordGet,
   recordSet,
@@ -25,7 +23,8 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { guardExtensible } from "./record-table-reads.js";
 import { block } from "./wide-record-access.js";
 import { FILL, publishShape, SHAPE, type WideLayout } from "./wide-record-layout.js";
-import { provenAbsent } from "./wide-record-shapes.js";
+import { loadWideRecord } from "./wide-record-places.js";
+import { type Absence, unchangedPrototypes } from "./wide-record-shapes.js";
 
 // A place whose records keep changing their prototype, or whose keys a prototype has, stops learning.
 const LESSONS = 64;
@@ -43,6 +42,7 @@ export const fillGlobal = (d: WideLayout, keys: readonly number[]): GlobalDef<Ne
   mutable: false,
   init: [
     ...[objectNull(d.shape), objectNull(d.shape), objectNull(d.shape)],
+    ...[objectNull(d.object), n(0), n(0)],
     ...keys.map((index): NeutralInstr => ({ op: "global.get", index })),
     { op: "sequence.new_fixed", type: d.values, length: keys.length },
     n(LESSONS),
@@ -62,21 +62,6 @@ export const learnerType = (d: WideLayout): FuncTypeDef => ({
   results: [],
 });
 
-/** The record in parameter 0, which leaves the block unless it is one with a shape. */
-const loadRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [
-  get(0),
-  objectIs(d.record),
-  eqz,
-  miss,
-  get(0),
-  objectAs(d.record),
-  tee(owner),
-  recordGet(d.record, d.shapeField),
-  tee(shape),
-  { op: "object.is_null" },
-  miss,
-];
-
 /** (object, values, fill): whether the object was a new record and has got the keys of the fill with these values. */
 export function wideFiller(d: WideLayout, typeIdx: number, width: number): WasmFunction<NeutralInstr> {
   const fill = 1 + width;
@@ -93,11 +78,14 @@ export function wideFiller(d: WideLayout, typeIdx: number, width: number): WasmF
     locals,
     body: [
       block([
-        ...loadRecord(d, at.owner, at.to),
+        ...loadWideRecord(d, at.owner, at.to),
         ...[get(at.to), ...learned("from"), ...unlessSame],
         ...guardExtensible(d, at.owner),
-        // What the last shape remembers of the prototypes holds for all of the run, see `wideFillLearner`.
-        ...[...learned("to"), set(at.to), ...provenAbsent(d, at.owner, at.to)],
+        // The shapes can learn of the prototypes anew, each for its own key. So the fill has what held for all keys.
+        ...unchangedPrototypes(d, at.owner, (field) =>
+          field === "proto" ? [...learned("from"), recordGet(d.shape, SHAPE.proto)] : learned(field),
+        ),
+        ...[...learned("to"), set(at.to)],
         ...[...learned("first"), recordGet(d.shape, SHAPE.room)],
         { op: "sequence.new_default", type: d.values },
         set(at.row),
@@ -119,7 +107,7 @@ export function wideFiller(d: WideLayout, typeIdx: number, width: number): WasmF
 
 /**
  * (object, fill): the fill learns the shapes of a record that has just got the keys one by one. It takes them only where
- * every shape of the run knows the same about the prototypes, so that the filler has to ask the last one only.
+ * every shape of the run knows the same about the prototypes: then all of the keys were absent at one time.
  */
 export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<NeutralInstr> {
   const fill = 1;
@@ -157,7 +145,7 @@ export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<Ne
       block([
         ...[...left, eqz, miss],
         ...[get(fill), ...left, n(1), { op: "i32.sub" } as const, recordSet(d.fill, FILL.left)],
-        ...loadRecord(d, at.owner, at.to),
+        ...loadWideRecord(d, at.owner, at.to),
         ...[get(fill), recordGet(d.fill, FILL.keys), tee(at.keys), { op: "sequence.length" } as const, tee(at.slot)],
         ...[...of(at.to, "count"), { op: "i32.ne" } as const, miss],
         ...[get(at.to), set(at.from)],
@@ -177,6 +165,11 @@ export function wideFillLearner(d: WideLayout, typeIdx: number): WasmFunction<Ne
         ...learn("from"),
         ...learn("first"),
         ...learn("to"),
+        ...(["top", "protoSeq", "topSeq"] satisfies Absence[]).flatMap((field) => [
+          get(fill),
+          ...of(at.to, field),
+          recordSet(d.fill, FILL[field]),
+        ]),
       ]),
     ],
   };

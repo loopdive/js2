@@ -32,6 +32,21 @@ import { PLACE, SHAPE, type WideLayout } from "./wide-record-layout.js";
 const miss = { op: "br_if", depth: 0 } as const;
 const eqz = { op: "i32.eqz" } as const;
 
+/** The record in parameter 0 and its shape. Leaves the block for anything else, also for a record without a shape. */
+export const loadWideRecord = (d: WideLayout, owner: number, shape: number): NeutralInstr[] => [
+  get(0),
+  objectIs(d.record),
+  eqz,
+  miss,
+  get(0),
+  objectAs(d.record),
+  tee(owner),
+  recordGet(d.record, d.shapeField),
+  tee(shape),
+  { op: "object.is_null" },
+  miss,
+];
+
 /** The code that asks the place in parameter `place` for the slot of the key in parameter 1 of the object in parameter 0. */
 export function placeAccess(d: WideLayout, place: number) {
   const first = place + 1;
@@ -58,25 +73,12 @@ export function placeAccess(d: WideLayout, place: number) {
       miss,
       ...hit,
     ]);
-  const record: NeutralInstr[] = [
-    get(0),
-    objectIs(d.record),
-    eqz,
-    miss,
-    get(0),
-    objectAs(d.record),
-    tee(at.owner),
-    recordGet(d.record, d.shapeField),
-    tee(own.shape),
-    { op: "object.is_null" },
-    miss,
-  ];
   return {
     at: { ...at, shape: own.shape },
     locals: [...locals, ...ownLocals],
     /** `access` returns or leaves to `general`. An object that is no record goes to `ordinary` without a second test. */
     body: (access: NeutralInstr[], general: NeutralInstr[], ordinary: NeutralInstr[]): NeutralInstr[] => [
-      block([...record, ...access, ...general, { op: "return" }]),
+      block([...loadWideRecord(d, at.owner, own.shape), ...access, ...general, { op: "return" }]),
       ...ordinary,
     ],
     /** Runs `hit`, which returns, with the slot in `at.slot` if one of the two is the key's. */

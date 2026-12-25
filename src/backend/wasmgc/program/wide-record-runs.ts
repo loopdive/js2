@@ -13,12 +13,14 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { literalPropertyKey } from "./literal-property-key.js";
 import { predicateUndefinedSource } from "./predicate-entries.js";
 import { fillerType, fillGlobal, learnerType, wideFiller, wideFillLearner } from "./wide-record-fills.js";
-import { MAX_ROOM, type WideLayout } from "./wide-record-layout.js";
+import type { WideLayout } from "./wide-record-layout.js";
 
 type Ops = readonly NeutralInstr[];
 
 /** One or two assignments gain nothing over the writer of single keys. */
 const MIN_WRITES = 3;
+/** A run ends at the first group or assignment that brings it here: new records get room for up to 23 keys. */
+const FULL = 19;
 
 /** The operations of an assignment: the writer of a literal key, the tries of three and five keys, a type test. */
 export interface AssignmentCalls {
@@ -48,7 +50,8 @@ const PURE: ReadonlySet<string | undefined> = new Set([
   "value.null",
 ]);
 
-const isLocalWrite = (op: NeutralInstr) => op.op === "local.set" || op.op === "local.tee";
+const isLocalWrite = (op: NeutralInstr): op is Extract<NeutralInstr, { op: "local.set" | "local.tee" }> =>
+  op.op === "local.set" || op.op === "local.tee";
 
 /** Whether `ops` can read what a local of `written` had before them. */
 function mayRead(ops: Ops, written: ReadonlySet<number>): boolean {
@@ -118,6 +121,8 @@ class RunReader {
     const branch = ops[at + 1];
     if (target === undefined || !this.calls.initializers.has(target)) return;
     if (branch?.op !== "if" || branch.then.length || !branch.else) return;
+    // Each operand is one instruction, so that nothing else is skipped with the call.
+    if (!ops.slice(start, at).every((op) => op.op !== "integer.box" && this.isPure(op))) return;
     for (let i = 0; i < branch.else.length; ) {
       const end = this.assignment(branch.else, i);
       if (end === undefined) return;
@@ -147,8 +152,8 @@ class RunReader {
     this.values.push(value);
     walkInstructionDag(ops.slice(start, start + 7), (op) => {
       if (!isLocalWrite(op)) return;
-      this.scratch.add((op as { index: number }).index);
-      this.known.delete((op as { index: number }).index);
+      this.scratch.add(op.index);
+      this.known.delete(op.index);
     });
     return start + 7;
   }
@@ -167,11 +172,10 @@ function findRun(body: Ops, reader: () => RunReader): Run | undefined {
     const run = reader();
     let end = start;
     let next = run.next(body, end);
-    // A run of more keys than new records get room for would never be learned.
-    while (next !== undefined && run.keys.length <= MAX_ROOM) next = run.next(body, (end = next));
+    while (next !== undefined && run.keys.length < FULL) next = run.next(body, (end = next));
     if (run.receiver === undefined) continue;
     const { keys, values, receiver, definitions } = run;
-    if (keys.length < MIN_WRITES || keys.length > MAX_ROOM || mayRead(body.slice(end), run.scratch)) return;
+    if (keys.length < MIN_WRITES || mayRead(body.slice(end), run.scratch)) return;
     return { start, end, receiver, keys, values, definitions };
   }
   return;

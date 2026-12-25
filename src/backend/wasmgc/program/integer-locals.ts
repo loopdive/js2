@@ -27,8 +27,7 @@ const isChoice = (op: NeutralInstr | undefined): boolean =>
 
 /** The same choice as an i32. */
 function asInteger(op: NeutralInstr): NeutralInstr {
-  if (op.op === "f64.const") return n(op.value);
-  if (op.op !== "if") throw new Error("Not a choice of constants");
+  if (op.op !== "if") return n((op as Extract<NeutralInstr, { op: "f64.const" }>).value);
   const arm = (ops: Ops) => [...ops.slice(0, -1), asInteger(ops.at(-1)!)];
   return { ...op, blockType: { kind: "val", type: { kind: "i32" } }, then: arm(op.then), else: arm(op.else!) };
 }
