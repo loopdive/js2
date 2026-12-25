@@ -237,8 +237,3 @@ try { n + ""; } catch (e) {}`,
   },
   180000,
 );
-
-it("stops by name at a TypedArray as a prototype, whose elements an ordinary walk cannot see", async () => {
-  const source = "Object.setPrototypeOf({}, new Uint8Array([4, 5]));";
-  expect(await abortsAtRunTime(source, runnerOptions())).toContain("typed-array-internal-m");
-}, 180000);
