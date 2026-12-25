@@ -26,6 +26,7 @@ import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
+import { functionStage } from "../function-objects/function-stage.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
 import { assertPreparedIrProgramPopulation } from "../program-population.js";
@@ -101,13 +102,29 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
-  const hygienic = input.ir.functions.map((fn) => {
+  const batch = input.policy.stringConcatMany?.batch ?? "off";
+  // The names below are all the choices the two stages make. A new one has to be added.
+  const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
+  const choices = {
+    standalone,
+    nativeNumbers,
+    nativeBoolean,
+    gvnMode,
+    jamsLoops,
+    batch,
+    verifyDominanceNaive,
+    verifyIntermediateAllocations,
+  };
+  const stage = (name: string, run: (fn: IrFunction) => IrFunction) =>
+    functionStage(`${name} ${JSON.stringify(choices)}`, { allocations, counters, finished }, run);
+  const beforeInlining = stage("before inlining", (fn) => {
     const forwarded = nativeNumbers
       ? forwardBoxedNumbers(splitNumberJoins(projectConversion(fn, "js.number.unbox")))
       : fn;
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
     return validate(clean);
   });
+  const hygienic = input.ir.functions.map(beforeInlining);
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
   const inlined = {
@@ -155,23 +172,17 @@ export function optimizePreparedIrProgramIr(
       "invalid-prepared-data",
       tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
-  const batch = input.policy.stringConcatMany?.batch ?? "off";
   const planned = standalone
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
-  const ir = {
-    ...inlined,
-    ...tagged.module,
-    functions: narrowIntegers(planned).map((fn) => {
-      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
-      const batched =
-        batch === "off"
-          ? optimized
-          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const slotless = hygiene(slotsToValues(batched));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(slotless) : slotless));
-    }),
-  };
+  const afterInlining = stage("after inlining", (fn) => {
+    const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+    const batched =
+      batch === "off" ? optimized : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
+    const slotless = hygiene(slotsToValues(batched));
+    return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(slotless) : slotless));
+  });
+  const ir = { ...inlined, ...tagged.module, functions: narrowIntegers(planned).map(afterInlining) };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
   for (const fn of ir.functions) {
     analyzeEncoding(fn, allocations);

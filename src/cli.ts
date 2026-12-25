@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import { openFunctionStore } from "./cli-function-store.js";
 import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
@@ -43,6 +44,7 @@ const { compile, compileProject, entryHasRelativeImports, formatCompileExplanati
   await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
 const { jsHostModeRemovedError } = await import("./target-profile.js");
+const { useFunctionStore } = await import("./ir/function-objects/function-stage.js");
 
 /** (#8110) A flag of the JS host mode, which left main with #8057, is a usage error naming its branch. */
 function exitJsHostModeRemoved(flag: string): never {
@@ -141,6 +143,9 @@ Options:
   --cache-dir <dir> Where --package-linking caches compiled npm provider
                     modules. Default: the nearest node_modules/.cache/js2wasm,
                     else the OS user cache directory (never the source tree).
+                    With --ir it also keeps the optimized functions of this
+                    build, and later builds link them instead of making them
+                    again. The output is the same with and without it.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -489,6 +494,8 @@ const compileOptions = {
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
+
+if (ir && packageCacheDir) useFunctionStore(openFunctionStore(packageCacheDir));
 
 // #2771 — a single-file `compile()` reads exactly ONE file and strips every
 // import, so an entry that imports a relative `./helper` module leaves those
