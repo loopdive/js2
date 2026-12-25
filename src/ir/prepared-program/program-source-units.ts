@@ -215,7 +215,7 @@ function hiddenScriptLexical(
     source !== node.getSourceFile() ||
     !declarations.some(Boolean) ||
     declarations.some((declaration) => declaration && !declaration.getSourceFile().isDeclarationFile) ||
-    isNonReferenceName(node)
+    (!ts.isShorthandPropertyAssignment(node.parent) && isNonReferenceName(node))
   )
     return undefined;
   const matches = source.statements.flatMap((statement) =>

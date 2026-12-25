@@ -36,6 +36,8 @@ export interface RecordLayout {
   readonly size: number;
   readonly fields: readonly FieldLayout[];
   readonly words: readonly ConstantWord[];
+  /** A cache has room for the next one in a list (`weak-records.ts`). */
+  readonly link?: FieldLayout;
 }
 export interface SequenceLayout {
   /** The first element; element `n` lies `n * elementSize` behind it. */
@@ -115,6 +117,14 @@ export class Layouts {
     return layout;
   }
 
+  /** The fields of a record that can refer to an object. */
+  references(type: number): readonly { readonly type: ValType; readonly at: FieldLayout }[] {
+    const { fields } = this.record(type);
+    return this.#types
+      .record(type)
+      .fields.flatMap(({ type }, index) => (this.#types.isReference(type) ? [{ type, at: fields[index]! }] : []));
+  }
+
   #plan(type: number): RecordLayout {
     const role = this.#types.role(type);
     // Every string starts with its length, which is its only field of unknown form.
@@ -134,7 +144,10 @@ export class Layouts {
       if (!placed) size = offset + SIZES[storage];
       fields.push(placed ?? { offset, storage });
     }
-    return { size, fields, words: placement?.words ?? parent?.words ?? [] };
+    const plan = { fields, words: placement?.words ?? parent?.words ?? [] };
+    if (role !== "cache") return { ...plan, size };
+    const offset = align(size, SIZES.i32);
+    return { ...plan, size: offset + SIZES.i32, link: { offset, storage: "i32" } };
   }
 }
 
