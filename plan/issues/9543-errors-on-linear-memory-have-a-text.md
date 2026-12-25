@@ -62,7 +62,8 @@ Sizes on linear memory in bytes, main 552b9ba5a against this change:
 | `export function g(a: string) { return a + "!"; }` | 206,291 | 218,558 | 160,335 | 184,462 |
 
 The last one grows because the reader accepts any value, so that the property lookup loses special cases. WasmGC pays for
-the same.
+the same. A program that spends its time on property lookups, `map` and caught errors takes as long as before (best of 9 runs:
+37 to 40 ms on both sides).
 
 ## Limits
 
