@@ -95,8 +95,18 @@ export interface Parameter extends Declaration {
   readonly standard: Expression | undefined;
 }
 
+/** What a program around the Python code defines, in Python's terms (`imported/exits.ts`). */
+export interface Foreign {
+  /** The expression of the other language that stands for a call with these arguments. */
+  readonly use: (args: readonly string[]) => string;
+  /** What a message calls its result. */
+  readonly result: string;
+}
+
 export interface FunctionDefinition extends Node {
   readonly kind: "function";
+  /** Its code is no Python, and `body` is empty. */
+  readonly foreign?: Foreign;
   readonly name: string;
   readonly parameters: readonly Parameter[];
   readonly returns: Annotation | undefined;
@@ -105,9 +115,22 @@ export interface FunctionDefinition extends Node {
 
 export interface ClassDefinition extends Node {
   readonly kind: "class";
+  /** Its instances are objects of another language. The methods `get x` and `set x` stand for its field `x`. */
+  readonly isForeign?: boolean;
   readonly name: string;
   readonly fields: readonly Declaration[];
   readonly methods: readonly FunctionDefinition[];
+}
+
+/** `from module import name as local` */
+export interface ImportedNames extends Node {
+  readonly kind: "from";
+  /** With the dots in front. */
+  readonly module: string;
+  readonly names: readonly (Node & {
+    readonly name: string;
+    readonly local: string;
+  })[];
 }
 
 export type Statement =
@@ -149,6 +172,7 @@ export type Statement =
         | { readonly kind: "raise"; readonly error: Expression }
         | { readonly kind: "global"; readonly names: readonly string[] }
         | { readonly kind: "import"; readonly module: string }
+        | ImportedNames
         /** `from __future__ import annotations`: no annotation is evaluated. */
         | { readonly kind: "future" }
         | { readonly kind: "break" }

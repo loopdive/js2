@@ -6,7 +6,7 @@ import { builtin, LIBRARY, print } from "./builtins.js";
 import { isInstance } from "./classes.js";
 import { callListMethod, indexed, joined, newList, truth } from "./containers.js";
 import { refuse } from "./diagnostics.js";
-import { construct, isInstanceValue, isSame, methodOf, none, readField } from "./instances.js";
+import { construct, forTypeScript, isInstanceValue, isSame, methodOf, none, readField } from "./instances.js";
 import type { PythonFunction } from "./module.js";
 import {
   calculated,
@@ -123,8 +123,17 @@ export function lowerExpression(body: PythonBody, expression: Expression, expect
 }
 
 /** The value of `expression`, which has to be of the type `type`. */
-export function lowerAs(body: PythonBody, expression: Expression, type: ValueType, what: string): PythonValue {
-  const value = lowerExpression(body, expression, type);
+export function lowerAs(
+  body: PythonBody,
+  expression: Expression,
+  type: ValueType,
+  what: string,
+  isForeign = false,
+): PythonValue {
+  // `[1, 2]` is a list of `int`, which TypeScript takes for its numbers too.
+  const isOwnList = isForeign && expression.kind === "list" && expression.elements.length > 0;
+  const given = lowerExpression(body, expression, isOwnList && type === listOf("float") ? undefined : type);
+  const value = isForeign ? forTypeScript(given, type) : given;
   if (value.type !== type) refuse(`${what} has to be of type ${type}, not ${value.type}`, expression);
   return value;
 }
@@ -251,7 +260,13 @@ function argumentsOf(
   if (at.args.length > wanted.length) refuse(`${name}() takes ${wanted.length} arguments, not ${at.args.length}`, at);
   return wanted.map(({ name: parameter, standard }, index) => {
     const arg = at.args[index] ?? standard ?? refuse(`${name}() needs a value for '${parameter}'`, at);
-    return lowerAs(body, arg, parameters[given + index]!, `the argument '${parameter}' of ${name}()`);
+    return lowerAs(
+      body,
+      arg,
+      parameters[given + index]!,
+      `the argument '${parameter}' of ${name}()`,
+      !!definition.foreign,
+    );
   });
 }
 

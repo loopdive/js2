@@ -93,8 +93,32 @@ Not exported are names with `_` in front, variables that a function changes (`gl
 then, such as one that only a loop assigns; a function that needs such a variable is refused. Because fields are
 accessors of the class, `JSON.stringify`, `Object.keys` and spread see none of them. The `name` of an imported function
 or class has `$_` in front. Python does not see that a TypeScript class derived from a Python class overrides a method.
-Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments,
-callbacks, and using TypeScript from Python.
+Only relative paths name a Python file, and `define` leaves its text alone. Not supported yet: keyword arguments and
+callbacks.
+
+## Using TypeScript from an imported Python file
+
+```python
+from helpers import shout, Counter
+```
+
+This takes the exported functions and classes of `helpers.ts` beside the Python file
+([#9520](../../../plan/issues/9520-python-uses-typescript.md)); `.a.b` and `a.b` mean `a/b.ts`, `..a` means `../a.ts`,
+and `as` gives another name. `src/compiler/python-typescript.ts` reads their types from the text, without
+TypeScript's checker, so parameters and results need a written type. The table above holds in this direction too, except:
+
+- `number` is `float`. An `int` or a list of `int` can stand where TypeScript wants a `number`.
+- `void` is None. A result of another type than the declared one raises a `TypeError`.
+- A class that a signature names has to be imported in the same statement. Python can call its public methods, read and set its public
+  fields and accessors, and make instances; `toString()` is its `str`. What the class inherits or what has a type
+  without a counterpart is not there for Python. `is` and `==` compare the objects of TypeScript.
+- A parameter whose default is a number, a string or a truth value has that default; Python cannot name the
+  other optional ones, nor rest parameters.
+- An error that TypeScript throws goes through the Python code unchanged.
+- The imported file starts before any of the Python file's own code runs, as with every `import` in JavaScript.
+
+Not supported: constants, default exports, re-exports, generic functions and overloads, `import helpers`, and importing
+one Python file from another.
 
 ## Modules
 
@@ -105,5 +129,5 @@ callbacks, and using TypeScript from Python.
 `module.ts`; types: `types.ts`,
 `classes.ts`) → `code.ts`, the code of one
 module → `program.ts`, a program in Python alone, or `imported/`, a module that TypeScript imports: `facade.ts` (its
-TypeScript side), `entries.ts` (what that side calls), `join.ts` (both in one program).
+TypeScript side), `entries.ts` (what that side calls), `exits.ts` (what Python calls), `join.ts` (both in one program).
 `src/compiler/python-program.ts` compiles and runs it.

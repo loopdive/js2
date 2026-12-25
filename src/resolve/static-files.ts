@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Relative imports of files that are no script: JSON, which becomes a module here, and Python (#9504). */
 import * as path from "path";
-import { isPythonFile } from "../compiler/python-modules.js";
+import { isPythonFile } from "../compiler/python-specifiers.js";
 import type { ModuleResolutionDiagnostic } from "../resolve.js";
 
 const STATIC_FILE = /^\.\.?\/.*\.(json|py)$/;

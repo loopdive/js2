@@ -7,7 +7,7 @@ import { type InstanceType, isInstance } from "./classes.js";
 import { refuse } from "./diagnostics.js";
 import type { PythonFunction } from "./module.js";
 import type { Node } from "./syntax.js";
-import { ownStorage, type ValueType } from "./types.js";
+import { isList, ownStorage, type ValueType } from "./types.js";
 
 export type InstanceValue = PythonValue & { readonly type: InstanceType };
 export const isInstanceValue = (value: PythonValue): value is InstanceValue => isInstance(value.type);
@@ -41,7 +41,9 @@ function fieldOf(
   const type =
     object.type.field(name) ??
     refuse(
-      `${object.type} has no field '${name}', or its type is not known yet: declare '${name}: type' in the class`,
+      object.type.isForeign
+        ? `${object.type} has no field '${name}' of a type that Python knows`
+        : `${object.type} has no field '${name}', or its type is not known yet: declare '${name}: type' in the class`,
       at,
     );
   return { instance: object, type };
@@ -49,15 +51,21 @@ function fieldOf(
 
 export function readField(body: PythonBody, object: PythonValue, name: string, at: Node): PythonValue {
   const { instance, type } = fieldOf(object, name, at);
-  const { id } = checked(body, instance, "_no_attribute", name);
-  return body.fromStorage(type, body.builder.emitClassGet(id, name, ownStorage(type)));
+  const owner = checked(body, instance, "_no_attribute", name);
+  if (instance.type.isForeign) return body.call(instance.type.accessor("get", name)!, [owner], at)!;
+  return body.fromStorage(type, body.builder.emitClassGet(owner.id, name, ownStorage(type)));
 }
 
 export function writeField(body: PythonBody, object: PythonValue, name: string, value: PythonValue, at: Node): void {
   const { instance, type } = fieldOf(object, name, at);
-  if (type !== value.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
-  const { id } = checked(body, instance, "_no_attribute_to_set", name);
-  body.builder.emitClassSet(id, name, body.intoStorage(value, ownStorage(type)));
+  const { isForeign } = instance.type;
+  const held = isForeign ? forTypeScript(value, type) : value;
+  if (type !== held.type) refuse(`'${name}' is of type ${type} and cannot hold a value of type ${value.type}`, at);
+  const owner = checked(body, instance, "_no_attribute_to_set", name);
+  if (isForeign) {
+    const setter = instance.type.accessor("set", name) ?? refuse(`'${name}' cannot be changed`, at);
+    body.call(setter, [owner, held], at);
+  } else body.builder.emitClassSet(owner.id, name, body.intoStorage(held, ownStorage(type)));
 }
 
 /** The method `name` of an instance, bound to it: Python looks it up before it evaluates the arguments. */
@@ -69,7 +77,9 @@ export function methodOf(
 ): { readonly instance: InstanceValue; readonly method: PythonFunction } {
   // None has these too.
   if (name.startsWith("__")) refuse(`a direct call of ${name} is not supported`, at);
-  const method = object.type.method(name) ?? refuse(`${object.type} has no method '${name}'`, at);
+  const method =
+    object.type.method(name) ??
+    refuse(`${object.type} has no method '${name}'${object.type.isForeign ? " with types that Python knows" : ""}`, at);
   return { instance: checked(body, object, "_no_attribute", name), method };
 }
 
@@ -84,8 +94,18 @@ export function construct(body: PythonBody, type: InstanceType, args: readonly P
 }
 
 /** Whether two values of one class are the same instance, or both None. */
-export const isSame = ({ builder }: PythonBody, left: InstanceValue, right: InstanceValue): IrValueId =>
-  builder.emitBinary("ref.eq", left.id, right.id, irBool());
+export function isSame(body: PythonBody, left: InstanceValue, right: InstanceValue): IrValueId {
+  const { type } = left;
+  // Python gets a new struct for a foreign object each time it sees it.
+  if (type.isForeign) return body.call(type.method("is")!, [left, right], type.definition)!.id;
+  return body.builder.emitBinary("ref.eq", left.id, right.id, irBool());
+}
+
+/** `value` for a place of the type `type` in TypeScript, where an `int` is a number like any other. */
+export const forTypeScript = (value: PythonValue, type: ValueType): PythonValue =>
+  takesNumbers(value.type, type) ? { type, id: value.id } : value;
+const takesNumbers = (given: ValueType, wanted: ValueType): boolean =>
+  isList(given) && isList(wanted) ? takesNumbers(given.element, wanted.element) : given === "int" && wanted === "float";
 
 export const isNotNone = (body: PythonBody, value: InstanceValue): IrValueId =>
   isPresent(body, value)

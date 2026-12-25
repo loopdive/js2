@@ -8,9 +8,10 @@ import { type InstanceType, isInstance } from "../classes.js";
 import type { PythonCode } from "../code.js";
 import { refuse } from "../diagnostics.js";
 import type { FunctionSignature, PythonFunction } from "../module.js";
-import type { Annotation, Expression } from "../syntax.js";
+import type { Annotation, ClassDefinition, Expression, FunctionDefinition, ImportedNames } from "../syntax.js";
 import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
 import { Entries, type Entry } from "./entries.js";
+import type { Exit } from "./exits.js";
 
 /** Throws a Python exception as an `Error` with its name and message. */
 export const RAISE = "$raise";
@@ -20,6 +21,12 @@ export const START = "$start";
 export interface Facade {
   readonly text: string;
   readonly entries: readonly Entry[];
+}
+
+/** A TypeScript file that the module imports from. */
+export interface ImportedFile extends Pick<ImportedNames, "names"> {
+  readonly specifier: string;
+  readonly definitions: readonly (FunctionDefinition | ClassDefinition)[];
 }
 
 const SCALARS: Readonly<Record<ScalarType, { readonly type: string; readonly condition: string }>> = {
@@ -60,10 +67,16 @@ const elementOf = (annotation: Annotation): Annotation | undefined =>
       ? annotation.element
       : undefined;
 
-/** `code` is translated. */
-export function facadeOf(code: PythonCode): Facade {
+/** Calls every exit, for the analyses of the JavaScript: any entry can run Python code that does. */
+const EXITS = "$exits";
+
+/** `code` is translated, and `exits` are what it uses of `files`. */
+export function facadeOf(code: PythonCode, exits: readonly Exit[], files: readonly ImportedFile[]): Facade {
   const entries = new Entries(code);
-  return { text: new FacadeText(code, entries).text(), entries: entries.all };
+  return {
+    text: new FacadeText(code, entries, exits).text(files),
+    entries: entries.all,
+  };
 }
 
 class FacadeText {
@@ -76,16 +89,22 @@ class FacadeText {
   constructor(
     private readonly code: PythonCode,
     private readonly entries: Entries,
+    private readonly exits: readonly Exit[],
   ) {}
 
-  text(): string {
+  text(files: readonly ImportedFile[]): string {
     const { module } = this.code;
     const variables: string[] = [];
     for (const name of module.defined) {
-      const type = module.class(name);
-      if (type) this.classText(name, type);
-      else if (isPublic(name) && !name.includes(".")) this.functionText(module.function(name)!);
+      const definition = module.definition(name)!;
+      if (definition.kind === "class") {
+        const type = module.class(name)!;
+        if (type.isForeign) this.foreignClassText(name, type);
+        else this.classText(name, type);
+      } else if (!definition.foreign && isPublic(name) && !name.includes("."))
+        this.functionText(module.function(name)!);
     }
+    for (const exit of this.exits) this.exitText(exit);
     const { changedByFunctions } = module;
     for (const name of module.assigned) {
       const variable = module.variable(name);
@@ -94,14 +113,17 @@ class FacadeText {
       variables.push(`const $_${name}: ${this.typeText(variable.type, undefined)} = ${value};`);
       this.exports.push(name);
     }
-    const stubs = [{ name: START, parameters: [], returns: "None" as const }, ...this.entries.all].map(stub);
+    const stubs = [{ name: START, parameters: [], returns: "None" as const }, ...this.entries.all];
+    const usesExits = this.exits.length > 0;
     const names = this.exports.map((name) => `$_${name} as ${name}`);
     return [
+      ...files.map(importText),
       FAIL,
       THROW,
       ADOPTED,
       UNKNOWNS,
-      ...stubs,
+      ...stubs.map((entry) => stub(entry, usesExits)),
+      ...(usesExits ? [exitsText(this.exits)] : []),
       ...this.parts,
       `${START}();`,
       ...variables,
@@ -161,6 +183,24 @@ class FacadeText {
 }`,
     );
     if (isPublic(name)) this.exports.push(name);
+  }
+
+  /** The struct that holds an object of TypeScript for Python, and the object in one. */
+  private foreignClassText(name: string, type: InstanceType): void {
+    const { entries } = this;
+    this.parts.push(
+      `function $wrap_${name}(v: any, what: string): any {
+  if (v === null || v === undefined) return null;
+  return v instanceof $_${name} ? ${entries.wrap(type)}(v) : $fail(what);
+}`,
+      `function $out_${name}(v: any): any {\n  return v === null ? null : ${entries.holder(type)}(v);\n}`,
+    );
+  }
+
+  private exitText({ name, parameters, returns, use, result }: Exit): void {
+    const args = parameters.map((type, index) => this.outward(type, `a${index}`));
+    const answer = returns === "None" ? use(args) : `return ${this.inward(returns, use(args), result)}`;
+    this.parts.push(`function ${name}(${argumentNames(parameters)}): any {\n  ${answer};\n}`);
   }
 
   private fieldText(type: InstanceType, field: string): string[] {
@@ -225,7 +265,7 @@ class FacadeText {
   }
 
   private inwardCarrier(type: ValueType): string {
-    if (isInstance(type)) return `$_${type}.$in`;
+    if (isInstance(type)) return type.isForeign ? `$wrap_${type}` : `$_${type}.$in`;
     if (isList(type))
       return this.listCarrier(type, "$in_list$", (name) => {
         const { entries } = this;
@@ -289,12 +329,29 @@ const ANSWERS: Readonly<Record<ScalarType | "None" | "pointer", string>> = {
   pointer: "$some++ === 0 ? null : Error.prototype",
 };
 
+const someOf = (type: ResultType): string => ANSWERS[typeof type === "string" ? type : "pointer"];
+
+const argumentNames = (parameters: readonly unknown[]): string =>
+  parameters.map((_, index) => `a${index}: any`).join(", ");
+
+const importText = ({ specifier, names }: ImportedFile): string =>
+  `import { ${names.map(({ name, local }) => `${name} as $_${local}`).join(", ")} } from ${JSON.stringify(specifier)};`;
+
+/** Python can use the exits at any time and with any values. */
+function exitsText(exits: readonly Exit[]): string {
+  const calls = exits.map(({ name, parameters }) => `${name}(${parameters.map(someOf).join(", ")});`);
+  return `function ${EXITS}(): void {\n  if ($some++ !== 7) return;\n  ${calls.join("\n  ")}\n}`;
+}
+
 /** The place of an entry, whose body `join.ts` replaces. */
-function stub({ name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">): string {
-  const names = parameters.map((_, index) => `a${index}: any`);
-  const answer = returns === "js" ? "$held" : ANSWERS[typeof returns === "string" ? returns : "pointer"];
+function stub(
+  { name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">,
+  usesExits: boolean,
+): string {
+  const answer = returns === "js" ? "$held" : someOf(returns);
   const kept = parameters.includes("js") ? `$held = a${parameters.indexOf("js")};\n  ` : "";
-  return `function ${name}(${names.join(", ")}): any {\n  ${kept}return ${answer};\n}`;
+  const used = usesExits ? `${EXITS}();\n  ` : "";
+  return `function ${name}(${argumentNames(parameters)}): any {\n  ${kept}${used}return ${answer};\n}`;
 }
 
 /** A default, which the parser takes only as a constant. */
