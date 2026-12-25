@@ -205,7 +205,12 @@ class Outliner {
   private destructuring(statement: ts.Statement, pattern: ts.ObjectBindingPattern, value: ts.Expression): void {
     const module = this.modules.moduleOf(value);
     const whole = this.unit(statement, module === undefined ? [value] : []);
-    if (module !== undefined) whole.uses.modules.set(module, new Set());
+    if (module !== undefined) {
+      whole.uses.modules.set(module, new Set());
+      // `const { a } = util`, `const { a } = lazyUtil()`
+      const holder = ts.isCallExpression(value) ? value.expression : value;
+      if (ts.isIdentifier(holder)) whole.uses.names.add(holder.text);
+    }
     for (const element of pattern.elements) {
       const unit = this.unit(this.listed(element), [element], whole);
       if (module !== undefined) unit.uses.modules.set(module, new Set([takenMember(element)!]));

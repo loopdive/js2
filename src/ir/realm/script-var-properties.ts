@@ -48,6 +48,8 @@ export interface ScriptVarPropertyInput {
   readonly libraryNames: readonly string[];
   /** (#8813) Some call reaches the sloppy function without a receiver: its `this` is the global object there. */
   readonly receivesGlobalObject: (fn: ts.Node) => boolean;
+  /** (#9045) Every call passes an object that the program makes. */
+  readonly receivesObject: (fn: ts.Node) => boolean;
   /** (#8635) The program is a library or on one: another Script reads and writes the same global object. */
   readonly sharesGlobalObject: boolean;
 }
@@ -64,6 +66,7 @@ export function scriptVarProperties({
   evalGlobalNames,
   libraryNames,
   receivesGlobalObject,
+  receivesObject,
   sharesGlobalObject,
 }: ScriptVarPropertyInput) {
   // Eval and Annex B declarations are asked of it alone: a module's bind nothing on the global object.
@@ -107,14 +110,14 @@ export function scriptVarProperties({
         if (testsPresence) tested.add(key.text);
       }
     };
-    const inScriptActivation = (node: ts.Node) =>
-      node.getSourceFile() === script &&
-      !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
     const isGlobalObject = (node: ts.Expression) =>
       isScriptThis(node) || readsGlobalThisObject(node, globals.isPristineGlobal);
-    // Module code is strict: a call without a receiver binds no global object there.
-    const sloppyThisBinder = (node: ts.Node) =>
-      ts.isExternalModule(node.getSourceFile()) ? undefined : globalFunctionThisBinder(node);
+    // Module code is strict: a call without a receiver binds no global object there. A Script may have an `export`.
+    const sloppyThisBinder = (node: ts.Node) => {
+      const isModule = !scriptGoal && ts.isExternalModule(node.getSourceFile());
+      const fn = isModule ? undefined : globalFunctionThisBinder(node);
+      return fn && !receivesObject(fn) ? fn : undefined;
+    };
     const mayBeGlobalObject = (node: ts.Expression) => {
       if (isGlobalObject(node)) return true;
       const fn = sloppyThisBinder(node);
@@ -201,7 +204,7 @@ export function scriptVarProperties({
     for (const source of startup) visit(source);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
     // Script may declare the name; one in a function only there, where a read is refused (`resolvesImplicit`).
-    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some(inScriptActivation);
+    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some((callee) => runsAtTopOf(script, callee));
     if (scriptEval) implicit.clear();
     for (const source of sources)
       if (!startup.includes(source) && (scriptReceiverWrites || mayUseGlobalObject(source.text))) visit(source);
@@ -352,6 +355,11 @@ export function scriptVarProperties({
       readsUnstoredKey || (receiverMayEscape && receiverProperties.size > 0),
   };
 }
+
+/** Whether `node` runs in the activation of `script` itself, in no function or class of it. */
+const runsAtTopOf = (script: ts.SourceFile, node: ts.Node): boolean =>
+  node.getSourceFile() === script &&
+  !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
 
 /** Whether the realm itself holds the global object's key `name`, or no source can name it. */
 const isRealmGlobalKey = (name: string): boolean => realmGlobalMayHold(name) || !name.length;

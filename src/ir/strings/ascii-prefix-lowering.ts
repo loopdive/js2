@@ -27,6 +27,7 @@ import {
   type FunctionObjectLoweringHost,
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
+import { readLocal } from "../functions/entry-lexical-cells.js";
 import { emitAsciiRadixReduction } from "./ascii-radix-lowering.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -50,7 +51,7 @@ function readCarrier(b: IrFunctionBuilder, binding: ScopeBinding | undefined): I
   if (binding?.kind !== "local" && binding?.kind !== "slot") return;
   const type = binding.type;
   if (type.kind !== "dynamic" && type.kind !== "string" && asVal(type)?.kind !== "externref") return;
-  const value = binding.kind === "local" ? binding.value : b.emitSlotRead(binding.slotIndex);
+  const value = readLocal(binding, b);
   return asVal(b.typeOf(value))?.kind === "externref" ? value : b.emitCoerceToExternref(value);
 }
 

@@ -18,7 +18,7 @@ const HARNESS: ReadonlySet<string> = new Set(["body", "run"]);
 
 /** `f(a number) string` for each function that has a proven type. */
 function proven(files: Files, entry = "main.js"): string[] {
-  // (#9274) The entry is the one the compiler makes for the host, as `STANDALONE_SOURCE_ANALYSIS` asks for it.
+  // (#9274) The entry is the one the compiler makes for the host, as `standaloneSourceAnalysis` asks for it.
   const options = { allowJs: true, typesAreHints: true };
   const { checker, sourceFiles, entryFile } = analyzeMultiSource({ ...files }, entry, undefined, options);
   const types = new Map(

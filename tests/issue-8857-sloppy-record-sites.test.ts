@@ -4,6 +4,7 @@
 // Every row reads one site before and after the change that must not be missed, and is checked against node.
 import { describe, expect, it } from "vitest";
 import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
@@ -11,7 +12,8 @@ import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-fun
 const SLOW = 300_000;
 
 // A String object and three fields in a row: what a module needs before it holds compact records.
-const SEED = `function Seed(n) { this.label = "new"; this.amount = n; this.done = false; }
+const SEED = `${ORDINARY_INSTANCES}
+function Seed(n) { this.label = "new"; this.amount = n; this.done = false; }
 if (new Seed(new String("text")).amount.length !== 4) throw "seed";`;
 
 // Three constructors with one key at two slots, one chain of three prototypes, one method at every level.
