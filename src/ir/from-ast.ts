@@ -3682,12 +3682,12 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
     return;
   }
-  if (cx.resolver?.ownsScriptVarProperty?.(d)) {
-    if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
-    return;
-  }
   if (hoisting.writesExistingBinding(d, cx)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
+    return;
+  }
+  if (cx.resolver?.ownsScriptVarProperty?.(d)) {
+    if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
   }
   if (cx.resolver?.numberVectors?.buffers.memoryOf(d.name)?.buffer) {

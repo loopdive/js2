@@ -945,7 +945,7 @@ export interface IrFromAstResolver
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
   /** (#8093) `ns.x` of a namespace import `ns`: the home of the export `x` names (§10.4.6.8 [[Get]]). */
   resolveNamespaceExport?(access: ts.PropertyAccessExpression): ModuleBindingGlobal | undefined;
-  ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
+  ownsScriptVarProperty?(node: ts.VariableDeclaration | ts.FunctionDeclaration): boolean;
   ownsEvalVar?(node: ts.Node): boolean;
   readsEvalGlobalProperty?(node: ts.Identifier): boolean;
   readsScriptVarProperty?(node: ts.Identifier): boolean;

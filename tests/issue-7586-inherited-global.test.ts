@@ -31,12 +31,18 @@ it("refuses the inherited constructor by name", async () => {
   );
 });
 
-it.each([
-  "var out=typeof hasOwnProperty;function patch(o,k){o[k]=1;}patch(globalThis,'x');",
-  "var out=typeof hasOwnProperty;hasOwnProperty=1;",
-])("leaves an inherited name unresolved when the program might shadow it: %s", async (source) => {
+it("leaves an inherited name unresolved when the program might shadow it by a computed key", async () => {
+  const source = "var out=typeof hasOwnProperty;function patch(o,k){o[k]=1;}patch(globalThis,'x');";
   expect(await refusal(source, runnerOptions())).toContain('identifier "hasOwnProperty" is not in scope');
 });
+
+it("(#9254) reads the property a store to an inherited name creates", async () => {
+  await agreesWithNode(
+    "var out=typeof hasOwnProperty;hasOwnProperty=1;out+=typeof hasOwnProperty;",
+    true,
+    runnerOptions(),
+  );
+}, 60000);
 
 it("still evaluates typeof of a genuinely missing name", async () => {
   await agreesWithNode("var out=typeof nameMissingFromThisRealm;", true, runnerOptions());

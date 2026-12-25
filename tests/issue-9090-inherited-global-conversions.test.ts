@@ -64,6 +64,13 @@ with (Promise.resolve()) { out += constructor.name; } with (Object.create(null))
   ["shadowed", `function f(toString) { return typeof toString; } var out = f(1);`],
 ])("%s agrees with node", async (_, source) => agreesWithNode(source, true, runnerOptions()), SLOW);
 
+it.each([
+  `function f(g) { this["toString"] = g; } f(function () { return "mine"; }); var out = toString();`,
+  `var g = globalThis; g.toString = function () { return "mine"; }; var out = toString();`,
+])("(#9254) a name the program puts on the global object is read from there: %s", (shadowed) =>
+  agreesWithNode(shadowed, true, runnerOptions()),
+);
+
 it("importing or exporting under such a name holds no more than another name does", () => {
   const holds = (entry: string) => {
     const files = { "./entry.ts": entry, "./u.ts": `const toString = 1, a = 1; export { toString, a };` };

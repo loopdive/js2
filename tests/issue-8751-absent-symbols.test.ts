@@ -3,6 +3,7 @@
  * (#8751) A well-known Symbol that a partly held built-in object does not own is a known miss: the read goes on to the
  * object's prototype. The rows run against node; the last test compares the derived list with node's objects.
  */
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { absentSymbolIds } from "../src/runtime/contracts/absent-symbols.js";
 import { initialObjectStringKeys, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
@@ -101,15 +102,15 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     const objects: Record<string, object> = {
       "%ArrayBuffer.prototype%": ArrayBuffer.prototype,
       "%ArrayIteratorPrototype%": iteratorPrototype([]),
+      "%AsyncFunction.prototype%": Object.getPrototypeOf(async () => {}),
       "%AsyncGeneratorFunction.prototype%": asyncGeneratorFunctionPrototype,
       "%AsyncGeneratorPrototype%": asyncGeneratorFunctionPrototype.prototype,
       "%AsyncIteratorPrototype%": Object.getPrototypeOf(asyncGeneratorFunctionPrototype.prototype),
-      "%Atomics%": Atomics,
       "%DataView.prototype%": DataView.prototype,
       "%Date.prototype%": Date.prototype,
       "%GeneratorFunction.prototype%": Object.getPrototypeOf(function* () {}),
       "%GeneratorPrototype%": Object.getPrototypeOf(function* () {}).prototype,
-      "%GlobalObject%": globalThis,
+      "%GlobalObject%": runInNewContext("this"),
       "%Intl%": Intl,
       "%Intl.DateTimeFormat.prototype%": Intl.DateTimeFormat.prototype,
       "%Intl.NumberFormat.prototype%": Intl.NumberFormat.prototype,
@@ -123,6 +124,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),
       "%TypedArray.prototype%": Object.getPrototypeOf(Uint8Array.prototype),
+      "%WrapForValidIteratorPrototype%": Object.getPrototypeOf(Iterator.from({ next() {} })),
     };
     // The rows a realm can hold in part (`partialShape`): those with known string keys, and the global object.
     const owns = (id: string, name: string) =>

@@ -179,6 +179,16 @@ export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
   return statement !== undefined && ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
 }
 
+/** Whether `declaration` is a declarator without a type of a top-level `var` statement ({@link isTopLevelStatementDeclaration}). */
+export function isUntypedTopLevelVar(declaration: ts.Node): declaration is ts.VariableDeclaration {
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    !declaration.type &&
+    isTopLevelStatementDeclaration(declaration) &&
+    isVarDeclarationList(declaration.parent as ts.VariableDeclarationList)
+  );
+}
+
 /**
  * Whether `node` sits in a loop of its own function (or script), so its statement may run more than once: a
  * `var x;` there is reached again after `x` was written, and must not reset it.

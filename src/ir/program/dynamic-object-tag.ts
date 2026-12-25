@@ -9,8 +9,7 @@
  * else "Object". Its `@@toStringTag` overrides that where it is a String (steps 15-17). (#8376) Where the realm holds
  * `Symbol`, the property is read ({@link readTag}); elsewhere no program can name the key, so the built-in objects have
  * their initial tags ({@link initialTag}) and no other object has one. Any other naming of `Symbol` refuses by name.
- * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
- * know: where the program holds it, an object that is it ends at the run-time abort.
+ * (#9254) The global object is an ordinary one without a tag. Only a host adds one (node's main context "global").
  */
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -22,7 +21,6 @@ import {
   ASYNC_GENERATOR_PROTOTYPE_ID,
   FUNCTION_KINDS,
   GENERATOR_PROTOTYPE_ID,
-  GLOBAL_OBJECT_ID,
   ITERATOR_OBJECT_FAMILIES,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECTS,
@@ -134,8 +132,7 @@ function readTag(
       r,
     ),
   ];
-  if (kind !== "object") return read(result);
-  return byTaggedObject(b, instr, value, globalObjectTag(b, program, instr), read)(result);
+  return read(result);
 }
 
 /** Steps 15-17: the text of the tag `get` reads under @@toStringTag where that is a String, else `builtin`. */
@@ -213,17 +210,6 @@ const byTaggedObject = (
     otherwise,
   );
 
-/** The global object's tag is the host's: the run-time abort. */
-const globalObjectTag = (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr): TaggedObject[] =>
-  program.objects.globalObject
-    ? [
-        {
-          id: GLOBAL_OBJECT_ID,
-          answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
-        },
-      ]
-    : [];
-
 /** (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag, which the tags of its heirs shadow. */
 const iteratorPrototypeTag = (b: ChainBuilders, program: LegalizationProgram): TaggedObject[] =>
   holdsIteratorPrototype(program)
@@ -278,8 +264,8 @@ export const tagSourceIds = (program: LegalizationProgram): string[] => [
 
 /**
  * The tag of an object where no program can name @@toStringTag: the initial own one of a built-in object or of the
- * prototype it inherits from (a realm plain object's is its name, a family primitive's prototype's its kind's, the global
- * object's the host's), else `builtin`.
+ * prototype it inherits from (a realm plain object's is its name, a family primitive's prototype's its kind's), else
+ * `builtin`. The global object has none: it is an ordinary object (§9.3.4 step 5), and no host gives it a tag.
  */
 function initialTag(
   b: ChainBuilders,
@@ -290,7 +276,6 @@ function initialTag(
   result: IrValueId,
 ): IrInstr[] {
   const tagged: TaggedObject[] = [
-    ...globalObjectTag(b, program, instr),
     ...tagHolders(program).map(({ id, tag }) => ({
       id,
       inherited: true,

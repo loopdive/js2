@@ -13,19 +13,29 @@ import {
 } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
-/** The declarations of the bindings that some call in `files` calls by name; an import's are its target's. */
+/**
+ * The declarations of the bindings that some call in `files` calls by name; an import's are its target's. (#9229) Where
+ * one is a catch parameter (`catch (e) { e(); }`), also those of the names some `throw` names, and a thrown function.
+ */
 export function declarationsCalledByName(
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
 ): ReadonlySet<ts.Node> {
   const called = new Set<ts.Node>();
+  const thrown: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     const callee = ts.isCallExpression(node) && skipOuterExpressions(node.expression);
     if (callee && ts.isIdentifier(callee))
       for (const declaration of bindingDeclarations(checker, callee)) called.add(declaration);
+    if (ts.isThrowStatement(node)) {
+      const value = skipOuterExpressions(node.expression);
+      thrown.push(...(ts.isIdentifier(value) ? bindingDeclarations(checker, value) : [value]));
+    }
     ts.forEachChild(node, visit);
   };
   files.forEach(visit);
+  if ([...called].some((declaration) => !ts.isSourceFile(declaration) && ts.isCatchClause(declaration.parent)))
+    for (const value of thrown) called.add(value);
   return called;
 }
 
@@ -35,7 +45,7 @@ function bindingDeclarations(checker: ts.TypeChecker, name: ts.Identifier): read
   return target?.declarations ?? [];
 }
 
-/** Whether a call without a receiver reaches `fn`: at once, by its own name, or by a variable it is stored into. */
+/** Whether a call without a receiver reaches `fn`: at once, by a name, or by a variable it is stored into. */
 export function isCalledWithoutReceiver(
   checker: ts.TypeChecker,
   calledByName: ReadonlySet<ts.Node>,
