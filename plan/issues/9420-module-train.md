@@ -57,6 +57,8 @@ What the merges themselves changed, beyond a plain union of both sides:
   for its namespace. `asModule` (`src/checker/parse-user-source.ts`) keeps that mark now.
 - **`import defer x, * as ns`** is a SyntaxError that the rewriting of deferred imports (#9336) hid by dropping `x`. Such a
   declaration is left as it is now. The sample below found it.
+- **`tests/issue-8812-builtin-expando.test.ts`** expected four programs to stop at `constructor` of a function, which main
+  answers since #9416. They are compared with Node now.
 - **Budget grants** of the contained issues are restated above: `src/compiler.ts` and `src/index.ts` (#9220, the program that
   has run to its end while compiling) and `src/ir/runtime/manifest.ts` (#9241, one row for `Math.f16round`).
 

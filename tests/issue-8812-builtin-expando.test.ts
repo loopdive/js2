@@ -4,13 +4,7 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { lacksOwnKey, mayOwnUnmodelled } from "../src/runtime/contracts/realm-own-misses.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
@@ -152,8 +146,7 @@ describe("#8812: what the realm still cannot answer is named", () => {
   );
 });
 
-describe("#8812: a read past the program's own member stops by name", () => {
-  const LACKS = "member read 'constructor' of a function needs Function.prototype's properties";
+describe("#8812: a read past the program's own member finds the inherited one (#9416)", () => {
   it.each([
     ["never written", "var out = typeof Array.constructor;"],
     [
@@ -161,14 +154,8 @@ describe("#8812: a read past the program's own member stops by name", () => {
       "var root = Object.prototype; var out = typeof Array.constructor;",
     ],
     ["deleted again", "Array.constructor = 1; delete Array.constructor; var out = typeof Array.constructor;"],
-    ["inherited from a constructor", "Error.constructor = 1; var out = TypeError.constructor;"],
-  ])(
-    "%s",
-    async (_label, source) => {
-      await abortsAtRunTime(source, runnerOptions(), LACKS, freshRealmOut);
-    },
-    SLOW,
-  );
+    ["inherited from a constructor", "Error.constructor = 1; var out = String(TypeError.constructor);"],
+  ])("%s", (_label, source) => agrees(source), SLOW);
 });
 
 describe("#8812: the proof is Node's own list of keys", () => {
