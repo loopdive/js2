@@ -50,7 +50,3 @@ export const isPlainCarrier = (t: IrType | null | undefined) =>
 /** A pass can append to an arm. A labeled exit must stay the last instruction of its own. */
 export const endsInLabeledExit = (i: IrInstrIf) =>
   i.then.at(-1)?.kind === "br.label" || i.else.at(-1)?.kind === "br.label";
-
-export function isLoop({ kind }: IrInstr): boolean {
-  return kind === "while.loop" || kind === "for.loop" || kind.startsWith("forof.");
-}
