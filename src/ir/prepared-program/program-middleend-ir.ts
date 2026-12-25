@@ -15,6 +15,7 @@ import { specializePreparedKindTests } from "../program/dynamic-value-chains.js"
 import { type GvnCounters } from "../passes/gvn-core.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { joinsInSlots } from "../passes/joins-in-slots.js";
+import { unfoldRecursion } from "../passes/unfold-recursion.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
 import { staticArrays } from "../passes/static-arrays.js";
@@ -59,14 +60,15 @@ export function optimizePreparedIrProgramIr(
     const scalar = scalarizeRecords(fn);
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
+  const { jamsLoops, recursionLevels } = buildLimits(controls.prefer);
   const { gvnMode, verifyDominanceNaive, verifyIntermediateAllocations } = controls;
-  const { hygiene, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining } = functionPasses(
+  const { hygiene, validateStep, withoutBoxes, beforeInlining, unrolled, afterInlining, finished } = functionPasses(
     {
       standalone,
       nativeNumbers,
       nativeBoolean,
       gvnMode,
-      jamsLoops: buildLimits(controls.prefer).jamsLoops,
+      jamsLoops,
       batch: input.policy.stringConcatMany?.batch ?? "off",
       verifyDominanceNaive,
       verifyIntermediateAllocations,
@@ -129,9 +131,11 @@ export function optimizePreparedIrProgramIr(
     : tagged.module.functions;
   const reentryOf = reentryIn(planned);
   const numbered = controls.checkProofs ? checkProofs : narrowIntegers;
-  const functions = numbered(planned.map(foldIntoArms)).map((fn) =>
-    afterInlining(staticArrays(unrolled(fn), reentryOf(fn), allocations)),
-  );
+  const functions = numbered(planned.map(foldIntoArms)).map((fn) => {
+    const leadsBack = reentryOf(fn);
+    const optimized = afterInlining(staticArrays(unrolled(fn), leadsBack, allocations));
+    return finished(unfoldRecursion(optimized, recursionLevels, leadsBack, allocations));
+  });
   const ir = { ...inlined, ...tagged.module, functions };
   assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
   for (const fn of ir.functions) {

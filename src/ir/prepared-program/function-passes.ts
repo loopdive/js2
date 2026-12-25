@@ -98,8 +98,12 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
         batch === "off"
           ? optimized
           : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)));
-      const hoisted = hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
-      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
+      return hygiene(hoistInvariants(hygiene(slotsToValues(convertIndexes(batched)))));
+    }),
+    /** After `unfoldRecursion`, which is no stage for the same reason. */
+    finished: stage("finished", (fn) => {
+      const clean = hygiene(fn);
+      return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(clean) : clean));
     }),
   };
 }
