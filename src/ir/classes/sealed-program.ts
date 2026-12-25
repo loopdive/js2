@@ -65,7 +65,7 @@ export function prepareSealedProgram(
 ): SealedProgram | undefined {
   const [source, ...others] = sources;
   if (!source || others.length > 0 || !mayHaveSealed(source, checker)) return undefined;
-  const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" };
+  const assumptions = { isCompiled: true, isScript: entrySourceGoal === "script" || undefined };
   const known = knownTypesWhile(whileLayoutsArePossible(), source, checker, assumptions);
   const facts = known && sealedFacts(source, known);
   if (!facts?.constructors.length) return undefined;

@@ -555,6 +555,7 @@ function present(
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
   let libraries: readonly RealmLibrarySupply[] = [];
+  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -564,6 +565,7 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal || importable,
+        scriptGoal,
         ...(standalone ? STANDALONE_SOURCE_ANALYSIS : {}),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
@@ -573,7 +575,6 @@ function present(
     return withoutDiagnostics(ast, isPrivateChainDiagnostic);
   };
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
-  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
     singleSource &&
     standalone &&

@@ -102,9 +102,9 @@ export function scriptVarProperties({
       !ts.findAncestor(node.parent, (parent) => ts.isFunctionLike(parent) || ts.isClassLike(parent));
     const isGlobalObject = (node: ts.Expression) =>
       isScriptThis(node) || readsGlobalThisObject(node, globals.isPristineGlobal);
-    // Module code is strict: a call without a receiver binds no global object there.
+    // Module code is strict: a call without a receiver binds no global object there. A Script may have an `export`.
     const sloppyThisBinder = (node: ts.Node) =>
-      ts.isExternalModule(node.getSourceFile()) ? undefined : globalFunctionThisBinder(node);
+      !scriptGoal && ts.isExternalModule(node.getSourceFile()) ? undefined : globalFunctionThisBinder(node);
     const mayBeGlobalObject = (node: ts.Expression) => {
       if (isGlobalObject(node)) return true;
       const fn = sloppyThisBinder(node);
