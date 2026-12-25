@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { moduleHelperOf } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
@@ -93,6 +93,7 @@ import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-er
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
+import { REALM_ARRAY_HELPER, realmArray } from "./dynamic-array-species.js";
 import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
@@ -164,8 +165,11 @@ import {
 } from "./dynamic-iterator-record.js";
 import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+import { carrierKindFlow } from "./carrier-kind-flow.js";
 import { directStringCalls } from "./direct-string-calls.js";
+import { numberSlots } from "./number-slots.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
+import { forwardedArguments } from "./forwarded-arguments.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicForInObject, dynamicWithObject } from "./dynamic-object-constructors.js";
@@ -183,6 +187,7 @@ import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { protoAccessorOf } from "./dynamic-proto-accessor.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
+import { CREATE_REALM_ENTRY, hostCreateRealm } from "./host-realm-entry.js";
 import { INTERNAL_SLOT_ALGORITHMS } from "./dynamic-internal-slots.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -244,7 +249,14 @@ import {
   arrayFromMaps,
   arrayFromSetLength,
 } from "./dynamic-array-from-async.js";
-import { asyncFunction, asyncFunctionRejected, asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
+import {
+  asyncFunction,
+  asyncFunctionRejected,
+  asyncFunctionStart,
+  asyncOutcome,
+  settledPromise,
+} from "./dynamic-async-functions.js";
+import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { asyncGeneratorFunction, asyncGeneratorStart } from "./dynamic-async-generator-objects.js";
 import {
   IR_DYN_ASYNC_GENERATOR_FUNCTION,
@@ -252,6 +264,8 @@ import {
   IR_DYN_ASYNC_FUNCTION,
   IR_DYN_ASYNC_REJECTED,
   IR_DYN_ASYNC_OUTCOME,
+  IR_DYN_PROMISE_FULFILL,
+  IR_DYN_PROMISE_REJECT,
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
 import {
@@ -374,6 +388,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
+  [REALM_ARRAY_HELPER, realmArray],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
@@ -390,6 +405,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_GENERATOR_START, asyncGeneratorStart],
   [IR_DYN_ASYNC_GENERATOR_FUNCTION, asyncGeneratorFunction],
   [IR_DYN_ASYNC_OUTCOME, asyncOutcome],
+  [IR_DYN_PROMISE_FULFILL, settledPromise(PROMISE_STATE.fulfilled)],
+  [IR_DYN_PROMISE_REJECT, settledPromise(PROMISE_STATE.rejected)],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
@@ -419,6 +436,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+  [CREATE_REALM_ENTRY, hostCreateRealm],
   ...INTERNAL_SLOT_ALGORITHMS,
   ...OBJECT_OPERATION_ALGORITHMS,
   ...ELEMENT_OPERATION_ALGORITHMS,
@@ -517,6 +535,7 @@ export function legalizeDynamicValues(
   const uses = valueUses(fn, definitions, program, boxedNumber);
   const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
+  const forwarded = forwardedArguments(fn, program, definitions, useCounts);
   const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
@@ -689,6 +708,7 @@ export function legalizeDynamicValues(
       // `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
+        if (forwarded.consumed.has(instr.result!)) return [];
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
         const operator =
           symbol && (addition.expansionOf(symbol) ?? comparisons.expansionOf(symbol) ?? numerics.expansionOf(symbol));
@@ -702,9 +722,9 @@ export function legalizeDynamicValues(
         const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
-        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
-        // (#8894) Its function is made of the program's sources, not written here (`import-call-lowering.ts`).
-        if (symbol !== undefined && dynamicImportHelper(symbol)) return [instr];
+        if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
+        // (#8894) Its function is made of the program's sources, not written here (`dynamic-import-helper.ts`).
+        if (symbol !== undefined && moduleHelperOf(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
@@ -715,7 +735,13 @@ export function legalizeDynamicValues(
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args.slice(2));
-        const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions, guardSourceEntries);
+        const method = dynamicPrototypeMethodCall(
+          objectStatics,
+          instr,
+          definitions,
+          guardSourceEntries,
+          forwarded.creations,
+        );
         if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
         // (G1) a built-in's run-time abort.
@@ -738,6 +764,7 @@ export function legalizeDynamicValues(
       // nothing over the legalized operand, only for an operand of a kind the carrier holds. (A callable pack is
       // a coercion to the callable type, not to the carrier.)
       case "coerce.to_externref": {
+        if (forwarded.consumed.has(instr.result!)) return [];
         const target = instr.resultType;
         const toCarrier = target?.kind === "dynamic" || (target?.kind === "val" && target.val.kind === "externref");
         // (#8348) A frame's view of a reference is no value of the language, so no kind admits it.
@@ -750,8 +777,13 @@ export function legalizeDynamicValues(
     }
   };
   const strings = directStringCalls(objectStatics, fn, definitions, useCounts, expand);
+  const numbers = numberSlots(
+    objectStatics,
+    carrierKindFlow(fn, definitions, objectStatics.kinds, objectStatics.admitted, strings.answerOf),
+    strings.expand,
+  );
   const lower = (instr: IrInstr): IrInstr[] =>
-    [...strings.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
+    [...numbers.expand(mapNestedBuffers(instr, mapBuffer))].map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
@@ -763,7 +795,7 @@ export function legalizeDynamicValues(
   const legalized: IrFunction = {
     ...inCarrierTypes(fn, mapBuffer),
     valueCount: builders.valueCount(),
-    ...(slots.length > 0 ? { slots: strings.slotTypes(slots) } : {}),
+    ...(slots.length > 0 ? { slots: numbers.slotTypes(slots) } : {}),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.

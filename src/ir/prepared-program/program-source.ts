@@ -19,8 +19,8 @@ import {
   liftSourceSharedFunctions,
   lowerSourceUnit,
   type SourceUnitLowering,
-  storingUnit,
 } from "./program-source-units.js";
+import { storingUnit } from "./program-module-plans.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramInput } from "../program/input-contracts.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";
@@ -1309,7 +1309,7 @@ function finishSourceMapCatalog(
 function sourceInventoryOptions(
   input: IrProgramSourceInput,
   { sources, dependencies }: ReturnType<typeof programLiteralDynamicCode>,
-  { importable }: DynamicImports,
+  { importable, evaluator }: DynamicImports,
   uninitialized: ReadonlySet<ts.SourceFile>,
 ): StartupInventoryOptions {
   const evaluatedClass = createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined;
@@ -1327,7 +1327,7 @@ function sourceInventoryOptions(
     ),
     evaluatedClass,
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
-    startupSources: sourcesOfLibraries(input.sourceFiles),
+    startupSources: [...sourcesOfLibraries(input.sourceFiles), ...(evaluator ? [evaluator] : [])],
   };
 }
 

@@ -100,6 +100,14 @@ describe("a program that prints objects", { timeout: 240_000 }, () => {
     expect(result.errors.filter(({ message }) => message.includes("compiled libraries"))).toHaveLength(1);
   });
 
+  it("is still warned about code that throws when it is reached", async () => {
+    const result = await build(`const f = () => /a{10001}/; console.log({ a: typeof f });`);
+    expect(isOnLibrary(result)).toBe(true);
+    expect(result.errors.filter(({ message }) => message.includes("throws an error when it is reached"))).toHaveLength(
+      1,
+    );
+  });
+
   it("asks for no library where only primitive values are printed", async () => {
     useLibraryStore({ read: () => expect.unreachable("a question"), write: () => {} });
     expect(printedBy((await build(`console.log("n", 1);`)).binary)).toBe("n 1\n");

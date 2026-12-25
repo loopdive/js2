@@ -58,6 +58,7 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import type { LibraryRole } from "../program/prepared-contracts.js";
+import { copyInBlocks } from "../program/block-copy-loops.js";
 import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
@@ -116,6 +117,7 @@ import { libraryGlobals, ownSources, partOf, programParts } from "../realm-libra
 import { globalKeyPlans, leavesRealmGlobals } from "../realm/declared-global-keys.js";
 import { detachedGlobalFunctions } from "../realm/global-function-values.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
 import {
@@ -747,6 +749,7 @@ function declarationReceivers(
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
+  const evaluated = new Set(imports.asyncGraph?.modules);
   const declarationValues = functionObjects
     ? [...callsByName].flatMap(([part, calledByName]) =>
         declarationsReadAsValues(checker, part, {
@@ -756,6 +759,7 @@ function declarationReceivers(
           canHaveHome: (fn) => runsTopLevelCode(fn.getSourceFile()) && takesDynamicValues(checker, policy, fn),
           exportedAsValue,
           namespaces: imports.importable,
+          evaluated,
         }),
       )
     : [];
@@ -976,6 +980,7 @@ export function programDynamicContracts(
       sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: costs.observesNewTarget,
       omitsFunctionSource: input.omitsFunctionSource,
+      makesRealms: makesRealms(sourceFiles),
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
@@ -1041,7 +1046,7 @@ export function programDynamicContracts(
       memoryType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, policy, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
@@ -1109,6 +1114,7 @@ function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, out
 /** {@link ProgramDynamicContracts.propagatedResult} */
 function propagatedResult(
   checker: ts.TypeChecker,
+  policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
   propagated: IrType | null | undefined,
 ): IrType | null {
@@ -1116,6 +1122,8 @@ function propagatedResult(
   const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  // (#9289) An object of the realm the propagation has no type for (`return Math;`).
+  if ((result.flags & ts.TypeFlags.Object) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",
@@ -1466,11 +1474,12 @@ function legalizeOwnDynamicValues(
   program: LegalizationProgram,
   owners: RefusalOwners,
 ): IrFunction {
-  return ownedGap(fn, owners, () =>
-    legalizeDynamicValues(guardNumberLoops(fn, allocations), allocations, program, (reason, shared) =>
+  return ownedGap(fn, owners, () => {
+    const guarded = guardNumberLoops(copyInBlocks(fn, allocations, program), allocations);
+    return legalizeDynamicValues(guarded, allocations, program, (reason, shared) =>
       owners.abortSite(fn, reason, shared),
-    ),
-  );
+    );
+  });
 }
 
 /** (#8125) A legalized generator body its native frame cannot hold is its owner's refusal (`unframedGeneratorBody`). */

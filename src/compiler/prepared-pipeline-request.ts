@@ -18,7 +18,7 @@ import { preparedSourceOptions } from "./prepared-code-strictness.js";
 import { preparedPresentationPolicy } from "./prepared-provider-census.js";
 
 export type PreparedPipelineInput = PipelineInput &
-  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "onSourcesLowered"> & {
+  Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
     /** (#8894) The modules an `import()` of a single-source program may load. */
     readonly importableModules?: readonly ts.SourceFile[];
   };
@@ -50,7 +50,6 @@ export function preparedPresentationRequest(
       isCommand: targetProfile.environment === "wasi",
       yieldsToHost: options.hostServices === true && targetProfile.environment !== "wasi",
       literalDynamicCodeSources,
-      onSourcesLowered: input.onSourcesLowered,
     },
     backendOptions,
     output: {
@@ -88,6 +87,7 @@ export function preparedPipelineArtifacts(
     wit: result.wit,
     hasMain: result.hasMain,
     hasTopLevelStatements: result.hasTopLevelStatements,
+    startedWhileCompiling: result.startedWhileCompiling,
     exportSignatures: result.exportSignatures,
     exportBoundaryPolicies: result.exportBoundaryPolicies,
     adapterManifest: result.adapterManifest,

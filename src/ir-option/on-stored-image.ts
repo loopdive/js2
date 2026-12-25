@@ -13,23 +13,23 @@ const NEEDS_MORE = new RegExp(`\\b(?:Date|Atomics|${[...LIBRARY_GLOBALS].join("|
 /**
  * (#9263) The compile of a program with the compiled console library, where there is a library store and the program may
  * print objects. A module on a library is finished, so nothing connects it to its host: a program that may need one
- * (`usesHost`, or by the names it uses) is compiled as ever.
+ * (`usesHost`, or by the names it uses) is compiled as ever. The result stays the object the compiler made: what is known
+ * about it (`requiredPreparedUnsupportedCode`) hangs on that.
  */
 export async function compileOnStoredImage(
   { sourceFiles, checker, entryFile }: MultiTypedAST,
   usesHost: boolean,
   compileWith: (libraryImages: readonly LibraryImage[]) => Promise<CompileResult>,
-): Promise<CompileResult> {
+): Promise<{ readonly result: CompileResult; readonly warnings: readonly CompileError[] }> {
+  const warnings: CompileError[] = [];
   const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   if (usesHost || own.some(({ text }) => NEEDS_MORE.test(text)) || !mayPrintObjects(sourceFiles, checker))
-    return compileWith([]);
-  const warnings: CompileError[] = [];
+    return { result: await compileWith([]), warnings };
   const library = await compiledLibrary(CONSOLE_IMAGE.text).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     const message = `The console library does not compile, so this build takes longer (${reason}).`;
     warnings.push({ message, line: 1, column: 1, severity: "warning", file: entryFile.fileName });
     return undefined;
   });
-  const result = await compileWith(library ? [{ source: CONSOLE_IMAGE, load: () => library }] : []);
-  return { ...result, errors: [...warnings, ...result.errors] };
+  return { result: await compileWith(library ? [{ source: CONSOLE_IMAGE, load: () => library }] : []), warnings };
 }
