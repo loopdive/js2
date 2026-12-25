@@ -216,11 +216,10 @@ put(Object.prototype, "map"); var out = typeof read([], "map"); delete Object.pr
     SLOW,
   );
 
-  // An identity-only object (a constructor) aborts in the kernel on an own miss, before the realm is asked. (`Math` is
-  // no value on the Prepared path: a computed read of it is refused before it runs.)
+  // (#9158) A constructor the realm holds in part aborts in the kernel only on a key it owns and the realm leaves out.
   it.each(["Array", "Object"])(
-    "%s with an absent key",
-    (ctor) => aborts(`${runTimeKey("k", "zzz")} var out = String(${ctor}[k]);`),
+    "%s with an absent key is an ordinary miss",
+    (ctor) => agrees(`${runTimeKey("k", "zzz")} var out = String(${ctor}[k]);`),
     SLOW,
   );
 });
