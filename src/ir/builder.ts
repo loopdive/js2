@@ -66,7 +66,7 @@ import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
-import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer, typedArrayType } from "./core/number-buffers.js";
 import { MEMORY_ACCESSES, type MemoryAccess, type MemoryAlias } from "./core/memory-access.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
@@ -1923,6 +1923,14 @@ export class IrFunctionBuilder {
     const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
+    return result;
+  }
+
+  /** The number buffer as a value. */
+  emitBufferValue(buffer: IrNumberBuffer): IrValueId {
+    const resultType = typedArrayType(buffer);
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.value", buffer, result, resultType });
     return result;
   }
 

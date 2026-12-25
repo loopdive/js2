@@ -1239,6 +1239,12 @@ export interface IrInstrMemoryGrow extends IrInstrBase {
   readonly pages: IrValueId;
 }
 
+/** (#9472) The vector whose elements are the buffer's: always the same one. */
+export interface IrInstrBufferValue extends IrInstrBase {
+  readonly kind: "buffer.value";
+  readonly buffer: IrNumberBuffer;
+}
+
 /** Update the logical length of an already-allocated vector. */
 export interface IrInstrVecSetLength extends IrInstrBase {
   readonly kind: "vec.set_length";
@@ -1912,6 +1918,7 @@ export type IrInstr =
   | IrInstrVecSetLength
   | IrInstrVecNewFixed
   | IrInstrBufferGet
+  | IrInstrBufferValue
   | IrInstrBufferSet
   | IrInstrBufferMatches
   | IrInstrMemoryLoad

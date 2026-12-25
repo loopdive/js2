@@ -53,6 +53,7 @@ import {
   lowerNumberBufferRead,
   lowerNumberBufferStore,
   lowerNumberBufferUpdate,
+  lowerPassedBuffer,
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
@@ -4154,6 +4155,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         const sites = cx.resolver?.sealedSites;
         const constant = sites?.constantOf(expr);
         if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, IR_F64);
+        const buffer = lowerPassedBuffer(expr, numberBufferHost(cx));
+        if (buffer !== undefined) return buffer;
         const binding = sites?.isInitialized(expr)
           ? { ...read.binding, omitTdzReadCheck: true as const }
           : read.binding;
