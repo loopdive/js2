@@ -217,8 +217,8 @@ function methodNameSurvey(families: Set<RealmFamily>) {
   };
 }
 
-/** The methods GetIterator and IteratorStep call for an array. */
-const ARRAY_ITERATION = ["values", "next"] as const;
+/** The methods GetIterator and IteratorStep call for an array, and RegExpExec for a RegExp. */
+const CALLED_BY_BUILTINS = ["values", "next", REGEXP_EXEC_METHOD] as const;
 
 /**
  * A function name takes no method value. Keep the existing spelling-based
@@ -254,8 +254,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
         families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
       // (#8781) Another realm's built-in that iterates an array of this one (`new other.Map([[1, 2]])`) calls this
-      // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller.
-      if (crossRealm) for (const name of ARRAY_ITERATION) reads.add(name);
+      // realm's %Array.prototype.values% and its iterator's `next` through the built-in caller, as `Symbol.split` of this
+      // realm calls the `exec` of a species' RegExp of another.
+      if (crossRealm) for (const name of CALLED_BY_BUILTINS) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
         if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);

@@ -90,6 +90,9 @@ function stripComments(source) {
 
 export function needsIteratorBinding(source) {
   const code = stripComments(source);
+  // (#9218) A second realm takes the compiler's own realm, which holds the real %Iterator%. The stand-in is a function
+  // of the program: an object it constructs for another realm's newTarget is an heir of that realm's Object.prototype.
+  if (/\$262\.createRealm\b/.test(code)) return false;
   if (!/\bIterator\b/.test(code) || /\b(?:var|let|const|function|class)\s+Iterator\b/.test(code)) return false;
 
   // A diagnostic string is not a binding use. Parse only candidates, keeping

@@ -8,7 +8,14 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { operand, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  article,
+  crossesRealms,
+  isOrdinaryObject,
+  sharesConverting,
+  type CarrierKind,
+} from "./dynamic-value-kinds.js";
 import { completedConstruction, failedConstruction } from "./construction-failure.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
@@ -102,10 +109,12 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`), unless there is none ({@link mayExtendBuiltin}).
+ * writes it once, as a shared function (`objects/shared-functions.ts`), unless there is none ({@link mayExtendBuiltin})
+ * or (#9218) the program makes realms, whose constructions also read new.target.
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
-  if (!mayExtendBuiltin(b) || !sharesConverting(b.program)) return builtinSuper(b, operands);
+  if (!mayExtendBuiltin(b) || !sharesConverting(b.program) || crossesRealms(b.program))
+    return builtinSuper(b, operands);
   const { instr, parent, prototype, list } = operands;
   return (r) => [sharedCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
 }
@@ -159,7 +168,13 @@ function constructSuper(b: ObjectStaticBuilders, instr: Call, { invoke, list }: 
       return [
         realmCall("js.object.get-prototype-of", [made], prototype),
         ...call.list(vector),
-        ...superOfBuiltin(b, { instr, parent: fn, prototype, list: vector })(r),
+        ...superOfBuiltin(b, {
+          instr,
+          parent: fn,
+          prototype,
+          list: vector,
+          ...(crossesRealms(b.program) && { newTarget: target }),
+        })(r),
       ];
     };
     return whereSourceClosure(f, fn, constructOn(f, instr, fn, made, call.invoke, target), builtin);

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8781) §10.1.14 GetPrototypeFromConstructor's step 4, in a program that makes realms: the default prototype is the
+ * (#9218) §10.1.14 GetPrototypeFromConstructor's step 4, in a program that makes realms: the default prototype is the
  * one of the constructor's realm. The program writes one shared function per default prototype, which runs in the realm
  * of its operand, a function (`dynamic-default-prototype.ts` is its body).
  */

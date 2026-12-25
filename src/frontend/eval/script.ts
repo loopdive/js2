@@ -117,8 +117,9 @@ export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
   return declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 
-/** `text` parsed as sloppy code, if it is a Script without a static SyntaxError. */
+/** `text` parsed as sloppy code, if it is a Script without a static SyntaxError, which TypeScript parses as the spec does. */
 export function parseSloppyScript(text: string): ts.SourceFile | undefined {
+  if (hasHtmlLikeComment(text)) return undefined;
   const { sourceFile } = parseEvalSource(text, false, false);
   return sloppyScriptHasStaticSyntaxError(sourceFile) || hasScriptOnlyEarlyError(sourceFile) ? undefined : sourceFile;
 }

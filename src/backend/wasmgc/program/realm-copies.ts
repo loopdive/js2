@@ -162,6 +162,7 @@ const globalOf = (op: NeutralInstr): number | undefined =>
   op.op === "global.get" || op.op === "global.set" ? op.index : undefined;
 const imported = (mod: Module, kind: "func" | "global"): number =>
   mod.imports.filter(({ desc }) => desc.kind === kind).length;
+
 /** The slots of what names a source function's realm: its bag, which `inits` create. */
 function closureSlots(
   tx: PhysicalModuleReservations,
@@ -196,6 +197,8 @@ export function copyRealms<M extends RealmModule>(mod: M): M {
   const realms = Array.from({ length: slots.count }, (_, index) =>
     copyRealm(space, slots, held, routes, keeps, index + 1),
   );
+  // The dispatcher moves each body it routes: what a realm's version starts with is written before.
+  refuseEveryRealm(space, realms, slots.refusals);
   const dispatch = dispatcher(space, held, realms);
   dispatch.share(slots.match);
   if (slots.unmodelled !== undefined) dispatch.shareStop(slots.unmodelled.dispatch);
@@ -210,7 +213,6 @@ export function copyRealms<M extends RealmModule>(mod: M): M {
   const realmOfObject = space.add(realmOfPartialObject(slots, objects, realmOf));
   for (const handle of slots.partialObjects.routed) dispatch.route(handle, [get(0), call(realmOfObject)]);
   dispatch.count(slots.entry);
-  refuseEveryRealm(space, realms, slots.refusals);
   const { functions, globals, declaredFuncRefs } = space;
   return { ...mod, realmCopies: undefined, functions, globals, declaredFuncRefs };
 }
@@ -415,8 +417,9 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
   const answerForEveryRealm = (handle: number, locals: LocalDef[], answer: (own: NeutralInstr[]) => NeutralInstr[]) => {
     const f = position(handle);
     if (!holds.has(f)) return undefined;
-    const own = space.add({ ...mod.functions[f]!, name: mod.functions[f]!.name + ":realm-0", exported: false });
-    space.functions[f] = { ...mod.functions[f]!, locals, body: answer([...forward(handle), call(own)]) };
+    const fn = space.functions[f]!;
+    const own = space.add({ ...fn, name: fn.name + ":realm-0", exported: false });
+    space.functions[f] = { ...fn, locals, body: answer([...forward(handle), call(own)]) };
     return own;
   };
   const initialized = (realm: Realm): NeutralInstr[] => [{ op: "global.get", index: realm.state }, i32(0), I32_GT];

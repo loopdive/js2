@@ -36,7 +36,7 @@ import { primitiveRealmMethodCall } from "../functions/function-object-lowering.
 import { isPassedAsProven, isReturnedAsProven } from "../../shared/passed-as-proven.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
-import type { IrFunction } from "../core/nodes.js";
+import type { IrFunction, IrFuncRef } from "../core/nodes.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
@@ -56,7 +56,6 @@ import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
-import type { RealmCode } from "../program/dynamic-realm-code.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
@@ -728,7 +727,7 @@ interface ProgramContractInput {
   readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
   readonly propertyReadBase?: IrFunctionIdentity;
   /** (#8781) `LegalizationProgram.realmCode`. */
-  readonly realmCode?: RealmCode;
+  readonly realmCode?: IrFuncRef;
   readonly moduleExports: ModuleExports;
 }
 

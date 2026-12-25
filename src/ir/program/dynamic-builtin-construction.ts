@@ -54,12 +54,16 @@ import {
 } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
-/** The operands of a `super(…)`: the parent, the new object's prototype by new.target, and the argument vector. */
+/**
+ * The operands of a `super(…)`: the parent, the new object's prototype by new.target, the argument vector, and in a
+ * program that makes realms new.target, whose realm's %Object.prototype% an object without a prototype by it has.
+ */
 export interface SuperOperands {
   readonly instr: IrInstr;
   readonly parent: IrValueId;
   readonly prototype: IrValueId;
   readonly list: IrValueId;
+  readonly newTarget?: IrValueId;
 }
 
 /** GetPrototypeFromConstructor's read, and the link of a new object to what it read. */
@@ -111,10 +115,8 @@ export const mayExtendBuiltin = ({ program }: ObjectStaticBuilders): boolean =>
   program.objects.newTargetConstructors !== undefined || holdsFamily(program, "typedArray");
 
 /** The parents' identity tests of a `super(…)`. */
-export function builtinSuperTests(
-  b: ObjectStaticBuilders,
-  { instr, parent, prototype, list }: SuperOperands,
-): (() => BuiltinMethodTest)[] {
+export function builtinSuperTests(b: ObjectStaticBuilders, superOperands: SuperOperands): (() => BuiltinMethodTest)[] {
+  const { instr, parent, prototype, list } = superOperands;
   const link = (object: IrValueId): IrInstr[] => [realmCall("js.object.set-prototype-link", [object, prototype])];
   const heir: Arm = (r) => [realmCall("js.object.create-with-prototype", [prototype], r)];
   const operands: Operands = {
@@ -124,7 +126,7 @@ export function builtinSuperTests(
     prototype: () => ({ instrs: [], link }),
     object: () => heir,
   };
-  const withOwnPrototype = (construct: Arm): Arm => unlessDefaultPrototype(b, instr, prototype, construct);
+  const withOwnPrototype = (construct: Arm): Arm => unlessDefaultPrototype(b, superOperands, construct);
   const ownPrototype = (id: string, construct: Arm) => identityTest(b, instr, id, parent, withOwnPrototype(construct));
   return [
     () => identityTest(b, instr, OBJECT.id, parent, constructed(b, operands, OBJECT)),
@@ -140,11 +142,21 @@ export function builtinSuperTests(
  * `construct` where the new object's prototype is not %Object.prototype%, else the abort: it does not tell a
  * new.target whose `prototype` is %Object.prototype% from one whose `prototype` is no object.
  */
-function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, prototype: IrValueId, construct: Arm): Arm {
+function unlessDefaultPrototype(
+  b: ObjectStaticBuilders,
+  { instr, prototype, newTarget }: SuperOperands,
+  construct: Arm,
+): Arm {
   return (r) => {
     const reason = "super() of a realm built-in constructor whose new.target gives the new object Object.prototype";
-    const isDefault = identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, (s) => b.abort(instr, reason, s));
-    return [...isDefault.instrs, b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER)];
+    const [root, isDefault] = [b.fresh(), b.fresh()];
+    return [
+      ...(newTarget === undefined
+        ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, root)
+        : ofRealm(instr, OBJECT_PROTOTYPE_ID)(newTarget)(root)),
+      b.intrinsic(instr, "js.value.strict_eq", [prototype, root], isDefault),
+      b.branch(isDefault, (s) => b.abort(instr, reason, s), construct, r, CARRIER),
+    ];
   };
 }
 

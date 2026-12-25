@@ -13,6 +13,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
+import { FUNCTION_REALM_MASK } from "../../shared/contracts/realm-brands.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 
 const counts = new WeakMap<ts.SourceFile, number>();
@@ -27,7 +28,8 @@ const createsRealm = (node: ts.Node): boolean =>
 
 /**
  * The realms `file` makes, where it names the entry: each `$262.createRealm(…)` call site as often as the source calls
- * the function it stands in. A call past the copies (in a loop, by a callback) stops, `realm-copies.ts`. None elsewhere.
+ * the function it stands in. A call past the copies (in a loop, by a callback, past the
+ * most realms a function can name) stops, `realm-copies.ts`. None elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
@@ -45,7 +47,8 @@ export function realmCopyCount(file: ts.SourceFile): number {
       ts.forEachChild(node, visit);
     };
     visit(file);
-    count = names ? sites.reduce((sum, site) => sum + timesRun(site, calls, new Set()), 0) : 0;
+    const runs = names ? sites.reduce((sum, site) => sum + timesRun(site, calls, new Set()), 0) : 0;
+    count = Math.min(runs, FUNCTION_REALM_MASK);
     counts.set(file, count);
   }
   return count;

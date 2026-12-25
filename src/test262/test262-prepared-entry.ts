@@ -16,9 +16,9 @@ import {
   normalizeMultiFileName,
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
-import { parseSloppyScript } from "../frontend/eval/script.js";
 import { ts } from "../ts-api.js";
-import { withRealmCode } from "../ir/realm/realm-code.js";
+import { parseSloppyScript } from "../frontend/eval/script.js";
+import { withRealmCode } from "../ir/realm/realm-code-text.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {

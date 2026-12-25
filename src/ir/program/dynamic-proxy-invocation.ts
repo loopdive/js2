@@ -163,7 +163,6 @@ export function constructThroughProxies(
 }
 
 /**
-/**
  * Construct(`callee`, `args`) by the program's shared construction (`CONSTRUCT_HELPER`), and, where `otherwise` is
  * given, that where not IsConstructor(`callee`), asked in the running realm. (#8781) The shared construction runs in a
  * built-in callee's realm, whose copy of the kernel alone knows that realm's constructors.

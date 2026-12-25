@@ -4,7 +4,8 @@
  * constructor's execution context is gone by then, so they are the errors of the realm that runs the `new`. (#9218) A
  * program that makes realms cannot throw them in the class's trampoline, which runs in the class's realm: there the
  * construction answers its frame's record (`classes/derived-constructors.ts`), which no program value reaches, marked
- * with the error that is due, and the code around the call ({@link completedConstruction}) throws it.
+ * with the error that is due, and the code around the call ({@link completedConstruction}) throws it. The mark is a
+ * read-only property that holds the record itself, under a name no program has a reason to spell.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { NON_ENUMERABLE_DATA_DESCRIPTOR, DESCRIPTOR_WORD } from "../../shared/contracts/descriptor-word.js";

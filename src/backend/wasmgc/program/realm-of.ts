@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8781) A function's [[Realm]] in a program that makes realms (`realm-copies.ts`). A built-in function holds its
+ * (#9218) A function's [[Realm]] in a program that makes realms (`realm-copies.ts`). A built-in function holds its
  * realm's identity. A source function is a closure the program's one compiled body makes, whichever realm runs it, so
  * the copy that initializes the closure's bag names itself there, as the bag's numbered brand
  * (`shared/contracts/realm-brands.ts`), which no function has otherwise.

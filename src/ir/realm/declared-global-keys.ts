@@ -14,7 +14,8 @@ import type { scriptVarProperties } from "./script-var-properties.js";
  * (#8718) The global object's keys the startup source `source` of the goal `goal` declares, in creation order; `stored`:
  * the names whose binding is the property. A name the realm has already keeps its place among the realm's: a `var`
  * leaves its property as it is (CreateGlobalVarBinding), a function makes it enumerable (CreateGlobalFunctionBinding).
- * (#9218) The function of the realm code is the compiler's, no key. (#8373) A realm library's name is no declared key: the library defines the property, so the storage answers for it.
+ * (#8373) A realm library's name is no declared key: the library defines the property, so the storage answers for it.
+ * (#9218) The function of the realm code is the compiler's, no key.
  */
 function declaredGlobalKeys(
   source: ts.SourceFile,

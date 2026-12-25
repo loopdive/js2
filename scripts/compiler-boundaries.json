@@ -23225,7 +23225,23 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9218",
-      "nextBoundary": "The code a program gives another realm as text (#9218): it reads the entry's TS source and writes source text, so it is the front end's; the call target it answers moves with it once planning-identity.ts is clean."
+      "nextBoundary": "Finds the function of the texts a program gives another realm (#9218) in the entry's TS source; clean once planning-identity.ts is."
+    },
+    {
+      "path": "src/ir/realm/realm-code-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Writes the code a program gives another realm as text (#9218); clean once the scope and realm-entry queries it asks under src/ir are."
+    },
+    {
+      "path": "src/ir/realm/realm-texts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9218",
+      "nextBoundary": "Finds the texts a program gives another realm (#9218); clean once literal-field-name.ts is."
     },
     {
       "path": "src/ir/program/dynamic-realm-code.ts",

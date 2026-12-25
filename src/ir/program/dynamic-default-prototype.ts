@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8781) The body of a default prototype's shared function (`default-prototype-family.ts`). */
+/** (#9218) The body of a default prototype's shared function (`default-prototype-family.ts`). */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { defaultPrototype } from "./default-prototype-family.js";
 import { bindsFunctions, boundFunctionTest, builtinMethodChain } from "./dynamic-builtin-methods.js";

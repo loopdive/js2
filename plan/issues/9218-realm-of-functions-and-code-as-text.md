@@ -34,17 +34,31 @@ still belongs to the module's own realm, and a copy runs no code given as text. 
 
 ## Implementation Plan
 
-1. **Code as text** (`src/frontend/eval/realm-code.ts`). In a program that makes realms, the texts the source gives a member
-   `eval`, `Function` or `constructor` become one function at the end of the Script, `__js2wasm_realm_code(kind, a, b, c)`. The
+1. **Code as text** (`src/ir/realm/`: `realm-texts.ts` finds the texts, `realm-code-text.ts` writes them, `realm-code.ts`
+   finds the function again). In a program that makes realms, the texts the source gives a member
+   `eval`, `Function` or `constructor` become one function at the end of the Script, `__js2wasm_realm_code(kind, count, a, b, c)`. The
    built-in caller and `new` of a value call it (`dynamic-realm-code.ts`). They run in the realm of the built-in, so the realm-copy
-   pass gives each realm its version. A text that is missed or cannot be written stops at the call.
+   pass gives each realm its version. A text that is missed, or whose meaning there is not proven the one it has as a Script, stops at the call.
 2. **[[Realm]] of a source function** (`realm-of.ts`). A copy's version of the function that makes a source function's bag brands
    the bag with the copy's number; `realm-of` reads it. No cost in a program without realms.
 3. **GetPrototypeFromConstructor's default** (`default-prototype-family.ts`, `dynamic-default-prototype.ts`): one shared function
    per default prototype, which runs in the realm of its operand and forwards a bound function or a proxy to its target.
-4. `Reflect.construct` runs in the realm of its target, as `new` of a value does.
+4. `Reflect.construct` runs in the realm of its target, as `new` of a value does, and takes RegExp as a target.
+5. **Errors of a finished derived construction** (`construction-failure.ts`) are the errors of the realm that runs the `new`:
+   the class's trampoline marks its record, and the code around the construction throws.
+6. `%ThrowTypeError%` called through a value (`dynamic-prototype-methods.ts`).
 
 Reused: the routing of `IrFunction.realmOfParameter`, the shared-function families, the realm's identity tests.
 
-**Acceptance.** Every ordinary program keeps its bytes (`prepared-byte-identity.mts`); no test262 file that passes stops
+**Acceptance.** An ordinary program keeps its bytes (`prepared-byte-identity.mts`) unless it reads an arguments object's
+descriptors, passes RegExp to `Reflect.construct` or has a derived class with a constructor of its own (points 4 to 6); no test262 file that passes stops
 passing; the listed files pass; no arm is copied per constructor.
+
+## Known limits (each a named stop, no wrong answer)
+
+- `eval` of a text that is strict, writes a name of the Script, or holds one in a function; a `var` through `evalScript`.
+- `super()` of a built-in by a newTarget of another realm whose `prototype` is no object.
+- `Object.assign({}, other)`, `Reflect.ownKeys(other)`, `other["Ma" + "p"]`; more than 63 realms.
+
+`$262.createRealm` tests take the real %Iterator%: the runner's stand-in is a function of the program, so an object it constructs
+for another realm's newTarget is no heir of that realm's `%Iterator.prototype%` (`scripts/test262-iterator-binding.mjs`).
