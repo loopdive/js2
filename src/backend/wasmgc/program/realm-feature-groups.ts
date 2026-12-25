@@ -43,6 +43,7 @@ export const sourceTextFeatures = new Set<string>([
 /** The intrinsics whose method lookup starts at a remembered slot. */
 export const hintedLookupFeatures = new Set<string>([
   "js.object.try-regexp-test",
+  "js.object.regexp-start",
   "js.object.try-regexp-line-terminator-range",
 ]);
 

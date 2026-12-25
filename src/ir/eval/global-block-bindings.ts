@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { ParsedEvalScript } from "../../frontend/eval/script.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { identifierWritesOf, isNonReferenceName } from "../../shared/binding-writes.js";
@@ -19,24 +18,17 @@ function initializedRegion(list: ts.VariableDeclarationList): ts.Node | undefine
   if (ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isCaseOrDefaultClause(scope)) return scope;
 }
 
-/** B.3.2.3. The called Script may use ordinary block lowering only if eval creates no
- * var binding in its caller and every lexical name is read after its declaration. */
-export function hasOnlyLexicalEvalBindings(script: ParsedEvalScript): boolean {
-  return validBlockBindings(script.sourceFile, script.evalIsStrict, false);
-}
-
-/** A mixed eval has the same initialization and capture constraints as a lexical
- * eval. Its eligible block functions also need the global publication proof. */
-export function validBlockBindings(source: ts.SourceFile, strict: boolean, allowVarCopies: boolean): boolean {
+/** Whether a global text with Annex B block functions, which it publishes, reads its lexical bindings only once they are
+ * initialized. */
+export function validBlockBindings(source: ts.SourceFile): boolean {
   const blocks = annexBBlockFunctions(source);
   if (
     !blocks.length ||
     blocks.some(
-      ({ declaration, writesVar }) =>
-        (writesVar && !allowVarCopies) ||
+      ({ declaration }) =>
         declaration.asteriskToken ||
         ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async ||
-        (!strict && evalBodyHasUseStrictDirective(declaration.body!.statements)),
+        evalBodyHasUseStrictDirective(declaration.body!.statements),
     )
   )
     return false;

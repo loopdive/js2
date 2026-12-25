@@ -3,7 +3,6 @@
 // (#9307) A program that assigns to the bare name of a built-in global, on the Prepared entry against Node.
 import { describe, expect, it } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { preparedScriptRefusal, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agree = (rows: Record<string, string>) => {
   for (const [title, source] of Object.entries(rows))
@@ -41,9 +40,8 @@ describe("#9307 a write of a built-in's bare name", () => {
     "does not reach a local binding of the name": `
       function f(Object) { Object = 1; return Object; }
       out += f(2); out += typeof Object; { let Array = 1; Array = 2; out += Array; } out += Array.isArray([]);`,
+    "replaces a global function (#9422)": `
+      var saved = parseInt; parseInt = 12; out += typeof parseInt; out += globalThis.parseInt;
+      parseInt = saved; out += parseInt("7") + 1;`,
   });
-});
-
-it("#9307 a write of a global function's bare name still refuses by name", async () => {
-  expect(await preparedScriptRefusal(`parseInt = 12;`, "test.js", TEST262_SCRIPT)).toContain("parseInt");
 });
