@@ -124,7 +124,7 @@ describe("#7363 A2 — an excluded site adds no source, and its caller runs the 
     ["a text that declares a function", 'eval("function g() {}");', LOWERS],
     ["a text that declares a let", 'eval("let x = 1");', LOWERS],
     ["a text with a var in a nested function", 'eval("(function () { var x; })");', LOWERS],
-    ["a text with a nested eval", "eval(\"eval('1')\");", NO_PROVIDER],
+    ["a text with a nested eval", "eval(\"eval('1')\");", LOWERS],
     ["a static SyntaxError text", 'eval("break;");', NO_PROVIDER],
     ["a parse failure", 'eval("1 +");', NO_PROVIDER],
     // language/eval-code/direct/parse-failure-5.js
