@@ -74,6 +74,16 @@ export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDecl
 }
 
 /**
+ * (#9182) Whether code of the class may read its own name before the definition initialized it: a part the definition
+ * evaluates, or any code in a class with a decorator, which may call the elements it is given.
+ */
+export const namesItselfEarly = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean =>
+  node.name !== undefined &&
+  symbolReads(checker, checker.getSymbolAtLocation(node.name), node, node.name).some(
+    (read) => hasDecorators(node) || !readsAfterDefinition(read, node),
+  );
+
+/**
  * Whether `read` reads the name of a top-level class from inside the class, once its definition evaluated the heritage
  * and the keys: the inner binding (§15.7.14 step 27), which static elements read while the module's binding is still in
  * its TDZ. An import of the class's own module names the module's binding, inside the class too.

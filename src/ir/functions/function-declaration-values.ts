@@ -327,7 +327,7 @@ const isCallee = (callee: ts.Expression): boolean =>
  * declaration's is `var`-like: mutable and set at instantiation (the module-init stores the value before any other
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
  * InitializeBoundName), with a TDZ slot where a read may precede that (#8825, `class-binding-reads.ts`), and not mutable
- * since select admits no write (`prepared-class-refusals.ts`, #7842). (#8093) A `*default*` binding is initialized at
+ * here: whether the program writes it (#9182) is its home's to say ({@link declarationValues}). (#8093) A `*default*` binding is initialized at
  * its statement too, and no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may
  * read it before. (#8894) So has the namespace of a module that an `import()` runs: the slot tells whether it has run.
  */
@@ -481,6 +481,9 @@ export function declarationValues(
     const sourceId = identity.sourceIdBySourceFile.get(declaration.getSourceFile());
     const plan = startup.find((row) => row.sourceId === sourceId)!;
     const binding = plan.bindings.find((row) => row.names[0] === name && row.start === declaration.getStart())!;
+    const own =
+      ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration) ? declaration.name : undefined;
+    const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
     if (!ts.isFunctionDeclaration(declaration)) {
       if (plan.unitId === null)
         throw new IrUnsupportedError(
@@ -489,16 +492,14 @@ export function declarationValues(
           `the ${name.replaceAll("*", "")} object of a module that runs no top-level code (#8162)`,
         );
       const global = moduleInitDynamicHome(plan.unitId, plan.sourceId, binding.globalBindingId!, name, {
-        type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),
-        mutable: false,
+        type: irDynamic(ts.isClassDeclaration(declaration) && !rewritten ? JS_TAG_IDS.Function : undefined),
+        mutable: rewritten,
         tdzBindingId: binding.tdzBindingId,
       });
       return { declaration, home: global.binding, global };
     }
     diagnostic.active = identity.unitIdByDeclaration.get(declaration)!;
     if (hasSecondDeclaration(checker, declaration)) refuse(declaration, "has a second declaration");
-    const own = declaration.name;
-    const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
     const unit = sourceCallableUnit(identity, signatures, declaration);
     // A script without top-level code has no module-init to make the value: nothing of it runs.
     const moduleInit =
