@@ -35,6 +35,7 @@ bindings (2026-12-25, main 488f8d0f6d); those that ask nothing of the system can
 - `build-node-library.mts`: look for js2's stand-ins in a program with each single module. Looked for in all modules at
   once, the stand-in of `internal/url` is not found, because `url` itself needs Node's file.
 - A stand-in for `internal/blob`: js2 has no store for the bytes of a `Blob`.
+- `library-file.ts`: `path` is left out where Node asks it only for the name of its own program (`SETTLED`).
 - The three tests that compile Node's library in a process of their own share one helper.
 
 - `cut-files.ts`: a program that takes `EventEmitter` of `events` takes the module itself, with `EventEmitter.once`.
@@ -44,8 +45,8 @@ does in the whole one; no call of the npm corpus is lost. Quality: no new mechan
 
 ## Result
 
-A program with `events` holds 10,100 lines of Node's library, 14,900 without the change of the generator; one with
-`util.inspect` holds 10,164, as before. The compiler's package holds 1.23 MB of Node's text, 0.90 MB before.
+Lines of Node's library in a program: 8,400 with `events` whole (14,900 without the change of the generator), 8,416 with
+`util.inspect` (10,164 before: every one had `path` for the word "node" in the text of a warning). The compiler's package holds 1.23 MB of Node's text, 0.90 MB before.
 
 Each of the 358 members of the new modules, alone in its cut library, answers 23 argument lists as in the whole library,
 in Node. This found `string_decoder` without `internal/url` and `events.listenerCount` without `internal/event_target`.
@@ -60,10 +61,10 @@ with `url`, `querystring`, `string_decoder` and `punycode`. Each compiles in 110
 (2026-12-25), most of it for `inspect`, which every error with a code brings.
 
 In the npm corpus (10 packages that ask for one of these modules, or did well before) no call is lost and lru-cache is
-new. **A package that asks for them takes longer to compile, because it now holds them:** papaparse (`stream`) 233 s
-instead of 33 s, js-md5 (`buffer`) 96 s instead of 11 s, two compiles at once. A CPU profile shows no single cause: the
+new. **A package that asks for them takes longer to compile, because it now holds them:** papaparse (`stream`) 177 s
+instead of 33 s, js-md5 (`buffer`) 85 s instead of 11 s, two compiles at once. A CPU profile shows no single cause: the
 time grows with the lines, about 9 ms each. A stand-in for `internal/blob` took 3,600 of 27,200 lines from a program with
-`Duplex`. The corpus waits 600 s for a package now, 180 s before.
+`Duplex`, leaving out `path` 1,700 from nearly every one. The corpus waits 600 s for a package now, 180 s before.
 
 **A program with seven of the modules at once does not compile in 4.5 GB** (`assert`, `events`, `buffer`, `querystring`,
 `stream`, `string_decoder`, `url`; out of memory after 304 s). With the compiler's self-checks it stops before, because a

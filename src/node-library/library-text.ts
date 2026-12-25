@@ -47,13 +47,7 @@ const PROCESS_PARAMETERS = `${BINDING_PARAMETERS}, cwd`;
 const BINDINGS_MODULE = "internal/test/binding";
 
 /** What `process.emitWarning` loads: for a public module that calls it, and for the functions `util` deprecates. */
-const WARNINGS = [
-  "internal/process/warning",
-  "internal/process/task_queues",
-  "internal/console/global",
-  "events",
-  "path",
-];
+const WARNINGS = ["internal/process/warning", "internal/process/task_queues", "internal/console/global", "events"];
 
 /** By a file of `lib/`: those that ordinary calls of it load at their first use (`util.isDeepStrictEqual`). */
 const FIRST_USE: ReadonlyMap<string, readonly string[]> = new Map([
