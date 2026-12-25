@@ -10,7 +10,7 @@ import { printedBy } from "./helpers/prepared-stdout.js";
 
 function linksTimers(files: Readonly<Record<string, string>>, texts: readonly string[] = []): boolean {
   const ast = analyzeMultiSource({ ...files }, "main.mjs", undefined, { allowJs: true });
-  return demandedLibraries([TIMER_LIBRARY], ast, false, texts).length > 0;
+  return demandedLibraries([TIMER_LIBRARY], ast, false, texts).sources.length > 0;
 }
 
 it.each([
