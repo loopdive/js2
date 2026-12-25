@@ -77,9 +77,8 @@ describe("#7354 T — isNaN", () => {
     await agreesWithNode("var out = typeof isNaN;\n");
   });
 
-  it("refuses a program that writes isNaN", async () => {
-    expect(await refusal("isNaN = function (v) { return 1; };\nvar r = isNaN(NaN);\n")).toContain(
-      'assignment to undeclared identifier "isNaN"',
-    );
+  // (#9222) The write stores into the property that the realm seeds, which the call then reads.
+  it("calls what a program stores as isNaN", async () => {
+    await agreesWithNode('isNaN = function (v) { return "mine"; };\nvar out = isNaN(NaN);\n');
   });
 });

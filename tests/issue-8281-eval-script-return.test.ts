@@ -3,7 +3,7 @@ import { constants, runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
-import { rejectsLiteralEvalText } from "../src/ir/eval/literal-dynamic-code.js";
+import { rejectsLiteralEvalText } from "../src/ir/eval/literal-eval-site.js";
 import { ts } from "../src/ts-api.js";
 
 it.each([

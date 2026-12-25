@@ -1,0 +1,126 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9298) Finds the globals of its page that a program reads. */
+import { isDomDeclaration } from "../checker/index.js";
+import { GLOBAL_VALUE_NAMES } from "../shared/contracts/provided-global-name.js";
+import { ts } from "../ts-api.js";
+import { isGuarded, valueSymbol } from "./name-reads.js";
+
+export interface PageWarning {
+  readonly at: ts.Node;
+  readonly message: string;
+}
+
+interface PageReads {
+  /** The globals each file reads. */
+  readonly files: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly globals: ReadonlySet<string>;
+  /** The page's declaration of a global that a program can read. */
+  readonly declarationOf: (name: string) => ts.Declaration | undefined;
+  /** The page's library, when the program needs a page. */
+  readonly library?: ts.SourceFile;
+  readonly warnings: readonly PageWarning[];
+}
+
+/** Programs without a page measure time too: this is for the clock to bring (#9257), not for a page. */
+const OF_CLOCK: ReadonlySet<string> = new Set(["performance"]);
+
+const isAmbient = (declaration: ts.Declaration): boolean =>
+  (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
+
+/** The names that the scripts among `files` declare. One that the page has too stands for the page's in the checker. */
+function scriptNames(files: readonly ts.SourceFile[]): Set<string> {
+  const names = new Set<string>();
+  const add = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) names.add(name.text);
+    else for (const element of name.elements) if (ts.isBindingElement(element)) add(element.name);
+  };
+  for (const statement of files.filter((file) => !ts.isExternalModule(file)).flatMap((file) => [...file.statements])) {
+    const declared = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
+    for (const declaration of declared as readonly ts.VariableDeclaration[])
+      if (declaration.name && !isAmbient(declaration)) add(declaration.name);
+  }
+  return names;
+}
+
+function isAssigned(name: ts.Identifier): boolean {
+  const { parent } = name;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
+    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+  if (!ts.isBinaryExpression(parent) || parent.left !== name) return false;
+  const { kind } = parent.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
+/**
+ * What the program reads of its page. A program that asks with `typeof` first runs without a page too, so it only gets
+ * one with `forPage`.
+ */
+export function pageReads(files: readonly ts.SourceFile[], checker: ts.TypeChecker, forPage: boolean): PageReads {
+  const own = scriptNames(files);
+  const symbols = new Map<string, ts.Symbol | undefined>();
+  /** The page's global `name`, unless the realm or the program has one. */
+  const symbolOf = (name: string): ts.Symbol | undefined => {
+    if (!symbols.has(name)) {
+      const global =
+        GLOBAL_VALUE_NAMES.has(name) || OF_CLOCK.has(name) || own.has(name)
+          ? undefined
+          : checker.resolveName(name, undefined, ts.SymbolFlags.Value, false);
+      const isOfPage = global?.declarations?.some(isDomDeclaration) === true;
+      // The program may declare the page's global once more.
+      const isShared = global?.declarations?.every((of) => isDomDeclaration(of) || isAmbient(of)) === true;
+      symbols.set(name, isOfPage && isShared ? global : undefined);
+    }
+    return symbols.get(name);
+  };
+  const assigned = new Set<string>();
+  /** A program reads a global once, so its value must stay the same object. */
+  const declarationOf = (name: string): ts.Declaration | undefined => {
+    const symbol = assigned.has(name) ? undefined : symbolOf(name);
+    const declaration = symbol?.declarations!.find((of) => isDomDeclaration(of) && !ts.isInterfaceDeclaration(of));
+    if (!declaration) return undefined;
+    const { flags } = checker.getTypeOfSymbolAtLocation(symbol!, declaration);
+    return flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection) ? declaration : undefined;
+  };
+
+  const warnings: PageWarning[] = [];
+  const reads: { readonly file: ts.SourceFile; readonly name: ts.Identifier }[] = [];
+  const visit = (file: ts.SourceFile, node: ts.Node): void => {
+    if (ts.isIdentifier(node) && symbolOf(node.text)) {
+      const { text: name, parent } = node;
+      if (ts.isPropertyAccessExpression(parent) && parent.expression.getText(file) === "globalThis")
+        warnings.push({ at: node, message: `The IR path does not support 'globalThis.${name}' yet. Write '${name}'.` });
+      else if (valueSymbol(node, checker) === symbolOf(name)) {
+        if (isAssigned(node)) {
+          assigned.add(name);
+          const message = `This assignment does not reach the page. Write 'window.${name}' for the page's '${name}'.`;
+          warnings.push({ at: node, message });
+        } else reads.push({ file, name: node });
+      }
+    }
+    ts.forEachChild(node, (child) => visit(file, child));
+  };
+  for (const file of files) visit(file, file);
+
+  const byFile = new Map<string, Set<string>>();
+  for (const { file, name } of reads.filter(({ name }) => declarationOf(name.text)))
+    byFile.set(file.fileName, (byFile.get(file.fileName) ?? new Set()).add(name.text));
+  const globals = new Set([...byFile.values()].flatMap((names) => [...names]));
+  const used = reads.filter(({ name }) => !ts.isTypeOfExpression(name.parent));
+  const [first] = used;
+  if (globals.size === 0 || !(forPage || used.some(({ name }) => globals.has(name.text) && !isGuarded(name)))) {
+    if (globals.size > 0 && first) {
+      const message =
+        `The program asks for '${first.name.text}' before it uses it, so it is compiled to run without a page. ` +
+        `The option platform: "web" gives it one.`;
+      warnings.push({ at: first.name, message });
+    }
+    return { files: byFile, globals, declarationOf, warnings };
+  }
+  for (const { name } of used.filter(({ name: { text } }) => !globals.has(text) && !assigned.has(text)))
+    warnings.push({
+      at: name,
+      message: `The IR path does not support '${name.text}' yet. Write 'window.${name.text}'.`,
+    });
+  const library = declarationOf([...globals][0]!)!.getSourceFile();
+  return { files: byFile, globals, declarationOf, library, warnings };
+}

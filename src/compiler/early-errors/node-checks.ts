@@ -8,6 +8,7 @@
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
 import { importPhase, isImportExpression } from "../../shared/import-calls.js";
+import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
@@ -1131,19 +1132,10 @@ on([ts.SyntaxKind.PrivateIdentifier], (ctx, node) => {
 // escapes, invalid modifiers, etc. that TS's semantic checker would
 // catch but we skip with skipSemanticDiagnostics in the worker pool.
 on([ts.SyntaxKind.RegularExpressionLiteral], (ctx, node) => {
-  if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
-    const text = (node as ts.RegularExpressionLiteral).text;
-    const lastSlash = text.lastIndexOf("/");
-    if (lastSlash > 0) {
-      const pattern = text.slice(1, lastSlash);
-      const flags = text.slice(lastSlash + 1);
-      try {
-        new RegExp(pattern, flags);
-      } catch {
-        ctx.addError(node, `Invalid regular expression: ${text}`);
-      }
-    }
-  }
+  if (!ts.isRegularExpressionLiteral(node)) return;
+  // An unterminated literal has its own parse error.
+  if (node.text.lastIndexOf("/") > 0 && !isValidRegExpLiteral(node.text))
+    ctx.addError(node, `Invalid regular expression: ${node.text}`);
 });
 
 // ── Class method named "constructor" restrictions ─────────────────

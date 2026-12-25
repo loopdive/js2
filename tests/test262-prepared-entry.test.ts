@@ -199,20 +199,17 @@ describe("Test262 strict prepared entry", () => {
     for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
-  it("preserves the real WASI startup refusal rather than inventing a start adapter", async () => {
+  it("starts a WASI program from `_start`, without a direct generator (#8920)", async () => {
     const forbidden = forbidDirectGenerators();
     const result = await compile("let value = 1; export function read(): number { return value; }", {
       ...options(),
       target: "wasi",
       backend: "wasmgc",
     });
-    expect(result.success).toBe(false);
-    const failure = requiredPreparedFailure(result);
-    expect(failure?.kind).toBe("unsupported");
-    if (failure?.kind !== "unsupported") throw new Error("mandatory located WASI startup refusal absent");
-    expect(failure.phase).toBe("acceptance");
-    expect(failure.failure.detail).toContain("startup adapter wasi-start-export is not materializable");
-    expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
+    expect(result.success, JSON.stringify(result.errors)).toBe(true);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource));
+    (exports._start as () => void)();
+    expect((exports.read as () => number)()).toBe(1);
     for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 

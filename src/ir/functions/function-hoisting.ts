@@ -14,8 +14,9 @@ import {
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
-import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
+import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
   isInWithBody,
   isVarDeclarationList,
@@ -348,73 +349,22 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
 }
 
 /**
- * B.3.3.1: a function declaration in a block, a `case`/`default` clause or (B.3.4) an `if` arm of sloppy function code
- * also assigns a var binding of its name when it is evaluated, unless that `var` would be an early error (a
- * `let`/`const`/`class` or block function of the name in an enclosing scope, a `for` head or a destructuring catch
- * parameter; a plain catch parameter allows it, B.3.5) or the name is a parameter's.
+ * B.3.3.1: whether a block function of function code also assigns a var binding of its name when it is evaluated. Not
+ * for `arguments`, whose binding is the entry's own.
  */
 export function annexBApplies(declaration: ts.FunctionDeclaration): boolean {
   const body = enclosingFunctionBody(declaration);
-  const name = declaration.name?.text;
-  const { parent } = declaration;
-  if (
-    body === undefined ||
-    name === undefined ||
-    name === "arguments" ||
-    declaration.asteriskToken !== undefined ||
-    ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async ||
-    !(ts.isBlock(parent) || ts.isCaseClause(parent) || ts.isDefaultClause(parent) || ts.isIfStatement(parent)) ||
-    parent === body ||
-    isStrictContext(parent)
-  )
-    return false;
-  const parameters = (body.parent as ts.FunctionLikeDeclaration).parameters;
-  if (parameters.some((parameter) => bindsName(parameter.name, name))) return false;
-  for (let scope: ts.Node = parent; scope !== body.parent; scope = scope.parent)
-    if (lexicallyDeclares(scope, name, scope === blockFunctionScope(declaration), body)) return false;
-  return true;
+  return (
+    body !== undefined &&
+    declaration.name?.text !== "arguments" &&
+    annexBBlockFunctions(body.parent).some((entry) => entry.declaration === declaration && entry.writesVar)
+  );
 }
 
 /** The node whose entry binds a block function: its block, `if` arm, or the case block of its clause. */
 export function blockFunctionScope(declaration: ts.FunctionDeclaration): ts.Node {
   const { parent } = declaration;
   return ts.isCaseClause(parent) || ts.isDefaultClause(parent) ? parent.parent : parent;
-}
-
-/**
- * Whether `scope` binds `name` lexically. A block function of the name is lexical in an enclosing block, not in the
- * declaration's own one (B.3.3.4 lets sloppy blocks repeat a function); the function body's own functions are vars.
- */
-function lexicallyDeclares(scope: ts.Node, name: string, own: boolean, body: ts.Node): boolean {
-  if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
-    const head = scope.initializer;
-    return head !== undefined && ts.isVariableDeclarationList(head) && !isVarDeclarationList(head) && binds(head, name);
-  }
-  if (ts.isCatchClause(scope)) {
-    const parameter = scope.variableDeclaration?.name;
-    return parameter !== undefined && !ts.isIdentifier(parameter) && bindsName(parameter, name);
-  }
-  const statements = ts.isBlock(scope)
-    ? scope.statements
-    : ts.isCaseBlock(scope)
-      ? scope.clauses.flatMap((clause) => [...clause.statements])
-      : [];
-  return statements.some(
-    (statement) =>
-      (ts.isVariableStatement(statement) &&
-        !isVarDeclarationList(statement.declarationList) &&
-        binds(statement.declarationList, name)) ||
-      (ts.isClassDeclaration(statement) && statement.name?.text === name) ||
-      (ts.isFunctionDeclaration(statement) && statement.name?.text === name && !own && scope !== body),
-  );
-}
-
-function binds(list: ts.VariableDeclarationList, name: string): boolean {
-  return list.declarations.some((declaration) => bindsName(declaration.name, name));
-}
-
-function bindsName(binding: ts.BindingName, name: string): boolean {
-  return [...collectPatternBindingNames(binding)].includes(name);
 }
 
 /**
@@ -490,7 +440,7 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
  * that gives a formal a value.
  */
 export function collectMutatedLetNames(
-  body: ts.ConciseBody | undefined,
+  body: ts.Node | undefined,
   prepared = false,
   resolver?: InPlaceResolver,
   parameters: readonly ts.ParameterDeclaration[] = [],

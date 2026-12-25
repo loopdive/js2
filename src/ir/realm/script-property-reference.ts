@@ -7,7 +7,9 @@
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
+import { memberReference } from "../dynamic/dynamic-member-keys.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import type { CarrierReference } from "../lowering/reference-forms.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { ts } from "../../ts-api.js";
@@ -33,6 +35,19 @@ export function scriptPropertyReference(id: ts.Identifier, cx: ScriptPropertyHos
   const reference = scriptProperty(id.text, cx);
   throwIfUnresolvable(id, reference, cx);
   return reference;
+}
+
+/** The reference `id` names, for a compound assignment or an update: a strict PutValue finds the property or throws. */
+export function updatedScriptProperty(id: ts.Identifier, cx: ScriptPropertyHost): CarrierReference {
+  const reference = scriptPropertyReference(id, cx);
+  const { read, write } = memberReference(cx.builder, reference);
+  return {
+    read,
+    write: (value) => {
+      if (!reference.sloppy) throwIfUnresolvable(id, reference, cx);
+      write(value);
+    },
+  };
 }
 
 /** The ReferenceError of `id` where no binding answers it: the global object lacks the property only a write creates. */

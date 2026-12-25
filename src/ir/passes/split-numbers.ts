@@ -17,7 +17,7 @@ import {
 } from "../core/nodes.js";
 import { I31_DIFFERENCE_MISS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-import { type Arm, CARRIER, F64, I32, type Parts, PartsCode, type Where } from "./number-parts.js";
+import { type Arm, BOOLEAN, CARRIER, F64, type Parts, PartsCode, type Where } from "./number-parts.js";
 
 /** The slots beside that of a split variable, which holds what is no number. */
 interface NumberSlots {
@@ -90,7 +90,7 @@ class NumberSplitter {
     const [raw, cond, rest] = [this.#code.fresh(), this.#code.fresh(), this.#code.fresh()];
     out.push(
       { ...instr, slotIndex: number, result: raw, resultType: F64 },
-      { ...instr, slotIndex: isNumber, result: cond, resultType: I32 },
+      { ...instr, slotIndex: isNumber, result: cond, resultType: BOOLEAN },
       { ...instr, result: rest },
     );
     this.#parts.set(instr.result!, { cond, side: "then", raw, rest, exact: true });
@@ -112,21 +112,21 @@ class NumberSplitter {
     const boxed = this.#homes.boxes.get(value);
     if (boxed !== undefined)
       return [
-        add(this.#code.constant({ kind: "i32", value: 1 }, I32, instr)),
+        add(this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, instr)),
         this.#names.get(boxed) ?? boxed,
         add(this.#code.constant({ kind: "null", ty: CARRIER }, CARRIER, instr)),
       ];
     const parts = this.#parts.get(value);
     if (parts?.exact) return [parts.cond, parts.raw, parts.rest];
     const rest = parts?.rest ?? value;
-    const test = this.#code.intrinsic("js.value.is_number", rest, I32, instr);
+    const test = this.#code.intrinsic("js.value.is_number", rest, instr);
     if (parts === undefined) {
       const cond = add(test);
       return [cond, add(this.#code.numberWhere(cond, rest, instr)), value];
     }
     const [isNumber, raw] = [this.#code.fresh(), this.#code.fresh()];
-    const yes = this.#code.constant({ kind: "i32", value: 1 }, I32, instr);
-    out.push(this.#code.choose(parts, yes, test, { result: isNumber, resultType: I32, site: instr.site }));
+    const yes = this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, instr);
+    out.push(this.#code.choose(parts, yes, test, { result: isNumber, resultType: BOOLEAN, site: instr.site }));
     const other = this.#code.numberWhere(isNumber, rest, instr);
     out.push(this.#code.choose(parts, [[], parts.raw], other, { result: raw, resultType: F64, site: instr.site }));
     return [isNumber, raw, rest];
@@ -139,10 +139,8 @@ class NumberSplitter {
       this.#names.set(instr.result!, isTest ? parts.cond : parts.raw);
       return;
     }
-    const number: Arm = isTest ? this.#code.constant({ kind: "i32", value: 1 }, I32, instr) : [[], parts.raw];
-    out.push(
-      this.#code.choose(parts, number, this.#code.intrinsic(instr.id, parts.rest, instr.resultType!, instr), instr),
-    );
+    const number: Arm = isTest ? this.#code.constant({ kind: "i32", value: 1 }, BOOLEAN, instr) : [[], parts.raw];
+    out.push(this.#code.choose(parts, number, this.#code.intrinsic(instr.id, parts.rest, instr), instr));
   }
 
   /** Boxes the numbers of the split values among `values` again, at the end of `out`: what each of these is then. */

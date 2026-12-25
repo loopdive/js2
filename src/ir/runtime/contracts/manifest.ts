@@ -733,6 +733,13 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bind-export",
   "js.object.is-export",
   "js.object.math-random",
+  "js.object.clock-now",
+  "js.object.agent-now",
+  "js.object.agent-wait",
+  "js.object.page-exchange",
+  "js.object.text-address",
+  "js.object.text-from-mailbox",
+  "js.object.text-to-mailbox",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -1031,6 +1038,13 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bind-export",
   "native.js.object.is-export",
   "native.js.object.math-random",
+  "native.js.object.clock-now",
+  "native.js.object.agent-now",
+  "native.js.object.agent-wait",
+  "native.js.object.page-exchange",
+  "native.js.object.text-address",
+  "native.js.object.text-from-mailbox",
+  "native.js.object.text-to-mailbox",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
