@@ -127,6 +127,11 @@ const OPERANDS = new Map<number, Operand[]>([
   [0xd6, ["u32"]],
 ]);
 
+/** block, loop, if, try and try_table: the instructions with a block type. */
+export const opensBlock = (op: number) => OPERANDS.get(op)?.[0] === "block";
+/** end, and the delegate that ends a try. */
+export const closesBlock = (op: number) => op === 0x0b || op === 0x18;
+
 /** 0xFB (GC) sub-opcodes 0..30; absent entries have no immediate. */
 const GC_OPERANDS = new Map<number, Operand[]>([
   [0, ["type"]],
@@ -157,11 +162,14 @@ const MISC_OPERANDS = new Map<number, Operand[]>([
   ...range(15, 17, ["u32"]),
 ]);
 
-// Vector operations emitted by the linear string scanner, including after O4.
+// Vector operations emitted by the linear string scanner, including after O4, and those wasm-opt makes of a copy or a
+// fill of 16 bytes.
 // Unlike the GC and misc tables, missing entries here must reject the module.
 const SIMD_OPERANDS = new Map<number, Operand[]>([
   [0x00, ["memarg"]], // v128.load
   [0x08, ["memarg"]], // v128.load16_splat
+  [0x0b, ["memarg"]], // v128.store
+  [0x0c, Array<Operand>(16).fill("byte")], // v128.const
   [0x1d, ["byte"]], // i64x2.extract_lane
   [0x2d, []], // i16x8.eq
   [0x4e, []], // v128.and

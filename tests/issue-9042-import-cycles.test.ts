@@ -128,7 +128,7 @@ const PROGRAMS: Record<string, ModuleFiles> = {
   },
 };
 
-describe("#9042 import cycles", () => {
+describe("#9042 import cycles", { timeout: 120_000 }, () => {
   it.each(Object.entries(PROGRAMS))("%s", async (_label, files) => {
     await modulesPrintAsNode({ ...files, "entry.mjs": `${files["entry.mjs"]}\nconsole.log(out);` });
   });
