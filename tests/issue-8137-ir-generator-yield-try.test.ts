@@ -76,6 +76,14 @@ describe("#8137 the state graph's handlers", () => {
     };
     expect(verifyIrAsyncPlan(broken).map((error) => error.code)).toContain("invalid-suspend");
   });
+
+  it("(#9499) refuses a handler that does not declare what its catch entry needs", () => {
+    const asyncPlan = plan(`function* g() { var x = 1; try { x = 2; yield x; } catch (e) { yield x; } }`);
+    const [caught] = asyncPlan.handlers;
+    expect(caught!.live.length).toBeGreaterThan(0);
+    const broken = { ...asyncPlan, handlers: [{ ...caught!, live: [] }] };
+    expect(verifyIrAsyncPlan(broken).map((error) => error.code)).toContain("liveness-mismatch");
+  });
 });
 
 describe("#8137 yield inside try on the Prepared path", () => {
