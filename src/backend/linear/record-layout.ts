@@ -117,6 +117,14 @@ export class Layouts {
     return layout;
   }
 
+  /** The fields of a record that can refer to an object. */
+  references(type: number): readonly { readonly type: ValType; readonly at: FieldLayout }[] {
+    const { fields } = this.record(type);
+    return this.#types
+      .record(type)
+      .fields.flatMap(({ type }, index) => (this.#types.isReference(type) ? [{ type, at: fields[index]! }] : []));
+  }
+
   #plan(type: number): RecordLayout {
     const role = this.#types.role(type);
     // Every string starts with its length, which is its only field of unknown form.

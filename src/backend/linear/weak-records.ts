@@ -4,9 +4,11 @@
 // refer to it lose their references, instead of making it stay as any other older object would.
 //
 // To find them, a cache that is written while a region is open joins the list of its type, once. The lists are emptied
-// when the next outermost region begins: whatever the caches refer to by then is older than any region to come.
+// when the next outermost region begins: whatever the caches refer to by then is older than any region to come. The
+// lists are walked only when a cache was written since the region began whose memory goes.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, i64, loop, op, set, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -34,12 +36,16 @@ export class WeakRecords {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
+  readonly #allocator: BumpAllocator;
   readonly #lists: ReadonlyMap<number, List>;
+  /** The global with the address that everything the caches in the lists refer to lies before. */
+  readonly #behind: number;
 
-  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts) {
+  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts, allocator: BumpAllocator) {
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
+    this.#allocator = allocator;
     const lists = types.objects().flatMap((type): List[] => {
       const { link } = types.definition(type).kind === "struct" ? layouts.record(type) : {};
       if (!link) return [];
@@ -47,6 +53,9 @@ export class WeakRecords {
       return [{ type, first, link }];
     });
     this.#lists = new Map(lists.map((list) => [list.type, list]));
+    this.#behind = lists.length
+      ? sink.addGlobal({ name: "__caches_behind", type: I32, mutable: true, init: [i32(0)] })
+      : -1;
   }
 
   /** The globals with the lists: they belong to the state of the program as its memory does. */
@@ -58,6 +67,7 @@ export class WeakRecords {
   written(type: number): Instr {
     const { first, link } = this.#lists.get(type)!;
     const body = (): Instr[] => [
+      ...[this.#allocator.top, { op: "global.set", index: this.#behind } as const],
       ...[get(0), ...load(link), when([op("return")])],
       ...[get(0), { op: "global.get", index: first } as const, ...store(link)],
       ...[get(0), { op: "global.set", index: first } as const],
@@ -67,12 +77,10 @@ export class WeakRecords {
 
   /** `[] -> []`: the memory from the address `start` pushes on goes, so no cache may refer to it. */
   forget(start: readonly Instr[]): Instr[] {
-    return [...this.#lists.values()].flatMap((list) => {
+    if (!this.#lists.size) return [];
+    const walks = [...this.#lists.values()].flatMap((list) => {
       const [from, record, next] = [0, 1, 2];
-      const { fields } = this.#layouts.record(list.type);
-      const references = this.#types
-        .record(list.type)
-        .fields.flatMap(({ type }, index) => (this.#types.isReference(type) ? [{ type, at: fields[index]! }] : []));
+      const references = this.#layouts.references(list.type);
       const goes = references.flatMap(({ type, at }) => [
         ...[get(record), ...load(at), ...addressOf(type, this.#sink, this.#types), get(from), op("i32.ge_u")],
         op("i32.or"),
@@ -82,6 +90,11 @@ export class WeakRecords {
       const body = (): Instr[] => this.#each(list, record, next, [i32(0), ...goes, when(clear)]);
       return [...start, call(this.#sink.helper(`__cache_forget_${list.type}`, [I32], [], [I32, I32], body))];
     });
+    const behind = this.#behind;
+    return [
+      ...[{ op: "global.get", index: behind } as const, ...start, op("i32.gt_u")],
+      when([...walks, ...start, { op: "global.set", index: behind }]),
+    ];
   }
 
   /** `[] -> []`: empties the lists. */
