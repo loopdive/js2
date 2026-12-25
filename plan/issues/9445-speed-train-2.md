@@ -104,3 +104,5 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
 - `prepared-in-operator`: `"__proto__" in object` is answered now, as Node does. The row expected the refusal.
 - **#9488, #9469 and #9486** are merged in at their heads. Temporary records (#9239) go through the same two
   helpers as the records of more than 999 fields, and a region forgets its weak caches before its free records.
+- **#9478, #9414 and #9476**: `keyPathReaches` of #9478 is in `unmodelled-keys.ts` now. #9414 and #9469 both added the role `cache`; it is
+  one role with both rules. #9414 knew arrays only: of a record it empties the references and leaves the numbers.
