@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9263) Libraries that are compiled once and kept, for development builds: a program on one skips compiling it, and
+// carries the whole of it and of the runtime.
+
+import { type CompiledLibrary, decodeLibrary } from "../compiler/program-library.js";
+import { compileRealmLibrary } from "../test262/compile-realm-library.js";
+
+/** Compiled libraries by the texts they come from. A store may forget. */
+export interface LibraryStore {
+  read(text: string): Uint8Array | undefined;
+  write(text: string, compiled: Uint8Array): void;
+}
+
+let store: LibraryStore | undefined;
+
+/** One store for all compiles of this process; without one, no program is put on a compiled library. */
+export function useLibraryStore(next: LibraryStore | undefined): void {
+  store = next;
+}
+
+/** A damaged file is no answer: the library is compiled again and written over it. */
+function decoded(compiled: Uint8Array | undefined): CompiledLibrary | undefined {
+  try {
+    return compiled && decodeLibrary(compiled);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The library of the Module `text`, compiled now unless the store has it; undefined without a store. */
+export async function compiledLibrary(text: string): Promise<CompiledLibrary | undefined> {
+  if (!store) return undefined;
+  const known = decoded(store.read(text));
+  if (known) return known;
+  const compiled = await compileRealmLibrary(text);
+  store.write(text, compiled);
+  return decodeLibrary(compiled);
+}

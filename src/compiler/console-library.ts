@@ -7,6 +7,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import type { AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 import { CONSOLE_ABORT_PREFIX } from "../ir/program/dynamic-console.js";
+import type { RealmLibrary } from "../ir/realm-library/demand.js";
 import { ownSources } from "../ir/realm-library/program-parts.js";
 import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import {
@@ -56,14 +57,18 @@ function holds(sources: readonly ts.SourceFile[], isSought: (node: ts.Node) => b
   return sources.some(visit);
 }
 
+export const CONSOLE_LIBRARY: RealmLibrary = { name: "console", globals: [], members: CONSOLE_METHODS };
+
+const libraryText = (parts: readonly string[]): string =>
+  `${[CONSOLE_INSPECTION, ...parts, CONSOLE_OUTPUT].join("")}export {};\n`;
+
+/** (#9263) The library with every part, for programs that are not known when it is compiled. */
+export const WHOLE_CONSOLE = libraryText(PARTS.map(([text]) => text));
+
 /** The library for an analysed program that was compiled to `sites`; undefined where that prints all it can print. */
 export function consoleLibrary(sites: readonly AbortSiteRow[], ast: MultiTypedAST): SourceSupply | undefined {
   if (!mayPrintMore(sites, ast)) return undefined;
   const sources = ownSources(ast.sourceFiles);
   const parts = PARTS.filter(([, isNeededBy]) => holds(sources, isNeededBy)).map(([text]) => text);
-  return {
-    library: { name: "console", globals: [], members: CONSOLE_METHODS },
-    kind: "source",
-    text: `${[CONSOLE_INSPECTION, ...parts, CONSOLE_OUTPUT].join("")}export {};\n`,
-  };
+  return { library: CONSOLE_LIBRARY, kind: "source", text: libraryText(parts) };
 }

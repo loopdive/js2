@@ -11,13 +11,18 @@ import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../c
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { requestedCompileTarget } from "../target-profile.js";
-import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
+import {
+  compileMulti,
+  requiredPreparedUnsupportedCode,
+  type Test262CompileOptions,
+} from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
 import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { compileOnConsole } from "./on-compiled-console.js";
 import { otherResults } from "./result-types.js";
 
 export interface IrPathProgram {
@@ -147,18 +152,21 @@ export async function compileOnIrPath(program: IrPathProgram, options: CompileOp
   const targets = programExports(ast, options);
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const entry = ts.isExternalModule(ast.entryFile) ? addBridge(javaScript, targets, ast) : javaScript.entry;
-  const result = await compileMulti(
-    javaScript.files,
-    entry,
-    {
-      allowJs: true,
-      ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
-      ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
-      wholeProgram: { kind: "prepared-program-required", version: 1 },
-      unsupportedCode: "throw",
-    },
-    (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
-  );
+  const compileWith = (more: Partial<Test262CompileOptions>) =>
+    compileMulti(
+      javaScript.files,
+      entry,
+      {
+        allowJs: true,
+        ...Object.fromEntries(FORWARDED.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]]))),
+        ...(javaScript.resolutions ? { projectResolutions: javaScript.resolutions } : {}),
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        unsupportedCode: "throw",
+        ...more,
+      },
+      (place) => (isBridgeFile(place.file) ? {} : javaScript.locate(place)),
+    );
+  const result = (await compileOnConsole(ast, compileWith)) ?? (await compileWith({}));
   const own: CompileResult = {
     ...result,
     errors: [

@@ -4,6 +4,7 @@ import * as nodeModule from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import { openCacheDirectory } from "./cli-cache-directory.js";
 import { openFunctionStore } from "./cli-function-store.js";
 import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
@@ -146,6 +147,9 @@ Options:
                     With --ir it also keeps the optimized functions of this
                     build, and later builds link them instead of making them
                     again. The output is the same with and without it.
+                    With --ir and -O0, a program that prints objects is
+                    also linked to one compiled console library: a much
+                    quicker build, a file of about 3 MB and no .wat.
   --emulate <env>   Emulate a host runtime's globals so they type-check without
                     @types/node. 'node' = ambient process/etc.; 'none' = off.
                     Auto-enabled (type-level only) when the source imports a
@@ -495,7 +499,14 @@ const compileOptions = {
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
 
-if (ir && packageCacheDir) useFunctionStore(openFunctionStore(packageCacheDir));
+if (ir && packageCacheDir) {
+  useFunctionStore(openFunctionStore(packageCacheDir));
+  // (#9263) A development build, whose size does not count, goes on finished libraries. They have no text form.
+  if (optimize === false && !watOnly) {
+    const { useLibraryStore } = await import("./ir-option/compiled-library-store.js");
+    useLibraryStore(openCacheDirectory(packageCacheDir, "libraries"));
+  }
+}
 
 // #2771 — a single-file `compile()` reads exactly ONE file and strips every
 // import, so an entry that imports a relative `./helper` module leaves those
@@ -622,7 +633,7 @@ if (emitWasm) {
   emittedWasmPath = wasmPath;
 }
 
-if (emitWat) {
+if (emitWat && result.wat !== "") {
   const watPath = resolve(dir, `${name}.wat`);
   writeFileSync(watPath, result.wat);
   console.log(`${watPath}  (${result.wat.length} chars)`);
