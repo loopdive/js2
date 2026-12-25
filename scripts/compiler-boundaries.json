@@ -16602,6 +16602,14 @@
       "nextBoundary": "The pass only reads clean analysis and core modules. It becomes an ir-passes root together with narrow-integers.ts, which follows it."
     },
     {
+      "path": "src/ir/passes/integer-math.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "9320",
+      "nextBoundary": "The pass only reads clean analysis and core modules. It becomes an ir-passes root together with divide-integers.ts, which it runs with."
+    },
+    {
       "path": "src/ir/passes/math-operators.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

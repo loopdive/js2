@@ -122,7 +122,7 @@ export class WordValues {
     const { result } = instr;
     if (result === null || this.isReadAsNumber(result)) return false;
     if (this.divisorOf(result) !== undefined) return true;
-    return isMagnitude(instr) && !this.answers.has(result) && this.usersOf(result).every(this.isTest);
+    return isMagnitude(instr) && !this.answers.has(result) && this.usersOf(result).every(this.operations.isTruthTest);
   }
 
   // The questions below look for a reason against the word, so a cycle of variables that no reason enters has words.
@@ -203,13 +203,10 @@ export class WordValues {
   private takesWord(user: IrInstr, number: IrValueId): boolean {
     if (!this.takesNumber(user, number)) return true;
     if (user.result === null) return false;
-    if (isMagnitude(user)) return this.usersOf(user.result).some(this.isTest);
+    if (isMagnitude(user)) return this.usersOf(user.result).some(this.operations.isTruthTest);
     const isQuotient = this.divisorOf(user.result) !== undefined;
     return isQuotient && this.usersOf(user.result).some((own) => !this.takesNumber(own, user.result!));
   }
-
-  private readonly isTest = (user: IrInstr): boolean =>
-    user.kind === "binary" && this.operations.testedNumber(user) !== undefined;
 
   private usersOf(value: IrValueId): readonly IrInstr[] {
     return this.uses.users.get(value) ?? [];

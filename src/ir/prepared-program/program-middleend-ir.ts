@@ -23,6 +23,7 @@ import { hoistInvariants } from "../passes/hoist-invariants.js";
 import { slotsToValues } from "../passes/slots-to-values.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
+import { mathOfIntegers } from "../passes/integer-math.js";
 import { mathToOperators } from "../passes/math-operators.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
@@ -173,7 +174,8 @@ export function optimizePreparedIrProgramIr(
   const folded = planned.map((fn) => splitTestedValues(mathToOperators(foldIntoArms(readFlatStrings(fn)))));
   const foldedRanges = new ProgramRanges(folded);
   const functions = mapArray(folded, (fn) => {
-    const divided = divideIntegers(fn, foldedRanges.rangesOf(fn));
+    const integers = foldedRanges.rangesOf(fn);
+    const divided = divideIntegers(mathOfIntegers(fn, integers), integers);
     return divided === fn ? fn : hygiene(divided);
   });
   const ranges = functions === folded ? foldedRanges : new ProgramRanges(functions);

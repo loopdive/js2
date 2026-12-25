@@ -48,6 +48,8 @@ export class WordOperations {
     const isZero = bound?.kind === "const" && bound.value.kind === "f64" && bound.value.value === 0;
     return isZero && this.isInWord(magnitude.rand) ? magnitude.rand : undefined;
   }
+
+  readonly isTruthTest = (instr: IrInstr): boolean => instr.kind === "binary" && this.testedNumber(instr) !== undefined;
 }
 
 export const isMagnitude = (instr: IrInstr): instr is IrInstrUnary => instr.kind === "unary" && instr.op === "f64.abs";
