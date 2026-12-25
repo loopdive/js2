@@ -6,6 +6,7 @@
  * algorithm but (#8927) Error.captureStackTrace, where the program names it: its call aborts, "call through a value of a
  * built-in the realm cannot call".
  */
+import { INTL_ID, INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
   callable,
@@ -93,6 +94,8 @@ export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...["%AsyncIteratorPrototype%", "%AsyncGeneratorPrototype%", "%AsyncGeneratorFunction.prototype%"],
   "%AsyncFunction.prototype%",
+  INTL_ID,
+  ...INTL_SERVICES.flatMap(({ name }) => [`%${intlServicePath(name)}%`, `%${intlServicePath(name)}.prototype%`]),
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
 ]);
