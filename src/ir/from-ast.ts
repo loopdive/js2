@@ -3547,12 +3547,13 @@ type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 /** A leaf binds as its declaration binds a name; a `var` one bound at its function's entry assigns that binding. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
-    if (hoisting.matchingVarBinding(leaf, cx.scope))
-      return assignmentTargetReference(leaf.name, cx)(boxDynamicStoreOperand(value, leaf.name, cx));
-    if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
+    const boxed = () => boxDynamicStoreOperand(value, leaf.name, cx);
+    if (hoisting.matchingVarBinding(leaf, cx.scope)) return assignmentTargetReference(leaf.name, cx)(boxed());
+    if (initializeEntryLexical(leaf, boxed, cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
-    bindLocalName(leaf, leaf.name.text, value, isConst, cx);
+    const widenDynamic = widensLocalToDynamic(leaf, cx.resolver);
+    bindLocalName(leaf, leaf.name.text, widenDynamic ? boxed() : value, isConst, cx, { widenDynamic });
   };
 }
 
@@ -4064,9 +4065,8 @@ function bindLocalName(
       );
       cx.builder.emitSlotWrite(slotIndex, value);
       if (promoteI32Slot) {
-        // (#3741) The Wasm slot is i32; the BINDING's logical type stays f64
-        // so every identifier read produces the same f64-typed SSA value it
-        // did before the promotion (invariant R — `readSlot`).
+        // (#3741) The Wasm slot is i32; the binding's logical type stays f64, so every identifier read produces the
+        // same f64-typed SSA value as before the promotion (invariant R — `readSlot`).
         cx.scope.set(name, { kind: "slot", slotIndex, type: IR_F64, i32Storage: true });
         return;
       }

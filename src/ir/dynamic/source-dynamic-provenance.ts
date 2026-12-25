@@ -55,7 +55,7 @@ import {
 } from "../modules/module-bindings.js";
 import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { bigIntValues } from "./bigint-values.js";
-import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { createdWith, isUnannotated, type LocalDeclaration, sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
 import { remembered } from "./remembered-answers.js";
@@ -109,7 +109,7 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess, StringMet
   /** (#8378) The resolver's `mayAnswerBigInt`, for a program that holds BigInts. */
   readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
-  readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
+  readonly localNeedsDynamicCarrier: (declaration: LocalDeclaration) => boolean;
   /** (#8369) The program's number vectors: the array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
   /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
@@ -222,12 +222,9 @@ function provenanceWith(
   const mayCarry = solved((declaration: IrModuleBindingDeclaration | ts.FunctionDeclaration): boolean => {
     if (ts.isFunctionDeclaration(declaration)) return resultIsDynamic(declaration, carries);
     if (!isLocal(declaration)) return classify(declaration) === "dynamic";
-    return (
-      syntacticAnnotation(declaration) === undefined &&
-      (locals.widened(declaration) ||
-        declaration.initializer === undefined ||
-        walk(declaration.initializer, "may-carry"))
-    );
+    if (!isUnannotated(declaration)) return false;
+    const initializer = createdWith(declaration);
+    return initializer === undefined || locals.widened(declaration) || walk(initializer, "may-carry");
   });
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   // The resolver's question, never asked inside the fixpoint: every answer it rests on is settled.
@@ -246,7 +243,8 @@ function provenanceWith(
     // annotation, and the flow rule checks every argument against it. (#7354 W2) A JSDoc-tagged one is not: the
     // parameter contract says whether it holds the dynamic value, (#8049) a closure's as a declaration's.
     if (ts.isParameter(declaration)) return parameterIsDynamic(declaration.parent, declaration);
-    if (!ts.isVariableDeclaration(declaration)) return true;
+    const isLocalLeaf = ts.isBindingElement(declaration) && isLocal(declaration);
+    if (!ts.isVariableDeclaration(declaration) && !isLocalLeaf) return true;
     if (question === "may-carry" && isRealmObject(checker, declaration)) return true;
     // A module-init global holds the dynamic value where the classifier gives it the dynamic home: a `var`, (#8433) a
     // `let` or `const`, (#7372) a `var` nested in top-level code. Any other variable is a local.
@@ -414,7 +412,7 @@ function provenanceWith(
     isTypedGlobal: (declaration) =>
       isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && !mayCarry(declaration),
   });
-  const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
+  const localNeedsDynamicCarrier = (declaration: LocalDeclaration): boolean =>
     isLocal(declaration) && locals.widened(declaration);
   const objectAccess = prepareOrdinaryObjectAccessResolver(checker, sourceFiles, {
     carries,
@@ -502,8 +500,8 @@ function isTopLevelFunction(declaration: ts.Node): declaration is ts.FunctionDec
 }
 
 /** A variable of a function or a block, not a module-init global. */
-function isLocal(declaration: IrModuleBindingDeclaration): declaration is ts.VariableDeclaration {
-  return ts.isVariableDeclaration(declaration) && !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads");
+function isLocal(declaration: IrModuleBindingDeclaration): declaration is LocalDeclaration {
+  return !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads");
 }
 
 /**
@@ -513,7 +511,7 @@ function isLocal(declaration: IrModuleBindingDeclaration): declaration is ts.Var
 const namesTypedArray = (name: string): boolean => isTypedArrayFamily(realmConstructorId(name)?.family);
 
 /** (#9264) Whether `declaration` is a global that holds an object of the realm (`Map`), not a number (`NaN`). */
-const isRealmObject = (checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean =>
+const isRealmObject = (checker: ts.TypeChecker, declaration: LocalDeclaration): boolean =>
   declaration.getSourceFile().isDeclarationFile &&
   (checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.Object) !== 0;
 

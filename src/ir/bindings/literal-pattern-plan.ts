@@ -81,14 +81,24 @@ export function planLiteralPattern(pattern: ts.BindingPattern, source: ts.Expres
 /** What a leaf binds: an expression (its source position or its default), `undefined`, or an array's length. */
 export type LiteralLeafSource = ts.Expression | "undefined" | "length";
 
+type LeafSources = Map<ts.BindingElement, LiteralLeafSource>;
+
+const declarationLeafSources = new WeakMap<ts.VariableDeclaration, LeafSources>();
+
 /** The source of `leaf` when its declaration takes the literal plan; undefined otherwise. */
 export function literalLeafSource(leaf: ts.BindingElement): LiteralLeafSource | undefined {
   const declaration = patternRootDeclaration(leaf);
   if (!ts.isVariableDeclaration(declaration) || !declaration.initializer || ts.isIdentifier(declaration.name)) {
     return undefined;
   }
-  const plan = planLiteralPattern(declaration.name, declaration.initializer);
-  return plan ? sourceOfLeaf(plan, leaf) : undefined;
+  let sources = declarationLeafSources.get(declaration);
+  if (sources === undefined) {
+    sources = new Map();
+    const plan = planLiteralPattern(declaration.name, declaration.initializer);
+    if (plan) collectLeafSources(plan, sources);
+    declarationLeafSources.set(declaration, sources);
+  }
+  return sources.get(leaf);
 }
 
 /**
@@ -118,20 +128,16 @@ export function patternLeafReadsElement(
   return readsElement;
 }
 
-function sourceOfLeaf(plan: PatternPlan, leaf: ts.BindingElement): LiteralLeafSource | undefined {
+function collectLeafSources(plan: PatternPlan, sources: LeafSources): void {
   for (const step of plan.steps) {
-    if (step.kind === "nested") {
-      const nested = sourceOfLeaf(step.plan, leaf);
-      if (nested !== undefined) return nested;
-    } else if (step.kind === "default" && step.leaf === leaf) {
-      return step.initializer;
-    } else if (step.kind === "bind" && step.leaf === leaf) {
-      const value = step.value;
-      if (value.kind === "read") return value.read;
-      return value.kind === "evaluated" ? plan.evaluations[value.index] : value.kind;
+    if (step.kind === "nested") collectLeafSources(step.plan, sources);
+    else if (step.kind === "default") sources.set(step.leaf, step.initializer);
+    else if (step.kind === "bind") {
+      const { value } = step;
+      if (value.kind === "evaluated") sources.set(step.leaf, plan.evaluations[value.index]!);
+      else sources.set(step.leaf, value.kind === "read" ? value.read : value.kind);
     }
   }
-  return undefined;
 }
 
 const programsBindingUndefined = new WeakMap<ts.SourceFile, boolean>();
