@@ -77,7 +77,7 @@ function parseArgs(argv) {
 
   if (!args.input || !args.output) {
     console.error(
-      "Usage: node scripts/build-test262-report.mjs --input <results.jsonl> --output <report.json> [--include-proposals] [--target standalone] [--file-editions <file-editions.json>] [--max-unclassified-root-causes N]",
+      "Usage: node scripts/build-test262-report.mjs --input <results.jsonl> --output <report.json> [--include-proposals] [--target standalone|linear] [--file-editions <file-editions.json>] [--max-unclassified-root-causes N]",
     );
     process.exit(1);
   }
@@ -106,6 +106,9 @@ function createCounts() {
   };
 }
 
+/** The lanes whose programs run without a JavaScript host: WasmGC (`standalone`) and linear memory. */
+const isHostFree = (target) => target === "standalone" || target === "linear";
+
 function buildSummary(counter, target) {
   const hostFreePass = counter.host_free_pass ?? 0;
   return {
@@ -118,7 +121,7 @@ function buildSummary(counter, target) {
     compilable: counter.pass + counter.fail,
     host_free_pass: hostFreePass,
     // Raw host-satisfied passes have no standalone meaning and are omitted.
-    ...(target === "standalone" ? {} : { leaky_pass: (counter.pass ?? 0) - hostFreePass }),
+    ...(isHostFree(target) ? {} : { leaky_pass: (counter.pass ?? 0) - hostFreePass }),
     ir_only_pass: counter.ir_only_pass ?? 0,
     ir_measured: counter.ir_measured ?? 0,
     // Separate percentage: fallback-free passes over ALL tests, not over
@@ -134,12 +137,12 @@ function inferTarget(args) {
 }
 
 function normalizeStandaloneVerdict(record, target) {
-  if (target !== "standalone" || record.status !== "pass") return record;
+  if (!isHostFree(target) || record.status !== "pass") return record;
   const imports = Array.isArray(record.imports) ? record.imports : [];
   if (imports.length === 0 && !record.host_import_leak_class) return record;
 
   const leaked = imports.length > 0 ? imports.join(", ") : record.host_import_leak_class;
-  const error = `standalone target emitted host imports: ${leaked} (#2961)`;
+  const error = `${target} target emitted host imports: ${leaked} (#2961)`;
   return {
     ...record,
     status: "compile_error",
@@ -1202,7 +1205,7 @@ async function main() {
     if (status === "skip" && record.error) {
       skipReasons.set(record.error, (skipReasons.get(record.error) ?? 0) + 1);
     }
-    if (target === "standalone" && status !== "pass" && status !== "skip") {
+    if (isHostFree(target) && status !== "pass" && status !== "skip") {
       rootCauseRecords.push(record);
     }
   }
@@ -1287,7 +1290,7 @@ async function main() {
     skip_reasons: Object.fromEntries([...skipReasons.entries()].sort(([a], [b]) => a.localeCompare(b))),
   };
 
-  if (target === "standalone") {
+  if (isHostFree(target)) {
     report.root_cause_map = buildStandaloneRootCauseMap(
       rootCauseRecords,
       args.maxUnclassifiedRootCauses,
@@ -1298,7 +1301,7 @@ async function main() {
   writeFileSync(args.output, JSON.stringify(report, null, 2));
 
   if (
-    target === "standalone" &&
+    isHostFree(target) &&
     args.maxUnclassifiedRootCauses !== undefined &&
     report.root_cause_map.unclassified.count > args.maxUnclassifiedRootCauses
   ) {
@@ -1315,7 +1318,7 @@ async function main() {
   // report and avoids the indirection of "fetch report.json then read
   // .categories". Same schema as `report.categories`.
   const outputDir = args.output.replace(/[^/\\]+$/, "");
-  const categoryPrefix = target === "standalone" ? "test262-standalone" : "test262";
+  const categoryPrefix = isHostFree(target) ? "test262-standalone" : "test262";
   const categoriesFile = `${categoryPrefix}${report.compilerPath === "ir" ? "-ir" : ""}-categories.json`;
   const categoriesPath = outputDir + categoriesFile;
   const categoriesPayload = {

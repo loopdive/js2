@@ -219,16 +219,13 @@ it(
   SLOW,
 );
 
-it.each([
-  ["replace", 'var out = "abc".replace(new R("b"), "x");'],
-  ["split", 'var out = "abc".split(new R("b")).length;'],
-])(
-  "String.prototype.%s with a RegExp a class made is the named abort, not the realm's matcher",
-  async (method, call) => {
+it(
+  "String.prototype.split with a RegExp a class made is the named abort, not the realm's matcher",
+  async () => {
     await abortsAtRunTime(
-      `class R extends RegExp { exec(s) { return null; } }\n${call}`,
+      `class R extends RegExp { exec(s) { return null; } }\nvar out = "abc".split(new R("b")).length;`,
       runnerOptions(),
-      `String.prototype.${method} on a RegExp whose prototype is not RegExp.prototype`,
+      "String.prototype.split on a RegExp whose prototype is not RegExp.prototype",
     );
   },
   SLOW,

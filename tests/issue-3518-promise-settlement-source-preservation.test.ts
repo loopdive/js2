@@ -631,7 +631,7 @@ function validateExecution(fixture: Fixture, ex: any, index: number) {
     assert.deepEqual(ex.value, {
       exitCode: fixture.expected,
       stdout: "",
-      stderr: fixture.expected === 1 ? "Unhandled promise rejection\n" : "",
+      stderr: fixture.expected === 1 ? "Unhandled promise rejection: Error: x\n" : "",
       reportLines: fixture.expected,
     });
     return;

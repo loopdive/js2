@@ -27,6 +27,7 @@
 // `--check` re-compiles and reports whether the committed artifact is stale
 // without writing anything.
 
+import "./lib/direct-path.mjs";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

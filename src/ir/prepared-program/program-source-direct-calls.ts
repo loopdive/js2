@@ -66,7 +66,8 @@ function unsupported(detail: string): never {
 /**
  * Every direct call of the program: the call graph's `uses`, then every call of a top-level function by name in
  * top-level code, in the closures of every unit and (#7840) in a class member's body, under the terminal unit that
- * lowers it (`diagnostic.active` names the unit being planned).
+ * lowers it (`diagnostic.active` names the unit being planned). `startupSources` run in this order, the `deferred`
+ * modules after them.
  */
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
@@ -79,6 +80,8 @@ export function prepareSourceDirectCalls(
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
   contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues">,
   diagnostic: IrPlanningDiagnosticOwner,
+  startupSources: readonly ts.SourceFile[],
+  deferred: ReadonlySet<ts.SourceFile>,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
   const { codeStrictness } = contracts;
@@ -108,12 +111,20 @@ export function prepareSourceDirectCalls(
     });
   }
   const callableResolver = makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identity);
+  // (#9203) A Script makes its functions when it starts (§16.1.7), so code that may run before has no such name.
+  const earlierScriptFunction = (callee: ts.Identifier) => {
+    const target = callableResolver.resolveScriptFunctionTarget(callee);
+    const holder = target ? startupSources.indexOf(target.declaration.getSourceFile()) : -1;
+    const caller = callee.getSourceFile();
+    return holder >= 0 && (deferred.has(caller) || startupSources.indexOf(caller) > holder) ? target : undefined;
+  };
   const plan = (ownerUnitId: IrUnitId, call: ts.CallExpression): void => {
     if (directCalls.has(call) || call.questionDotToken) return;
     const callee = call.expression;
     const target = ts.isIdentifier(callee)
       ? (callableResolver.resolveImportedFunctionTarget(callee) ??
-        callableResolver.resolveTopLevelFunctionValueTarget(callee))
+        callableResolver.resolveTopLevelFunctionValueTarget(callee) ??
+        earlierScriptFunction(callee))
       : ts.isPropertyAccessExpression(callee)
         ? resolveNamespaceMemberFunctionTarget(moduleExports, identity, callee)
         : undefined;
