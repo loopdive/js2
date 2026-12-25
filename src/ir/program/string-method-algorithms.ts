@@ -150,7 +150,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // (#9135) `dynamic-string-pad.ts`.
   padStart: { algorithm: pad(true), answer: "string" },
   padEnd: { algorithm: pad(false), answer: "string" },
-  // (#8903) `string-comparisons.ts`, `dynamic-string-normalize.ts`.
+  // (#8903, #9164) `string-comparisons.ts`, `dynamic-string-normalize.ts`.
   localeCompare: { algorithm: localeCompare },
   normalize: { algorithm: normalize, answer: "string" },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).

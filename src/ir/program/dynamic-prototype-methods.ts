@@ -51,7 +51,7 @@ import { DATE_FIELD_METHODS, DATE_TO_JSON } from "../../shared/contracts/date-co
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
-import { numberPredicate } from "./dynamic-number-predicates.js";
+import { globalNumberPredicate, numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -198,7 +198,12 @@ import {
 } from "../../runtime/contracts/realm-error-family.js";
 import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
-import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_NUMBER_PREDICATES,
+  REGEXP_ESCAPE_ID,
+  REGEXP_ESCAPE_METHOD,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { regexpEscape } from "./regexp-escape.js";
 
 /**
@@ -547,11 +552,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
-    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`), (#9162) isNaN and isFinite.
     ...(holdsFamily(program, "globalFunction")
-      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
-          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
-        )
+      ? [
+          ...HELD_STRING_FUNCTION_NAMES.map((name) =>
+            identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+          ),
+          ...GLOBAL_NUMBER_PREDICATES.map((name) =>
+            identityRung(GLOBAL_FUNCTION_IDS.get(name)!, globalNumberPredicate(name), { name, thisless: true }),
+          ),
+        ]
       : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")

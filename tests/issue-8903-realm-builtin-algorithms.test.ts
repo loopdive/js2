@@ -150,7 +150,7 @@ it.each([
   [
     "normalize of a string the form may change",
     `var out = "A\\u030a".normalize("NFC");`,
-    "String.prototype.normalize of a string a normalization form may change",
+    "normalize of a text the form may change: the realm has no tables",
   ],
   ...[
     ["\\u00e9", "e\\u0301"],
