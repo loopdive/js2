@@ -15,6 +15,10 @@ function data(object, key) {
   return field.value;
 }
 
+const PREPARED_TARGETS = new Set(["standalone", "wasi", "linear"]);
+/** The compiler's own rule (src/target-profile.ts): the target names the backend. */
+const backendOf = (target) => (target === "linear" ? "linear" : "wasmgc");
+
 /** Capture exact demand before any caller option copying/getter evaluation. */
 export function capturePreparedJobRequest(options, targetOverride) {
   if (options === undefined) return undefined;
@@ -35,11 +39,11 @@ export function capturePreparedJobRequest(options, targetOverride) {
     fields.version.value !== 1
   )
     fail("unknown request shape/version");
-  const selectedBackend = data(options, "backend");
-  const backend = selectedBackend === undefined ? "wasmgc" : selectedBackend;
   const target = targetOverride !== undefined ? targetOverride : data(options, "target");
-  if (backend !== "wasmgc" && backend !== "linear") fail("unknown native backend");
-  if (target !== "standalone" && target !== "wasi") fail("required native target is unavailable");
+  const backend = backendOf(target);
+  const selectedBackend = data(options, "backend");
+  if (selectedBackend !== undefined && selectedBackend !== backend) fail("backend contradicts the target");
+  if (!PREPARED_TARGETS.has(target)) fail("required native target is unavailable");
   return Object.freeze({
     wholeProgram: Object.freeze({ kind: "prepared-program-required", version: 1 }),
     backend,
@@ -86,7 +90,8 @@ export function observePreparedJobResult(compiler, result, request, source, jobI
   if (typeof compiler.requiredPreparedEmission !== "function") fail("compiler bundle lacks actual emission reporter");
   const emitted = compiler.requiredPreparedEmission(result);
   if (!emitted) fail("result is not an actual required Prepared emission");
-  if (emitted.target !== request.target || emitted.backend !== request.backend) fail("actual emission profile differs");
+  if (emitted.requestedTarget !== request.target || emitted.backend !== request.backend)
+    fail("actual emission profile differs");
   if (result.success !== true || !(result.binary instanceof Uint8Array) || result.binary.byteLength === 0)
     fail("actual successful binary missing");
   if (
@@ -103,7 +108,7 @@ export function observePreparedJobResult(compiler, result, request, source, jobI
     jobId,
     workerPid,
     backend: emitted.backend,
-    target: emitted.target,
+    target: emitted.requestedTarget,
     sourceSha256: hash(source),
     binarySha256: hash(result.binary),
     binaryBytes: result.binary.byteLength,
@@ -161,7 +166,8 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
   )
     fail("same actual engine product is not owned");
   const base = observed.base;
-  if (base.target !== request.target || base.backend !== request.backend) fail("actual execution profile differs");
+  if (base.requestedTarget !== request.target || base.backend !== request.backend)
+    fail("actual execution profile differs");
   if (
     !Array.isArray(base.units.sources) ||
     !base.units.sources.length ||
@@ -189,7 +195,7 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     jobId,
     workerPid,
     backend: base.backend,
-    target: base.target,
+    target: base.requestedTarget,
     sourceSha256: hash(source),
     binaryBytes: observed.binaryBytes,
     emittedUnits: base.units.emitted.length,
@@ -345,8 +351,8 @@ function frontendAssociation(request, source, jobId, workerPid, expectation) {
     workerPid <= 0 ||
     typeof source !== "string" ||
     !request ||
-    (request.backend !== "wasmgc" && request.backend !== "linear") ||
-    (request.target !== "standalone" && request.target !== "wasi")
+    !PREPARED_TARGETS.has(request.target) ||
+    request.backend !== backendOf(request.target)
   )
     fail("active frontend job/process/profile association missing");
   const captured = capturePreparedFrontendJobExpectation(expectation);
