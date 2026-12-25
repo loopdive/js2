@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
+import { declareElementLocals } from "./element-locals.js";
 
 /** What a parse keeps on a source file and `ts` does not declare. */
 interface ParsedModule {
@@ -43,6 +44,7 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
     if (parseDiagnostics?.length && !hasParseError(source)) Object.assign(source, { parseDiagnostics: [] });
     allowTopLevelAwait(source);
   }
+  declareElementLocals(source);
   return source;
 }
 

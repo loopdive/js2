@@ -4597,6 +4597,14 @@
       "nextBoundary": "New #8525 leaf of src/checker/js-retyped-variables.ts (splits the retyped variables of a parsed JavaScript file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
+      "path": "src/checker/element-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9237",
+      "nextBoundary": "Syntax-only declaration of locals that hold array elements (#9237), before the program is checked; moves with `src/checker/js-variable-split.ts`."
+    },
+    {
       "path": "src/checker/language-service.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
