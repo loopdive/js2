@@ -22,13 +22,10 @@ it("calls the caller back, or takes `undefined` as the extension not supported",
   `);
 }, 600_000);
 
-it("keeps the own read-only shape of the property, and the accessors of Function.prototype", async () => {
+// Node 25 gives sloppy functions no own `caller` (V8 serves it from Function.prototype), so the own
+// descriptor is pinned in the table below, not compared with node.
+it("keeps the accessors of Function.prototype and the TypeError of strict functions", async () => {
   await agrees(`
-    function f() {}
-    var own = Object.getOwnPropertyDescriptor(f, "caller");
-    out.push(f.hasOwnProperty("caller"), own.writable, own.enumerable, own.configurable);
-    f.caller = 1;
-    out.push(f.caller !== 1);
     var inherited = Object.getOwnPropertyDescriptor(Function.prototype, "caller");
     out.push(typeof inherited.get, inherited.get === inherited.set);
     function g() { "use strict"; }
