@@ -9,7 +9,7 @@ import { functionsWithKnownCallers } from "../src/ir/analysis/known-callers.js";
 import { irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrFunctionIdentity } from "../src/ir/identity.js";
 import { asBlockId, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { createTestIrClassId, createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 import { describeNumberPrograms, type ProgramWithFunctions } from "./helpers/integer-programs.js";
 import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
@@ -80,6 +80,15 @@ const PROGRAMS: Record<string, ProgramWithFunctions> = {
     "function grow(x, n) { return n > 0 ? grow(x + 1000000000, n - 1) : x; }",
     "return grow(1, 2) + grow(1, 9);",
   ],
+  "a result that grows through four functions, the caller first": [
+    `${["one", "two", "three", "four"]
+      .map((name, i, names) => {
+        const next = names[i + 1] ? `${names[i + 1]}(k)` : "INTS[5]";
+        return `function ${name}(k) { let x = 1; for (let i = 0; i < 2; i++) if (INTS[i + 1] > k) x = ${next}; return x; }`;
+      })
+      .join(" ")}`,
+    "for (let i = 0; i < 16; i++) INTS[i] = i * 3; return one(0) * 2 + two(1);",
+  ],
   "a missing argument and one too many": [
     `${COUNT} function twice(k, n) { for (let i = 0; i < k; i++) n = n + 2; return n; }`,
     "const n = count(3); return count(0, 9, 0.5) * 10 + (n === 0 ? 1 : 2) + twice(3, 4);",
@@ -131,9 +140,25 @@ describe("#8963 a function whose callers are all known", () => {
       result: null,
       resultType: null,
     };
+    const construction: IrInstr = {
+      kind: "class.new",
+      target,
+      shape: {
+        classId: createTestIrClassId("Point", 0),
+        className: "Point",
+        fields: [],
+        methods: [],
+        constructorParams: [],
+      },
+      args: [],
+      result: null,
+      resultType: null,
+    };
     expect(isKnown([call])).toBe(true);
     expect(isKnown([])).toBe(false);
+    expect(isKnown([], {}, { blocks: functionOf(helper, [call]).blocks })).toBe(false);
     expect(isKnown([call, closure])).toBe(false);
+    expect(isKnown([call, construction])).toBe(false);
     expect(isKnown([call], { funcKind: "generator" })).toBe(false);
     expect(isKnown([call], {}, { funcKind: "generator" })).toBe(false);
     expect(isKnown([call], {}, { exported: true })).toBe(false);

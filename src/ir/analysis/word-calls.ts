@@ -6,6 +6,7 @@
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrFunction, IrInstrCall } from "../core/nodes.js";
 import { isWordRange } from "./integer-range.js";
+import { ofCallee } from "./known-callers.js";
 import type { ProgramRanges } from "./program-ranges.js";
 
 export interface WordSignature {
@@ -33,7 +34,7 @@ export class WordCalls {
     return this.signatures.get(unitId) ?? NO_WORDS;
   }
 
-  calledBy({ target }: IrInstrCall): WordSignature {
-    return (target.binding.kind === "unit" && this.signatures.get(target.binding.unitId)) || NO_WORDS;
+  calledBy(call: IrInstrCall): WordSignature {
+    return ofCallee(this.signatures, call) ?? NO_WORDS;
   }
 }
