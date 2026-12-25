@@ -95,7 +95,7 @@ import {
   type RealmObject,
   MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
-import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
+import { MAP_GROUP_BY, SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
   readsRootMember,
   takenKey,
@@ -367,6 +367,7 @@ const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   typedArray: ["from"],
   bigintArray: ["from"],
   object: ["fromEntries", "groupBy"],
+  collection: [MAP_GROUP_BY],
   promise: ITERATING_COMBINATORS,
 };
 
@@ -1083,7 +1084,8 @@ const FAILING_COROUTINE: readonly RealmFamily[] = [...ASYNC_FUNCTION_FAMILIES, "
  * What a program reaches without an expression that makes it: a module namespace of `lane` has a symbol key, (#8415)
  * Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own, (#8898) as an
  * AsyncDisposableStack's disposal does, (#8586) a keyed Promise combinator resolves with an object without a prototype,
- * whose conversion throws where the root is held, and (#9105) V8's stack hook takes an array.
+ * whose conversion throws where the root is held, (#9105) V8's stack hook takes an array, and (#9201) Map.groupBy makes
+ * one of each group.
  */
 function reserveImplicitFamilies(
   realmFamilies: Set<RealmFamily>,
@@ -1096,6 +1098,7 @@ function reserveImplicitFamilies(
     (realmFamilies.has("array") && reads("fromAsync")) || realmFamilies.has("asyncDisposableStack");
   if (lane.generatorObjects && startsCoroutine) ASYNC_FUNCTION_FAMILIES.forEach((family) => realmFamilies.add(family));
   if (reads(ERROR_PREPARE_STACK_TRACE)) realmFamilies.add("array");
+  if (realmFamilies.has("collection") && reads(MAP_GROUP_BY)) realmFamilies.add("array");
   if (realmFamilies.has("promise") && KEYED_COMBINATORS.some(reads)) realmFamilies.add("keyedPromise").add("object");
 }
 
