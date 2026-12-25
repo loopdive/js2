@@ -15,9 +15,9 @@
 // wrappers in the emitted WAT. Merging them keeps the lowerer's shape
 // assumptions intact.
 //
-// A single pass performs one merge per block (the first eligible one it
-// finds). The caller (`clean-up.ts`) repeats its round while blocks go
-// away, so chained merges (A → B → C) converge in a few rounds.
+// A single pass performs one merge, the first eligible one it finds. The
+// caller (`clean-up.ts`) repeats its round while blocks go away, so chained
+// merges (A → B → C) take a round each.
 
 import type { IrBlock, IrFunction } from "../nodes.js";
 import { rawPredecessorCounts } from "../analysis/dominance.js";

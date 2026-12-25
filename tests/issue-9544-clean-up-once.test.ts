@@ -70,6 +70,23 @@ describe("dead code in one call", () => {
     const after = dead.deadCode(functionOf({ instrs: [times(2, 0, 1), loop], terminator: returns(0) }));
     expect(after.blocks[0]!.instrs.map(({ kind }) => kind)).toEqual(["while.loop"]);
   });
+
+  it("drops what only a statement inside of a dead value reads", () => {
+    const less = { ...times(2, 0, 1), op: "f64.lt", resultType: I32 } as IrInstr;
+    const statement = { kind: "if.stmt", cond: v(2), then: [], else: [], result: null, resultType: null } as IrInstr;
+    const choice = {
+      kind: "if",
+      cond: v(2),
+      then: [statement],
+      thenValue: v(0),
+      else: [],
+      elseValue: v(1),
+      result: v(3),
+      resultType: F64,
+    } as IrInstr;
+    const after = dead.deadCode(functionOf({ instrs: [less, choice], terminator: returns(0) }));
+    expect(after.blocks[0]!.instrs).toEqual([]);
+  });
 });
 
 describe("clean-up rounds", () => {

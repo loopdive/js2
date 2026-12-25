@@ -46,13 +46,16 @@ Measured on 2026-12-25 on main `552b9ba5a3`, Node 25.9, five compiles of Acorn i
 
 | | Clean-up before | Clean-up after | Bytes |
 | --- | --- | --- | --- |
-| Acorn 8.19 | 1.35 to 1.49 s | 0.95 to 1.09 s | the same |
-| three.js 0.185 core, 60,007 lines | THREE | THREE | the same |
+| Acorn 8.19 | 1.39 to 1.56 s | 0.95 to 1.02 s | the same |
+| three.js 0.185 core, 60,007 lines | 14.4 s | 8.8 s | the same |
 
 That is about 2 % of a compile of Acorn, which takes 20 s; the whole compile shows no difference beyond the noise.
 
 All 805 programs of `scripts/prepared-byte-identity.mts` give the same line as on main. 187 test files that use these passes fail and pass the
 same tests as on main in the same container.
+
+A review with fresh context found that a dead `if` with a statement inside still kept the condition of that statement alive, and the round that
+would have dropped it was skipped. `deadCode` now looks inside an instruction only once it stays; a test holds the case.
 
 A first version also skipped the folding after a change. Two of the 805 programs then got other bytes: a global that is written and read again
 answers a constant, which only the next folding sees. `tests/issue-9544-clean-up-once.test.ts` holds that case.

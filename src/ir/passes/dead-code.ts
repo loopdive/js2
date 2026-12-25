@@ -21,7 +21,7 @@ import {
   collectTerminatorUses,
   collectUses,
   flatMapArray,
-  forEachInstrDeep,
+  forEachNestedBuffer,
   mapNestedBuffers,
   type IrBlock,
   type IrFunction,
@@ -95,7 +95,8 @@ function computeLiveValues(
   effects: Map<IrInstr, IrEffects>,
 ): Set<IrValueId> {
   const live = new Set<IrValueId>();
-  const defs = new Map<IrValueId, IrInstr>();
+  // What nothing has asked for yet, by its result.
+  const unread = new Map<IrValueId, IrInstr>();
   // The values whose definition is still to be asked for its operands. Each one is asked once, so that a chain of values
   // costs its length and not its square (#9191).
   const pending: IrValueId[] = [];
@@ -104,21 +105,25 @@ function computeLiveValues(
     live.add(value);
     pending.push(value);
   };
-  // An instruction inside a buffer answers for itself like one outside of it (#1922): one that is dead there keeps
-  // nothing alive, so everything dead goes in one call.
-  const visit = (instr: IrInstr): void => {
-    if (instr.result !== null) defs.set(instr.result, instr);
-    if (alwaysStays(instr, effects)) collectUses(instr).forEach(markLive);
+  // An instruction inside a buffer answers for itself (#1922), but only once the one around it stays: what is dead
+  // keeps nothing alive, so everything dead goes in one call.
+  const meet = (instr: IrInstr): void => {
+    if (shouldKeep(instr, live, effects)) keep(instr);
+    else unread.set(instr.result!, instr);
+  };
+  const keep = (instr: IrInstr): void => {
+    collectUses(instr).forEach(markLive);
+    forEachNestedBuffer(instr, (buffer) => buffer.forEach(meet));
   };
 
   for (const id of reachable) {
     const block = fn.blocks[id]!;
     collectTerminatorUses(block).forEach(markLive);
-    for (const instr of block.instrs) forEachInstrDeep(instr, visit);
+    block.instrs.forEach(meet);
   }
   for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
-    const def = defs.get(value);
-    if (def) collectUses(def).forEach(markLive);
+    const def = unread.get(value);
+    if (def) keep(def);
   }
   return live;
 }
