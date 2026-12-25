@@ -74,6 +74,7 @@ website/public/benchmarks/results/loadtime/binaryen.js
 .node-tests-cache/
 output/
 examples/native-messaging/out/
+examples/edge-workloads/out/
 scripts/compiler-bundle.mjs
 scripts/runtime-bundle.mjs
 scripts/main-compiler-bundle.mjs

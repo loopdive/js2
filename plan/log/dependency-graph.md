@@ -603,7 +603,7 @@ All independent — can run in parallel.
 | 639 | Full Component Model adapter (canonical ABI) | **Ready** |
 | 640 | WASI HTTP handler                            | **Ready** |
 | 644 | Integrate report into playground             | **Ready** |
-| 641 | Shopify Functions template                   | **Ready** |
+| 641 | Shopify Functions template                   | **Done** (#9447) |
 | 642 | Deno/Cloudflare loader plugins               | **Ready** |
 
 ---
