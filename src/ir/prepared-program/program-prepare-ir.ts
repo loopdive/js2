@@ -55,7 +55,7 @@ function assertCounters(counters: GvnCounters): void {
 }
 
 /**
- * Prepare `source` without writing to it; no frontend, environment, legacy telemetry or
+ * Prepare `source` without changing it, but for `ownsFunctions`; no frontend, environment, legacy telemetry or
  * observation. Uses the internal input contract on TypedIrProgramInput; this
  * does not relax compiler handling of invalid or adversarial JavaScript source.
  */
@@ -119,6 +119,8 @@ export function prepareTypedIrProgram(
   const entries = prepareIrProgramAbiEntries(finalSource, finalRuntime.declarations);
   // Freeze semantic data BEFORE runtime attachments authenticate exact identities.
   // Attached objects must never be cloned after authentication.
+  // A copy of the functions holds a type once per instruction that names it, beside the functions it was made of.
+  if (resolved.ownsFunctions) freezePreparedIrRuntimeValue(optimized.ir.functions);
   const semantic = freezePreparedIrValue({
     inventory: source.inventory,
     ...optimized,
