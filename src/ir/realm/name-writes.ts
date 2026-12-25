@@ -4,7 +4,12 @@
  * `builtin-global-binding.ts`'s walk over the sources asks of a write (`declared-name-binding.ts` has those of a
  * declaration, `realm-member-writes.ts` those of a member). Syntax only; no checker.
  */
-import { assignedValue, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  assignedValue,
+  isAssignmentOperator,
+  isNonReferenceName,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowGlobal } from "../analysis/ast-scope.js";
 import { ANY } from "./declared-name-binding.js";
@@ -12,9 +17,6 @@ import type { NameBinding } from "./realm-member-writes.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
-
-const isAssignment = (kind: ts.SyntaxKind): boolean =>
-  kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 
 /** The names an assignment target writes: identifiers of a destructuring pattern, a global alias's member. */
 function targetNames(written: ts.Expression, into: Set<ts.MemberName>): void {
@@ -53,7 +55,7 @@ export interface NameWrite {
 
 /** The writes `node` itself makes, not its children: an assignment, `++` / `--`, `delete`, a for-in / for-of target. */
 export function nameWrites(node: ts.Node): readonly NameWrite[] {
-  if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind)) {
+  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
     const creates = node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !isSelfAssignment(node);
     return valueWrites(node.left, assignedValue(node), creates);
   }

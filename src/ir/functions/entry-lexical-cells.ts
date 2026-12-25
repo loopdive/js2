@@ -4,6 +4,7 @@
  * that may be used before its declaration ran has a second cell that says whether it did; each read and write asks it
  * and throws a ReferenceError (§9.1.1.1.5, §9.1.1.1.6). Closures capture both.
  */
+import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ScopeBinding } from "../from-ast.js";
@@ -12,7 +13,7 @@ import { fromContent, intoContent } from "../classes/sealed-values.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, type IrType, type IrValueId, irVal } from "../nodes.js";
 import { BOOLEAN } from "../program/dynamic-value-types.js";
-import { emitBindingReferenceError } from "../realm/throw-reference-error.js";
+import { emitBindingReferenceError, emitThrowNativeError } from "../realm/throw-reference-error.js";
 import type { CaptureCellContext, LaneContext } from "./closure-captures.js";
 import { entryLexicals, lexicalListOf, type LexicalDeclaration } from "./entry-lexicals.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
@@ -36,14 +37,45 @@ export const isCell = (binding: ScopeBinding): binding is CellBinding =>
 export function bindEntryLexicals(statements: readonly ts.Statement[], cx: CaptureCellContext & LaneContext): void {
   const list = lexicalListOf(statements[0]);
   if (list === undefined || !cx.checker || !onPreparedDynamicLane(cx.resolver)) return;
-  const { builder, scope } = cx;
-  for (const [declaration, { checked }] of entryLexicals(list, cx.checker))
-    scope.set(declaration.name.text, {
-      kind: "local",
-      value: builder.emitRefCellNew(builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic()),
-      type: { kind: "boxed", inner: irDynamic() },
-      entry: { declaration, ...(checked ? { initialized: builder.emitRefCellNew(flag(0, builder), BOOLEAN) } : {}) },
-    });
+  for (const [declaration, { checked }] of entryLexicals(list, cx.checker)) {
+    const { name } = declaration;
+    const { entry, ...cell } = bindUninitialized(name.text, checked, cx);
+    cx.scope.set(name.text, { ...cell, entry: { declaration, ...entry } });
+  }
+}
+
+/** Bind `name` to a new cell without a value yet; where it is `checked`, each use of it asks whether it has one. */
+export function bindUninitialized(
+  name: string,
+  checked: boolean,
+  { builder, scope }: Pick<CaptureCellContext, "builder" | "scope">,
+): CellBinding {
+  const binding: CellBinding = {
+    kind: "local",
+    value: builder.emitRefCellNew(builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic()),
+    type: { kind: "boxed", inner: irDynamic() },
+    ...(checked ? { entry: { initialized: builder.emitRefCellNew(flag(0, builder), BOOLEAN) } } : {}),
+  };
+  scope.set(name, binding);
+  return binding;
+}
+
+/**
+ * InitializeBinding of the cell binding `name`, for the closures that captured it too. The code that follows does not
+ * ask for its initialization, unless it `mayRunFirst`.
+ */
+export function initializeCell(
+  name: string,
+  binding: CellBinding,
+  first: IrValueId,
+  { builder, scope }: Pick<CaptureCellContext, "builder" | "scope">,
+  mayRunFirst = false,
+): void {
+  builder.emitRefCellSet(binding.value, first);
+  const { initialized, ...entry } = binding.entry ?? {};
+  if (initialized === undefined) return;
+  builder.emitRefCellSet(initialized, flag(1, builder));
+  if (!mayRunFirst) scope.set(name, { ...binding, entry });
 }
 
 /** Bind the cell that says whether `name`'s binding in `scope`, a cell of an enclosing function, is initialized. */
@@ -59,13 +91,10 @@ export function initializeEntryLexical(
 ): boolean {
   const { name } = declaration as LexicalDeclaration;
   const binding = cx.scope.get(name.text);
-  if (binding?.kind !== "local" || binding.entry?.declaration !== declaration) return false;
-  cx.builder.emitRefCellSet(binding.value, value());
-  if (binding.entry.initialized === undefined) return true;
-  cx.builder.emitRefCellSet(binding.entry.initialized, flag(1, cx.builder));
+  if (!binding || !isCell(binding) || binding.entry?.declaration !== declaration) return false;
   // The rest of a Block runs after the declaration; another clause of a switch may not.
-  if (!ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!))
-    cx.scope.set(name.text, { ...binding, entry: { declaration } });
+  const mayRunFirst = ts.isCaseBlock(lexicalListOf(ts.findAncestor(declaration, ts.isStatement))!);
+  initializeCell(name.text, binding, value(), cx, mayRunFirst);
   return true;
 }
 
@@ -110,9 +139,19 @@ export function writeCell(binding: CellBinding, name: string, value: IrValueId, 
 function requireInitialized({ entry }: CellBinding, name: string, builder: IrFunctionBuilder): void {
   if (entry?.initialized === undefined) return;
   const cond = builder.emitUnary("i32.eqz", builder.emitRefCellGet(entry.initialized, BOOLEAN), BOOLEAN);
-  const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, true));
+  const then = builder.collectBodyInstrs(() =>
+    entry.declaration && standsForNoBinding(entry.declaration)
+      ? emitThrowNativeError(builder, "ReferenceError", `${name} is not defined`)
+      : emitBindingReferenceError(builder, name, true),
+  );
   builder.emitIfStmt({ cond, then, else: [] });
 }
+
+/** (#9259) A `let` that `eval-name-places.ts` wrote for a name that is unresolvable until an eval declares it. */
+const standsForNoBinding = (declaration: ts.Node): boolean =>
+  ts.isVariableDeclaration(declaration) &&
+  !declaration.initializer &&
+  isBroughtIn(declaration.getSourceFile(), declaration.getStart());
 
 const flag = (value: number, builder: IrFunctionBuilder): IrValueId =>
   builder.emitConst({ kind: "i32", value }, BOOLEAN);

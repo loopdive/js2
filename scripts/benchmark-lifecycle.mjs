@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ACORN_BENCHMARK_FILE, validateAcornBenchmark } from "./lib/acorn-benchmark.mjs";
 
 export const BENCHMARK_MANIFEST_VERSION = 2;
 
@@ -29,6 +30,7 @@ export const BENCHMARK_ARTIFACT_FILES = Object.freeze([
   "benchmarks/results/loadtime-benchmarks.json",
   "benchmarks/results/wasm-host-wasmtime-hot-runtime.json",
   "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
+  ACORN_BENCHMARK_FILE,
 ]);
 
 export const BENCHMARK_ARTIFACT_DIRECTORIES = Object.freeze(["benchmarks/results/loadtime"]);
@@ -90,6 +92,12 @@ export const BENCHMARK_PROVENANCE = Object.freeze({
         "benchmarks/results/loadtime/**",
       ],
       freshness: "current-run measurements and compiled assets",
+    },
+    {
+      id: "acorn",
+      generator: "scripts/generate-acorn-benchmark.mjs",
+      artifacts: [ACORN_BENCHMARK_FILE],
+      freshness: "current-run measurements",
     },
     {
       id: "wasmtime-hot-runtime",
@@ -313,6 +321,21 @@ function validateOctane(document) {
       for (const field of ["coldWasmUs", "coldJsUs"]) finitePositive(row[field], `${rowLabel}.${field}`);
     },
   );
+  validateOctaneHistory(document, `${label}.history`);
+}
+
+/** (#9484) The earlier runs, in order, with the warm times of the programs that ran. */
+function validateOctaneHistory({ history = [], generatedAt }, label) {
+  let previous = "";
+  for (const [index, run] of history.entries()) {
+    const runLabel = `${label}[${index}]`;
+    if (!isIsoTimestamp(run.generatedAt)) throw new Error(`${runLabel}.generatedAt must be an ISO 8601 UTC timestamp`);
+    if (run.generatedAt <= previous || run.generatedAt >= generatedAt) {
+      throw new Error(`${runLabel} is out of timestamp order`);
+    }
+    previous = run.generatedAt;
+    validateRuntimeRows(run.programs, `${runLabel}.programs`, ({ name }) => name);
+  }
 }
 
 /** (#8054) The compile path every switched benchmark lane measures: the Prepared whole-program path. */
@@ -794,6 +817,7 @@ function validateCanonicalArtifacts(root, preSwitch = new Set()) {
       "benchmarks/results/wasm-host-wasmtime-module-size-per-test.json",
     ),
   );
+  validateAcornBenchmark(readJson(resultPath(absoluteRoot, "acorn-benchmark.json"), ACORN_BENCHMARK_FILE));
 
   const loadtimeDocument = readJson(
     resultPath(absoluteRoot, "loadtime-benchmarks.json"),

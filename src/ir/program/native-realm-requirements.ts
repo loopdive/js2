@@ -23,8 +23,8 @@ import {
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
   isObjectPrototypeName,
+  OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   realmGlobalMayHold,
-  rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
 } from "./builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "./startup.js";
@@ -63,9 +63,10 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
-  REGEXP_LEGACY_STATIC_IDS,
   BIGINT_ID,
   BIGINT_STATICS,
+  PROTO_GETTER_ID,
+  PROTO_SETTER_ID,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
   GLOBAL_NAMES_SELECTOR,
@@ -115,6 +116,7 @@ import {
   intrinsicId,
   UNHELD_ACCESS,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_LEGACY_STATIC_IDS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import {
   ERROR_CAPTURE_STACK_TRACE_ID,
   ERROR_STACK,
@@ -274,12 +276,16 @@ const intrinsicOf = (use: Use): string | undefined => {
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
  * together, by name and catalog id: (#7560) each of `SINGLY_HELD_PROTOTYPE_METHODS` alone, a prototype's others as one.
  */
-const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
-  [
-    names.filter((name) => !SINGLY_HELD_PROTOTYPE_METHODS.has(name)),
-    ...names.filter((name) => SINGLY_HELD_PROTOTYPE_METHODS.has(name)).map((name) => [name]),
-  ].map((group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) })),
-);
+const PROTOTYPE_METHODS: readonly { readonly names: readonly string[]; readonly ids: readonly string[] }[] = [
+  ...Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
+    [
+      names.filter((name) => !SINGLY_HELD_PROTOTYPE_METHODS.has(name)),
+      ...names.filter((name) => SINGLY_HELD_PROTOTYPE_METHODS.has(name)).map((name) => [name]),
+    ].map((group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) })),
+  ),
+  // (#9155) The built-in caller's rungs name both; a key the source builds finds no rung.
+  { names: [], ids: [PROTO_GETTER_ID, PROTO_SETTER_ID] },
+];
 /**
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
  * constant key or as the method itself, since no other read can reach one.
@@ -463,7 +469,7 @@ function pinDataMethods(uses: readonly Use[]) {
   };
 }
 /** The functions a property holds: a method's, or (#8150) an accessor's getter and setter. */
-const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
+export const propertyFunctions = (p: NativeRealmProperty): readonly string[] =>
   p.kind === "accessor"
     ? [p.get, ...(p.set === undefined ? [] : [p.set])]
     : p.value.kind === "intrinsic"
@@ -733,10 +739,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS, ...REGEXP_LEGACY_STATIC_IDS],
     contracts: new Set([
       ...REGEXP_CREATING,
+      "js.object.shared-regexp",
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
       "js.object.try-regexp-test",
+      "js.object.own-regexp-method",
+      "js.object.regexp-start",
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
@@ -746,17 +755,21 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
-      { name: "RegExp", creates: (use) => use.feature === "js.object.try-regexp-test", always: ["test", "exec"] },
+      {
+        name: "RegExp",
+        creates: (use) => ["js.object.try-regexp-test", "js.object.own-regexp-method"].includes(use.feature),
+        always: ["test", "exec"],
+      },
     ]),
   },
   BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, [...SHARED_BUFFER_CONTRACTS, ...SHARED_BUFFER_RESIZE_CONTRACTS], BUFFER_FAMILY),
-  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
-  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone. (#8402) Math holds
+  // every member the realm calls natively, because a key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any
+  // of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
-    const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
+    const members = familyIntrinsics([name]);
     if (name === "Math")
       return {
         members,
@@ -938,6 +951,9 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   for (const { feature, constantKey } of uses) {
     const method = feature === "js.object.unheld" ? objectPrototypeConversion(constantKey ?? "") : undefined;
     if (method !== undefined) named.add(OBJECT_PROTOTYPE_ID).add(objectPrototypeMethodId(method));
+    // (#9372, #9422) A `__proto__` access looks for the root's accessor on the chain.
+    if (feature === "js.object.has-own" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(constantKey ?? ""))
+      named.add(OBJECT_PROTOTYPE_ID);
   }
   const used = HELD_FAMILIES.filter(
     (family) =>
@@ -1120,9 +1136,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
   if (!description.features.includes("js.object.unheld")) return undefined;
   const values = heldValueIds(description);
   const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
-  const objects = heldRows(description).flatMap(({ id, identityOnly, properties, callable, heldWith }) => {
+  const objects = heldRows(description).flatMap((row) => {
+    const { id, identityOnly, properties } = row;
     if (identityOnly || id === MATH_ID || !values.has(id)) return [];
-    const accessors = seedsAccessors({ callable, heldWith }, description);
+    const accessors = seedsAccessors(row, description);
     const seeded = (property: NativeRealmProperty): boolean =>
       refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
@@ -1148,12 +1165,13 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
- * object's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can reach one.
+ * object's and the root's, (#8108) a family constructor's, and (#7489) %Function.prototype%'s only where the program can
+ * reach one.
  */
 export const seedsAccessors = (
   { callable, heldWith }: Pick<NativeRealmIntrinsic, "callable" | "heldWith">,
   description: NativeRealmDescription,
-): boolean => heldWith !== undefined || (callable !== undefined && description.restrictedFunctionAccessors);
+): boolean => callable === undefined || heldWith !== undefined || description.restrictedFunctionAccessors;
 /**
  * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
  * complete initial string keys (#7816, which its own-miss guard compares) and (#9158) likewise a partly held

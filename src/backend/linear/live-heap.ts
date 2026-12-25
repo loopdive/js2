@@ -3,12 +3,12 @@
 // (#9024) The objects a running program can still reach, copied out of its memory. Static data stays where it is, since
 // code holds its addresses. Behind it the other objects lie without gaps, in the order in which they are found.
 
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { BLOCK_HEADER, JS_STRING_LENGTH_MASK, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { withRoom } from "./memory-image.js";
 import { align, HEADER_TYPE, type Layouts } from "./record-layout.js";
-import { FIRST_ADDRESS } from "./static-image.js";
 import { holdsAddress } from "./value-code.js";
 
 /** Where a block holds a reference, and whether that is a whole `JSValue`. */
@@ -56,20 +56,28 @@ export class LiveHeap {
       const type = this.#type(this.#copy, address);
       const size = this.#size(this.#copy, address, type);
       if (this.#types.definition(type).kind === "struct")
-        for (const { offset, isValue } of this.#fields(type)) this.#follow(address + offset, isValue);
-      else this.#followElements(address, size, type);
+        for (const { offset, isValue } of this.#fields(type)) this.#reference(address + offset, type, isValue);
+      else this.#elements(address, size, type);
       at = align(address + size, 8);
     }
     return new Uint8Array(this.#copy.buffer, 0, this.#end);
   }
 
-  #followElements(address: number, size: number, type: number): void {
+  #elements(address: number, size: number, type: number): void {
     const { element } = this.#types.sequence(type);
     if (!this.#types.isReference(element)) return;
     const { elements, elementSize } = this.#layouts.sequence(type);
     const isValue = this.#types.isValue(element);
-    for (let offset = elements.offset; offset < size; offset += elementSize) this.#follow(address + offset, isValue);
+    for (let at = address + elements.offset; at < address + size; at += elementSize) this.#reference(at, type, isValue);
   }
+
+  /** An object of `type` holds a reference at `at`. A cache begins without it. */
+  #reference(at: number, type: number, isValue: boolean): void {
+    if (this.#types.role(type) !== "cache") this.#follow(at, isValue);
+    else if (isValue) this.#copy.setBigInt64(at, this.#types.encoding.nil, true);
+    else this.#copy.setInt32(at, 0, true);
+  }
+
   /** Copy what the reference at `at` leads to. That may replace the copy by a larger one. */
   #follow(at: number, isValue: boolean): void {
     if (isValue) {
@@ -113,14 +121,9 @@ export class LiveHeap {
   #fields(type: number): readonly Reference[] {
     let references = this.#references.get(type);
     if (!references) {
-      const { fields } = this.#layouts.record(type);
-      references = this.#types
-        .record(type)
-        .fields.flatMap(({ type: field }, index) =>
-          this.#types.isReference(field)
-            ? [{ offset: fields[index]!.offset, isValue: this.#types.isValue(field) }]
-            : [],
-        );
+      references = this.#layouts
+        .references(type)
+        .map(({ type: field, at }) => ({ offset: at.offset, isValue: this.#types.isValue(field) }));
       this.#references.set(type, references);
     }
     return references;

@@ -25,7 +25,7 @@
 // so there is now one implementation and a parity test
 // (`tests/issue-3613-render-parity.test.ts`) that pins the two lanes to it.
 
-import { thrownKinds, thrownText } from "../../src/shared/contracts/native-output.ts";
+import { irThrownText, thrownKinds, thrownText } from "../../src/shared/contracts/native-output.ts";
 
 /**
  * (#2870) Stringify a thrown payload WITHOUT ever letting a host TypeError
@@ -53,14 +53,15 @@ export function safeStringifyThrown(v) {
 
 /**
  * (#2962) The text of a natively thrown Wasm-GC payload, rendered by the module itself: an `$Error_struct` as
- * "TypeError: boom", a Test262Error with its real assertion message. `null` when the module cannot, or the text is
- * empty; the caller then falls back to the #2870 opaque label.
+ * "TypeError: boom", a Test262Error with its real assertion message. (#9509) A module of the IR path answers through
+ * its kind slots. `null` when the module cannot, or the text is empty; the caller then falls back to the #2870 label.
  *
  * @param {any} instance
  * @param {any} payload
  * @returns {string | null}
  */
-export const tryNativeExnRender = (instance, payload) => thrownText(instance?.exports, payload);
+export const tryNativeExnRender = (instance, payload) =>
+  thrownText(instance?.exports, payload) ?? irThrownText(instance?.exports, payload);
 
 /**
  * Pull the thrown payload out of a `WebAssembly.Exception` using the module's
@@ -153,12 +154,13 @@ export function wasmErrorSite(err, abortBodies = [], abortSite) {
  *
  * @param {any} err
  * @param {readonly { name: string, detail: string }[]} [abortBodies]
+ * @param {{ name: string, detail: string }} [abortSite]
  * @returns {string}
  */
-export function renderHostError(err, abortBodies = []) {
+export function renderHostError(err, abortBodies = [], abortSite) {
   let info = err.message ?? String(err);
   if (!/illegal cast|null|unreachable|out of bounds/.test(info)) return info;
-  const { frames, aborted } = wasmErrorSite(err, abortBodies);
+  const { frames, aborted } = wasmErrorSite(err, abortBodies, abortSite);
   if (frames.length === 0) return info;
   if (aborted) info = `aborted in unlowerable unit ${aborted.name}: ${aborted.detail}`;
   info = `${info} [in ${frames[0]}()`;
@@ -247,13 +249,13 @@ function tagPayload(error, instance, observation) {
  * that could not be read can never match an expected type.
  *
  * `peers` are the linked harness providers' exports (#6723), `abortBodies` the Prepared abort table (#7354 U),
- * `observation` the native-eval boundary recorder.
+ * `abortSites` its run-time abort sites (#7486), `observation` the native-eval boundary recorder.
  *
  * @param {unknown} error
- * @param {{ instance?: any, peers?: readonly any[], abortBodies?: readonly any[], observation?: Function }} [context]
+ * @param {{ instance?: any, peers?: readonly any[], abortBodies?: readonly any[], abortSites?: readonly any[], observation?: Function }} [context]
  * @returns {{ kinds: string[], text: string }}
  */
-export function readThrownValue(error, { instance, peers = [], abortBodies = [], observation } = {}) {
+export function readThrownValue(error, { instance, peers = [], abortBodies = [], abortSites = [], observation } = {}) {
   observation?.("consumer-instance", Boolean(instance));
   if (error instanceof WebAssembly.Exception) {
     observation?.("exception-kind", "wasm");
@@ -301,7 +303,8 @@ export function readThrownValue(error, { instance, peers = [], abortBodies = [],
   }
   if (error instanceof Error) {
     observation?.("exception-kind", "host-Error");
-    return payloadReading(error, renderHostError(error, abortBodies), "host-Error", observation);
+    const text = renderHostError(error, abortBodies, abortSiteOf(instance, abortSites));
+    return payloadReading(error, text, "host-Error", observation);
   }
   observation?.("exception-kind", "non-wasm");
   return payloadReading(error, safeStringifyThrown(error), "non-wasm-fallback", observation);

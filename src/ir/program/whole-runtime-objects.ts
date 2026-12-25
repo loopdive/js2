@@ -23,7 +23,7 @@ import type { ProgramObjects } from "./dynamic-value-kinds.js";
  * What a text answers for itself: a RegExp literal with match indices, a protocol of RegExp that the source may replace
  * (`Symbol.match`), and (#9225) whether its agent may block, which only the host's text for that says.
  */
-type OwnObjectFacts = "namesSymbol" | "cannotBlock";
+type OwnObjectFacts = "namesSymbol" | "isCommand" | "yieldsToHost" | "cannotBlock";
 
 /** A record, so that a new family does not compile before it is here. */
 const FAMILIES: Readonly<Record<RealmFamily, true>> = {
@@ -47,7 +47,6 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
   console: true,
   json: true,
   reflect: true,
-  intl: true,
   generator: true,
   arrayIterator: true,
   collectionIterator: true,
@@ -67,7 +66,7 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
 
 /**
  * (#8635) What a program has to expect of its objects if a text it cannot read made some of them: everything. What the
- * realm cannot serve is not here (`OwnObjectFacts`): there each text answers for itself.
+ * realm cannot serve is not here (`OwnObjectFacts`), nor whether it is a command: there each text answers for itself.
  */
 export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts>> = {
   present: true,
@@ -76,6 +75,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   iteratorKey: true,
   holdsIterators: true,
   reachesIterator: true,
+  storesIntoIterators: true,
   symbolKeys: new Set(Object.keys(WELL_KNOWN_SYMBOL_IDS) as WellKnownSymbolName[]),
   delegatesYield: true,
   derivedClasses: true,
@@ -109,7 +109,6 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   createsFromPrototype: true,
   moduleNamespaces: true,
   setsPrototypeOf: true,
-  redefinesRootProto: true,
   recompilesRegExp: true,
   resizableBuffers: true,
   onlyRegExpPatterns: false,

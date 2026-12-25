@@ -22,6 +22,7 @@ import { evaluateStartup, type ProgramState, type StartedProgram } from "./evalu
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
+import { HostRegions } from "./host-regions.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
 import { pagesOf } from "./memory-image.js";
@@ -32,16 +33,25 @@ import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
+import { WeakRecords } from "./weak-records.js";
 
-/** A program without objects has nothing to lower and is returned as it is. With `start`, top-level code runs now (#9024). */
+/** What the module begins with. */
+interface LinearStart {
+  /** Runs its top-level code now (#9024). */
+  readonly start?: StartModule;
+  /** See {@link StaticImage}. */
+  readonly reserved?: number;
+}
+
+/** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  start?: StartModule,
+  { start, reserved }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program);
+  const lowering = new ModuleLowering(program, reserved);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -89,25 +99,35 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   };
   readonly #image: StaticImage;
   readonly #allocator: BumpAllocator;
+  readonly #caches: WeakRecords;
+  readonly #host: HostRegions;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, reserved?: number) {
     this.#program = program;
     this.types = new DeclaredTypes(program.types, hasNumericInterface(program));
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
-    this.#image = new StaticImage(this.types, this.layouts, this.functions);
+    this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
+    this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, this.#caches);
     const calls = new CallGraph(program);
     this.allocating = new AllocatingCode(program, this.types, calls);
     this.loopFields = new LoopFields(program, this.types, calls);
+    this.#host = new HostRegions(
+      this,
+      this.types,
+      this.regions,
+      this.#allocator,
+      program.exports.map(({ name }) => name),
+    );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
     this.scans = new SequenceScans(this, this.layouts);
   }
@@ -128,7 +148,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
-    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc) }));
+    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     return {
       ...this.#output,
       ...this.functions.resources(),
@@ -150,14 +170,16 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     const image = heap.image(room);
     if (!image) return undefined;
     if (this.#allocator.pointer !== undefined) globals.set(this.#allocator.pointer, image.length);
+    // The records of a list are static, so their addresses stay.
+    for (const index of this.#caches.globals) globals.set(index, global(index));
     return { image, globals };
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
-  #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
+  #exported({ name, desc }: WasmExport): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func" || !this.#allocator.used) return desc;
-    return { ...desc, index: this.regions.entry(this.callee(desc.index)) };
+    return { ...desc, index: this.#host.entry(name, this.callee(desc.index)) };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {

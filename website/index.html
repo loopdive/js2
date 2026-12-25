@@ -3501,6 +3501,15 @@ match (value) {
         </div>
 
         <div class="speed-groups">
+          <article id="acorn-speed">
+            <h3>Acorn, a JavaScript parser from npm</h3>
+            <p>
+              The unchanged
+              <a href="https://github.com/acornjs/acorn">Acorn</a>
+              package parses its own 230 kB of source. Cold starts with opening the parser's file in a fresh process.
+            </p>
+            <benchmark-speeds series="acorn"></benchmark-speeds>
+          </article>
           <article>
             <h3>Octane</h3>
             <p>
@@ -3514,7 +3523,7 @@ match (value) {
             <h3>npm packages</h3>
             <p>Unchanged packages from npm. Listed are those that reach at least a third of V8's speed, warm.</p>
             <benchmark-speeds series="npm" view="near-v8"></benchmark-speeds>
-            <a href="./benchmarks/performance.html#octane">All Octane and npm results →</a>
+            <a href="./benchmarks/performance.html#npm">All npm results →</a>
           </article>
           <article>
             <h3>Micro benchmarks</h3>

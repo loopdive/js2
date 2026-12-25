@@ -87,6 +87,8 @@ function realmCopySlots(
   const entry = sourceObjects.find(({ feature }) => feature === CREATE_REALM)?.token;
   if (!entry) return undefined;
   const counts = new Set(uses.flatMap(({ feature, selector }) => (feature === CREATE_REALM ? [selector] : [])));
+  // A compiled library serves every entry, also this one that it never calls.
+  if (counts.size === 0) return undefined;
   const [count] = counts;
   if (counts.size !== 1 || count === undefined || count < 1)
     throw new Error("realm copies: a realm entry without one count of realms");
@@ -286,11 +288,7 @@ function copyRealm(
  * Has each realm's version of each refusing function (the module's own, and each copy that holds it) refuse every
  * other realm's receivers; one without a named stop of its realm stops in a function named for it.
  */
-function refuseEveryRealm(
-  space: ModuleSpace,
-  realms: readonly Realm[],
-  { sameValue, rows }: RealmCopySlots["refusals"],
-) {
+function refuseEveryRealm(space: ModuleSpace, realms: readonly Realm[], refusing: RealmCopySlots["refusals"]) {
   let stop: number | undefined;
   const stopOf = (): number =>
     (stop ??= space.add({
@@ -300,11 +298,10 @@ function refuseEveryRealm(
       locals: [],
       body: [UNREACHABLE],
     }));
-  for (const { handle, receivers } of rows) {
+  for (const { handle, receivers } of refusing) {
     const f = space.position(handle);
     const refusals = [undefined, ...realms].map((realm) =>
       abortAtPartialReceivers(
-        sameValue,
         receivers.map(({ receiver, abort }) => ({
           receiver: realm ? realm.rename([...receiver]) : [...receiver],
           abort: abort === undefined ? stopOf() : (realm?.functions.get(space.position(abort)) ?? abort),

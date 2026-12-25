@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { JAVASCRIPT_LANE, laneRows, WASM_LANES } from "../scripts/lib/acorn-benchmark.mjs";
 import { buildHistory } from "../benchmarks/report.js";
 import {
   landingAuxiliaryRuntimeSource,
@@ -164,6 +165,13 @@ function fixtureRoot(): string {
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
 
+  const times = { start: 1, first: 50, warm: 10 };
+  writeJson(resolve(results, "acorn-benchmark.json"), {
+    benchmarks: [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)].flatMap((name) =>
+      laneRows(name, { times }, times),
+    ),
+  });
+
   write(resolve(results, "loadtime/bench.mjs"), new Uint8Array(1_000).fill(1));
   write(resolve(results, "loadtime/bench.wasm"), new Uint8Array(1_000).fill(2));
   write(resolve(results, "loadtime/runtime.js"), new Uint8Array(1_000).fill(3));
@@ -296,6 +304,23 @@ describe("benchmark artifact lifecycle", () => {
       document.programs[0].coldWasmUs = undefined;
     });
     expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
+  });
+
+  it("rejects an Octane history that is out of order or has no figures", () => {
+    const run = (day: number, wasmUs = 100) => ({
+      generatedAt: `2026-07-${day}T12:00:00.000Z`,
+      js2Commit: SOURCE_SHA,
+      programs: [{ name: "Richards", wasmUs, jsUs: 50 }],
+    });
+    const packageWith = (history: object[]) => () => {
+      const root = fixtureRoot();
+      mutateJson(resolve(root, "benchmarks/results/octane.json"), (document) => Object.assign(document, { history }));
+      return packageFixture(root);
+    };
+    expect(packageWith([run(27), run(28)])).not.toThrow();
+    expect(packageWith([run(28), run(27)])).toThrow(/history\[1\] is out of timestamp order/);
+    expect(packageWith([run(30)])).toThrow(/history\[0\] is out of timestamp order/);
+    expect(packageWith([run(28, 0)])).toThrow(/history\[0\]\.programs\[0\]\.wasmUs/);
   });
 
   it("gives a published set no age while a file is missing, so that a new series is published at once", () => {
@@ -548,6 +573,7 @@ describe("benchmark artifact lifecycle", () => {
       "loadtime-benchmarks.json",
       "wasm-host-wasmtime-hot-runtime.json",
       "wasm-host-wasmtime-module-size-per-test.json",
+      "acorn-benchmark.json",
       "loadtime",
     ]) {
       expect(cleanup).toContain(artifact);

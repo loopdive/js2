@@ -27,7 +27,7 @@ import {
   type OrdinaryObjectAccess,
 } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { ts } from "../../ts-api.js";
-import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-prototype-keys.js";
+import { isTypedArrayFamily, realmConstructorId, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -149,7 +149,7 @@ function provenanceWith(
   startupSources: readonly ts.SourceFile[],
   globals: RealmCalls,
   dynamicCarrier: boolean,
-  moduleExports: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
+  moduleExports: Pick<ModuleExports, "mayBeReadEarly">,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
@@ -203,7 +203,6 @@ function provenanceWith(
     startupSources,
     moduleExports,
     dynamicCarrier ? storesCarry : undefined,
-    entrySource,
     holdsScalar,
   );
   const solved = leastFixpointOfQuestions();
@@ -239,9 +238,9 @@ function provenanceWith(
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
-    // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
-    // and conditional choices so new receives its arguments through the dispatcher, even with lib overloads.
-    if (dynamicCarrier && isTypedArrayFamily(realmConstructorId(node.text)?.family) && pristine(node)) return true;
+    // A pristine built-in read as a value is the realm's, though its lib type names no carrier: `new` of an alias or a
+    // conditional choice of a TypedArray constructor gets its arguments through the dispatcher.
+    if (dynamicCarrier && namesRealmObject(node) && pristine(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;
@@ -250,6 +249,7 @@ function provenanceWith(
     // parameter contract says whether it holds the dynamic value, (#8049) a closure's as a declaration's.
     if (ts.isParameter(declaration)) return parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
+    if (question === "may-carry" && isRealmObject(checker, declaration)) return true;
     // A module-init global holds the dynamic value where the classifier gives it the dynamic home: a `var`, (#8433) a
     // `let` or `const`, (#7372) a `var` nested in top-level code. Any other variable is a local.
     return question === "in-function" && isLocal(declaration) ? locals.carries(declaration) : mayCarry(declaration);
@@ -493,6 +493,19 @@ function libraryNumber(
   );
 }
 
+/**
+ * (#9214) Whether `node`, a pristine global's name, reads a realm object as a value: a TypedArray constructor anywhere,
+ * a plain object (`Math`, `JSON`) or another constructor but as a member's receiver or a callee, whose expression has a
+ * rule of its own.
+ */
+function namesRealmObject(node: ts.Identifier): boolean {
+  const family = realmConstructorId(node.text)?.family;
+  if (isTypedArrayFamily(family)) return true;
+  if (family === undefined && realmObjectOf(node.text) === undefined) return false;
+  const { parent } = node;
+  return !(isMember(parent) || ts.isCallExpression(parent) || ts.isNewExpression(parent)) || parent.expression !== node;
+}
+
 /** (#8378) Whether `file` may give strings or arrays another method, by `String.prototype` or a route that does not spell it. */
 function mayReplaceMethod(file: ts.SourceFile): boolean {
   const patches = sourceMayPatchPrototype(file, "String") || sourceMayPatchPrototype(file, "Array");
@@ -508,7 +521,12 @@ function isLocal(declaration: IrModuleBindingDeclaration): declaration is ts.Var
   return ts.isVariableDeclaration(declaration) && !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads");
 }
 
-function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+/** (#9264) Whether `declaration` is a global that holds an object of the realm (`Map`), not a number (`NaN`). */
+const isRealmObject = (checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean =>
+  declaration.getSourceFile().isDeclarationFile &&
+  (checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.Object) !== 0;
+
+function isMember(node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
   return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 }
 

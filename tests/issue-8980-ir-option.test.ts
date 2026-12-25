@@ -147,9 +147,18 @@ export function caught(): string {
 
   it("(#9057) keeps the generated bridge out of the message", async () => {
     const source =
+      "class R extends RegExp { exec(_: string) { return null; } }\n" +
+      'export function text(x: any): string { return String(x.split(new R("b"))); }';
+    const api = await load(await compile(source, { ir: true }));
+    expect(() => api.text!("abc")).toThrow(/^Not supported by js2: (?!.*__js2b)/);
+  });
+
+  it("(#8903) writes a date of the host as text and as JSON", async () => {
+    const source =
       "export function text(x: any): string { return String(x) + JSON.stringify(x); }\nexport const day = new Date(0);";
     const api = await load(await compile(source, { ir: true }));
-    expect(() => api.text!(new Date(0))).toThrow(/^Not supported by js2: (?!.*__js2b)/);
+    const day = new Date(0);
+    expect(api.text!(day)).toBe(String(day) + JSON.stringify(day));
   });
 
   it("reports TypeScript errors at their place", async () => {
@@ -238,7 +247,6 @@ export function caught(): string {
   });
 
   it.each<[string, Record<string, string>, CompileOptions]>([
-    ["target 'wasi'", { "a.ts": "export function f() {}" }, { target: "wasi" }],
     ["option 'wit'", { "a.ts": "export function f() {}" }, { wit: true }],
     [".cts files", { "a.ts": "export function f() {}", "b.cts": "export const q = 1;" }, {}],
     ["names with '__js2b_'", { "a.ts": "export function f(__js2b_values: number) {}" }, {}],

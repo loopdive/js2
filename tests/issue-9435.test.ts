@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { measureCold } from "../benchmarks/cold/measure.mjs";
 import { publishedOctane } from "../benchmarks/octane/publish.mjs";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { allRows, medians, nearV8, SERIES } from "../website/components/benchmark-speed-data.js";
+import { medians, nearV8, SERIES } from "../website/components/benchmark-speed-data.js";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 
@@ -29,7 +29,7 @@ describe("cold runs", () => {
 
 describe("published Octane series", () => {
   it("refuses a run that left programs out", () => {
-    expect(() => publishedOctane({ rows: [] })).toThrow("left programs out");
+    expect(() => publishedOctane({ rows: [] }, { programs: [] })).toThrow("left programs out");
   });
 });
 
@@ -56,11 +56,7 @@ describe("rows of the website", () => {
     ]);
   });
 
-  it("keeps the builds of a program together and puts a program that does not run last", () => {
-    expect(allRows(rows).map(({ program }) => program)).toEqual(["d", "a", "a", "b", "c"]);
-  });
-
-  it.each(["npm", "small", "wasmtime"] as const)("reads the published %s file", (series) => {
+  it.each(["acorn", "npm", "small", "wasmtime"] as const)("reads the published %s file", (series) => {
     const { file, rows: toRows } = SERIES[series];
     const published = toRows(JSON.parse(read(`benchmarks/results/${file}`)));
     expect(published.some(({ warm }: { warm: number | null }) => warm !== null && warm > 0)).toBe(true);

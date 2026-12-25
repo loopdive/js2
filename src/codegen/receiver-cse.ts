@@ -55,8 +55,7 @@
  * `JS2WASM_RECEIVER_CSE=0` nothing here runs and the emitted binary is
  * byte-identical to the pre-#4157 base.
  */
-import type ts from "typescript";
-import { SyntaxKind } from "typescript";
+import { ts } from "../ts-api.js";
 
 import type { Instr } from "../ir/types.js";
 import { tunedFlagEnabled, tunedFlagExplicit } from "../perf-flags.js";
@@ -107,14 +106,14 @@ function thisContainerPos(expr: ts.Node): number {
   for (let n: ts.Node | undefined = expr.parent; n !== undefined; n = n.parent) {
     const k = n.kind;
     if (
-      k === SyntaxKind.FunctionDeclaration ||
-      k === SyntaxKind.FunctionExpression ||
-      k === SyntaxKind.MethodDeclaration ||
-      k === SyntaxKind.Constructor ||
-      k === SyntaxKind.GetAccessor ||
-      k === SyntaxKind.SetAccessor ||
-      k === SyntaxKind.ClassStaticBlockDeclaration ||
-      k === SyntaxKind.SourceFile
+      k === ts.SyntaxKind.FunctionDeclaration ||
+      k === ts.SyntaxKind.FunctionExpression ||
+      k === ts.SyntaxKind.MethodDeclaration ||
+      k === ts.SyntaxKind.Constructor ||
+      k === ts.SyntaxKind.GetAccessor ||
+      k === ts.SyntaxKind.SetAccessor ||
+      k === ts.SyntaxKind.ClassStaticBlockDeclaration ||
+      k === ts.SyntaxKind.SourceFile
     ) {
       return n.pos;
     }

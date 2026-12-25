@@ -28,5 +28,11 @@ describe("#9311 %TypedArray% as a value", () => {
        delete Int8Array.prototype.constructor; var T = new Int8Array(1).constructor, R = Reflect.getPrototypeOf(Uint8Array);
        var out = [T === R, name(() => new T()), name(() => T()), name(() => new R(2))].join();`,
     ],
+    [
+      "new of it throws in a program that constructs nothing else through a value (test262 built-ins/TypedArray/invoked.js)",
+      `var T = Object.getPrototypeOf(Int8Array), a = new Int8Array(4);
+       function name(f) { try { return String(f()); } catch (e) { return e.name; } }
+       var out = [name(function () { return new T(a); }), name(function () { return new T({}); })].join();`,
+    ],
   ])("%s", { timeout: 120_000 }, (_name, source) => agreesWithNode(source, true, runnerOptions()));
 });

@@ -60,9 +60,11 @@ export const F_PDOTALL = 30; // parser: dotAll (modifier-scoped)
 export const F_PROPS = 31; // 1 when the General_Category table is linked in
 export const F_NPOOL = 32; // (ref $i32arr) code units of the group names
 export const F_NPLEN = 33; // used slots in F_NPOOL
+export const F_PAIRS = 34; // (ref $i32arr) pairs of characters that `i` makes equal, empty until a pattern needs them
+export const F_WIDE = 35; // 1 when `i` applies to a character outside ASCII
 
-const ARR_FIELDS = new Set([F_NODES, F_RP, F_NAMES, F_PROG, F_CTAB, F_PEND, F_NPOOL]);
-export const STATE_FIELD_COUNT = 34;
+const ARR_FIELDS = new Set([F_NODES, F_RP, F_NAMES, F_PROG, F_CTAB, F_PEND, F_NPOOL, F_PAIRS]);
+export const STATE_FIELD_COUNT = 36;
 
 // ---- words of a capture's row in F_NAMES (`names.ts`) -----------------------
 export const NAME_START = 0; // its first code unit in F_NPOOL
@@ -143,7 +145,7 @@ export const RX_FN_NAMES = [
   "sortMerge",
   "complementFrom",
   "classNode",
-  "uChar",
+  "literal",
   "emitNode",
   "emitList",
   "emitAlt",
@@ -164,6 +166,8 @@ export const RX_FN_NAMES = [
   "classSet",
   "setOperand",
   "intersectFrom",
+  "imagesOf",
+  "caseImages",
 ] as const;
 
 export type RxFnName = (typeof RX_FN_NAMES)[number];

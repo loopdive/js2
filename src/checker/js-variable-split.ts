@@ -20,7 +20,7 @@ export function isParsedAsJs(node: ts.Node): boolean {
 }
 
 /** Move `node`, parsed elsewhere, to the place `at` under `parent`: TypeScript reports an error of it there. */
-export function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {
+export function adoptNode<T extends ts.Node>(node: T, at: Pick<ts.Node, "getStart" | "end">, parent: ts.Node): T {
   const range = { pos: at.getStart(), end: at.end };
   const place = (moved: ts.Node): void => {
     ts.setTextRange(moved, range);
@@ -51,9 +51,13 @@ export function parsedStatement(text: string, isJs: boolean): ts.Statement {
 
 /** Declare that `variable` holds `primitives`, in place of an earlier declaration; `WITHDRAWN` leaves it without one. */
 export function declarePrimitives(variable: ts.VariableDeclaration, primitives: ReadonlySet<Primitive>): void {
+  declareType(variable, primitives === WITHDRAWN ? undefined : [...primitives].join(" | "));
+}
+
+/** Declare that `variable` has the type `type` spells, or none. */
+export function declareType(variable: ts.VariableDeclaration, type: string | undefined): void {
   const isJs = isParsedAsJs(variable);
-  const text = declarationOf("x", [...primitives].join(" | "), isJs);
-  const source = primitives === WITHDRAWN ? undefined : parsedDeclaration(text, isJs);
+  const source = type === undefined ? undefined : parsedDeclaration(declarationOf("x", type, isJs), isJs);
   const target = variable as { type?: ts.TypeNode; jsDoc?: ts.JSDoc[] };
   if (!isJs) {
     target.type = source && adoptNode(source.type!, variable.name, variable);
@@ -89,6 +93,17 @@ export interface AddedVariable {
 export interface Split {
   readonly names: ReadonlyMap<number, string>;
   readonly variables: ReadonlyMap<number, ReadonlyMap<string, AddedVariable>>;
+}
+
+/** The names of all identifiers of `file`: a new variable must have none of them. */
+export function namesIn(file: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, collect);
+  };
+  collect(file);
+  return names;
 }
 
 /**

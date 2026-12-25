@@ -41,8 +41,7 @@ import { isLibrarySource, perPart } from "../realm-library/program-parts.js";
 export interface ProgramFacts {
   /**
    * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
-   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer
-   * answers for itself.
+   * sources do that the realm cannot serve (a `Symbol` it does not hold): there a consumer answers for itself.
    */
   readonly held: ProgramObjects;
   /**
@@ -310,7 +309,6 @@ function receiverBindings(
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
         ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);

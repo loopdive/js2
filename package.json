@@ -144,6 +144,7 @@
     "random:forced-misses": "tsx scripts/random-forced-misses.mts",
     "annotate:ir": "tsx scripts/annotate-ir.mts",
     "annotate:types": "tsx scripts/annotate-types.mts",
+    "python": "tsx scripts/run-python.mts",
     "profile:godfiles": "node scripts/profile-godfiles.mjs",
     "gen:ir-adoption": "node scripts/gen-ir-adoption.mjs",
     "check:ir-adoption": "node scripts/gen-ir-adoption.mjs --check",
@@ -286,6 +287,7 @@
     "refresh:benchmarks:wasmtime": "pnpm run build:compiler-bundle && node --experimental-wasm-stringref --experimental-wasm-custom-descriptors scripts/generate-wasmtime-hot-runtime.mjs",
     "refresh:benchmarks:octane": "node benchmarks/octane/run.mjs --lanes node,ir --timeout 600 && node benchmarks/octane/publish.mjs",
     "check:speed": "node benchmarks/speed-guard/run.mjs",
+    "refresh:benchmarks:acorn": "pnpm run build:compiler-bundle && node scripts/generate-acorn-benchmark.mjs",
     "benchmark:octane": "node benchmarks/octane/run.mjs",
     "benchmark:octane:fetch": "node benchmarks/octane/fetch.mjs",
     "benchmark:lifecycle": "node scripts/benchmark-lifecycle.mjs",
@@ -343,6 +345,13 @@
   },
   "dependencies": {
     "typescript": "^5.7"
+  },
+  "optionalDependencies": {
+    "@wasm-opt/darwin-arm64": "2.0.1",
+    "@wasm-opt/linux-arm64": "2.0.1",
+    "@wasm-opt/linux-x64": "2.0.1",
+    "@wasm-opt/win32-arm64": "2.0.1",
+    "@wasm-opt/win32-x64": "2.0.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^1",

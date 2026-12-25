@@ -3,7 +3,8 @@
 // (#8513, #8531, ADR-0017) What a call from the host or a pass of a loop allocates is given back when it ends, unless
 // something that stays may refer to it. Blocks lie in the order of their allocation, so everything allocated since a
 // region began lies behind its start, and only these ways lead there from outside:
-// - an older object: each write of a reference compares the addresses, and the region remembers the oldest target;
+// - an older object: each write of a reference compares the addresses, and the region remembers the oldest target. A
+//   cache does not count (`weak-records.ts`);
 // - a global: they are looked at when the region ends, because some hold a value for a moment only, such as the arguments
 //   of a callback;
 // - a variable of the function that is read again, or the result of a call.
@@ -20,15 +21,13 @@
 // bytes. They count from one run of the loop to the next: otherwise short runs would never get that far.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
-import { CALL_REGION } from "./static-image.js";
-import { isAddress, unboxAddress } from "./value-code.js";
+import { addressOf, type WeakRecords } from "./weak-records.js";
 
 /** A global or a local variable that can refer to an object. */
 export interface Root {
@@ -57,7 +56,7 @@ const WORDS = {
   /** The oldest object that got a reference to something at or behind `start`; `NOTHING` when none did. */
   oldest: 8,
 } as const;
-const BLOCK_SIZE = 12;
+export const BLOCK_SIZE = 12;
 const NOTHING = -1;
 /** A loop with a region looks at it each time it has allocated this many bytes: after each pass would cost more than it brings. */
 const BATCH = 1 << 14;
@@ -76,13 +75,21 @@ export class MemoryRegions {
   readonly #types: DeclaredTypes;
   readonly #allocator: BumpAllocator;
   readonly #globals: readonly Root[];
+  readonly #caches: WeakRecords;
   readonly #variables = new Map<Variable, number>();
 
-  constructor(sink: ModuleSink, types: DeclaredTypes, allocator: BumpAllocator, globals: readonly Root[]) {
+  constructor(
+    sink: ModuleSink,
+    types: DeclaredTypes,
+    allocator: BumpAllocator,
+    globals: readonly Root[],
+    caches: WeakRecords,
+  ) {
     this.#sink = sink;
     this.#types = types;
     this.#allocator = allocator;
     this.#globals = globals.filter(({ type }) => types.isReference(type));
+    this.#caches = caches;
   }
 
   #variable(name: Variable): number {
@@ -106,16 +113,7 @@ export class MemoryRegions {
   }
   /** `[] -> [i32]`: the address `read` pushes as a reference of `type`, or zero for a value that is none. */
   #address({ type, read }: Root): Instr[] {
-    if (!this.#types.isValue(type)) return [read];
-    const carrier = this.#types.carrier(type);
-    const body = (): Instr[] => [
-      get(0),
-      ...unboxAddress(),
-      i32(0),
-      ...isAddress(this.#types.encoding, 0),
-      op("select"),
-    ];
-    return [read, call(this.#sink.helper("__address_of", [carrier], [I32], [], body))];
+    return [read, ...addressOf(type, this.#sink, this.#types)];
   }
 
   /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
@@ -123,6 +121,10 @@ export class MemoryRegions {
     if (!this.#types.isReference(type)) return [];
     const note = when([...this.#address({ type, read: get(value) }), get(target), this.#noteWrite()]);
     return [get(target), this.#read("start"), op("i32.lt_u"), note];
+  }
+  /** `[] -> []`: a reference goes into the cache of `type` whose address is in the local `target`. */
+  cached(target: number, type: number): Instr[] {
+    return [this.#read("innermost"), when([get(target), this.#caches.written(type)])];
   }
   /** `[] -> []`: a value of `type` went into the global that `read` reads. */
   wroteGlobal(global: Root): Instr[] {
@@ -132,9 +134,15 @@ export class MemoryRegions {
     return [...this.#address(global), call(this.#sink.helper("__note_global", [I32], [], [], body))];
   }
 
+  /** `[] -> []`: no region is open any more, and what they hold stays. */
+  abandon(): Instr[] {
+    return [i32(0), this.#write("innermost")];
+  }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
-  #begin(region: number): Instr[] {
+  begin(region: number): Instr[] {
+    const emptied = this.#caches.release();
     return [
+      ...(emptied.length ? [this.#read("innermost"), op("i32.eqz"), when(emptied)] : []),
       ...put(region, "parent", [this.#read("innermost")]),
       ...put(region, "oldest", [i32(NOTHING)]),
       get(region),
@@ -146,7 +154,7 @@ export class MemoryRegions {
   }
 
   /** `[] -> [i32]`: the newest address among the variables. */
-  #newest(variables: readonly Root[]): Instr[] {
+  newest(variables: readonly Root[]): Instr[] {
     return [i32(0), ...variables.flatMap((variable) => [...this.#address(variable), this.#newer()])];
   }
   /** `[address, address] -> [address]`: the higher one. */
@@ -159,11 +167,11 @@ export class MemoryRegions {
    * `[region, newest address that is still in use] -> [i32]`: give back what was allocated since the region began, unless
    * something refers to it. Answers whether it is gone.
    */
-  #giveBack(): Instr {
+  giveBack(): Instr {
     const [region, newest] = [0, 1];
     const start = word(region, "start");
     const body = (): Instr[] => [
-      ...this.#closeInner(region),
+      ...this.closeInner(region),
       get(newest),
       ...start,
       op("i32.ge_u"),
@@ -174,6 +182,7 @@ export class MemoryRegions {
       ...this.#isInGlobal(start),
       op("i32.or"),
       when([i32(0), op("return")]),
+      ...this.#caches.forget(start),
       ...this.#allocator.release(start),
       // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
       this.#read("newestInGlobal"),
@@ -235,7 +244,7 @@ export class MemoryRegions {
     return [
       ...[this.#allocator.top, get(limit), op("i32.gt_u")],
       when([
-        ...[get(region), ...this.#newest(live), readGlobal(patience), this.#look()],
+        ...[get(region), ...this.newest(live), readGlobal(patience), this.#look()],
         ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
       ]),
     ];
@@ -248,7 +257,7 @@ export class MemoryRegions {
     const { top, allocate } = this.#allocator;
     const [region, newest, patience, due] = [0, 1, 2, 3];
     const hadToStay = (): Instr[] => [
-      ...this.#leave(region),
+      ...this.leave(region),
       ...[i32(0), set(region)],
       ...[get(patience), i32(MAX_PATIENCE), op("i32.lt_u")],
       when([get(patience), i32(1), op("i32.shl"), set(patience)]),
@@ -256,8 +265,8 @@ export class MemoryRegions {
     const body = (): Instr[] => [
       get(region),
       when(
-        [get(region), get(newest), this.#giveBack(), when([i32(BATCH), set(patience)], hadToStay())],
-        [i32(BLOCK_SIZE), call(allocate), set(region), ...this.#begin(region)],
+        [get(region), get(newest), this.giveBack(), when([i32(BATCH), set(patience)], hadToStay())],
+        [i32(BLOCK_SIZE), call(allocate), set(region), ...this.begin(region)],
       ),
       get(region),
       // Until a region has shown whether the memory stays, the next run tries at once: a short one ends before that.
@@ -270,14 +279,14 @@ export class MemoryRegions {
   }
   /** `[] -> []`: control leaves the loop. */
   afterPasses({ region }: PassVariables): Instr[] {
-    return [get(region), when(this.#leave(region))];
+    return [get(region), when(this.leave(region))];
   }
 
   /** `[] -> []`: the region ends, and what it still holds belongs to the one around it. */
-  #leave(region: number): Instr[] {
+  leave(region: number): Instr[] {
     const parent = 1;
     const body = (): Instr[] => [
-      ...this.#closeInner(0),
+      ...this.closeInner(0),
       ...this.#tellParent(0),
       ...word(0, "parent"),
       tee(parent),
@@ -295,8 +304,11 @@ export class MemoryRegions {
     ];
     return [get(region), call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
   }
-  /** `[] -> []`: end every region that is still open inside `region`. */
-  #closeInner(region: number): Instr[] {
+  /**
+   * `[] -> []`: end every region that is still open inside `region`. When the host called the program meanwhile, `region`
+   * is not open any more (`host-regions.ts`). Nobody has told it since what was written, so it has to stay.
+   */
+  closeInner(region: number): Instr[] {
     const inner = 1;
     const body = (): Instr[] => [
       loop([
@@ -305,6 +317,9 @@ export class MemoryRegions {
         get(0),
         op("i32.eq"),
         { op: "br_if", depth: 1 },
+        get(inner),
+        op("i32.eqz"),
+        when([...put(0, "oldest", [i32(0)]), get(0), this.#write("innermost"), { op: "br", depth: 2 }]),
         ...this.#tellParent(inner),
         ...word(inner, "parent"),
         this.#write("innermost"),
@@ -367,40 +382,10 @@ export class MemoryRegions {
     ];
     return call(this.#sink.helper("__region_note_write", [I32, I32], [], [I32, I32], body));
   }
-
-  /** The function a host calls instead of `callee`. The program itself calls `callee`, so no such call is inside another. */
-  entry(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
-    const { params, results } = callee.signature;
-    const held = results.map((type, index) => ({ type, read: get(params.length + index) }));
-    const region = params.length + results.length;
-    const locals = [...results.map((type) => this.#types.carrier(type)), I32];
-    const { top } = this.#allocator;
-    return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
-      // An exception may have ended the last call.
-      i32(0),
-      this.#write("innermost"),
-      i32(CALL_REGION),
-      set(region),
-      ...this.#begin(region),
-      ...params.map((_, index) => get(index)),
-      call(callee.index),
-      ...results.map((_, index) => set(params.length + index)).reverse(),
-      top,
-      ...word(region, "start"),
-      op("i32.ne"),
-      when([
-        get(region),
-        ...this.#newest(held.filter(({ type }) => this.#types.isReference(type))),
-        this.#giveBack(),
-        op("drop"),
-      ]),
-      ...held.map(({ read }) => read),
-    ]);
-  }
 }
 
 /** `[] -> [i32]`: a word of the region the local names. */
-const word = (region: number, name: keyof typeof WORDS): Instr[] => [
+export const word = (region: number, name: keyof typeof WORDS): Instr[] => [
   get(region),
   ...load({ storage: "i32", offset: WORDS[name] }),
 ];

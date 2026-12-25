@@ -119,10 +119,10 @@ export function constructValue(
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
-  prototypeMethod?: string,
+  options?: ConstructOptions,
 ): Arm {
   const typeError = notConstructor(b, instr);
-  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, prototypeMethod), typeError);
+  return whereFunction(b, instr, callee, construction(b, instr, callee, args, typeError, options), typeError);
 }
 
 /**
@@ -151,23 +151,30 @@ export const constructOr = (
   otherwise: Arm,
 ): Arm => whereFunction(b, instr, callee, construction(b, instr, callee, args, otherwise), otherwise);
 
-/** [[Construct]] of the function value `callee` over `args`, `nonConstructor` where it has none. */
+/**
+ * [[Construct]] of the function value `callee` over `args`, `nonConstructor` where it has none: Symbol and BigInt have one,
+ * which throws. (#7354 G1) Without a source function no dispatcher exists, and `callee` is a built-in the realm holds.
+ */
 function construction(
   b: Builders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
   nonConstructor: Arm,
-  prototypeMethod?: string,
+  options?: ConstructOptions,
 ): Arm {
-  return constructChain(
-    b,
-    instr,
-    callee,
-    ordinaryConstruct(b, instr, callee, callWith(args, prototypeMethod)),
-    () => boundConstruct(b, instr, args, callee, nonConstructor),
-    nonConstructor,
-  );
+  if (!b.program.objects.functions) return refuseBuiltin(b, instr);
+  const source = constructSourceClosure(b, instr, callee, args, options, nonConstructor);
+  const identities = throwingConstructors(b, instr, callee, (r) => [booleanConst(true, r)]);
+  if (identities.length === 0) return source;
+  // A source closure cannot equal any realm builtin, so (#8002) one layout test spares it even a single identity test.
+  return (r) => {
+    const [cond, no] = [b.fresh(), (s: IrValueId) => [booleanConst(false, s)]];
+    return [
+      ...whereSourceClosure(b, callee, no, builtinMethodChain(b, identities, no, BOOLEAN), BOOLEAN)(cond),
+      b.branch(cond, notConstructor(b, instr), source, r, CARRIER),
+    ];
+  };
 }
 
 /** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
@@ -192,6 +199,19 @@ export const callWithVector =
   (vector: IrValueId): Invoke =>
   (fn, object, answer) =>
     callWithList(fn, object)(vector)(answer);
+
+interface ConstructOptions {
+  /** The direct entry of the source binding the callee is read from. */
+  readonly prototypeMethod?: string;
+  /** The [[Construct]] of the built-in that a bound callee ends at; without it a named abort. */
+  readonly boundBuiltin?: ListConstruct;
+}
+
+const refusedBuiltin =
+  (b: Builders, instr: IrInstr): ListConstruct =>
+  () =>
+  (r) =>
+    b.abort(instr, "new on a bound built-in function", r);
 
 /** Construct's TypeError where its callee is no constructor. */
 export const notConstructor =
@@ -284,25 +304,28 @@ export const ordinaryCreate =
       return [realmCall("js.object.create-null", [], own), ...linkedObject(b, own, prototype)(s)];
     };
     const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
-      isOrdinaryObject(kind)
-        ? [realmCall("js.object.create-with-prototype", [prototype], s)]
-        : linksByProxy(kind, b.proxies)
-          ? linked(s)
-          : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
-    return [
-      ...readPrototype(prototype),
-      // A primitive prototype always allocates with the realm default. Split
-      // once, then retain the per-kind object decisions and proxy refusal.
-      ...b.answeringProxies.splitKinds(
+      linksByProxy(kind, b.proxies)
+        ? linked(s)
+        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+    // A primitive prototype always allocates with the realm default. Split
+    // once, then retain the per-kind object decisions and proxy refusal.
+    const other: Arm = (r) =>
+      b.answeringProxies.splitKinds(
         instr,
         prototype,
         (kind) => !IS_OBJECT[kind],
         (s) => [realmCall("js.object.create-default", [], s)],
         (objects) => (s) => b.answeringProxies.kindChain(instr, prototype, s, link, objects, CARRIER),
-        object,
+        r,
         CARRIER,
-        b.admitted,
-      ),
+        b.admitted.filter((kind) => !isOrdinaryObject(kind)),
+      );
+    // (#9328) An ordinary object, which nearly every prototype is, takes one test.
+    const ordinary = b.fresh();
+    return [
+      ...readPrototype(prototype),
+      realmCall("js.object.is-ordinary-carrier", [prototype], ordinary),
+      b.branch(ordinary, (s) => [realmCall("js.object.create-with-prototype", [prototype], s)], other, object, CARRIER),
     ];
   };
 
@@ -318,62 +341,71 @@ export function constructOn(
   return (r) => {
     const answer = b.fresh();
     const isObject = b.holds(instr, answer, b.objects);
+    const created: Arm = (s) => [carried(object, s)];
+    const replaced: Arm = (s) => [
+      ...isObject.instrs,
+      b.branch(isObject.cond, (t) => [carried(answer, t)], created, s, CARRIER),
+    ];
+    // (#9328) Most constructors return nothing: `undefined` takes one test instead of one per kind of primitive.
+    const nothing = b.fresh();
     return [
       ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee, newTarget], null)] : []),
       ...invoke(callee, object, answer),
-      ...isObject.instrs,
-      b.branch(
-        isObject.cond,
-        (s) => [carried(answer, s)],
-        (s) => [carried(object, s)],
-        r,
-        CARRIER,
-      ),
+      ...b.anyKind(instr, ["undefined"], answer, nothing),
+      b.branch(nothing, created, replaced, r, CARRIER),
     ];
   };
 }
 
 /**
- * IsConstructor of the function value `callee`: `construct` where it is a source constructor, `nonConstructor` where
- * it has no [[Construct]]; a bound function's is `bound`'s over its record. Symbol and BigInt have one, which throws.
+ * {@link construction} of a `callee` with a source closure's layout: a bound function's is its target's (§10.4.1.2), any
+ * other's follows its IsConstructor bit, which rules out accessors and arrow functions.
  */
-function constructChain(
+export function constructSourceClosure(
   b: Builders,
   instr: IrInstr,
   callee: IrValueId,
-  construct: Arm,
-  bound: (record: IrValueId) => Arm,
-  nonConstructor: Arm,
+  args: readonly IrValueId[],
+  { prototypeMethod, boundBuiltin = refusedBuiltin(b, instr) }: ConstructOptions = {},
+  nonConstructor: Arm = notConstructor(b, instr),
 ): Arm {
-  const typeError = notConstructor(b, instr);
-  // (#7354 G1) Without a source function no dispatcher exists, and a function value is a built-in the realm holds,
-  // whose [[Construct]] through a value is the run-time abort (the dispatcher's own answer for a built-in).
-  const builtin = (r: IrValueId): IrInstr[] => b.abort(instr, "new on a built-in function the realm holds", r);
-  // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
-  // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
-  // lets a call through a value reach a built-in, which sets `objects.functions`, so neither test below needs that flag.
-  const methods = boundTests(b, callee, bound);
-  // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
-  // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
-  const thrown = b.nonConstructors.filter(isCatalogConstructor);
-  if (thrown.length > 0) {
-    // After the bound-function test, a source closure cannot equal any realm builtin, so (#8002) one layout test
-    // spares it even a single identity test. Its IsConstructor bit still rules out accessors and arrow functions.
-    methods.push(() => {
-      const cond = b.fresh();
-      const no = (r: IrValueId) => [booleanConst(false, r)];
-      const yes = (r: IrValueId) => [booleanConst(true, r)];
-      const identities = thrown.map((id) => () => identityTest(b, instr, id, callee, yes));
-      return {
-        instrs: whereSourceClosure(b, callee, no, builtinMethodChain(b, identities, no, BOOLEAN), BOOLEAN)(cond),
-        cond,
-        answer: typeError,
-      };
-    });
-  }
-  const source = constructorBit(b, instr, callee, construct, nonConstructor);
-  return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
+  const construct = ordinaryConstruct(b, instr, callee, callWith(args, prototypeMethod));
+  return builtinMethodChain(
+    b,
+    boundTests(b, callee, () => boundConstruct(b, instr, args, callee, boundBuiltin, nonConstructor)),
+    constructorBit(b, instr, callee, construct, nonConstructor),
+    CARRIER,
+  );
 }
+
+/** (#9328) `new` of a `callee` that is no source closure and no built-in the program constructs. */
+export const constructOther = (b: Builders, instr: IrInstr, callee: IrValueId): Arm => {
+  const [typeError, refused] = [notConstructor(b, instr), refuseBuiltin(b, instr)];
+  const builtin = builtinMethodChain(
+    b,
+    throwingConstructors(b, instr, callee, typeError),
+    constructorBit(b, instr, callee, refused, typeError),
+    CARRIER,
+  );
+  return whereFunction(b, instr, callee, b.program.objects.functions ? builtin : refused, typeError);
+};
+
+const refuseBuiltin =
+  (b: Builders, instr: IrInstr): Arm =>
+  (r) =>
+    b.abort(instr, "new on a built-in function the realm holds", r);
+
+/**
+ * (#7979) The tests of `callee` with Symbol and BigInt, where the program holds them: the catalog marks them constructible,
+ * so their IsConstructor bit does not tell that `new` throws.
+ */
+const throwingConstructors = (
+  b: Builders,
+  instr: IrInstr,
+  callee: IrValueId,
+  answer: Arm,
+): (() => BuiltinMethodTest)[] =>
+  b.nonConstructors.filter(isCatalogConstructor).map((id) => () => identityTest(b, instr, id, callee, answer));
 
 /** The bound-function test of `value` with `bound`'s answer over its record, where the program can bind one. */
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
@@ -437,14 +469,14 @@ function boundConstruct(
   instr: IrInstr,
   args: readonly IrValueId[],
   callee: IrValueId,
+  builtin: ListConstruct,
   nonConstructor: Arm,
 ): Arm {
-  const refused: ListConstruct = () => (r) => b.abort(instr, "new on a bound built-in function", r);
   return (r) => {
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, refused, { nonConstructor })(r),
+      ...constructList(b, instr, callee, site, callee, builtin, { nonConstructor })(r),
     ];
   };
 }
