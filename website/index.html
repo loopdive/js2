@@ -469,8 +469,7 @@
 
       .speed-groups {
         display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 56px 48px;
+        gap: 40px;
         margin-top: 48px;
       }
       .speed-groups article:has(> benchmark-speeds[hidden]) {
@@ -478,6 +477,9 @@
       }
       .speed-groups article {
         min-width: 0;
+        padding: 24px;
+        border: 1px solid var(--fg-faintest, rgba(255, 255, 255, 0.08));
+        border-radius: 8px;
       }
       .speed-groups h3 {
         margin: 0 0 10px;
@@ -513,9 +515,6 @@
         }
         .edition-chart {
           grid-column: span 1;
-        }
-        .speed-groups {
-          grid-template-columns: 1fr;
         }
       }
 
@@ -3494,10 +3493,10 @@ match (value) {
             and Chrome: 1× is as fast as V8, 0.5× takes twice as long.
           </p>
           <p>
-            <strong>Warm</strong>
-            is the speed once the program has run often enough for V8 to optimize it.
             <strong>Cold</strong>
-            is the first run: load the program, start it and get the first result.
+            (blue) is the first run: load the program, start it and get the first result.
+            <strong>Warm</strong>
+            (red) is the speed once the program has run often enough for V8 to optimize it.
           </p>
         </div>
 
