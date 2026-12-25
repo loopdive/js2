@@ -103,6 +103,5 @@ third_party/formatjs/**/*.js
 third_party/formatjs/**/*.ts
 third_party/formatjs/data/
 
-# (#9382) Measurements that scripts/package-modules/build.mts writes on one line. Without this row every merge of main
-# spreads them over 38,000 lines.
-website/public/packages/*.performance.json
+# (#9462) Speed reports that scripts/package-modules writes on one line: a merge commit would lay them out again.
+website/public/packages/*.json

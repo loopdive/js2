@@ -1,10 +1,11 @@
 ---
 id: 7435
 title: "Optional-chain ArrayBuffer/TypedArray ?.byteLength gives NaN (all lanes); Uint8Array ?.length gives 0 on wasi"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -52,3 +53,7 @@ suggests the optional arm reads a different carrier field there.
   standalone and wasi.
 - A test pins them.
 - Byte identity on a sample: only the affected programs change.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7435.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`); the work is on main with `79b80028ec` (2026-11-26).

@@ -581,6 +581,17 @@
         letter-spacing: 0.03em;
         opacity: 0.7;
       }
+      .rc-more {
+        margin-top: 0.75rem;
+        padding: 0.375rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-size: 0.8125rem;
+        cursor: pointer;
+      }
       .rc-issue-link {
         color: #6db3ff;
         text-decoration: none;
@@ -1301,10 +1312,7 @@
         container.appendChild(rootCauseContainer);
         function rerenderRootCauses() {
           rootCauseContainer.textContent = "";
-          renderRootCauses(rootCauseContainer, data.root_cause_map, {
-            allowedCategories: computeAllowedCategories(),
-            allowedEditions: computeAllowedEditions(),
-          });
+          renderRootCauses(rootCauseContainer, data.root_cause_map, computeAllowedEditions());
         }
         rerenderRootCauses();
 
@@ -1388,9 +1396,11 @@
         container.appendChild(tableScroll);
       }
 
-      /** The report's curated failure buckets, honouring the edition slider (#4). */
-      function renderRootCauses(container, rcMap, options) {
-        const { allowedCategories, allowedEditions } = options;
+      /** Causes shown before the button that shows the rest: most of the later ones stand for one or two tests. */
+      const FIRST_CAUSES = 25;
+
+      /** Why tests fail, by cause, for the editions that the slider selects (`null`: all). */
+      function renderRootCauses(container, rcMap, allowedEditions) {
         if (!rcMap || !Array.isArray(rcMap.buckets)) {
           container.appendChild(el("div", { className: "no-data" }, "No root-cause data available."));
           return;
@@ -1398,31 +1408,21 @@
 
         container.appendChild(el("h2", null, "Failure Root Causes"));
 
-        // Edition filter. The page has no per-file results, so it cannot classify
-        // these failures itself — instead each bucket
-        // carries a `by_edition` breakdown baked in by build-test262-report.mjs
-        // (#2871 follow-up). When it's present, the bucket count is re-scoped
-        // to the selected edition range and empty buckets drop out. Older
-        // reports without it fall back to the coarse sample-file/category
-        // heuristic, which only ever hides whole buckets.
-        const editionBreakdown = rcMap.has_edition_breakdown === true;
-        let buckets = rcMap.buckets.slice();
-        const scopedCount = (b) => {
-          if (!allowedEditions || !editionBreakdown) return b.count || 0;
-          let n = 0;
-          for (const [edition, count] of Object.entries(b.by_edition || {})) {
-            if (allowedEditions.has(edition)) n += count;
-          }
-          return n;
-        };
-        if (allowedEditions && editionBreakdown) {
-          buckets = buckets.filter((b) => scopedCount(b) > 0);
-        } else if (allowedCategories) {
-          buckets = buckets.filter((b) => bucketTouchesCategories(b, allowedCategories));
-        }
-        buckets.sort((a, b) => scopedCount(b) - scopedCount(a));
+        // The page has no per-file results: build-test262-report.mjs counts each cause by edition (#2871). Without
+        // that breakdown the slider cannot filter, and every failure is shown.
+        const scope = rcMap.has_edition_breakdown === true ? allowedEditions : null;
+        const scopedCount = ({ count, by_edition }) =>
+          scope
+            ? Object.entries(by_edition || {}).reduce((sum, [edition, n]) => sum + (scope.has(edition) ? n : 0), 0)
+            : count || 0;
+        const buckets = rcMap.buckets.filter((b) => scopedCount(b) > 0).sort((a, b) => scopedCount(b) - scopedCount(a));
 
-        const totalShown = buckets.reduce((a, b) => a + scopedCount(b), 0);
+        const totalShown = buckets.reduce((sum, b) => sum + scopedCount(b), 0);
+        const scopeNote = scope
+          ? " · tests counted in the score above"
+          : allowedEditions
+            ? " · edition filter unavailable for this report (showing all editions)"
+            : "";
         container.appendChild(
           el(
             "div",
@@ -1430,15 +1430,7 @@
               className: "subtitle",
               style: { color: "var(--text-muted)", fontSize: "0.75rem", marginBottom: "0.75rem" },
             },
-            buckets.length +
-              " root-cause buckets · " +
-              totalShown.toLocaleString() +
-              " failures" +
-              (allowedEditions
-                ? editionBreakdown
-                  ? " · tests counted in the score above"
-                  : " · edition filter unavailable for this report (showing all editions)"
-                : ""),
+            `${totalShown.toLocaleString()} failures · ${buckets.length} causes${scopeNote}`,
           ),
         );
 
@@ -1526,23 +1518,16 @@
           list.appendChild(card);
         }
         container.appendChild(list);
-      }
 
-      // Derive whether a root-cause bucket touches any allowed category, from
-      // its sample file paths (e.g. "test/built-ins/RegExp/..." → category
-      // prefix "built-ins/RegExp"). Coarse but consistent with the category
-      // table's edition filter. Buckets with no usable samples are kept (we
-      // can't prove they're outside the range).
-      function bucketTouchesCategories(bucket, allowedCategories) {
-        const samples = bucket.sample_files || [];
-        if (samples.length === 0) return true;
-        for (const f of samples) {
-          const rel = String(f).replace(/^test\//, "");
-          for (const cat of allowedCategories) {
-            if (rel.startsWith(cat + "/") || rel.startsWith(cat)) return true;
-          }
-        }
-        return false;
+        const later = [...list.children].slice(FIRST_CAUSES);
+        if (later.length === 0) return;
+        for (const card of later) card.style.display = "none";
+        const more = el("button", { className: "rc-more", type: "button" }, `Show ${later.length} more causes`);
+        more.addEventListener("click", () => {
+          for (const card of later) card.style.display = "";
+          more.remove();
+        });
+        container.appendChild(more);
       }
 
       async function main() {

@@ -26,6 +26,7 @@ import { applyTruthinessProfile } from "./truthiness-profile.js";
 import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
 import { carryRealmState } from "./realm-state.js";
 import { carryLocalReferenceFacts } from "./local-reference-facts.js";
+import { postponeFunctionObjects } from "./pending-function-objects.js";
 import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
 type ClosedProjection = JavaScriptReadModule & {
@@ -56,9 +57,11 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
     const physical = fuseBoundTypeTests(projectMethodSubtypes(singletonReads?.(module) ?? module));
     return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
   };
+  const finish = (module: M) =>
+    replaceTailFrames(realm?.functionObjects ? postponeFunctionObjects(module, realm.functionObjects) : module);
   const training = profiling && {
     ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(replaceTailFrames(project(baseline))),
+    fingerprint: (baseline: M) => profiling.fingerprint(finish(project(baseline))),
   };
   const projected = applyTruthinessProfile(
     mod,
@@ -82,7 +85,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
       ),
     ),
   );
-  return replaceTailFrames(projected);
+  return finish(projected);
 }
 
 const ANY: ValType = { kind: "anyref" };
@@ -108,10 +111,9 @@ function booleanTests(mod: ClosedProjection) {
 }
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
- * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
- * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
- * instructions and sharing between nested bodies.
+ * An internal, unexported exception tag cannot be supplied to Exception.getArg outside the module.
+ * What keeps the original model says `closedScalarInterface`. Preserve producer-owned instructions
+ * and sharing between nested bodies.
  */
 export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const boundary = closedScalarInterface(mod);

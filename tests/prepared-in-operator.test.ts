@@ -110,10 +110,16 @@ var out = trace;
 );
 
 it(
+  "finds the __proto__ accessor of Object.prototype, and misses it without a prototype (#9058)",
+  () => agrees('var out = ["__proto__" in {}, "__proto__" in Object.create(null)].join();'),
+  300_000,
+);
+
+it(
   "refuses a miss that could hide an unpopulated built-in even when the answer is discarded",
   () =>
     abortsAtRunTime(
-      'var out = ""; var object = {}; "__proto__" in object;',
+      'var out = ""; var error = new Error("x"); var bound = TypeError.bind(null); "prepareStackTrace" in bound;',
       runnerOptions(),
       "property presence can depend on unpopulated realm properties",
       freshRealmOut,

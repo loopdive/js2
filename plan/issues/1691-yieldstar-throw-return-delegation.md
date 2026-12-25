@@ -1,10 +1,11 @@
 ---
 id: 1691
 title: "yield* does not delegate throw()/return() to the inner iterator (eager-generator model gap)"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-05-27
-updated: 2026-08-27
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -302,3 +303,7 @@ Residual: `star-rhs-iter-thrw-res-done-no-value.js` stays red in host — the
 host step reads IteratorValue eagerly for a not-done result, because the host
 result struct cannot re-yield the delegate's own result object (standalone
 does this with the `done: -1` raw-result sentinel and consumer-side unwrap).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `4f89a5e59e` (2026-09-25); 6 of the 6 test262 files it names pass in the standalone baseline of 2026-12-25.

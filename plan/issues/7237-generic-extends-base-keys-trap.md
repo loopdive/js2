@@ -1,10 +1,11 @@
 ---
 id: 7237
 title: "Generic f<T extends Base>(x) keys/for-in trap on subclass instances"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -33,3 +34,7 @@ to its constraint, via `ctx.oracle`, not the raw checker. Never worse than
 base.
 
 **Test:** `tests/equivalence/issue-7237-*.test.ts` on 3 lanes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7237.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

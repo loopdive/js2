@@ -1,10 +1,11 @@
 ---
 id: 4594
 title: "STANDALONE: [[Construct]] ignores an object return — `new F()` answers `this` even when the constructor returns a different object (7 rows, one defect)"
-status: blocked
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-21
-updated: 2026-08-21
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -77,3 +78,7 @@ loses its static shape). That is #4464/value-representation territory.
 Recorded per the stop-and-report rule rather than forced. The 7 rows stay
 classified blocked-on-representation; whoever takes the widening should start
 from the existing probe, which is already correct for the externref arm.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4594.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

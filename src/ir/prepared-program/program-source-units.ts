@@ -51,11 +51,7 @@ import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-in
 import { importMetaDeclaration } from "../modules/import-meta.js";
 import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
-import {
-  bigIntOperandOption,
-  bindingDeclarationCandidates,
-  type IrModuleBindingIdentity,
-} from "../modules/module-bindings.js";
+import { bigIntOperandOption, bindingDeclarationCandidates } from "../modules/module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
 import { irDynamic, irVal, type IrType } from "../core/types.js";
@@ -64,7 +60,8 @@ import { irRuntimeFuncRef, irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
-import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
+import type { PreparedSourceGlobal } from "./program-source-globals.js";
+import { sourceCallableUnit } from "../functions/function-declaration-values.js";
 import { readsInnerClassName } from "../classes/class-binding-reads.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
@@ -98,11 +95,8 @@ export interface SourceUnitLowering {
     { readonly params: readonly IrType[]; readonly returnType: IrType | null }
   >;
   readonly bodyResults: ReadonlyMap<IrUnitId, IrType | null>;
-  readonly globals: readonly {
-    readonly binding: ModuleBindingGlobal;
-    readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
-  }[];
-  readonly globalByDeclaration: ReadonlyMap<ts.Node, SourceUnitLowering["globals"][number]>;
+  readonly globals: readonly PreparedSourceGlobal[];
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, PreparedSourceGlobal>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
   /** (#8948) Where the program has sealed constructors. */
   readonly sealed?: SealedProgram;
@@ -166,7 +160,8 @@ function sealedResolver(
     sealedSites,
     sealedBodiesOf,
     closureCodeStrictness,
-    localNeedsDynamicCarrier: (local) => localNeedsDynamicCarrier?.(local) === true || changesType(local),
+    localNeedsDynamicCarrier: (local) =>
+      localNeedsDynamicCarrier?.(local) === true || (ts.isVariableDeclaration(local) && changesType(local)),
   };
 }
 
@@ -215,7 +210,7 @@ function hiddenScriptLexical(
     source !== node.getSourceFile() ||
     !declarations.some(Boolean) ||
     declarations.some((declaration) => declaration && !declaration.getSourceFile().isDeclarationFile) ||
-    isNonReferenceName(node)
+    (!ts.isShorthandPropertyAssignment(node.parent) && isNonReferenceName(node))
   )
     return undefined;
   const matches = source.statements.flatMap((statement) =>
@@ -235,7 +230,7 @@ function lowerUnitOnce(
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
   // A home as this unit reads it; `initialized`: the read comes after the binding's initialization.
-  const unitBinding = (global: SourceUnitLowering["globals"][number], initialized = false): ModuleBindingGlobal => ({
+  const unitBinding = (global: PreparedSourceGlobal, initialized = false): ModuleBindingGlobal => ({
     ...global.binding,
     ownerUnitId: unit.id,
     ...(initialized || lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),

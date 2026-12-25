@@ -1,10 +1,11 @@
 ---
 id: 3586
 title: "`s += yield` (yield in compound-assignment RHS) not claimed by the native generator machine: host lane silently returns 0, standalone emits env imports"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-25
-updated: 2026-07-25
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -94,3 +95,7 @@ imports.
 - The probe returns 60 on gc AND standalone (standalone with zero imports).
 - A regression test covering `s += yield`, `s = s + (yield e)`, and yield as a
   call argument (`f(yield e)`).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3586.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

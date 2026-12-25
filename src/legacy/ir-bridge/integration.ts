@@ -7515,7 +7515,7 @@ function makeFromAstResolver(
     builtinProtoMember: (builtin: string, member: string, anchor: ts.Node) =>
       builtinProtoMemberProvided(ctx, builtin, member, anchor), // (#7294)
     isAmbientStringBinding,
-    localNeedsDynamicCarrier: (declaration) => bindingHasMixedAssignmentCarrier(ctx, declaration),
+    localNeedsDynamicCarrier: (d) => ts.isVariableDeclaration(d) && bindingHasMixedAssignmentCarrier(ctx, d),
     // (#2856) Chain-walking extern-member resolution + use-site result
     // branding. Mirrors the legacy `resolveExtern` (collectUsedExternImports)
     // and `compileExternPropertyGetFromStack` walks: start at the receiver's

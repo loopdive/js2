@@ -81,6 +81,11 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
      let f = yes ? yes + 1 : 1; f = "t"; let g = d; g = "u";
      out.push(typeof a, a, typeof b, b, typeof c, c, typeof d, d, typeof e, e, typeof f, f, typeof g, g);`,
   ),
+  "a name in a pattern, then another type": seen(
+    ``,
+    `const yes = out.length === 0; let [a] = [yes + 5]; const first = a; a = "s"; let { b } = { b: yes + 1 }; const second = b; b = yes;
+     out.push(typeof first, first, typeof a, a, typeof second, second, typeof b, b);`,
+  ),
   "one of two values, of different types": seen(
     ``,
     `const yes = out.length === 0; let a = yes + 1; a = (yes + 1) && yes; let b = yes + 1; b = yes && (yes + 1);
