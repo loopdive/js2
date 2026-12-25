@@ -53,7 +53,25 @@ What remains:
 
 ## Result
 
-RESULT_PLACEHOLDER
+Measured 2026-12-25 on the merged branch against main ebc163476 (which already carries #9217), Prepared census
+(`--harness real --jobs 1`):
+
+- The 271 test262 files that read `.caller` (`.tmp/caller-rel.txt`): 250 → 250 pass, no verdict changes. Both
+  `language/arguments-object/10.6-13-a-2.js` and `10.6-13-a-3.js` pass on main and here. The two
+  `staging/sm` files that assert `caller === null` (`extensions/censor-strict-caller.js`,
+  `Function/function-caller-restrictions.js`) went pass → fail with the `undefined` value (#9217 on main, and this
+  branch before the merge); `staging/` is proposal scope, which the runner skips, so neither is a counted verdict.
+- ES5 guard (1,474 files, base `s5-base.jsonl`, main aa831868f): 0 lost, 1 gained. ES2015 guard (600 files, base
+  `s15-base.jsonl`): 0 lost, 1 gained (`language/statements/variable/dstr/ary-ptrn-rest-obj-id.js`, a base crash).
+  Both are main's movement since aa831868f, not this change. The ES2015 guard ran once, whole, after the merge.
+- Byte identity (`scripts/prepared-byte-identity.mts`, the 805 programs of
+  `tests/fixtures/prepared-proving-programs.json`, 777 of which compile): base main ebc163476 and this branch print
+  identical output. That proves the dedupe changes no Prepared bytes for those programs; it says nothing about the
+  `caller` value itself, which this branch no longer changes.
+- Before the merge, the reviewer's A/B on the branch's own value change (now #9217's) showed: a program with no
+  function, with only strict functions, or with a sloppy function whose `caller` is never read compiles to identical
+  bytes; a program that reads a sloppy `caller` changes (the init body's value operand). That matches #9217's change.
+- `tests/issue-9371-sloppy-function-caller.test.ts` and `tests/issue-7489-function-caller.test.ts`: 37 / 37 pass.
 
 ## Review
 
