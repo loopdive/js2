@@ -13,6 +13,7 @@ import { isCommaExpression } from "../../shared/binding-writes.js";
 import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { collidesWithCallerLexical } from "./caller-lexical-collision.js";
@@ -24,10 +25,7 @@ export function calleeIsUnshadowedGlobal(
   callee = site.expression,
 ): boolean {
   return (
-    ts.isIdentifier(callee) &&
-    callee.text === name &&
-    !resolvesToSourceBinding(callee) &&
-    ts.findAncestor(site, ts.isWithStatement) === undefined
+    ts.isIdentifier(callee) && callee.text === name && !resolvesToSourceBinding(callee) && !isInWithBody(site, true)
   );
 }
 

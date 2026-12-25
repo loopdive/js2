@@ -5,6 +5,7 @@ import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-ca
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
+import { reentryIn } from "../analysis/reentry.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { branchOnOperands } from "../passes/branch-on-operands.js";
 import { constantFold } from "../passes/constant-fold.js";
@@ -22,11 +23,13 @@ import { simplifyCFG } from "../passes/simplify-cfg.js";
 import { inlineSmall } from "../passes/inline-small.js";
 import { monomorphize } from "../passes/monomorphize.js";
 import { narrowIntegers } from "../passes/narrow-integers.js";
+import { staticArrays } from "../passes/static-arrays.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
-import { splitNumberJoins } from "../passes/split-number-joins.js";
+import { splitNumbers } from "../passes/split-numbers.js";
 import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { buildLimits } from "../../shared/contracts/build-preference.js";
 import { verifyIrFunction } from "../verify.js";
 import { assertFinalAllocProvenance } from "../verify-alloc.js";
@@ -88,6 +91,10 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
+  // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
+  const validatesSteps =
+    preparedValidationEnabled() || controls.verifyIntermediateAllocations || controls.verifyDominanceNaive;
+  const validateStep = (fn: IrFunction): IrFunction => (validatesSteps ? validate(fn) : fn);
   const { jamsLoops } = buildLimits(controls.prefer);
   const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
@@ -104,11 +111,9 @@ export function optimizePreparedIrProgramIr(
     return scalar === fn || !nativeNumbers ? scalar : forwardBoxedNumbers(scalar);
   };
   const hygienic = input.ir.functions.map((fn) => {
-    const forwarded = nativeNumbers
-      ? forwardBoxedNumbers(splitNumberJoins(projectConversion(fn, "js.number.unbox")))
-      : fn;
+    const forwarded = nativeNumbers ? forwardBoxedNumbers(splitNumbers(projectConversion(fn, "js.number.unbox"))) : fn;
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
-    return validate(clean);
+    return validateStep(clean);
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
@@ -128,7 +133,7 @@ export function optimizePreparedIrProgramIr(
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
         const next = hygiene(withoutLocalRecords(fn));
-        return next === hygienic[index] ? next : validate(next);
+        return next === hygienic[index] ? next : validateStep(next);
       }),
     },
     allocations,
@@ -161,11 +166,13 @@ export function optimizePreparedIrProgramIr(
   const planned = standalone
     ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
     : tagged.module.functions;
+  const reentryOf = reentryIn(planned);
   const ir = {
     ...inlined,
     ...tagged.module,
     functions: narrowIntegers(planned.map(foldIntoArms)).map((fn) => {
-      const optimized = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+      const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
+      const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
       const batched =
         batch === "off"
           ? optimized

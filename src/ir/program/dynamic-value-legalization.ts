@@ -36,6 +36,7 @@ import {
   dynamicAsyncIteratorOrArrayLike,
   dynamicIterationArrayLike,
   dynamicIteratorLacksMethod,
+  dynamicSyncIteratorValue,
   dynamicSyncIteratorCall,
 } from "./dynamic-async-iterator-record.js";
 import {
@@ -46,6 +47,7 @@ import {
   IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE,
   IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
+  IR_DYN_SYNC_ITERATOR_VALUE,
   IR_DYN_SYNC_ITERATOR_CALL,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
@@ -100,6 +102,7 @@ import {
   dynamicPropertyKey,
   dynamicReferenceKey,
   objectStaticOfHelper,
+  sharedCreateIndex,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
@@ -117,6 +120,7 @@ import {
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
+  CREATE_INDEX_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
   CONSTRUCT_LIST_HELPER,
@@ -353,6 +357,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_ITERATOR_ANSWER, dynamicAsyncIteratorAnswer],
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
+  [IR_DYN_SYNC_ITERATOR_VALUE, dynamicSyncIteratorValue],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
   [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
   [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
@@ -395,6 +400,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [CONSTRUCT_LIST_HELPER, constructListFunction],
   [ITERABLE_LIST_HELPER, iterableListFunction],
@@ -467,17 +473,17 @@ const carrierEntry =
     }
   };
 
-/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
-const needsDynamicLegalization = (fn: IrFunction): boolean =>
-  mentionsDynamicDialect(fn) ||
-  fn.blocks.some(({ instrs }) =>
-    instrs.some(
-      (instr) =>
-        instr.kind === "call" &&
-        instr.target.binding.kind === "runtime" &&
-        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
-    ),
-  );
+/** (#8635, #9181) A function may drain the job queue without a dynamic value of its own, also inside a `try`. */
+function callsHelper(fn: IrFunction): boolean {
+  let calls = false;
+  for (const { instrs } of fn.blocks)
+    for (const root of instrs)
+      forEachInstrDeep(root, (instr) => {
+        const callee = instr.kind === "call" ? instr.target.binding : undefined;
+        calls ||= callee?.kind === "runtime" && HELPER_ALGORITHMS.has(callee.symbol);
+      });
+  return calls;
+}
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
@@ -490,7 +496,7 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!needsDynamicLegalization(fn)) return fn;
+  if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
@@ -769,28 +775,28 @@ export function refuseUnadmittedThrows(fn: IrFunction): void {
       gap(`throw of a value outside the dynamic carrier's kinds (${unadmittedValue(value, types, definitions)})`);
 }
 
-/** A source global as the producer hands it over: its storage, and the unit that initialises it. */
+/** The storage of a source global. */
 interface SourceGlobal {
   readonly binding: { readonly globalRef: IrGlobalRef; readonly type: IrType };
-  readonly identity: { readonly storageOwnerUnitId: IrUnitId };
 }
 
 /**
  * (#7354 H) The globals arm, over functions already legalized. A dynamic global (a script `var` without a
  * proven typed home) is stored as the carrier. JavaScript hoists such a `var` with the value `undefined`, so
- * its storage owner, the script's module-init, stores `undefined` before its first statement; nothing runs
- * before that, so the physical global's own default (a null externref, outside the admitted set) is never
- * read.
+ * the unit `storedBy` names stores `undefined` before its first statement: the storage owner, the source's
+ * module-init, or (#9042) an earlier one where code that runs before the owner may read the global. So the physical
+ * global's own default (a null externref, outside the admitted set) is never read.
  */
 export function legalizeDynamicGlobals<Global extends SourceGlobal>(
   functions: readonly IrFunction[],
   globals: readonly Global[],
+  storedBy: (global: Global) => IrUnitId | undefined,
 ): { readonly functions: readonly IrFunction[]; readonly globals: readonly Global[] } {
   const dynamic = globals.filter((global) => global.binding.type.kind === "dynamic");
   if (dynamic.length === 0) return { functions, globals };
   return {
     functions: functions.map((fn) => {
-      const owned = dynamic.filter((global) => global.identity.storageOwnerUnitId === fn.unitId);
+      const owned = dynamic.filter((global) => storedBy(global) === fn.unitId);
       return owned.length === 0 ? fn : storeUndefinedFirst(fn, owned);
     }),
     globals: globals.map((global) =>

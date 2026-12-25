@@ -29,6 +29,10 @@
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import type { NamedFunction } from "../functions/calls-in-sight.js";
+import type { SourceNumberBuffers } from "./source-number-buffers.js";
+import type { TypedArrayPlace } from "../functions/typed-array-flow.js";
+import { typedArrayType } from "../arrays/number-memory-access.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
@@ -42,7 +46,7 @@ import { buildSharedPropertyReadBase } from "../objects/property-read-base-helpe
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { ownRefusal, type AbortBodies } from "../control-flow/abort-bodies.js";
-import { isAsyncFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isGeneratorDeclaration } from "../async/generator-selection.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
 import type { IrUnitId } from "../identity.js";
 import {
@@ -72,7 +76,7 @@ import {
   isGlobalPropertyWrite,
 } from "../realm/builtin-global-binding.js";
 import { SHARED_OBJECT_OPERATION } from "../program/dynamic-object-operations.js";
-import { iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
+import { holdsFamily, iteratesByProtocol, type LegalizationProgram } from "../program/dynamic-value-kinds.js";
 import type { IrFunctionIdentity, IrSourceId } from "../../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "../program/formatter-support.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
@@ -153,11 +157,11 @@ const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freez
 /**
  * The families whose own conversion to a primitive may re-enter ToPrimitive, a cycle only a lifted call breaks:
  * Array.toString can call join, whose length and elements may themselves require it, (#8424) so may the source and flags
- * RegExp.toString reads, and (#8363) JSON.stringify's serializer re-enters itself for a nested container. (#8541) An
- * object operation on a proxy has no in-place form. A program with one of them, or with the built-in caller, which calls
+ * RegExp.toString and (#9176) the name and message Error.toString reads, and (#8363) JSON.stringify's serializer
+ * re-enters itself for a nested container. (#8541) An object operation on a proxy has no in-place form. A program with one of them, or with the built-in caller, which calls
  * shared functions alone, needs an owner for those functions even without a startup initializer; others convert in place.
  */
-const REENTRANT_CONVERSION_FAMILIES = ["array", "regexp", "proxy", "json"] as const;
+const REENTRANT_CONVERSION_FAMILIES = ["array", "error", "regexp", "proxy", "json"] as const;
 /**
  * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
  * per-visit liveness.
@@ -291,8 +295,9 @@ function sourceDynamicResult(
   carries: Carries,
 ): IrType | undefined {
   if (!nativeContractLane(policy, declaration)) return undefined;
-  // (#8330) An async declaration's call answers its promise object, whatever its body returns.
-  if (isAsyncFunction(declaration)) return { kind: "dynamic" };
+  // (#8330, #9043) The call of an async declaration answers a promise and a generator's its generator object, whatever
+  // the body returns.
+  if (isAsyncFunction(declaration) || isGeneratorDeclaration(declaration)) return { kind: "dynamic" };
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
   const result = checker.getReturnTypeOfSignature(signature);
@@ -322,6 +327,27 @@ function sourceBooleanResult(
     ? IR_BOOLEAN_RESULT
     : undefined;
 }
+
+/** The type of a parameter or result that holds a typed array as a value. */
+const typedArrayTypes =
+  (buffers: SourceNumberBuffers) =>
+  (place: TypedArrayPlace): IrType | undefined => {
+    const memory = buffers.memoryOf(place);
+    return memory && typedArrayType(memory);
+  };
+
+/** What a resolver answers of function literals and their calls. */
+const closureContracts = (
+  policy: LanePolicy,
+  costs: { readonly closuresBindReceivers: boolean; readonly closuresReadArgumentsEntry: boolean },
+): Pick<
+  ProgramDynamicContracts["resolver"],
+  "closuresBindReceivers" | "closuresReadArgumentsEntry" | "dynamicClosureSignature"
+> => ({
+  closuresBindReceivers: () => costs.closuresBindReceivers,
+  closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
+  dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
+});
 
 /** Whether `expression` has the all-dynamic signature ({@link sourceDynamicClosureSignature}), which it may refuse. */
 function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclaration): boolean {
@@ -891,7 +917,7 @@ export function programDynamicContracts(
     sharedFunctionInitializer ??
     (builtinCaller ||
     imports.sitesOf.size > 0 ||
-    REENTRANT_CONVERSION_FAMILIES.some((family) => objects.realmFamilies.has(family))
+    REENTRANT_CONVERSION_FAMILIES.some((family) => holdsFamily({ objects, catches: costs.catches }, family))
       ? sharedFunctionFallback
       : undefined);
   const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(
@@ -916,6 +942,7 @@ export function programDynamicContracts(
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
+  const memoryType = typedArrayTypes(provenance.numberVectors.buffers);
   return {
     ...provenance,
     conversions,
@@ -932,7 +959,7 @@ export function programDynamicContracts(
     blockFunctions,
     codeStrictness,
     ambientThisMayBeGlobal: facts.absent.ambientThisMayBeGlobal,
-    parameter: (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter),
+    parameter: (declaration, place) => memoryType(place) ?? sourceDynamicParameter(checker, policy, declaration, place),
     resolver: nativeDynamicLane(policy)
       ? {
           resolveDynamic: () => ({ kind: "externref" }),
@@ -949,13 +976,11 @@ export function programDynamicContracts(
             return declaredOnlyByPropertyWrites(checker, id.text, outer);
           },
           unboundGlobalName: unboundProgramGlobal(checker, sourceFiles, literalCallees),
-          dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
+          ...closureContracts(policy, costs),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
             !costs.closuresBindReceivers &&
             staticFunctionValue(checker, policy, partOf(startupSources, declaration), declaration),
-          closuresBindReceivers: () => costs.closuresBindReceivers,
-          closuresReadArgumentsEntry: () => costs.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           createsFunctionValues: () => objects.functions,
@@ -988,6 +1013,7 @@ export function programDynamicContracts(
         }
       : {},
     result: (declaration) =>
+      memoryType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
     propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
@@ -1104,7 +1130,7 @@ function refuseImplicitDynamicFlows(
     ts.isBinaryExpression(parent) &&
     ts.isElementAccessExpression(parent.left) &&
     isPlainAssignmentTarget(parent.left) &&
-    numberVectors.buffers.bufferOf(parent.left.expression) !== undefined;
+    numberVectors.buffers.memoryOf(parent.left.expression) !== undefined;
   const visit = (node: ts.Node): void => {
     if (runsNever(node)) return;
     const { parent } = node;

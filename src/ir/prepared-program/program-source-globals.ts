@@ -16,7 +16,11 @@ import {
   requireIrPlanningOwnerUnitId,
   type buildIrPlanningIdentityContext,
   type IrPlanningDiagnosticOwner,
+  type IrPlanningIdentityContext,
 } from "../planning-identity.js";
+import type { ModuleExports } from "../modules/module-export-resolution.js";
+import { type IrModuleInitPlan, runsAtStartup } from "../program/startup.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrProgramSourcePreparation } from "./program-source.js";
 
 function unsupported(detail: string): never {
@@ -83,6 +87,20 @@ export function prepareSourceGlobals(
     }
   }
   return undefinedStores;
+}
+
+/**
+ * The unit that fills the homes a source's bindings have before its code runs (§16.2.1.6.4 InitializeEnvironment), with
+ * the hoisted `undefined` of a `var`, a function object or a namespace object: the source's module-init, or (#9042) the
+ * first one that runs where a module on an import cycle may read the source's bindings before that.
+ */
+export function instantiatingUnit(
+  startup: readonly IrModuleInitPlan[],
+  { moduleInitUnitIdBySourceFile }: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">,
+  { mayRunBeforeItsImports }: Pick<ModuleExports, "mayRunBeforeItsImports">,
+): (source: ts.SourceFile) => IrUnitId | undefined {
+  const first = startup.find(runsAtStartup)?.unitId;
+  return (source) => (first && mayRunBeforeItsImports(source) ? first : moduleInitUnitIdBySourceFile.get(source));
 }
 
 /**

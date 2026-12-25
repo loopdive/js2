@@ -17,7 +17,7 @@
  * These are the texts that `inline-eval-text.ts` cannot write into their caller.
  * (#9132) A `function` site stands in any source of the program, every other kind in the entry.
  *
- * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js`; this module owns the
+ * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js` beside the file of the site; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
 import {
@@ -231,9 +231,16 @@ function privateDeclarations(script: ParsedEvalScript): "empty" | "tdz" | false 
   return bindings.size > 0 && "empty";
 }
 
-/** The script name of the entry's `index`-th qualifying site of `kind`, in source order. */
-export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: number): string {
-  return `<${kind}:${index}>.js`;
+/** Whether `file` is the source of such a text (`literalDynamicCodeFileName`). */
+export const isLiteralDynamicCodeFile = ({ fileName }: ts.SourceFile): boolean =>
+  /(?:^|\/)<[a-z-]+:\d+>\.js$/.test(fileName);
+
+/**
+ * The script name of the program's `index`-th qualifying site of `kind`, in source order: beside `holder`, the file of the
+ * site, since the specifier of an `import()` in the text is relative to that (§13.3.10, GetActiveScriptOrModule).
+ */
+export function literalDynamicCodeFileName(kind: LiteralDynamicCodeKind, index: number, holder: string): string {
+  return `${holder.slice(0, holder.lastIndexOf("/") + 1)}<${kind}:${index}>.js`;
 }
 
 /**
@@ -274,7 +281,7 @@ function functionSitesBeside(
   return functionTextsOf(files, first).map((row, index) => ({
     ...row,
     kind: "function",
-    name: literalDynamicCodeFileName("function", first + index),
+    name: literalDynamicCodeFileName("function", first + index, row.site.getSourceFile().fileName),
   }));
 }
 
@@ -330,6 +337,7 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
     input.sourceFiles,
     input.entrySource,
     standalone && input.entrySourceGoal === "script",
+    standalone && input.entrySourceGoal !== undefined,
   );
   return standalone ? { ...receipt, guardedSites: new Set() } : receipt;
 }
@@ -339,13 +347,15 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
  * whose text is the site's, no source occurs twice, and a site does only with candidate texts. Returns each related eval call's and function site's
  * source, every related source and the called ones among them (an eval's: its call site runs it), and each source's
  * dependency on the source of its site: the inventory orders a source after its dependencies, so that source
- * is planned and lowered before the texts it runs, whatever the names sort to.
+ * is planned and lowered before the texts it runs, whatever the names sort to. `rejectsInvalidTexts`: the goal of the
+ * entry is known, so an invalid text throws its SyntaxError where it would run.
  */
 export function verifyLiteralDynamicCodeSources(
   rows: readonly LiteralDynamicCodeSource[] | undefined,
   sourceFiles: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   allowPublication = false,
+  rejectsInvalidTexts = allowPublication,
 ): LiteralDynamicCodeReceipt {
   const standaloneGlobalEval = allowPublication && needsStandaloneGlobalEval(rows ?? [], entry);
   const allowStringBindings =
@@ -407,7 +417,7 @@ export function verifyLiteralDynamicCodeSources(
     completionSources,
     publishingEvalSources,
     ...declarationEvalSites(entry, sites, allowPublication),
-    ...(allowPublication
+    ...(rejectsInvalidTexts
       ? syntaxErrorSites(entry, allowStringBindings)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
     dependencies: new Map((rows ?? []).map(({ site, source }) => [source, [site.getSourceFile()]])),
@@ -624,7 +634,8 @@ function qualifyingSites(
     pieces?: readonly string[],
   ) => {
     if (text === undefined) return;
-    sites.push({ site, kind, name: literalDynamicCodeFileName(kind, counts[kind]++), text, ...(pieces && { pieces }) });
+    const name = literalDynamicCodeFileName(kind, counts[kind]++, file.fileName);
+    sites.push({ site, kind, name, text, ...(pieces && { pieces }) });
   };
   const storesProperty = allowStringBindings ? propertiesBeside(file) : storesNone;
   const addFunctions = (site: QualifyingSite["site"]) => {

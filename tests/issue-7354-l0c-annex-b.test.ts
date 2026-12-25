@@ -7,7 +7,7 @@
 // block of its own (B.3.4). A function body binds a `var` that code reaches outside its statement, or before it, at
 // entry. Strict code and a block `let` of a hoisted name keep aborting.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
@@ -60,10 +60,9 @@ describe("#7354 L0c — Annex B block functions", () => {
     );
   });
 
-  it("ends at the run-time abort for a strict block function read outside its block, never a wrong value", async () => {
-    await abortsAtRunTime(
-      "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar r = t();",
-      runnerOptions(),
+  it("keeps a strict block function inside its block", async () => {
+    await agrees(
+      "function t(){ 'use strict'; var r = typeof f; { function f(){ return 1; } r += typeof f; } return r + typeof f; }\nvar out = t();",
     );
   });
 

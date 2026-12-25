@@ -5,6 +5,7 @@ import { blockVarProperties } from "../functions/annexb-block-function-values.js
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import {
   identifierValueSymbol,
+  isAssignmentOperator,
   isExpandoSymbol,
   isNonReferenceName,
   outermostParenthesized,
@@ -15,6 +16,7 @@ import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-decl
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
+import { isUpdate } from "../dynamic/number-consumers.js";
 import { globalObjectEscapesAt, globalFunctionThisBinder, KEYED_OBJECT_STATICS } from "./global-object-escape.js";
 import { PROPERTY_DESCRIPTOR_FIELDS } from "../objects/descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
@@ -120,6 +122,7 @@ export function scriptVarProperties({
     };
     const visit = (node: ts.Node): void => {
       const globalObject = ts.isExpression(node) && isGlobalObject(node);
+      const name = writtenName(node);
       if (
         !globalEscapes &&
         (globalObject || sloppyThisBinder(node) !== undefined) &&
@@ -151,13 +154,12 @@ export function scriptVarProperties({
             else receiverWrites.set(key, new Set([site]));
           } else if (scriptReceiverWrites) otherMemberUses.add(key);
         }
-      } else if (storesToName(node)) {
-        const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
-        if (ts.isIdentifier(name) && holdsLiveFunction(name)) {
+      } else if (name) {
+        if (holdsLiveFunction(name)) {
           implicit.add(name.text);
           createdSymbols.add(identifierValueSymbol(checker, name)!);
         } else if (
-          ts.isIdentifier(name) &&
+          !updatesName(node) &&
           !isRealmGlobalKey(name.text) &&
           (startup.includes(name.getSourceFile()) || scriptReceiverWrites) &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
@@ -356,10 +358,18 @@ const isRealmGlobalKey = (name: string): boolean => realmGlobalMayHold(name) || 
 
 /** A key that code in a function may not name as a global: the realm's, or `arguments`, which the function binds. */
 export const excludedGlobalKey = (name: string): boolean => name === "arguments" || isRealmGlobalKey(name);
-/** `x = v`, or (#8403) a `for (p in o)` or pattern target: its PutValue creates the property as an assignment does. */
-const storesToName = (node: ts.Node): node is ts.BinaryExpression | ts.Identifier =>
-  (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-  (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)));
+/** `x += v`, `x &&= v`, `x++` or `--x`, whose read finds the property or throws: it creates none. */
+const updatesName = (node: ts.Node): boolean =>
+  isUpdate(node) || (ts.isBinaryExpression(node) && node.operatorToken.kind !== ts.SyntaxKind.EqualsToken);
+
+/** The name an assignment or an update stores into, or (#8403) a `for (p in o)` or a pattern does. */
+function writtenName(node: ts.Node): ts.Identifier | undefined {
+  if (ts.isIdentifier(node)) return isForInHeadName(node) || isAssignedByPatternOrForOfHead(node) ? node : undefined;
+  if (!isUpdate(node) && !(ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)))
+    return undefined;
+  const target = skipOuterExpressions(isUpdate(node) ? node.operand : node.left);
+  return ts.isIdentifier(target) ? target : undefined;
+}
 
 /** Whether `text` may spell the global object: `this`, `globalThis` or an escape. */
 const mayUseGlobalObject = (text: string): boolean => /this|globalThis|\\/.test(text);

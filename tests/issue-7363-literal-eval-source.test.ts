@@ -23,7 +23,7 @@ import {
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { ts } from "../src/ts-api.js";
 
-const literalEvalFileName = (index: number) => literalDynamicCodeFileName("eval", index);
+const literalEvalFileName = (index: number) => literalDynamicCodeFileName("eval", index, "");
 const literalEvalTexts = (file: string, text: string) => literalDynamicCodeTexts(file, text).map((row) => row.text);
 
 const options = {

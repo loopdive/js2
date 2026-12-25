@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The state of one rewrite of a file: what is known of the program, and what the calls written so far need elsewhere. */
 import { ts } from "../../ts-api.js";
+import type { ParameterVars } from "./parameter-eval-vars.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 /** What the caller knows of the program the evals run in. */
@@ -19,6 +20,10 @@ export interface InlineEvalFacts {
 
 export interface EvalRewrite {
   readonly facts: InlineEvalFacts;
+  /** The names of the script that may hold the global `eval`. */
+  readonly holders: ReadonlySet<string>;
+  /** What evals in parameters give those of their functions. */
+  readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
   /** The calls whose texts have `var`s among those. */
@@ -27,8 +32,10 @@ export interface EvalRewrite {
   readonly atScript: string[];
 }
 
-export const newRewrite = (facts: InlineEvalFacts): EvalRewrite => ({
+export const newRewrite = (facts: InlineEvalFacts, holders: ReadonlySet<string>): EvalRewrite => ({
   facts,
+  holders,
+  inParameters: [],
   fresh: new Map(),
   declaring: new Set(),
   atScript: [],
@@ -40,7 +47,12 @@ export const runAtScriptStart = (rewrite: EvalRewrite, body: string): string =>
 
 /** A call of the function that `made` answers at the script's start. */
 export function callMadeAtScriptStart({ atScript }: EvalRewrite, made: string): string {
-  const name = `${WRITTEN_NAME_PREFIX}text_${atScript.length}`;
-  atScript.push(`const ${name} = ${made}; `);
-  return `${name}()`;
+  return `${declaredAtScriptStart(atScript, `text_${atScript.length}`, made)}()`;
+}
+
+/** The constant `name` that the script's start gets, once, with the value of `made`. */
+export function declaredAtScriptStart(atScript: string[], name: string, made: string): string {
+  const declaration = `const ${WRITTEN_NAME_PREFIX}${name} = ${made}; `;
+  if (!atScript.includes(declaration)) atScript.push(declaration);
+  return `${WRITTEN_NAME_PREFIX}${name}`;
 }

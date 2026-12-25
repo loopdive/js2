@@ -11,6 +11,7 @@
  * Output: bucket report + per-entry first-error snippet, written to
  * `plan/log/issues/1034-report.md`.
  */
+import "./lib/direct-path.mjs";
 import { compile, type CompileResult } from "../src/index.ts";
 import { buildImports } from "../src/runtime.ts";
 import { readFileSync, writeFileSync } from "node:fs";

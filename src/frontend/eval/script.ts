@@ -8,6 +8,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import {
   evalCallerCapabilities,
   SLOPPY_SCRIPT_GOAL,
@@ -40,7 +41,8 @@ export interface ParsedEvalScript {
 export function parseEvalSource(source: string, inheritedStrict: boolean, callerStrict: boolean): ParsedEvalScript {
   // Foreign eval nodes have no parent chain back to the caller. A directive is
   // equivalent to inherited strictness and lets every nested emitter observe it.
-  const text = inheritedStrict ? `"use strict";\n${source}` : source;
+  // A `#!` comment is one only at the start of a text.
+  const text = inheritedStrict ? `"use strict";\n${source.replace(/^#!/, "//")}` : source;
   const sourceFile = ts.createSourceFile(EVAL_SOURCE_FILENAME, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   // The synthetic directive is not source text and cannot become a completion value.
   const statements = inheritedStrict
@@ -93,7 +95,8 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
 
 /**
  * An `import` or `export` declaration or `import.meta`, a `return` outside every function of the text, an `await`
- * outside every async one, or (#8591) a `using` declaration no block or function holds (§14.3.1.1): Script early errors
+ * outside every async one, an invalid regular expression, or (#8591) a `using` declaration no block or function holds
+ * (§14.3.1.1): Script early errors
  * the shared check does not report. TypeScript parses all of them and reports them only as semantic diagnostics, which
  * no compile gate refuses. Adding the `return` rule to the shared check would change the legacy fold's output for
  * `eval("return;")` (parse-failure-5.js).
@@ -109,6 +112,7 @@ export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
 function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolean {
   if ((ts.isReturnStatement(node) && async === undefined) || (ts.isAwaitExpression(node) && async !== true))
     return true;
+  if (ts.isRegularExpressionLiteral(node) && !isValidRegExpLiteral(node.text)) return true;
   const inner = ts.isFunctionLike(node)
     ? (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Async) !== 0
     : async;

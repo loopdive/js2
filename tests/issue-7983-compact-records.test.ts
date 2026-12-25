@@ -1230,8 +1230,9 @@ it("beside compact records, keeps an array dense until something asks for the pr
     "try-array-push-one": { hits: elements + 9, misses: 2 },
     "try-array-pop": { hits: sizes.length, misses: 1 },
     "try-array-tail-read": { hits: 2 * sizes.length, misses: 1 },
-    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index.
-    "get-index": { hits: elements + 11, misses: 3 },
+    // `keys` reads nine names. The ordinary ways of the pop and the read at the end read by the index. The loop that
+    // adds the elements up takes them as numbers, without a check for each (#9074).
+    "get-index": { hits: 11, misses: 3 },
     // So do the two pushes write.
     "set-index": { hits: sizes.length + 1, misses: 2 },
   });

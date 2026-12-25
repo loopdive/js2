@@ -3,7 +3,7 @@
 import { globalEvalCallee } from "../../eval-call-shape.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { constantStringValue } from "../../shared/literal-string-value.js";
-import { opensVarScope } from "../../shared/var-scopes.js";
+import { opensVarScope, type VarScope } from "../../shared/var-scopes.js";
 import { ts } from "../../ts-api.js";
 import {
   collectPatternBindingNames,
@@ -29,8 +29,11 @@ export const suspendsCaller = (node: ts.Node): boolean =>
   ts.isAwaitExpression(node) ||
   (!ts.isFunctionLike(node) && ts.forEachChild(node, suspendsCaller) === true);
 
-/** The body of the function whose variable environment holds the call; undefined at script level. */
-export const callerBody = (call: ts.Node): ts.Node | undefined => ts.findAncestor(call, opensVarScope)?.body;
+/** The function or static block whose variable environment holds the call; undefined at script level. */
+export const callerScope = (call: ts.Node): VarScope | undefined => ts.findAncestor(call, opensVarScope);
+
+/** The body of {@link callerScope}. */
+export const callerBody = (call: ts.Node): ts.Node | undefined => callerScope(call)?.body;
 
 /** A default value reads its own parameter, and those after it, in their TDZ: no such read has a lowering. */
 export function namesLaterParameter(call: ts.Node, text: string): boolean {
@@ -66,13 +69,15 @@ export function bindsTheSameAtCall(
 ): boolean {
   if (ts.isExternalModule(call.getSourceFile())) return false;
   const between = new Set(namesBeforeScript(call));
+  // A field's initializer runs as a method, whose code may not name `arguments`.
+  const inMethod = callerBody(call) || ts.findAncestor(call, ts.isPropertyDeclaration);
+  if (inMethod) between.add("arguments");
   for (let body = callerBody(call); body; body = callerBody(body.parent.parent)) {
-    between.add("arguments");
     for (const name of fresh.get(body) ?? []) between.add(name);
   }
   const differs = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && between.has(node.text)) ||
-    (callerBody(call) && node.kind === ts.SyntaxKind.ThisKeyword) ||
+    (inMethod && node.kind === ts.SyntaxKind.ThisKeyword) ||
     ts.forEachChild(node, differs) === true;
   return !differs(script.sourceFile);
 }

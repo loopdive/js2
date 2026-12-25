@@ -13,11 +13,13 @@ import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { callMadeAtScriptStart, type EvalRewrite } from "./eval-rewrite.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
+import { storedByScript } from "./script-stores.js";
 
 /** The call; undefined where the script's own `Function` hides the built-in from its start. */
 export function sloppyFunctionCall(script: ts.SourceFile, rewrite: EvalRewrite, body: string): string | undefined {
   const isHidden = scriptGlobalDeclarations(script).names.includes("Function") || bindsLexically(script, "Function");
-  return isHidden ? undefined : callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(body)})`);
+  if (isHidden) return undefined;
+  return callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(storedByScript(script, rewrite.atScript, body))})`);
 }
 
 /**
