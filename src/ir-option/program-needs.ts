@@ -12,7 +12,7 @@ import {
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
 import { LIBRARY_GLOBALS } from "../compiler/global-libraries.js";
-import { isTypeScriptName } from "./javascript-program.js";
+import { isTypeScriptName, ownSources } from "./javascript-program.js";
 import { isGuarded, valueSymbol } from "./name-reads.js";
 import { isBareProcess, type SystemUse } from "./system-program.js";
 
@@ -114,12 +114,6 @@ function missingModules(file: ts.SourceFile, checker: ts.TypeChecker, system: Sy
   );
 }
 
-/** (#9042) The generators a module declares at its top: calling one throws until a module graph gives them a prototype. */
-const moduleGenerators = (file: ts.SourceFile): ProgramNeed[] =>
-  (ts.isExternalModule(file) ? file.statements.filter(ts.isFunctionDeclaration) : [])
-    .filter(({ asteriskToken }) => asteriskToken !== undefined)
-    .map((at) => ({ what: `the generator '${at.name?.text ?? "default"}' of a module`, at }));
-
 /** What the use of a page's global asks beyond its value, a call, `new` and `instanceof`. */
 function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | undefined {
   const { parent } = name;
@@ -136,10 +130,11 @@ function lacksOfPage(name: ts.Identifier, checker: ts.TypeChecker): string | und
  * gets of `process` and `node:fs`.
  */
 export function programNeeds(
-  { sourceFiles, checker }: MultiTypedAST,
+  ast: MultiTypedAST,
   ofPage: ReadonlySet<string>,
   system: SystemUse | undefined,
 ): ProgramNeed[] {
+  const { sourceFiles, checker } = ast;
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
   // A script's own `const name` stands beside the page's `name`, for which the checker takes it.
@@ -182,9 +177,8 @@ export function programNeeds(
     ts.forEachChild(node, visit);
   };
   system?.missing.forEach(add);
-  for (const file of sourceFiles) {
-    if (file.isDeclarationFile) continue;
-    [...missingModules(file, checker, system), ...moduleGenerators(file)].forEach(add);
+  for (const file of ownSources(ast)) {
+    missingModules(file, checker, system).forEach(add);
     visit(file);
   }
   return [...needs.values()];

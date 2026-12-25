@@ -97,10 +97,10 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import {
-  readsRootMember,
+  rootFamiliesRead,
+  rootFamiliesTaken,
   takenKey,
   takesConstructorValue,
-  takesConversion,
   wrappersRead,
   type MemberAccess,
   type MemberKey,
@@ -658,8 +658,14 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
   !namesOwnKey(node.name, declaresMember);
 
 /** What the `identifiers` and `families` of a program say about how its agent runs. */
-const entryFacts = (identifiers: ReadonlySet<string>, families: ReadonlySet<RealmFamily>, yieldsToHost: boolean) =>
+const entryFacts = (
+  identifiers: ReadonlySet<string>,
+  families: ReadonlySet<RealmFamily>,
+  { isCommand = false, moduleNamespaces = false, yieldsToHost = false }: ProgramLane,
+) =>
   whereTrue({
+    isCommand,
+    moduleNamespaces,
     schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
     cannotBlock: identifiers.has(AGENT_ENTRIES.cannotBlock),
     tracksRejections: identifiers.has(TRACK_REJECTIONS_ENTRY),
@@ -695,7 +701,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { globalNames = NO_NAMES, isCommand = false, yieldsToHost = false, ...lane }: ProgramLane = {},
+  { globalNames = NO_NAMES, ...lane }: ProgramLane = {},
 ): ProgramObjects {
   const readsGlobal = (name: string): boolean => globalNames === "all" || globalNames.has(name);
   let present = readsDeclarationValue;
@@ -835,7 +841,8 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || takesConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
+    if (deletesRootConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
+    for (const family of rootFamiliesTaken(node)) realmFamilies.add(family);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     setsPrototypeOf ||= changesPrototype(node);
     redefinesRootProto ||= redefinesProtoKey(node);
@@ -865,7 +872,7 @@ export function programObjects(
       if (isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember))
         readPrimitives.add("Number");
       if (!isFoldedTagName(memberKey) && !isStoreOnlyTarget(memberRead)) {
-        if (readsRootMember(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add("object");
+        for (const family of rootFamiliesRead(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add(family);
         handsOnConstructor ||= takesConstructorValue(memberRead, memberKey);
         for (const wrapper of wrappersRead(memberRead, member, lane.wrappersOf)) readPrimitives.add(wrapper);
       }
@@ -961,9 +968,8 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, redefinesRootProto, isCommand }),
-    ...whereTrue({ moduleNamespaces: lane.moduleNamespaces === true }),
-    ...entryFacts(identifiers, realmFamilies, yieldsToHost),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, redefinesRootProto }),
+    ...entryFacts(identifiers, realmFamilies, lane),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),

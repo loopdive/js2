@@ -93,8 +93,8 @@ describe("#9177 the IR path is the default", () => {
     ["a shorthand property", "export function f(): object { return { innerWidth }; }", "'innerWidth'"],
     [
       "a module of Node",
-      `import { join } from "node:path"; export const f = (): string => join("a", "b");`,
-      `the module "node:path"`,
+      `import { readFileSync } from "node:fs"; export const f = (): string => readFileSync("a", "utf8");`,
+      `the module "node:fs"`,
     ],
     [
       "a re-export",
@@ -110,11 +110,6 @@ describe("#9177 the IR path is the default", () => {
       "a use its `typeof` does not guard",
       "const has = typeof structuredClone; export function f(): string { structuredClone(1); return has; }",
       "'structuredClone'",
-    ],
-    [
-      "a generator of a module",
-      "function* g() { yield 1; } export function f(): number { return g().next().value as number; }",
-      "the generator 'g' of a module",
     ],
     [
       "a declared function",

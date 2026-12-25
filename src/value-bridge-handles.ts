@@ -74,7 +74,7 @@ function packedTextHelpers(helper: HelperWriter): string {
       "text_put_pack",
       { i: "number", p: "number" },
       "void",
-      `const t = ${B}text; ${put}(t, +i, +p); ${put}(t, i + 1, p / 65536); ${put}(t, i + 2, p / 4294967296);`,
+      `const t = ${B}text; ${put}(t, +i, +p); ${put}(t, +i + 1, p / 65536); ${put}(t, +i + 2, p / 4294967296);`,
     ),
     openValue(helper),
     helper("text_unit", { i: "number" }, "number", `return ${unitAt}(${B}text, +i);`),
@@ -83,7 +83,7 @@ function packedTextHelpers(helper: HelperWriter): string {
       { i: "number" },
       "number",
       `const t = ${B}text; ` +
-        `return ${unitAt}(t, +i) + ${unitAt}(t, i + 1) * 65536 + ${unitAt}(t, i + 2) * 4294967296;`,
+        `return ${unitAt}(t, +i) + ${unitAt}(t, +i + 1) * 65536 + ${unitAt}(t, +i + 2) * 4294967296;`,
     ),
   ].join("");
 }

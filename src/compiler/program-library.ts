@@ -12,6 +12,7 @@ import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/modu
 import { neutralProgram } from "../wasm/physical/neutral-program.js";
 import { gcProgram } from "../wasm/physical/neutral-to-gc.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { shareLocals } from "../wasm/physical/shared-locals.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
 import { widenNonDefaultableTypes } from "./output.js";
 
@@ -33,7 +34,7 @@ export function presentLibrary({
 }: Extract<IrLibraryDriverResult, { kind: "library" }>): CompiledLibrary {
   const output = releaseOwnedFunctions(module);
   widenNonDefaultableTypes(output);
-  return { prefix, module: emitBinary(gcProgram(neutralProgram(output))) };
+  return { prefix, module: emitBinary(gcProgram(shareLocals(neutralProgram(output)))) };
 }
 
 /** The module of a program on `library`: the library's entries, and after them the program's. */

@@ -228,6 +228,7 @@ import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from 
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainAgentJobs, drainLastJobs, resumeAgent } from "./dynamic-agent-waiters.js";
+import { RUN_JOBS_ENTRY, runJobs } from "./dynamic-promise-jobs.js";
 import {
   IR_DYN_ARRAY_FROM_CREATE,
   IR_DYN_ARRAY_FROM_DEFINE,
@@ -372,6 +373,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
+  [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
   [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
   [REALM_RESUME_HELPER, resumeAgent],

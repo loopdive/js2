@@ -10,9 +10,9 @@
 - **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
   you ask for it.
 - **What the IR path does not support yet is an error** that names it, its place in the
-  source and `--no-ir`: source maps, WIT, `--link`, `--utf8-storage`, and programs that use
-  the web page, Node's modules other than `node:fs` under WASI, functions of the host or a
-  generator function at the top of a module. A build that uses one of these needs
+  source and `--no-ir`: WIT, `--link`, `--utf8-storage`, and programs that use functions of
+  the host or Node's modules other than `node:path`, and `node:fs` under WASI. A build that
+  uses one of these needs
   `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
 - **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
   - about 670 run a text through `eval` or `new Function`, which throws on the IR
@@ -38,6 +38,9 @@
 - Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
   path without `--target wasi`: the program returns to its host, which calls it again when
   the next timer is due.
+- `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
+  compiled program contains that part of Node's own library. Such a program takes about 80
+  seconds to compile and is about 150 KB larger.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
