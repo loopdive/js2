@@ -311,7 +311,15 @@ export function discoverFixtureGraph(testPath, entrySource, { test262Root = TEST
     files[`./${name}`] = exists && type !== undefined ? typedModuleSource(fixturePath, text, type) : text;
     if (exists && type === undefined) visit(fixturePath, text, files);
   };
+  // (#9199) A fixture may import a test file: the entry, which is in the graph, or another one.
+  const testFiles = (importerPath, source) =>
+    staticRelativeModuleSpecifiers(source)
+      .map((specifier) => resolve(testRoot, dirname(importerPath), specifier))
+      .filter((absolute) => absolute.endsWith(".js") && !absolute.endsWith("_FIXTURE.js") && fs.existsSync(absolute))
+      .map((absolute) => ({ absolute, fixturePath: relative(testRoot, absolute).replaceAll("\\", "/"), exists: true }))
+      .filter(({ fixturePath }) => fixturePath !== normalizedEntry);
   const visit = (importerPath, source, files) => {
+    if (importerPath !== normalizedEntry) for (const testFile of testFiles(importerPath, source)) read(testFile, files);
     const siblings = () => fs.readdirSync(join(testRoot, dirname(importerPath)));
     for (const specifier of [...dynamicFixtureSpecifiers(source), ...computedFixtureSpecifiers(source, siblings)])
       dynamicFixtures.push(resolveFixture(testRoot, importerPath, specifier, { required: false }));
