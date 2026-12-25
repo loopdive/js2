@@ -61,6 +61,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
   "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  "js.object.is-export": declaration("js.object.is-export", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),

@@ -24,7 +24,7 @@ import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
 } from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
-import { bindExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
+import { bindExportDefinition, isExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
@@ -938,6 +938,10 @@ const ROWS = {
         findOwn: kernel.functions.findOwn.handle,
         defineAccessor: descriptors.defineAccessor.handle,
       }),
+  },
+  "js.object.is-export": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel, layouts }) => isExportDefinition(layouts.propEntry.typeIndex, kernel.functions.findOwn.handle),
   },
   "js.object.read-parameter": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

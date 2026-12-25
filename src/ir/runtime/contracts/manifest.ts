@@ -709,6 +709,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.private-field-write",
   "js.object.regexp-adopt-matcher",
   "js.object.bind-export",
+  "js.object.is-export",
   "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -996,6 +997,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.private-field-write",
   "native.js.object.regexp-adopt-matcher",
   "native.js.object.bind-export",
+  "native.js.object.is-export",
   "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

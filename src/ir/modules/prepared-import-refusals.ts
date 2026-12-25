@@ -257,9 +257,10 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
   const readsNamespace = (node: ts.Expression, module: ts.SourceFile): void => {
     readsHome(node, module);
     const names = moduleExports.exportedNames(module);
-    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first.
-    if (names.length > 1 && names.some((name) => /^\d+$/.test(name)))
-      refuse(input, node, `${node.getText()} is the namespace of a module that exports an index`);
+    // [[OwnPropertyKeys]] lists the exports in code unit order; the ordinary object lists its indices first, by number.
+    const ordinary = Object.keys(Object.fromEntries(names.map((name) => [name, 0])));
+    if (names.some((name, index) => name !== ordinary[index]))
+      refuse(input, node, `${node.getText()} is the namespace of a module that exports an index after another name`);
     for (const name of names) {
       const exported = moduleExports.resolve(module, name);
       if (!isResolvedBinding(exported)) refuse(input, node, `export ${name} resolves to no binding (${exported})`);

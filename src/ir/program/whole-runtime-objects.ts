@@ -93,6 +93,7 @@ export const WHOLE_RUNTIME_OBJECTS: Required<Omit<ProgramObjects, OwnObjectFacts
   lazyIteratorNames: LAZY_ITERATOR_NAMES,
   deletes: true,
   createsFromPrototype: true,
+  moduleNamespaces: true,
   setsPrototypeOf: true,
   recompilesRegExp: true,
   resizableBuffers: true,
