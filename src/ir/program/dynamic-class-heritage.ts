@@ -11,7 +11,7 @@ import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
-import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-construction.js";
+import { builtinSuperTests, mayExtendBuiltin, type SuperOperands } from "./dynamic-builtin-construction.js";
 import {
   getPrototype,
   ordinaryConstruct,
@@ -87,7 +87,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   );
 }
 
-/** The new object of a `super(…)` whose parent is a built-in the program names; any other is the abort. */
+/** The new object of a `super(…)` whose parent is a TypedArray or one of `newTargetConstructors`; any other is the abort. */
 function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   const f = b.functionOperations;
   const unnamed = "super() of a realm built-in constructor no class names as its heritage";
@@ -97,12 +97,10 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`), unless it names no built-in as a heritage or as
- * a `Reflect.construct`'s target, which leaves no such construction to share.
+ * writes it once, as a shared function (`objects/shared-functions.ts`), unless there is none ({@link mayExtendBuiltin}).
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
-  if (b.program.objects.newTargetConstructors === undefined || !sharesConverting(b.program))
-    return builtinSuper(b, operands);
+  if (!mayExtendBuiltin(b) || !sharesConverting(b.program)) return builtinSuper(b, operands);
   const { instr, parent, prototype, list } = operands;
   return (r) => [sharedCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
 }

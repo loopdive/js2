@@ -45,6 +45,39 @@ export function run(backend: Backend, build: (tx: PhysicalModuleReservations) =>
   if (backend === "linear") lowered.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   return instantiate(emitBinary(lowered));
 }
+/** A record type with mutable fields of the `types`. */
+export const reserveRecord = (
+  tx: PhysicalModuleReservations,
+  name: string,
+  types: readonly ValType[],
+  superTypeIdx = -1,
+): number =>
+  tx.reserveType(name, {
+    kind: "struct",
+    name,
+    superTypeIdx,
+    fields: types.map((type, index) => ({ name: `f${index}`, type, mutable: true })),
+  }).typeIndex;
+
+/** Reserve a function `[i32] -> [i32]` for each body. The answer exports and fills them, once `tx` is frozen. */
+export function reserveBodies(
+  tx: PhysicalModuleReservations,
+  bodies: Readonly<Record<string, NeutralInstr[]>>,
+  locals: readonly ValType[] = [],
+): () => void {
+  const functions = Object.entries(bodies).map(([name, body]) => ({
+    name,
+    body,
+    fn: tx.reserveFunction(`fn:${name}`, name, { params: [I32], results: [I32] }),
+  }));
+  return () => {
+    for (const { name, body, fn } of functions) {
+      tx.defineExport(`export:${name}`, name, fn);
+      tx.fillFunction(fn, { locals: locals.map((type, index) => ({ name: `l${index}`, type })), body });
+    }
+  };
+}
+
 /** What a call answers, or that it traps. */
 export function outcome(call: () => number | bigint): number | bigint | "trap" {
   try {

@@ -95,7 +95,6 @@ import {
   isError,
   isView,
   heldStringFunction,
-  jsonParse,
   mathFixed,
   mathRandom,
   mathExtrema,
@@ -105,6 +104,7 @@ import {
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { jsonParse } from "./dynamic-json-parse.js";
 import { stringMethod } from "./string-method-algorithms.js";
 import { charCodeSiteTests } from "./dynamic-string-statics.js";
 import {
@@ -119,13 +119,15 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { bigintAsWidth } from "./dynamic-bigint-width.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
+import { symbolFor, symbolKeyFor, symbolOf, symbolToPrimitive } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
+import { mathHypot } from "./dynamic-math-hypot.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
 import {
+  MATH_HYPOT,
   MATH_RANDOM,
   MATH_SUM_PRECISE,
   NUMERIC_MATH_METHODS,
@@ -138,6 +140,7 @@ import { isArray } from "./dynamic-array-species.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
+  canMakeWrapper,
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
@@ -189,6 +192,7 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { REGEXP_ESCAPE_ID, REGEXP_ESCAPE_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
 import { regexpEscape } from "./regexp-escape.js";
@@ -226,12 +230,13 @@ const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
 };
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
- * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has
- * a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions and (#8540) the
- * Atomics functions. A method without one has no rung: a call of it is the run-time abort.
+ * natively, (#9126) `Math.hypot`, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions
+ * (`JSON.stringify` has a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions
+ * and (#8540) the Atomics functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
+  [realmMethodId("Math", MATH_HYPOT), mathHypot],
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   [realmMethodId("JSON", "rawJSON"), rawJson],
@@ -547,6 +552,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
+          // (#8994) The conversion of a Symbol object calls it.
+          ...(canMakeWrapper(objects, "Symbol") ? [identityRung(SYMBOL_TO_PRIMITIVE_ID, symbolToPrimitive, {})] : []),
           ...SYMBOL_STATICS.map((name) =>
             identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
               name,

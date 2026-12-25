@@ -65,6 +65,7 @@ import {
   unicodeStringPropertyEscape,
   type UnicodeStringSet,
 } from "./unicode-string-properties.js";
+import { complementRanges } from "../shared/contracts/regexp-unicode-ranges.js";
 import { codePointSource, enumerateClassRanges, parseStringDisjunction, type CpRanges } from "./unicode.js";
 
 export type ReNode =
@@ -158,27 +159,11 @@ const SPACE: Array<[number, number]> = [
   [0xfeff, 0xfeff],
 ];
 
-/**
- * Complement a range list over the full UTF-16 code-unit space [0, 0xFFFF].
- * Used to lower negated shorthands *inside* a class (`[\D]`) to plain ranges,
- * since a class is the union of its members and per-member negation cannot be
- * expressed in the run-length class table. #1912.
- */
-export function complementRanges(ranges: Array<[number, number]>): Array<[number, number]> {
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
-  const out: Array<[number, number]> = [];
-  let next = 0;
-  for (const [lo, hi] of sorted) {
-    if (lo > next) out.push([next, lo - 1]);
-    next = Math.max(next, hi + 1);
-  }
-  if (next <= 0xffff) out.push([next, 0xffff]);
-  return out;
-}
-
-const NOT_DIGIT = complementRanges(DIGIT);
-const NOT_WORD = complementRanges(WORD);
-const NOT_SPACE = complementRanges(SPACE);
+// Negated shorthands *inside* a class (`[\D]`) lower to plain ranges over the code units, since a class is the union of
+// its members and per-member negation cannot be expressed in the run-length class table. #1912.
+const NOT_DIGIT = complementRanges(DIGIT, 0xffff);
+const NOT_WORD = complementRanges(WORD, 0xffff);
+const NOT_SPACE = complementRanges(SPACE, 0xffff);
 const PROPERTY_OF_STRINGS_RE =
   /\\[pP]\{(?:Basic_Emoji|Emoji_Keycap_Sequence|RGI_Emoji(?:_Flag_Sequence|_Modifier_Sequence|_Tag_Sequence|_ZWJ_Sequence)?)\}/;
 

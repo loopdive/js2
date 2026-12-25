@@ -32,6 +32,7 @@ import { effectsOf } from "./effects.js";
 import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
+export const isIrLoop = (instr: IrInstr): instr is IrLoop => instr.kind === "for.loop" || instr.kind === "while.loop";
 
 /** Where a slot gets a value. */
 export type SlotValue =
