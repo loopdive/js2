@@ -54,7 +54,7 @@ import {
   type ProgramObjects,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
-import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
+import { AGENT_ENTRIES, AGENT_ENTRY_NAMES } from "../../shared/contracts/test262-agent-entries.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -322,6 +322,12 @@ const iteratesValue = (node: ts.Node): boolean => {
 /** A call or a `new` whose argument list has a spread (`array-accumulation.ts`). */
 const spreadsArguments = (node: ts.Node): boolean =>
   (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
+
+/** What the Test262 host's entries that a program `named` say of its agents. */
+const agentFacts = (named: ReadonlySet<string>) => ({
+  schedulesAgents: named.has(AGENT_ENTRIES.scheduler),
+  cannotBlock: named.has(AGENT_ENTRIES.cannotBlock),
+});
 
 /** The statics that run GetIterator on their first argument, by the family of their constructor. */
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
@@ -707,7 +713,7 @@ export function programObjects(
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let resizableBuffers = false;
-  let schedulesAgents = false;
+  const agentEntries = new Set<string>();
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -764,7 +770,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
     resizableBuffers ||= namesLengthOption(node);
-    schedulesAgents ||= ts.isIdentifier(node) && node.text === AGENT_ENTRIES.scheduler;
+    if (ts.isIdentifier(node) && AGENT_ENTRY_NAMES.has(node.text)) agentEntries.add(node.text);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -960,7 +966,7 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, schedulesAgents }),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, ...agentFacts(agentEntries) }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),

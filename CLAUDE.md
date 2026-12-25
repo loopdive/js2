@@ -357,7 +357,6 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   - `_FIXTURE.js` helper files
   - `HANGING_TESTS` (an explicit per-path set, empty today)
   - `language/import/import-defer/`
-  - the 18-file `eval-script-code-host-resolves-module-code` family (#1696)
   - anything `classifyTestScope` calls a **proposal**, unless
     `TEST262_INCLUDE_PROPOSALS=1`
   - one feature: `IsHTMLDDA`

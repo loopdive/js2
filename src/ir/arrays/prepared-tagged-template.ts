@@ -2,6 +2,7 @@
 import { ts } from "../../ts-api.js";
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
+import { isLiteralDynamicCodeFile } from "../eval/literal-dynamic-code.js";
 import {
   callNativeMemberWithValues,
   functionObjectDynamicValue,
@@ -32,7 +33,7 @@ export function lowerPreparedTemplate(
   if (
     !ts.isExpressionStatement(parent.parent) ||
     !ts.isSourceFile(parent.parent.parent) ||
-    expr.getSourceFile().fileName.startsWith("<")
+    isLiteralDynamicCodeFile(expr.getSourceFile())
   )
     return;
   const b = host.builder;
