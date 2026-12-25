@@ -41,7 +41,8 @@ import {
 } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
-import { computedReadKey } from "../realm/realm-member-writes.js";
+import { computedReadKey, memberWrites } from "../realm/realm-member-writes.js";
+import { holdsBuiltins } from "../realm-library/program-parts.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
@@ -510,14 +511,16 @@ function conversionPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
  * (`Object.getPrototypeOf({})`): only a root that holds the method can lose it.
  */
 function deletesRootConversion(node: ts.Node): boolean {
-  if (!ts.isDeleteExpression(node)) return false;
-  const target = skipOuterExpressions(node.expression);
-  const key = ts.isPropertyAccessExpression(target)
-    ? target.name.text
-    : ts.isElementAccessExpression(target)
-      ? exactKey(keyValues(target.argumentExpression))
-      : undefined;
+  const key = deletedKey(node);
   return key !== undefined && objectPrototypeConversion(key) !== undefined;
+}
+
+/** The key `node` deletes, where it is a deletion of a member by a key known at compile time. */
+function deletedKey(node: ts.Node): string | undefined {
+  if (!ts.isDeleteExpression(node)) return undefined;
+  const target = skipOuterExpressions(node.expression);
+  if (ts.isPropertyAccessExpression(target)) return target.name.text;
+  return ts.isElementAccessExpression(target) ? exactKey(keyValues(target.argumentExpression)) : undefined;
 }
 
 /**
@@ -708,6 +711,7 @@ export function programObjects(
   let handsOnConstructor = false;
   let createsFromPrototype = false;
   let setsPrototypeOf = false;
+  let redefinesRootProto = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = readsGlobal("JSON");
   let argumentLists = readsGlobal("Reflect");
@@ -828,17 +832,15 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node) || takesConversion(node) || namesInheritedGlobal(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
-    setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
+    setsPrototypeOf ||= changesPrototype(node);
+    redefinesRootProto ||= redefinesProtoKey(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     if (makesFunction(node)) madeFunctions.push(node);
     const symbolKey = wellKnownSymbolRead(node);
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
     iteratorKey ||= symbolKey === "iterator";
     namesSymbol ||= namesSymbolValue(node, isolatedSymbolBinding);
-    globalObject ||=
-      topLevelThis(node) === "script" ||
-      readsGlobalThisObject(node, globals.isPristineGlobal) ||
-      (ts.isIdentifier(node) && readsScriptProperty(node));
+    globalObject ||= readsGlobalObject(node, globals, topLevelThis, readsScriptProperty);
     const taken = takenStringMethod(node, lane.stringTyped);
     if (taken !== undefined) {
       memberNames.add(taken);
@@ -954,7 +956,7 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, ...entryFacts(namedEntries) }),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, redefinesRootProto, ...entryFacts(namedEntries) }),
     ...whereTrue({ moduleNamespaces: lane.moduleNamespaces === true }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
@@ -979,6 +981,42 @@ export function programObjects(
     setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
+}
+
+/** Whether `node` reads the global object: a script's top-level `this`, `globalThis` or a script's property. */
+const readsGlobalObject = (
+  node: ts.Node,
+  globals: RealmGlobals,
+  topLevelThis: TopLevelThisPlan,
+  readsScriptProperty: (node: ts.Identifier) => boolean,
+): boolean =>
+  topLevelThis(node) === "script" ||
+  readsGlobalThisObject(node, globals.isPristineGlobal) ||
+  (ts.isIdentifier(node) && readsScriptProperty(node));
+
+/**
+ * Whether `node` may change an object's [[Prototype]]: it names `setPrototypeOf`, or (#9372) writes a member
+ * `__proto__`, whose setter on the root is [[SetPrototypeOf]].
+ */
+const changesPrototype = (node: ts.Node): boolean =>
+  (isNameOrText(node) && node.text === "setPrototypeOf") ||
+  ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+    memberKeyOf(node)?.text === "__proto__" &&
+    occurrenceIsWriteTarget(node));
+
+/**
+ * (#9372) Whether `node` may give Object.prototype another `__proto__`: it deletes a member by the key, or defines one
+ * by it or by a key the source does not spell (`Object.defineProperty(o, "__proto__", d)`, `with`), outside the realm's
+ * own code. A member write runs the accessor (`memberWrites`' stores of a member access).
+ */
+function redefinesProtoKey(node: ts.Node): boolean {
+  if (deletedKey(node) === "__proto__") return true;
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return false;
+  let defines = false;
+  memberWrites(node, (write) => {
+    defines ||= "key" in write && (write.key === undefined || write.key === "__proto__");
+  });
+  return defines && !holdsBuiltins(node.getSourceFile());
 }
 
 /** Whether `read`, which `node` is, may lead to `JSON.parse` or `JSON.rawJSON`. */
