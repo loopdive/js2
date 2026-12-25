@@ -102,6 +102,8 @@ import {
   sourceLetsIntrinsicEscape,
 } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  NATIVE_WRAPPER_CONSTRUCTORS,
+  type NativeWrapperConstructor,
   GLOBAL_FUNCTION_IDS,
   accessesBigIntElement,
   OBJECT_STATIC_NAMES,
@@ -398,14 +400,22 @@ function namesOwnKey(
 }
 
 /** (#8600) Whether `access` may read a conversion method of Object.prototype, also after `delete` of an own one. */
-function readsConversion(
+const readsConversion = (
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   name: ts.MemberName | ts.StringLiteralLike,
   mayReadRoot: ProgramLane["mayReadRoot"],
-): boolean {
-  if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
-  return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
-}
+): boolean =>
+  objectPrototypeConversion(name.text) !== undefined && (isDeleteOperand(access) || mayReadRoot?.(name) !== false);
+
+/** (#9167) The wrappers whose prototype `access`, a read or a `delete` of `name`, may find that member on. */
+const wrappersRead = (
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  name: string,
+  wrappersOf: ProgramLane["wrappersOf"],
+): readonly NativeWrapperConstructor[] =>
+  (objectPrototypeConversion(name) !== undefined || name === "constructor") && !isDeleteOperand(access)
+    ? (wrappersOf?.(access.expression) ?? NATIVE_WRAPPER_CONSTRUCTORS)
+    : [];
 
 /** The spelled key by which `node`, an element of an object pattern, takes a member: `{ at }`, `{ ["at"]: f }`. */
 function takenKey(node: ts.Node): string | undefined {
@@ -472,6 +482,8 @@ export interface ProgramLane {
   readonly throwsErrors?: boolean;
   readonly onlyRegExpPatterns?: () => boolean;
   readonly mayReadIteratorMember?: (name: ts.Node) => boolean;
+  /** (#9167) The wrappers of the primitives a value may be; without it all of them. */
+  readonly wrappersOf?: (value: ts.Expression) => readonly NativeWrapperConstructor[];
 }
 
 const NO_NAMES: ReadonlySet<string> = new Set();
@@ -724,7 +736,7 @@ export function programObjects(
   let readsString = readsGlobal("String");
   let conversionPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
-  let readsNumberFormat = false;
+  const readPrimitives = new Set<NativeWrapperConstructor>();
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
@@ -775,11 +787,7 @@ export function programObjects(
       for (const key of presenceKeys) (conversionPresenceKeys ??= new Set()).add(key);
     }
     readsString ||= ctor?.name === "String";
-    parsesJson ||=
-      ts.isIdentifier(node) &&
-      read?.object?.family === "json" &&
-      (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
-      !ts.isTypeOfExpression(outermostParenthesized(node).parent);
+    parsesJson ||= mayParseJson(node, read);
     // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = spreadsArguments(node);
     iteratorKey ||= spreadCall;
@@ -852,9 +860,12 @@ export function programObjects(
       if (isGatedIteratorName(member) && lane.mayReadIteratorMember?.(memberKey) !== false)
         lazyIteratorNames.add(member);
       replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
-      readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
-      if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
-        realmFamilies.add("object");
+      if (isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember))
+        readPrimitives.add("Number");
+      if (!isFoldedTagName(memberKey) && !isStoreOnlyTarget(memberRead)) {
+        if (readsConversion(memberRead, memberKey, lane.mayReadRoot)) realmFamilies.add("object");
+        for (const wrapper of wrappersRead(memberRead, member, lane.wrappersOf)) readPrimitives.add(wrapper);
+      }
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
@@ -933,8 +944,9 @@ export function programObjects(
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
-  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
+  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype, (#9167) and
+  // `toString` / `valueOf` / `constructor` on the prototype of each primitive the receiver may be.
+  for (const wrapper of readPrimitives) holdWrapper(wrappers, realmFamilies, wrapper);
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   present ||= functionValues.some(mayOwnPrototype);
@@ -969,6 +981,12 @@ export function programObjects(
     onlyRegExpPatterns: readsRegExpPattern(methodNames.ofRegExp) && lane.onlyRegExpPatterns?.() === true,
   };
 }
+
+/** Whether `read`, which `node` is, may lead to `JSON.parse` or `JSON.rawJSON`. */
+const mayParseJson = (node: ts.Node, read?: { readonly object?: RealmObject; readonly member?: string }): boolean =>
+  read?.object?.family === "json" &&
+  (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
+  !ts.isTypeOfExpression(outermostParenthesized(node as ts.Identifier).parent);
 
 /** The facts that hold, as the properties a {@link ProgramObjects} has only then. */
 const whereTrue = <Fact extends string>(facts: Readonly<Record<Fact, boolean>>): { readonly [F in Fact]?: true } =>
