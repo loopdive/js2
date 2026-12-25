@@ -52,7 +52,7 @@ export interface PageNames {
 }
 
 /** What only some programs need of the library, because each part brings much of the realm along. */
-export type LibraryPart = "classes" | "promises" | "bytes";
+export type LibraryPart = "classes" | "promises" | "bytes" | "names";
 
 /** The page's errors arrive as the program's, but for the class that only the page has. */
 const CLASSES = {
@@ -213,11 +213,81 @@ function valueFrom(head) {
 }
 ${parts.has("bytes") ? BYTES.helpers : SKIPPED_BYTES}`;
 
-export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
+/**
+ * How a program finds the page's members by their names. The names that it writes out are accessors, which cost nothing
+ * else. One that has a name only at run time asks the page about each, through a proxy.
+ */
+const OBJECTS = {
+  byWrittenName: (members: PageNames["members"]): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
 ${[...members].map(([name, kind]) => accessor(name, kind)).join("\n")}
 }
+
+const pageObject = (id) => new PageObject(id);
+const addToWindow = (own) => Object.assign(objectOf(${WINDOW}), own);
+`,
+  byAnyName: (members: PageNames["members"]): string => `
+class PageObject {
+  constructor(id) { Object.defineProperty(this, "${B}id", { value: id }); }
+}
+
+/** The names that are written out, as far as they are known: whether each is a method. */
+const written = new Map(${JSON.stringify([...members].map(([name, kind]) => [name, kind === "method"]))});
+const methods = new Map();
+
+/** The function that calls the page's method \`name\` of its \`this\`, which is never the global object. */
+function methodNamed(name) {
+  "use strict";
+  let known = methods.get(name);
+  if (known === undefined) {
+    known = function (...args) { return run(${operation("call")}, this, name, args); };
+    methods.set(name, known);
+  }
+  return known;
+}
+
+/** Whether the page has no say about \`key\`: the program added it, it is a symbol, or every object has the same. */
+const isKept = (target, key) => typeof key === "symbol" || (key in target && (key !== "toString" || Object.hasOwn(target, key)));
+
+const askAbout = (operation, target, key) => ask(operation, target.${B}id, key, []);
+
+/** Whether each object keeps a value under any name, so that an entry may have the name of a method. */
+const stores = [];
+const isStore = (target) => (stores[target.${B}id] ??= askAbout(${operation("takes")}, target, ""));
+
+/** The target has the number of the page's object and the properties that the program added. */
+const traps = {
+  get(target, key, receiver) {
+    if (isKept(target, key)) return Reflect.get(target, key, receiver);
+    return written.get(key) && !isStore(target) ? methodNamed(key) : askAbout(${operation("get")}, target, key);
+  },
+  set(target, key, value, receiver) {
+    const isOfPage = !isKept(target, key) && (written.get(key) === false || askAbout(${operation("takes")}, target, key));
+    if (!isOfPage) return Reflect.set(target, key, value, receiver);
+    ask(${operation("set")}, target.${B}id, key, [toPage(value)]);
+    return true;
+  },
+  has: (target, key) => key in target || (typeof key !== "symbol" && askAbout(${operation("has")}, target, key)),
+  deleteProperty: (target, key) =>
+    isKept(target, key) ? Reflect.deleteProperty(target, key) : askAbout(${operation("delete")}, target, key),
+  ownKeys: (target) => [...new Set([...askAbout(${operation("keys")}, target, ""), ...Reflect.ownKeys(target)])],
+  getOwnPropertyDescriptor(target, key) {
+    if (isKept(target, key)) return Reflect.getOwnPropertyDescriptor(target, key);
+    if (!askAbout(${operation("owns")}, target, key)) return undefined;
+    return { value: askAbout(${operation("get")}, target, key), writable: true, enumerable: true, configurable: true };
+  },
+};
+
+const pageObject = (id) => new Proxy(new PageObject(id), traps);
+const addToWindow = (own) => {
+  objects[${WINDOW}] = new Proxy(Object.assign(new PageObject(${WINDOW}), own), traps);
+};
+`,
+};
+
+export const pageLibrary = ({ globals, members, realm, parts }: PageNames): string => `
+${parts.has("names") ? OBJECTS.byAnyName(members) : OBJECTS.byWrittenName(members)}
 
 ${LINE(parts)}
 const objects = [];
@@ -238,7 +308,7 @@ ${parts.has("classes") ? CLASSES.method : ""}  return member;
 }
 
 function objectOf(id) {
-  return (objects[id] ??= new PageObject(id));
+  return (objects[id] ??= pageObject(id));
 }
 
 function numberOf(value) {
@@ -315,8 +385,8 @@ function exchange(operation, object, name, values) {
   return value;
 }
 
+${realm.size > 0 ? `addToWindow({ ${[...realm].join(", ")} });` : ""}
 ${[...globals].map((name) => `export const ${pageGlobal(name)} = ask(${operation("global")}, 0, ${JSON.stringify(name)}, []);`).join("\n")}
-${realm.size > 0 ? `Object.assign(objectOf(${WINDOW}), { ${[...realm].join(", ")} });` : ""}
 
 function ${RUN_REALM_JOBS}() {}
 
