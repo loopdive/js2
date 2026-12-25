@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -70,8 +70,12 @@ describe("Prepared lexical for-in declarations", () => {
     );
   });
 
-  it("refuses an eval that could reach the binding", async () => {
-    for (const source of ["for(let x in {a:1}) eval('x');", "for(let x in {a:eval('x')}) {}"])
-      expect(await refusal(source, runnerOptions())).toMatch(/eval/);
-  });
+  it("is the binding an eval in the loop reads, uninitialized in the head", () =>
+    agreesWithNode(
+      `var out = "";
+for (let x in {a:1}) out += eval("x");
+try { for (let x in {a:eval("x")}) {} } catch (e) { out += e.name; }`,
+      true,
+      runnerOptions(),
+    ));
 });

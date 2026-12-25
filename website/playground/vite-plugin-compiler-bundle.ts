@@ -14,14 +14,34 @@
  *   - Plugin is inactive (apply: "serve") — rollup handles source imports directly
  */
 import type { Plugin } from "vite";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { resolve } from "node:path";
 
 const SHIM_ID = "\0compiler-bundle-shim";
 
+/** What a browser has in place of the modules that the bundle leaves out. */
+const STUBS: Readonly<Record<string, string>> = {
+  typescript: "typescript-reexport",
+  path: "path-shim",
+  fs: "node-fs-stub",
+  module: "node-module-stub",
+};
+
 // Imports from src/ that should be redirected to the pre-built bundle.
 const REDIRECTED_SOURCES = new Set(["../../src/index.js", "../../src/optimize.js", "../../src/runtime.js"]);
+
+/** The values that the playground's files import from the compiler. */
+function playgroundImports(): string[] {
+  const names = readdirSync(import.meta.dirname)
+    .filter((file) => file.endsWith(".ts"))
+    .flatMap((file) => [
+      ...readFileSync(resolve(import.meta.dirname, file), "utf-8").matchAll(/^import \{([^}]*)\} from "([^"]+)"/gm),
+    ])
+    .filter(([, , source]) => REDIRECTED_SOURCES.has(source!))
+    .flatMap(([, list]) => list!.split(",").map((name) => name.trim()));
+  return [...new Set(names)].filter((name) => name && !name.startsWith("type "));
+}
 
 export function compilerBundlePlugin(): Plugin {
   let bundleCache: string | null = null;
@@ -50,22 +70,9 @@ export function compilerBundlePlugin(): Plugin {
 const __bundleUrl = "/@compiler-" + "bundle.mjs";
 const __mod = await import(/* @vite-ignore */ __bundleUrl);
 
-// Re-export everything the playground uses from src/index.js
-export const compile = __mod.compile;
-export const compileMulti = __mod.compileMulti;
-export const jsString = __mod.jsString;
-export const compileToWat = __mod.compileToWat;
-export const compileAndInstantiate = __mod.compileAndInstantiate;
-export const preloadLibFiles = __mod.preloadLibFiles;
-
-// Re-export from src/optimize.js
-export const optimizeBinaryAsync = __mod.optimizeBinaryAsync;
-
-// Re-export from src/runtime.js
-export const buildImports = __mod.buildImports;
-export const buildStringConstants = __mod.buildStringConstants;
-export const instantiateWasm = __mod.instantiateWasm;
-export const instantiateWasmStreaming = __mod.instantiateWasmStreaming;
+${playgroundImports()
+  .map((name) => `export const ${name} = __mod.${name};`)
+  .join("\n")}
 `;
     },
 
@@ -90,16 +97,14 @@ export const instantiateWasmStreaming = __mod.instantiateWasmStreaming;
 
           let code = readFileSync(bundlePath, "utf-8");
 
-          // Rewrite the 2 bare specifier imports to Vite-resolvable URLs.
-          // typescript: Vite transforms the re-export module and resolves
-          //   to its pre-bundled version automatically.
-          // path: browser shim with resolve/dirname/relative/join/basename.
-          code = code.replace(/from "typescript"/g, 'from "/playground/stubs/typescript-reexport.js"');
-          code = code.replace(/from "path"/g, 'from "/playground/stubs/path-shim.js"');
+          // Rewrite the bare specifiers of static imports to URLs that Vite resolves.
+          code = code.replace(
+            /^(import .* from )"(?:node:)?(\w+)"/gm,
+            (_, start, name) => `${start}"/playground/stubs/${STUBS[name] ?? "node-stub"}.js"`,
+          );
 
-          code = code.replace(/from "node:module"/g, 'from "/playground/stubs/node-module-stub.js"');
-
-          bundleCache = code;
+          // The bundle reads its settings from an environment that a browser does not have.
+          bundleCache = `const process = { env: {} };\n${code}`;
         }
 
         res.setHeader("Content-Type", "application/javascript; charset=utf-8");
