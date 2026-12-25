@@ -46,7 +46,7 @@ describe("#9365 import source", () => {
 
   it("rejects an import() with the error of the load before that of the link", async () => {
     const entry = `
-      const failed = (error) => console.log(error.name);
+      const failed = (error) => console.log(String(error.name));
       import("./source.mjs").catch(failed).then(() => import("./absent.mjs")).catch(failed);
     `;
     const modules = {
