@@ -183,7 +183,7 @@ export class SealedMember implements MemberSite {
   }
 
   /** The access of a receiver that is neither. */
-  private present(): SealedMember {
+  present(): SealedMember {
     return new SealedMember({ ...this.access, mayBeNullish: false }, this.shapes, this.homes);
   }
 

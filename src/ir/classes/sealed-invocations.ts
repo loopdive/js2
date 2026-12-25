@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9045) The calls that run one of a few known functions for certain: a method that every receiver finds on its
- * prototypes, where it was before the first instance and stays. (#9117) Also a function that the program keeps at one
+ * prototypes, where it stays for good, from before the first instance or (#9454) once the program stores it. (#9117) Also a function that the program keeps at one
  * place for good (`Vector.prototype.add(a, b)`), and both through `call`, or `apply` with the caller's own arguments.
  */
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isNullish, objectsOf } from "../analysis/object-flow/known.js";
+import { objectsOf, present } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
 import { steadyObject } from "../analysis/object-flow/steady.js";
@@ -92,15 +92,15 @@ export function sealedInvocations(
     receivers,
     hasOtherReceivers,
   }: SealedAccess): Pick<SealedCall, "targets" | "lacksMethod"> | undefined => {
-    if (hasOtherReceivers || !receivers.every(({ keptKeys }) => keptKeys.has(key))) return undefined;
+    if (hasOtherReceivers || !receivers.every(({ kept }) => kept.has(key))) return undefined;
     const byFunction = new Map<AbstractObject | "none" | undefined, SealedConstructor[]>();
     let isStoredLater = false;
     for (const maker of receivers) {
-      const { types, open } = constructors.keptValue(maker, key);
-      const present = new Set([...types].filter((type) => !isNullish(type)));
-      const isNone = !open && types.size > 0 && present.size === 0;
-      isStoredLater ||= !isNone && present.size < types.size;
-      const fn = isNone ? "none" : functionOf({ types: present, open });
+      const kept = maker.kept.get(key)!;
+      const method = present(kept);
+      const isNone = !kept.open && kept.types.size > 0 && method.types.size === 0;
+      isStoredLater ||= !isNone && method.types.size < kept.types.size;
+      const fn = isNone ? "none" : functionOf(method);
       byFunction.set(fn, [...(byFunction.get(fn) ?? []), maker]);
     }
     const hasOthers = byFunction.delete("none");

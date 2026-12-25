@@ -83,3 +83,10 @@ the others (3 for richards and deltablue), load 1 to 5:
   cannot call them int32, but the range of `(l >> 28) + (m >> 14) + xh * h` fits an i64. With only that and a test of the element
   changed by hand in the module's text, a run takes 6118 / 6754 instead of 7059 / 11053 (4 rounds, on a busy box). The elements stay doubles.
 - One of several functions, chosen by a condition at start-up (`install(fast ? a : b)`), stays an ordinary call.
+
+## Review (2026-12-25)
+
+An agent with fresh context ran 125 written and 206 random programs and found no fault of this change; the 10 random programs that differ
+from node fail the same way before it. Its remarks on duplicated predicates and a false header are fixed: `oneObject` serves `steadyObject`
+too, and a maker keeps the values under its keys instead of finding them twice. Not taken up: splitting `sealedCallLowering`, 40 lines
+with one order of evaluation.

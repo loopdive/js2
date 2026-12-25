@@ -57,6 +57,13 @@ const STARTS_AS_NUMBER = /^[-0-9IN]/;
 /** The name of a property that a number spells. */
 export const isIndexName = (name: string): boolean => STARTS_AS_NUMBER.test(name) && String(Number(name)) === name;
 
+/** The object that the value always is, where the analysis stands for no other one by it. */
+export function oneObject({ types, open }: Known): AbstractObject | undefined {
+  const [object, ...others] = types;
+  const isOne = !open && others.length === 0 && typeof object === "object" && object.origin.isOnlyOne();
+  return isOne ? object : undefined;
+}
+
 /** Whether a struct can keep a property of that name in a slot. */
 export const canNameSlot = (name: string): boolean => name !== "__proto__" && !isIndexName(name);
 export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
@@ -302,11 +309,8 @@ export class AbstractObject {
   }
 
   /** (#9454) The one object that every store under `name` gives. */
-  onlyValue(name: string): AbstractObject | undefined {
-    const { types, open } = this.#properties.get(name) ?? NONE;
-    const [value, ...others] = types;
-    const isOne = !open && others.length === 0 && typeof value === "object" && value.origin.isOnlyOne();
-    return isOne && this.#isOnlyFromStores(name) ? value : undefined;
+  onlyStoredObject(name: string): AbstractObject | undefined {
+    return this.#isOnlyFromStores(name) ? oneObject(this.#properties.get(name) ?? NONE) : undefined;
   }
 
   /** Whether this is one object, and a read of `name` finds what the file's own code has stored in it or nothing. */

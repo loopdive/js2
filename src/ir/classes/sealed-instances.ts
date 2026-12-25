@@ -172,7 +172,7 @@ export function sealedSites(
 ): SealedSites {
   const { accesses, constructions, arrays } = facts;
   const lowerCall = sealedCallLowering(facts.calls, shapes, bodies, (access, builder, receiver) =>
-    new SealedMember({ ...accesses.get(access)!, mayBeNullish: false }, shapes, homes).read(builder, receiver),
+    new SealedMember(accesses.get(access)!, shapes, homes).present().read(builder, receiver),
   );
   return {
     call: (call, builder, source) =>

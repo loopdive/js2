@@ -24,16 +24,15 @@ export interface SealedConstructor {
   /** Whether every instance inherits from the same object. */
   readonly hasOnePrototype: boolean;
   /**
-   * Keys of its accesses that every instance finds on its prototypes, always with the same value. (#9454) Or first with
-   * nothing, and with the same function or other object from some moment on.
+   * What every instance finds on its prototypes under keys of its accesses, always with the same value. (#9454) Or first
+   * with nothing, and with the same function or other object from some moment on: the value then is that or undefined.
    */
-  readonly keptKeys: ReadonlySet<string>;
+  readonly kept: ReadonlyMap<string, Known>;
 }
 
 /** The constructors by what stands for their instances in the analysis. */
 export class SealedConstructors {
-  readonly #byInstance = new Map<AbstractObject, SealedConstructor & { readonly keptKeys: Set<string> }>();
-  readonly #instances = new Map<SealedConstructor, AbstractObject>();
+  readonly #byInstance = new Map<AbstractObject, SealedConstructor & { readonly kept: Map<string, Known> }>();
 
   constructor(
     private readonly known: KnownTypes,
@@ -51,9 +50,8 @@ export class SealedConstructors {
       ordinals.set(text, ordinal + 1);
       const { context } = (flow.madeWith(instance, "function") ?? instance).origin;
       const hasOne = hasOnePrototype(instance, known);
-      const maker = { isLiteral, layout, context, ordinal, hasOnePrototype: hasOne, keptKeys: new Set<string>() };
+      const maker = { isLiteral, layout, context, ordinal, hasOnePrototype: hasOne, kept: new Map<string, Known>() };
       this.#byInstance.set(instance, maker);
-      this.#instances.set(maker, instance);
     }
   }
 
@@ -67,15 +65,9 @@ export class SealedConstructors {
 
   /** Notes that an access reaches `key` on the instances. */
   reach(instance: AbstractObject, key: string): void {
-    if (keepsInherited(instance, key) || valueFromLater(instance, key))
-      this.#byInstance.get(instance)!.keptKeys.add(key);
-  }
-
-  /** What every instance finds under one of the `keptKeys`: also undefined, where that is so until the value is stored. */
-  keptValue(maker: SealedConstructor, key: string): Known {
-    const instance = this.#instances.get(maker)!;
-    if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, this.known);
-    return join(only(valueFromLater(instance, key)!), UNDEFINED);
+    const { kept } = this.#byInstance.get(instance)!;
+    const value = kept.has(key) ? undefined : inheritedValue(instance, key, this.known);
+    if (value) kept.set(key, value);
   }
 }
 
@@ -121,7 +113,7 @@ function hasOnePrototype(instance: AbstractObject, { flow }: KnownTypes): boolea
   );
 }
 
-/** The prototypes on which every instance looks for `key`, always the same ones, where nothing hides or deletes it. */
+/** The prototypes on which every instance looks for `key`, always the same ones, where none has its own and nothing deletes it. */
 function prototypesWith(instance: AbstractObject, key: string): readonly AbstractObject[] | undefined {
   if (instance.names()!.includes(key)) return undefined;
   const [, ...above] = instance.chain();
@@ -135,8 +127,15 @@ function prototypesWith(instance: AbstractObject, key: string): readonly Abstrac
 export const keepsInherited = (instance: AbstractObject, key: string): boolean =>
   prototypesWith(instance, key)?.every((each) => !each.offers(key) || each.lastStore(key) < instance.born) === true;
 
+/** What every instance finds under a key that is kept, or undefined where it is not. */
+function inheritedValue(instance: AbstractObject, key: string, known: KnownTypes): Known | undefined {
+  if (keepsInherited(instance, key)) return valueWhenBorn(instance, key, known);
+  const later = valueFromLater(instance, key);
+  return later && join(only(later), UNDEFINED);
+}
+
 /** (#9454) The one object that instances find under `key` on their prototypes once it is stored, and undefined before. */
 function valueFromLater(instance: AbstractObject, key: string): AbstractObject | undefined {
   const [holder, ...others] = prototypesWith(instance, key)?.filter((each) => each.offers(key)) ?? [];
-  return others.length === 0 ? holder?.onlyValue(key) : undefined;
+  return others.length === 0 ? holder?.onlyStoredObject(key) : undefined;
 }
