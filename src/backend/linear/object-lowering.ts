@@ -126,7 +126,7 @@ export class ObjectLowering {
   #makeRecord({ type, isTemporary }: { readonly type: number; readonly isTemporary?: boolean }): Instr[] {
     const { heap } = this.#module;
     const held = isTemporary ? this.#locals.temporary(type) : undefined;
-    return held === undefined ? [call(heap.record(type))] : [call(heap.temporaryRecord(type)), tee(held)];
+    return held === undefined ? heap.record(type) : [...heap.temporaryRecord(type), tee(held)];
   }
 
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
