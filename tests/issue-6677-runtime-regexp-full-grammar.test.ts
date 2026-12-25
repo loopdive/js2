@@ -146,11 +146,11 @@ export function testBuilder() { return builder() === XB ? 1 : 0; }`;
   }, 120_000);
 
   it("still refuses (catchable TypeError on first use) what it cannot model", async () => {
-    // Non-ASCII case folding needs Unicode case tables the runtime does not
-    // carry; the refusal must stay loud rather than match wrongly.
+    // The matcher compares a backreference by ASCII letters alone, so the
+    // refusal of any other letter must stay loud rather than match wrongly.
     const src = `${SHOW}
 export function test() {
-  var r = show("\\u00e9", "i", "\\u00c9");
+  var r = show("(\\u00e9)\\\\1", "i", "\\u00c9\\u00e9");
   return r === "E:TypeError" ? 1 : 0;
 }`;
     const wasm = (await runStandalone(src)) as unknown as { test: () => number };

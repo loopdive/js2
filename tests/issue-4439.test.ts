@@ -120,9 +120,9 @@ describe("#4439 — borrowed String.prototype.match", () => {
 describe("#4439 — an out-of-subset dynamic pattern constructs, then refuses on use", () => {
   // A DYNAMIC pattern is required: `new RegExp("[0-9]", "g")` with both
   // operands static is compiled by the STATIC path, which supports classes.
-  // Since #6677 the runtime compiles `[0-9]` too, so the refused shape is a
-  // non-ASCII range under `i` (its case folding needs Unicode tables).
-  const DYNAMIC = `new RegExp({ toString: function () { return "[\\u00e0-\\u00ff]"; } }, (function () { return "gim"; })())`;
+  // Since #6677 the runtime compiles `[0-9]` too, and since #9492 it folds every
+  // character, so the refused shape is a backreference under `i` and `u`.
+  const DYNAMIC = `new RegExp({ toString: function () { return "(\\u00e9)\\\\1"; } }, (function () { return "gimu"; })())`;
 
   it.each([
     ["global flag", `re.global === true`],
