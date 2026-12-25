@@ -9,14 +9,14 @@ import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import type { ProjectModuleResolutions } from "../checker/multi-file-paths.js";
 import { applyOptimize, diagnosticSeverity, sourceFailsCompileGates } from "../compiler.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { RESUME, VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { rejectRemovedOptions, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { compileMulti, requiredPreparedUnsupportedCode } from "../test262/test262-prepared-entry.js";
 import { ts } from "../ts-api.js";
 import { type BridgedExport, callableExports } from "../value-bridge-exports.js";
-import { handleBridge, JOBS_ENTRY, takesOnlyNumbers, TIMERS } from "../value-bridge-handles.js";
+import { handleBridge, JOBS_EXPORTS, QUEUES_JOBS, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { missesLibraryGlobal } from "../compiler/realm-library-supply.js";
-import { TIME_LIBRARIES } from "../compiler/timer-library.js";
+import { RUNS_LATER, TIME_LIBRARIES } from "../compiler/timer-library.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram, runsAtStart } from "./javascript-program.js";
 import { joinPage, PAGE_ENTRY, pageUse } from "./page-program.js";
@@ -124,6 +124,10 @@ function programLacks(
 /** A file {@link addBridge} made, which has no place in the user's source. */
 const isBridgeFile = (file: string): boolean => file.slice(file.lastIndexOf("/") + 1).startsWith(VALUE_BRIDGE_PREFIX);
 
+/** Whether the program's own code has the word. */
+const names = ({ sourceFiles }: MultiTypedAST, word: RegExp): boolean =>
+  sourceFiles.some(({ isDeclarationFile, text }) => !isDeclarationFile && word.test(text));
+
 /** Joins the value bridge to the program and answers the new entry, which ends with `more`. */
 function addBridge(
   program: JavaScriptProgram,
@@ -135,7 +139,7 @@ function addBridge(
   const { bridge, entry } = handleBridge(
     targets,
     { program: `./${program.entry.slice(directory.length)}`, bridge: `./${VALUE_BRIDGE_PREFIX}values.js` },
-    (pattern) => ast.sourceFiles.some((source) => pattern.test(source.text)),
+    (pattern) => names(ast, pattern),
     isCommand ? { callsMain } : undefined,
   );
   program.files[`${directory}${VALUE_BRIDGE_PREFIX}values.js`] = bridge;
@@ -143,11 +147,11 @@ function addBridge(
   return `${directory}${VALUE_BRIDGE_PREFIX}entry.ts`;
 }
 
-/** (#9257) Lets the host enter a module with timers again. The module stays the entry, so it may await at its top level. */
-function addJobsEntry({ files, entry }: JavaScriptProgram): void {
+/** Adds the exports that run the program's jobs to the entry. */
+function addJobsExports({ files }: JavaScriptProgram, entry: string): void {
   const name = `${VALUE_BRIDGE_PREFIX}jobs.ts`;
-  files[entry.slice(0, entry.lastIndexOf("/") + 1) + name] = JOBS_ENTRY;
-  files[entry] += `\nexport { ${RESUME} } from "./${name}";\n`;
+  files[entry.slice(0, entry.lastIndexOf("/") + 1) + name] = JOBS_EXPORTS.source;
+  files[entry] += `\nexport { ${JOBS_EXPORTS.names} } from "./${name}";\n`;
 }
 
 /** A warning for each piece of code that throws because this path cannot compile it. */
@@ -220,12 +224,15 @@ export async function compileOnIrPath(
   const javaScript = javaScriptProgram(files, program.entry, ast, program.resolutions);
   const page = pageUse(ast);
   if (page) joinPage(javaScript, page);
-  const isWoken =
-    !isCommand && ast.sourceFiles.some(({ isDeclarationFile, text }) => !isDeclarationFile && TIMERS.test(text));
-  let { entry } = javaScript;
-  if (page || bridged || (isWoken && !isModule))
-    entry = addBridge(javaScript, targets, ast, { isCommand, callsMain, more: page ? PAGE_ENTRY : "" });
-  else if (isWoken) addJobsEntry(javaScript);
+  const runsLater = names(ast, RUNS_LATER);
+  const isEnteredAgain = runsLater && !isCommand;
+  // The exports for the host go into a program without a bridge itself, which makes a module of a script: a module may
+  // await at its top level, and the top-level bindings of a script that another file runs have no storage.
+  const hasBridgeEntry = page !== undefined || bridged;
+  const entry = hasBridgeEntry
+    ? addBridge(javaScript, targets, ast, { isCommand, callsMain, more: page ? PAGE_ENTRY : "" })
+    : javaScript.entry;
+  if (isEnteredAgain || (hasBridgeEntry && (runsLater || names(ast, QUEUES_JOBS)))) addJobsExports(javaScript, entry);
   const result = await compileMulti(
     javaScript.files,
     entry,

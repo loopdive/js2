@@ -12,6 +12,6 @@ export function embedderHostImport(
   { root, exports, toHostError }: EmbedderHostOptions,
 ): ((number: number) => unknown) | undefined {
   if (intent === "page_exchange") return new PageHost({ root, exports, afterCall: settleAfterCall }).exchange;
-  if (intent === "wake_after") return createWakeHost({ exports, resume: settleAfterCall, toHostError });
+  if (intent === "wake_after") return createWakeHost({ exports, afterCall: settleAfterCall, toHostError });
   return undefined;
 }

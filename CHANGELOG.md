@@ -32,6 +32,9 @@
 - `--target wasi` on the IR path. The command starts with the exported `main`, writes
   `console.error` to the error stream, waits for timers, and ends with status 1 after an
   error or a rejected promise that nothing handles.
+- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
+  path without `--target wasi`: the program returns to its host, which calls it again when
+  the next timer is due.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.

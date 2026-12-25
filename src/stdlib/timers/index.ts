@@ -53,8 +53,11 @@ class Timeout {
     waitAsync(this.place, 0, 0, timeout).value.then((end) => {
       if (end !== "timed-out") return;
       if (!this.repeats) this.stop();
-      apply(this.callback, this, this.args);
-      if (this.isActive && this.waits === own) this.begin();
+      try {
+        apply(this.callback, this, this.args);
+      } finally {
+        if (this.isActive && this.waits === own) this.begin();
+      }
     });
   }
 

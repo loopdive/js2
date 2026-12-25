@@ -153,6 +153,93 @@ it(
 );
 
 it(
+  "gives the host its turn although timers are always due, and runs none of them inside another call",
+  async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { start, count } = await load(
+      `let ran = 0;
+      const again = () => {
+        ran++;
+        setTimeout(again, 1);
+        const begin = performance.now();
+        while (performance.now() - begin < 3) {}
+      };
+      export function start(): void { again(); }
+      export function count(): number { return ran; }`,
+    );
+    start!();
+    expect(count!()).toBe(1);
+    vi.advanceTimersToNextTimer();
+    expect(count!()).toBe(2);
+    vi.advanceTimersToNextTimer();
+    expect(count!()).toBe(3);
+  },
+  SLOW,
+);
+
+it(
+  "throws to the host, and not to the caller, each error of a job and each rejection nobody handles",
+  async () => {
+    const { start, half } = await load(
+      `export function start(): number {
+        setImmediate(() => { throw new Error("immediate"); });
+        queueMicrotask(() => { throw new Error("job"); });
+        Promise.reject(new Error("first"));
+        Promise.reject(new Error("second"));
+        Promise.reject(new Error("handled")).catch(() => {});
+        return 1;
+      }
+      export function half(value: number): number { return value / 2; }`,
+    );
+    expect(start!()).toBe(1);
+    expect(half!(8)).toBe(4);
+    for (const message of ["first", "second", "job", "immediate"])
+      expect(() => vi.advanceTimersToNextTimer()).toThrow(new Error(message));
+    vi.runAllTimers();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+  SLOW,
+);
+
+it(
+  "goes on with an interval whose callback throws",
+  async () => {
+    const { count } = await load(
+      `let ran = 0;
+      const every = setInterval(() => { if (++ran === 3) clearInterval(every); throw new Error("tick " + ran); }, 10);
+      export function count(): number { return ran; }`,
+    );
+    for (const tick of [1, 2, 3]) expect(() => vi.advanceTimersByTime(10)).toThrow(new Error(`tick ${tick}`));
+    vi.runAllTimers();
+    expect(count!()).toBe(3);
+  },
+  SLOW,
+);
+
+it(
+  "asks nothing of the host for a program whose start failed",
+  async () => {
+    await expect(load(`setTimeout(() => {}, 10); throw new Error("start");`)).rejects.toBeInstanceOf(
+      WebAssembly.Exception,
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  },
+  SLOW,
+);
+
+it(
+  "runs the timers of a script",
+  async () => {
+    await load(`const state = { ran: 0 };
+      const every = setInterval(() => { if (++state.ran === 3) { clearInterval(every); throw new Error("done"); } }, 10);`);
+    expect(() => vi.advanceTimersByTime(29)).not.toThrow();
+    expect(() => vi.advanceTimersByTime(1)).toThrow(new Error("done"));
+  },
+  SLOW,
+);
+
+it(
   "blocks in Atomics.wait for as long as it says",
   async () => {
     vi.useRealTimers();

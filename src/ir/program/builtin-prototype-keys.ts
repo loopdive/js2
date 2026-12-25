@@ -325,6 +325,10 @@ export type RealmFamily =
   | "globalFunction"
   | IteratorObjectFamily
   | "lazyIterator";
+
+/** (#8846) Whether a program with these families may hold a waiter: one that spells `waitAsync` holds both. */
+export const holdsWaiters = (families: ReadonlySet<RealmFamily>): boolean =>
+  families.has("atomics") && families.has("promise");
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
  * the family whose realm holds them: a call of one is the kernel's own call of the built-in.

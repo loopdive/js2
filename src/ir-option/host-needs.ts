@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9177) What a program asks of its host that a module of the IR path does not take: such a module imports only
- * clocks, a wake-up call and the page.
- * Read from the checked program before anything is compiled, so that a program with such a need goes to the direct path
- * by what it asks for and never because the IR path failed on it.
+ * clocks, a wake-up call and the page. Read from the checked program before anything is compiled, so that a program with
+ * such a need goes to the direct path by what it asks for and never because the IR path failed on it.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
 import { TIME_LIBRARIES } from "../compiler/timer-library.js";

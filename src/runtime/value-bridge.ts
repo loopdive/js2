@@ -8,7 +8,7 @@ import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint
 import { hostError } from "./thrown-value.js";
 import {
   isValueBridgeName,
-  RESUME,
+  RUN_JOBS,
   TYPED_ARRAY_NAMES,
   VALUE_BRIDGE_PREFIX,
   VALUE_BRIDGE_WRAPPER,
@@ -45,8 +45,7 @@ function passedCount(args: readonly unknown[]): number {
 const bridges = new WeakMap<Exports, ValueBridge>();
 
 /** To call after a call of the module that did not go through its bridge: it may have settled a promise. */
-export const settleAfterCall = (exports: Exports): void =>
-  (bridges.get(exports) ?? new ValueBridge(exports)).checkpoint();
+export const settleAfterCall = (exports: Exports): void => bridges.get(exports)?.checkpoint();
 
 class ValueBridge {
   private pending: PendingPromise[] = [];
@@ -99,7 +98,7 @@ class ValueBridge {
       return code(...args);
     } catch (error) {
       // Only that path's bridge runs the module's jobs.
-      const onIrPath = RESUME in this.exports;
+      const onIrPath = `${VALUE_BRIDGE_PREFIX}release` in this.exports;
       if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
       throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
     }
@@ -313,7 +312,7 @@ class ValueBridge {
   /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for. */
   checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
-    const jobs = this.exports[RESUME];
+    const jobs = this.exports[RUN_JOBS];
     if (jobs) this.run(jobs);
     if (this.pending.length > 0) queueMicrotask(() => this.settle());
   }

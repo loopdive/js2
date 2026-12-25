@@ -14,6 +14,9 @@ const supply = (name: string, text: string, globals: string[], members: string[]
 
 const TIMER_GLOBALS = ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "setImmediate", "clearImmediate"];
 
+/** The source of a program that may leave its host something to run later names one of these. */
+export const RUNS_LATER = new RegExp(`\\b(?:${[...TIMER_GLOBALS, "queueMicrotask", "waitAsync"].join("|")})\\b`);
+
 export const TIME_LIBRARIES: readonly RealmLibrarySupply[] = [
   supply("timers", TIMERS, TIMER_GLOBALS),
   supply("microtasks", MICROTASKS, ["queueMicrotask"]),

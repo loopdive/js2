@@ -18,9 +18,6 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, argumentOf, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanOf, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
-/** (#9257) A program that its host enters again throws a rejection nobody handles to that host. */
-const reportsRejections = ({ program }: ObjectStaticBuilders): boolean => holdsRejections(program.objects);
-
 const REJECTION = Object.freeze({ before: 0, promise: 1 } as const);
 /** node's exit status for a module that still waits when nothing is left to run. */
 const UNSETTLED_AWAIT = 13;
@@ -32,7 +29,7 @@ export function noteRejection(
   promise: IrValueId,
   count: IrValueId,
 ): IrInstr[] {
-  if (!reportsRejections(b)) return [];
+  if (!holdsRejections(b.program.objects)) return [];
   const [none, unhandled, head, rejection] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const before = argumentOf(b, head, HEAD.rejection);
   return [
@@ -54,7 +51,7 @@ export function noteReaction(
   state: IrValueId,
   reaction: IrValueId,
 ): IrInstr[] {
-  if (!reportsRejections(b)) return [];
+  if (!holdsRejections(b.program.objects)) return [];
   const [rejected, isRejected] = [b.fresh(), b.fresh()];
   return [
     numberConst(PROMISE_STATE.rejected, rejected),
@@ -86,19 +83,22 @@ const isPresent = (b: ObjectStaticBuilders, value: IrValueId, result: IrValueId)
   ];
 };
 
-/** Empties the list in `head`; the first promise in it that nothing reacted to into `first` (null: none). */
+/**
+ * The first promise in the list in `head` that nothing reacted to into `first`; from now on it counts as handled. Without
+ * one (null) the list is empty afterwards.
+ */
 function takeUnhandled(b: ObjectStaticBuilders, head: IrValueId, first: IrValueId): IrInstr[] {
   const [place, found] = [b.slot("rejection", VALUE), b.slot("unhandled rejection", VALUE)];
-  const [none, current, more, rejection, unhandled] = Array.from({ length: 5 }, b.fresh);
+  const [none, current, more, rejection, unhandled, present] = Array.from({ length: 6 }, b.fresh);
   const last = argumentOf(b, head, HEAD.rejection);
   const promise = argumentOf(b, rejection!, REJECTION.promise);
   const before = argumentOf(b, rejection!, REJECTION.before);
+  const markHandled = (rejected: IrValueId): IrInstr => realmCall("js.object.promise-react", [rejected, none!]);
   return [
     ...last.instrs,
     writeSlot(place, last.value),
     nullConst(none!),
     writeSlot(found, none!),
-    ...setElement(b, head, HEAD.rejection, none!),
     {
       kind: "while.loop",
       cond: [readSlot(place, current!, CARRIER), ...isPresent(b, current!, more!)],
@@ -108,19 +108,22 @@ function takeUnhandled(b: ObjectStaticBuilders, head: IrValueId, first: IrValueI
         ...promise.instrs,
         ...before.instrs,
         ...isUnhandled(b, promise.value, unhandled!),
-        statementIf(unhandled!, [writeSlot(found, promise.value)]),
+        // The question took the reactions of a handled one.
+        statementIf(unhandled!, [writeSlot(found, promise.value)], [markHandled(promise.value)]),
         writeSlot(place, before.value),
       ],
       result: null,
       resultType: null,
     },
     readSlot(found, first, CARRIER),
+    ...isPresent(b, first, present!),
+    statementIf(present!, [markHandled(first)], setElement(b, head, HEAD.rejection, none!)),
   ];
 }
 
 /** Once the jobs have run: throws the reason of the first promise that was rejected and that nothing reacted to. */
 export function throwUnhandledRejection(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
-  if (!reportsRejections(b)) return [];
+  if (!holdsRejections(b.program.objects)) return [];
   const [head, first, present, reason] = Array.from({ length: 4 }, b.fresh);
   return [
     ...agentHead(b, instr, head!),

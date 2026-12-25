@@ -15,9 +15,9 @@ export const AGENT_NOW = "js.object.agent-now";
 export const AGENT_WAIT = "js.object.agent-wait";
 
 /**
- * `(recorded, deadline) -> f64`: as {@link AGENT_WAIT}, for an agent that has nothing to run until `deadline`. (#9257) The
- * time is before it where the program has to return to its host, which enters it again then; an infinite deadline tells
- * such a host that nothing is left to wait for.
+ * `(recorded, deadline) -> f64`: as {@link AGENT_WAIT}, for an agent that has nothing to run until `deadline`. (#9257) A
+ * program that returns to its host instead gets the time of now, and is entered again at the deadline; never, where that
+ * is infinite.
  */
 export const AGENT_REST = "js.object.agent-rest";
 

@@ -3652,6 +3652,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/shared/contracts/agent-entries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/wasm/model/instruction-walk.ts",
       "state": "clean",
       "layer": "wasm-model"
@@ -24848,11 +24853,6 @@
     },
     {
       "path": "src/shared/contracts/atomics-methods.ts",
-      "state": "clean",
-      "layer": "foundation"
-    },
-    {
-      "path": "src/shared/contracts/test262-agent-entries.ts",
       "state": "clean",
       "layer": "foundation"
     },

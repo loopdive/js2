@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9195, #9168) What whoever embeds a compiled program answers for it: the clocks, the page, and (#9257) when to
- * enter it again. A program that asks for
- * one imports it; any other program stays closed.
+ * (#9195, #9168) What whoever embeds a compiled program answers for it: the clocks, the page, and (#9257)
+ * when to enter it again. A program that asks for one imports it; any other program stays closed.
  */
 import {
   AGENT_NOW,
@@ -13,7 +12,7 @@ import {
   EMBEDDER_MONOTONIC_CLOCK,
   EMBEDDER_WAKE,
 } from "../../../shared/contracts/host-time.js";
-import { RESUME } from "../../../shared/contracts/value-bridge-abi.js";
+import { RUN_JOBS } from "../../../shared/contracts/value-bridge-abi.js";
 import { EMBEDDER_PAGE, PAGE_EXCHANGE } from "../../../shared/contracts/page-abi.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { Import, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -103,20 +102,22 @@ const SERVICES: readonly Service[] = [
   {
     contract: AGENT_REST,
     hosts: [MONOTONIC_CLOCK, WAKE],
-    // No timer is due before the program runs.
-    whileCompiling: [localGet(0)],
     code: ([now, wake], origin) => ({
       locals: [NOW],
       body: [
         ...agentTime(now!, origin),
         localSet(NOW_LOCAL),
-        localGet(NOW_LOCAL),
         localGet(DEADLINE),
-        { op: "f64.lt" },
-        ifEmpty<Instr>([localGet(DEADLINE), localGet(NOW_LOCAL), { op: "f64.sub" }, { op: "call", funcIdx: wake! }]),
+        localGet(NOW_LOCAL),
+        { op: "f64.sub" },
+        { op: "f64.const", value: 0 },
+        { op: "f64.max" },
+        { op: "call", funcIdx: wake! },
         localGet(NOW_LOCAL),
       ],
     }),
+    // The start of the instance asks.
+    whileCompiling: [localGet(0)],
   },
   {
     contract: PAGE_EXCHANGE,
@@ -148,10 +149,10 @@ export function withHostServices<M extends Module>(program: M): M {
 
 /** The module's start reads the clock first. The host hears last of the timers that a start in the compiler left. */
 function startClock(module: Module, now: number, origin: number): void {
-  const [start, defersStart, resume] = [
+  const [start, defersStart, runJobs] = [
     module.startFuncIdx,
     module.exports.some(({ name }) => name === START_UP),
-    module.exports.find(({ name }) => name === RESUME)?.desc.index,
+    module.exports.find(({ name }) => name === RUN_JOBS)?.desc.index,
   ];
   const call = (funcIdx: FuncHandle | undefined): Instr[] => (funcIdx === undefined ? [] : [{ op: "call", funcIdx }]);
   module.startFuncIdx = defineFunction(
@@ -162,7 +163,7 @@ function startClock(module: Module, now: number, origin: number): void {
       { op: "call", funcIdx: now },
       { op: "global.set", index: origin },
       ...call(start),
-      ...(defersStart ? [] : call(resume)),
+      ...(defersStart ? [] : call(runJobs)),
     ),
   );
 }

@@ -54,7 +54,7 @@ import {
   type ProgramObjects,
 } from "../program/dynamic-value-kinds.js";
 import { ITERATOR_STATICS } from "../../shared/contracts/iterator-members.js";
-import { AGENT_ENTRIES } from "../../shared/contracts/test262-agent-entries.js";
+import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -88,6 +88,7 @@ import {
   type RealmFamily,
   type RealmObject,
   MAX_BYTE_LENGTH_KEY,
+  holdsWaiters,
 } from "../program/builtin-prototype-keys.js";
 import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import { isSuperProperty } from "./super-syntax.js";
@@ -698,6 +699,7 @@ export function programObjects(
   let computedRead = false;
   let resizableBuffers = false;
   let schedulesAgents = false;
+  let queuesMicrotasks = false;
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -755,6 +757,7 @@ export function programObjects(
     computedRead ||= computedReadKey(node) !== undefined;
     resizableBuffers ||= namesLengthOption(node);
     schedulesAgents ||= ts.isIdentifier(node) && node.text === AGENT_ENTRIES.scheduler;
+    queuesMicrotasks ||= ts.isIdentifier(node) && node.text === "queueMicrotask";
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -945,12 +948,11 @@ export function programObjects(
   copiesProperties ||= heldStatics.has("assign") || realmFamilies.has("keyedPromise");
   readsDescriptors ||=
     [...heldStatics].some(isDescriptorRead) || LOOKUP_METHODS.some((m) => methodNames.ofPrototypes.has(m));
-  const mayWait = realmFamilies.has("atomics") && realmFamilies.has("promise");
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
     ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, schedulesAgents, isCommand }),
-    ...whereTrue({ yieldsToHost: yieldsToHost && mayWait }),
+    ...whereTrue({ yieldsToHost: yieldsToHost && (queuesMicrotasks || holdsWaiters(realmFamilies)) }),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),

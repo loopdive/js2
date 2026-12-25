@@ -5,20 +5,27 @@
  *
  * - (#8980) `RUN_REALM_JOBS()` runs the realm's queued promise jobs: a caller outside the module has no other way to run
  *   what a call queued.
+ * - (#9257) `RESUME_REALM()` runs what is due: the host of a program with timers calls it.
  * - (#9168) `EXCHANGE_CALL(unit)` hands a number to the page and answers its reply.
  */
 import { ts } from "../../ts-api.js";
 import { EXCHANGE_CALL, PAGE_EXCHANGE } from "../../shared/contracts/page-abi.js";
-import { RUN_REALM_JOBS } from "../../shared/contracts/value-bridge-abi.js";
+import { RESUME_REALM, RUN_REALM_JOBS } from "../../shared/contracts/value-bridge-abi.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { type IrType, type IrValueId, irVal } from "../nodes.js";
-import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
+import { REALM_DRAIN_JOBS_HELPER, REALM_RESUME_HELPER } from "../program/dynamic-realm-calls.js";
 
 interface BridgeCallHost {
   readonly builder: IrFunctionBuilder;
   readonly resolver?: { realmJobs?(): boolean };
 }
+
+const REALM_CALLS: Readonly<Record<string, string | undefined>> = {
+  __proto__: null as never,
+  [RUN_REALM_JOBS]: REALM_DRAIN_JOBS_HELPER,
+  [RESUME_REALM]: REALM_RESUME_HELPER,
+};
 
 const F64 = irVal({ kind: "f64" });
 
@@ -32,7 +39,8 @@ export function lowerBridgeCall<Host extends BridgeCallHost>(
   const { builder, resolver } = host;
   if (expression.text === EXCHANGE_CALL)
     return builder.emitCall(irIntrinsicFuncRef(PAGE_EXCHANGE), [lower(argument!, host, F64)], F64);
-  if (expression.text !== RUN_REALM_JOBS) return undefined;
-  if (resolver?.realmJobs?.() === true) builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
+  const helper = REALM_CALLS[expression.text];
+  if (helper === undefined) return undefined;
+  if (resolver?.realmJobs?.() === true) builder.emitCall(irRuntimeFuncRef(helper), [], null);
   return null;
 }

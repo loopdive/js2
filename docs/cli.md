@@ -196,9 +196,14 @@ throws when it is reached.
 Timers, `queueMicrotask` and `performance.now()` work on the IR path. Without `--target
 wasi` a waiting program returns to its host, so the page stays usable, and imports two
 functions of `env`: `__monotonic_now()` answers a time in milliseconds that never goes
-back, and `__wake_after(ms)` asks to call the export `__js2b_run_jobs` once after that
+back, and `__wake_after(ms)` asks to call the export `__js2b_resume` once after that
 time, instead of what it asked for before, or never where `ms` is `Infinity`.
 `buildCompiledImports` has both; give it the instance by `imports.setInstance(instance)`.
+An error that no code catches, in a timer or in a rejected promise, is thrown there and not
+to whoever called the program. After an error in its start a program gets no further calls.
+`unref()` is without effect on the host, which cannot tell whether other work is left: a
+timer with it fires only while the program has others that wait. A script with timers is
+compiled as a module.
 
 The IR path gives JavaScript's answer for the everyday programs that the direct path
 is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and

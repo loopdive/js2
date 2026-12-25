@@ -12,9 +12,12 @@
 import {
   PLAIN_NUMBERS_PREFIX,
   RESUME,
+  RESUME_REALM,
+  RUN_JOBS,
   RUN_REALM_JOBS,
   VALUE_BRIDGE_PREFIX as B,
 } from "./shared/contracts/value-bridge-abi.js";
+import { RUNS_LATER } from "./compiler/timer-library.js";
 import type { BridgedExport } from "./value-bridge-exports.js";
 import {
   type HelperWriter,
@@ -120,12 +123,11 @@ export function handleBridge(
   // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued; (#9157, #9257) it also waits
   // for the timers it started, or has its host wait.
   const asTask = (call: string): string =>
-    names(QUEUES_JOBS) || names(TIMERS) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
+    names(QUEUES_JOBS) || names(RUNS_LATER) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
   for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
   // A caller without the bridge still gets a number of a result that may be something else.
   const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
   if (bridged.length > 0) addValueFunctions(sources, bridged, names);
-  if (bridged.length > 0 || (!command && names(TIMERS))) sources.number(RESUME, [], "void", `${RUN_REALM_JOBS}();`);
   return sources.finish(specifiers.bridge);
 }
 
@@ -151,14 +153,18 @@ function addValueFunctions(
   );
 }
 
-/** (#9257) An entry of its own for the host of a program that has no other bridge, but timers. */
-export const JOBS_ENTRY = `function ${RUN_REALM_JOBS}() {}
-export function ${RESUME}(): void { ${RUN_REALM_JOBS}(); }
-`;
+/** The exports by which a program runs the promise jobs a call left, and (#9257) the timers that are due. */
+export const JOBS_EXPORTS = {
+  names: `${RUN_JOBS}, ${RESUME}`,
+  source: `function ${RUN_REALM_JOBS}() {}
+function ${RESUME_REALM}() {}
+export function ${RUN_JOBS}(): void { ${RUN_REALM_JOBS}(); }
+export function ${RESUME}(): void { ${RESUME_REALM}(); }
+`,
+} as const;
 
-/** What makes a program wait. */
-export const TIMERS = /\b(?:set(?:Timeout|Interval)|waitAsync)\b/;
-const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
+/** What queues a promise job. */
+export const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
 
 function addNumberFunction(
   sources: BridgeSources,
