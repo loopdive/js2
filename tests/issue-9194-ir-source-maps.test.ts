@@ -9,6 +9,8 @@ import { sourceMapEntries, type SourceMapV3 } from "../src/emit/sourcemap.js";
 import { compile, compileMulti, type CompileOptions, type CompileResult } from "../src/index.js";
 import { mayContainUnsafeTryTable } from "../src/optimize-try-table-shape.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
+import { compile as compilePrepared } from "../src/test262/test262-prepared-entry.js";
+import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const MAIN = `import { twice } from "./other.ts";
 type Unused = { a: number };
@@ -125,6 +127,24 @@ describe("source maps on the IR path (#9194)", () => {
     const columns = sourceMapEntries(map).flatMap(({ sourcePos }) => (sourcePos?.line === 0 ? [sourcePos.column] : []));
     const written = [source.indexOf("(n"), source.indexOf("LIMIT +"), source.indexOf("n / LIMIT")];
     expect([...new Set(columns)].sort((a, b) => a - b)).toEqual(written);
+  });
+
+  it("answers the lines of a script whose text the parser cannot read", async () => {
+    const source = `var x = globalThis.a, out = "";
+for ([x = "a" in {}] of [[], [x]])
+  out += x;
+var after = out + globalThis.b;
+`;
+    const options = { ...runnerOptions(), fileName: "script.js" };
+    const [plain, mapped] = [
+      await compilePrepared(source, options),
+      await compilePrepared(source, { ...options, sourceMap: true }),
+    ];
+    const { sources, sourcesContent } = mapOf(mapped);
+    expect({ sources, sourcesContent }).toEqual({ sources: ["script.js"], sourcesContent: [source] });
+    const lines = sourceMapEntries(mapOf(mapped)).flatMap(({ sourcePos }) => (sourcePos ? [sourcePos.line] : []));
+    expect([...new Set(lines)].sort()).toEqual([0, 1, 2, 3]);
+    expect(mapped.binary.subarray(0, plain.binary.length)).toEqual(plain.binary);
   });
 
   it("gives code the compiler appends to a file no place in it", async () => {
