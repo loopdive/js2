@@ -1,7 +1,7 @@
 // Native Messaging host, compiled to standalone WASI by js2wasm — the **node:fs**
 // synchronous-stdio variant.
 //
-//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi -o out
+//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi -o out
 //
 // `--target wasi` ALONE (no `--link node:fs`) emits a SELF-CONTAINED WASI
 // Preview-1 command module: it imports ONLY `wasi_snapshot_preview1` (fd_read /
@@ -17,7 +17,7 @@
 // `writeSync(1,…)` are fd-based (integer fd 0=stdin, 1=stdout), NOT path-based —
 // no filesystem involved; under real node they call the real fs.
 //
-//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi --link node:fs -o out
+//   npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi --link node:fs -o out
 //
 // is the VARIANT that lowers the same calls to imported `node:fs` shim calls
 // (`node-fs.wat`, which maps them to WASI fd_read / fd_write) — useful when the

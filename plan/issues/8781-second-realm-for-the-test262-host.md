@@ -430,7 +430,7 @@ own (a fresh `vm` context as the other realm).
 
 ## Merged with main after PR 8393, and Session E's array iteration (2026-12-25)
 
-Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1), bab1f9edd5 (4) and aa831868f5 (3). What changed beyond keeping both sides:
+Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1), bab1f9edd5 (4), aa831868f5 (3) and 1778ad72df (0). What changed beyond keeping both sides:
 
 - The realm entry is a row of #8987's table of private entries (`functions/private-entries.ts`); `lowerCreateRealmCall`
   refuses by name a call outside a Script's `$262.createRealm`.
@@ -445,7 +445,7 @@ Merged main 1684a0b177 (13 conflicts), ea2e96f2b3 (1), bab1f9edd5 (4) and aa8318
   `constructAnyOr` on a shared `constructSharing` (`dynamic-proxy-invocation.ts`). The realm choice of this slice moved
   into `constructSharing`: where the program makes realms, every callee goes through `constructShared`, with its
   caller's `otherwise` or `new`'s TypeError. So `regexp-species.ts` is main's again, and ArraySpeciesCreate's
-  constructor of another realm runs in that realm too. Measured on aa831868f5: 188 createRealm files 0 → 81 (the same
+  constructor of another realm runs in that realm too. Measured on aa831868f5 and again on 1778ad72df: 188 createRealm files 0 → 81 (the same
   81 as before the merge), ES5 sample files naming `$262`/`global` 187 → 187, 805 proving programs same bytes.
 - #9011 answers a realm's own global object's names from its key table, so another realm's version of
   `js.object.own-names` walked a copy's global object as an ordinary object (`Object.getOwnPropertyNames(other).length`

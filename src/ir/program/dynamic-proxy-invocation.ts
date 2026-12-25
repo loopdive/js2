@@ -19,7 +19,7 @@ import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 import { namedKey, callWithList, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
-import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";
+import { mayBeProxy, proxyBase, targetOf, throughProxies } from "./proxy-target-checks.js";
 
 /** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
 export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
@@ -51,10 +51,10 @@ export function proxyCall(
 }
 
 /**
- * Get(`newTarget`, "prototype") where `newTarget` may be a proxy (§10.1.14 GetPrototypeFromConstructor). The realm of
+ * Get(`newTarget`, "prototype"), a proxy's by its [[Get]] (§10.1.14 GetPrototypeFromConstructor). The realm of
  * the default prototype is the last target's (GetFunctionRealm), so a proxy the read revoked throws.
  */
-const prototypeReader =
+export const prototypeReader =
   (b: ObjectStaticBuilders, instr: IrInstr) =>
   (newTarget: IrValueId): Arm => {
     const throughGet =
@@ -76,14 +76,18 @@ const prototypeReader =
           ),
         ];
       };
-    return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
+    const ordinary =
+      (fn: IrValueId): Arm =>
+      (r) =>
+        getPrototype(b.functionOperations, fn, r);
+    return mayBeProxy(b, newTarget) ? byProxy(b, instr, newTarget, throughGet, ordinary, CARRIER) : ordinary(newTarget);
   };
 
-/** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
+/** IsConstructor of `value`: `then` where it, or a proxy's innermost target, is one (§10.5.14 step 7), no trap run. */
 export const whereBaseConstructs =
   (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
-    const { base, instrs } = proxyBase(b, instr, value);
+    const { base, instrs } = throughProxies(b, instr, value);
     return [...instrs, ...whereConstructor(b.functionOperations, instr, base, then, otherwise)(r)];
   };
 
