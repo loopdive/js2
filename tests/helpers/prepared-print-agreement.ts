@@ -12,7 +12,8 @@ import type { Backend } from "./neutral-programs.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
-const PRINT = "var print = function (value) { console.log(value); };\n";
+// Only text reaches the console: a program that may print an object holds the console library, most of a compile (#7172).
+const PRINT = "var print = function (value) { console.log(`${value}`); };\n";
 
 /**
  * The lines node prints for `body`, after `prelude`, once its jobs have run. A realm of its own, because the compiler

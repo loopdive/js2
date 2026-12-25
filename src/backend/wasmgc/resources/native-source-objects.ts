@@ -81,7 +81,6 @@ import {
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
-import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import {
@@ -824,17 +823,16 @@ const ROWS = {
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
-    own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
-    body: ({ kernel, flatten, arrays }, tx, _records, [indexOf]) => {
-      if (!arrays || indexOf === undefined) fail("missing String split operands");
+    body: ({ kernel, flatten, arrays }, tx) => {
+      if (!arrays) fail("missing String split operands");
       return buildStringSplitDefinition(
         {
           strings: stringLayout(tx, kernel),
           flatten: flatten.flatten.handle,
           createArray: arrays.create.handle,
-          arrays: denseArrayOperations(arrays.dense),
+          arrays: arrays.dense.types,
         },
-        { indexOf },
+        "string",
       );
     },
   },

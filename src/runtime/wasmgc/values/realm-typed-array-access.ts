@@ -10,8 +10,8 @@
  * [[Set]] of a value that is no Number, or (#8653) not of the TypedArray's [[ContentType]], refuses by name: its
  * conversion may call the program, which the kernel does not (the IR converts first, `typedArrayElementWrite`). What the
  * realm does not model of a TypedArray refuses by name instead of answering as an ordinary object would: a definition
- * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value), and one of a map of
- * properties. (#9247) A TypedArray as another object's [[Prototype]] is `realm-typed-array-chain.ts`'s.
+ * of an element key that no step of the IR took (`defineTypedArrayElement` converts the value). (#9247) A TypedArray as
+ * another object's [[Prototype]] is `realm-typed-array-chain.ts`'s.
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -20,14 +20,7 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { isOfContentType } from "./realm-bigint-array-bodies.js";
-import {
-  carrierOf,
-  isBranded,
-  resizable,
-  viewedBuffer,
-  type CarrierOperands,
-  type Definition,
-} from "./realm-buffer-bodies.js";
+import { carrierOf, isBranded, type CarrierOperands, type Definition } from "./realm-buffer-bodies.js";
 import { elementHolderArm, recordTypedArrayLink, type TypedArrayChainOperands } from "./realm-typed-array-chain.js";
 import {
   ELEMENT_INDEX,
@@ -49,7 +42,6 @@ export type TypedArrayAccess =
   | "delete"
   | "integrity"
   | "element-unmodelled"
-  | "object-unmodelled"
   | keyof typeof PROTOTYPE_LINK;
 
 /** What the write of a converted value to an element reads. */
@@ -225,13 +217,10 @@ export const buildOwnElementCountDefinition = (d: CarrierOperands): Definition =
 
 /**
  * (#8902) `(object, frozen)`: SetIntegrityLevel (§7.3.15) of a TypedArray up to its elements: [[PreventExtensions]], then
- * the TypeError where it has one, as an element's `configurable` cannot be false. Nothing for any other object. A view
- * on a resizable buffer is the named abort.
+ * the TypeError where it has one, as an element's `configurable` cannot be false. Nothing for any other object. The
+ * caller has refused a view that is not of a fixed length (`preventExtensionsOf`).
  */
-export function buildElementIntegrityDefinition(
-  d: RealmTypedArrayOperands,
-  { preventExtensions, unmodelled }: Record<"preventExtensions" | "unmodelled", FuncHandle>,
-): Definition {
+export function buildElementIntegrityDefinition(d: RealmTypedArrayOperands, preventExtensions: FuncHandle): Definition {
   const frozen = 1;
   const view = carrierOf(d, OBJECT);
   return {
@@ -240,7 +229,6 @@ export function buildElementIntegrityDefinition(
       ...isBranded(d, OBJECT, REALM_BRAND.typedArray),
       { op: "i32.eqz" },
       ifEmpty([{ op: "return" }]),
-      ...(d.viewByteLength === undefined ? [] : [...resizable(d, viewedBuffer(d, view)), ifEmpty(abort(unmodelled))]),
       get(OBJECT),
       { op: "call", funcIdx: preventExtensions },
       { op: "drop" },
@@ -261,7 +249,7 @@ export function buildElementIntegrityDefinition(
 /** The arm of `access` on an element key, whose f64 index (-1 past the elements) is in the local `index`. */
 function elementArm(
   d: TypedArrayAccessOperands,
-  access: Exclude<TypedArrayAccess, "integrity" | "object-unmodelled" | keyof typeof PROTOTYPE_LINK>,
+  access: Exclude<TypedArrayAccess, "integrity" | keyof typeof PROTOTYPE_LINK>,
   index: number,
 ): NeutralInstr[] {
   const valid = isValidIndex(d, carrierOf(d, OBJECT), index);
@@ -295,11 +283,6 @@ export function withTypedArrayAccess(
 ): Definition {
   if (access === "integrity")
     return { ...definition, body: [get(OBJECT), get(1), { op: "call", funcIdx: d.integrity! }, ...definition.body] };
-  if (access === "object-unmodelled")
-    return {
-      ...definition,
-      body: [...isBranded(d, OBJECT, REALM_BRAND.typedArray), ifEmpty(abort(d.unmodelled)), ...definition.body],
-    };
   if (access === "prototype-of-new" || access === "prototype-of-object")
     return {
       ...definition,
