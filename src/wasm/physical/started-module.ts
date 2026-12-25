@@ -9,7 +9,7 @@ import type { GlobalDef, WasmFunction } from "../model/module-records.js";
 import type { NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { indexPhysicalTypes } from "./type-layout.js";
-import { physicalFunctionIndex } from "./validate-module.js";
+import { importCount, physicalFunctionIndex } from "./validate-module.js";
 
 /** Instantiates a module: its exports and its size in bytes, or nothing when it does not start. */
 export type StartModule = (
@@ -88,6 +88,31 @@ export function withStepLimit(module: PhysicalModuleStorage): PhysicalModuleStor
 /** `rewriteChildren` for the bodies of a lowered module, which nest the same way. */
 export const rewriteBodies = (instr: Instr, rewrite: (body: Instr[]) => Instr[]): Instr =>
   rewriteChildren(instr as NeutralInstr, rewrite as unknown as Parameters<typeof rewriteChildren>[1]) as Instr;
+
+/**
+ * `module`, whose start empties the array in the global `name` when it is done: the array only keeps what the program
+ * can make again, and what a start leaves behind becomes part of the module.
+ */
+export function withEmptiedArray<M extends PhysicalModuleStorage<NeutralInstr>>(module: M, name: string): M {
+  const position = module.globals.findIndex((global) => global.name === name);
+  if (position < 0 || module.startFuncIdx === undefined) return module;
+  const { type } = module.globals[position]!;
+  if (!("typeIdx" in type)) throw new Error(`${name} holds no array`);
+  const { definition } = indexPhysicalTypes(module.types).entries[type.typeIdx]!;
+  if (definition.kind !== "array" || definition.element.kind !== "ref_null") throw new Error(`${name} cannot be empty`);
+  const array: NeutralInstr = { op: "global.get", index: importCount(module, "global") + position };
+  const empty: NeutralInstr[] = [
+    array,
+    { op: "i32.const", value: 0 },
+    { op: "object.null", type: definition.element.typeIdx },
+    array,
+    { op: "sequence.length" },
+    { op: "sequence.fill", type: type.typeIdx },
+  ];
+  const start = physicalFunctionIndex(module, module.startFuncIdx) - importCount(module, "func");
+  const functions = module.functions.map((fn, at) => (at === start ? { ...fn, body: [...fn.body, ...empty] } : fn));
+  return { ...module, functions };
+}
 
 /** The steps of one run of a body, without those of its loops. */
 function stepsOf(body: readonly Instr[]): number {

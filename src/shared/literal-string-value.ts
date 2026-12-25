@@ -3,23 +3,22 @@ import { ts } from "../ts-api.js";
 import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 
 /**
- * Fold only string literals, parentheses, and string-only additions. None evaluate user code. `named` answers the
- * string an identifier holds, where the caller knows one.
+ * Fold only string literals, parentheses, and string-only additions. None evaluate user code. `known` answers the
+ * string another expression, such as a variable, holds, where the caller knows one.
  */
 export function constantStringValue(
   expr: ts.Expression,
-  named?: (name: ts.Identifier) => string | undefined,
+  known?: (expression: ts.Expression) => string | undefined,
 ): string | undefined {
   let node = expr;
   while (ts.isParenthesizedExpression(node)) node = node.expression;
-  if (named && ts.isIdentifier(node)) return named(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = constantStringValue(node.left, named);
-    const right = constantStringValue(node.right, named);
+    const left = constantStringValue(node.left, known);
+    const right = constantStringValue(node.right, known);
     if (left !== undefined && right !== undefined) return left + right;
   }
-  return undefined;
+  return known?.(node);
 }
 
 /**

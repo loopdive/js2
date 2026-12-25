@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { expect, it, vi } from "vitest";
 import { compileMulti } from "../src/index.js";
 import { wrapExports } from "../src/runtime.js";
+import { imports } from "../examples/http-server/imports.js";
 
 const example = new URL("../examples/http-server/", import.meta.url);
 
@@ -25,7 +26,7 @@ export function read() { return log.join(); }`;
   const files = { "./clock.js": readFileSync(new URL("clock.js", example), "utf8"), "./entry.js": program };
   const compiled = await compileMulti(files, "./entry.js", { allowJs: true, ir: true, target: "standalone" });
   expect(compiled.errors.filter(({ severity }) => severity === "error")).toEqual([]);
-  const { instance } = await WebAssembly.instantiate(compiled.binary, {});
+  const { instance } = await WebAssembly.instantiate(compiled.binary, imports);
   const { turn, read } = wrapExports(instance) as { turn(time: number): number; read(): string };
   expect([turn(10), read()]).toEqual([40, ""]);
   expect([turn(70), read()]).toEqual([10, "first at 70,inner at 70"]);
