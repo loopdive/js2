@@ -78,6 +78,7 @@ const LIBRARIES = {
     MEMORY: ["memory"],
     TEXT: ["../encoding/utf8", "text-coding"],
     STREAMS: ["streams"],
+    PLACES: ["places"],
     FILES: ["files"],
     ENVIRONMENT: ["environment"],
     ENDING: ["ending"],

@@ -23,6 +23,15 @@ export function systemModule(specifier: string): SystemModule | undefined {
   return Object.hasOwn(SYSTEM_MODULES, name) ? (name as SystemModule) : undefined;
 }
 
+/**
+ * What a command has of the module `specifier` by itself, undefined for a module of Node that it has not. Its `process`
+ * stands on WASI, where Node's stands on what only Node has.
+ */
+export function providedMembers(specifier: string): ReadonlySet<string> | "all" | undefined {
+  const module = systemModule(specifier);
+  return module === "process" ? "all" : module && new Set(SYSTEM_MODULES[module]);
+}
+
 /** The name that `node` takes out of the object it reads, or undefined where it does something else with it. */
 function membersRead(node: ts.Identifier): string[] | undefined {
   const { parent } = node;

@@ -33,7 +33,7 @@ import { programNeeds } from "./program-needs.js";
 import { forwardedOptions, LEGACY, type Lack, refusedOptions, unsupported } from "./options.js";
 import { compileOnConsole } from "./on-compiled-console.js";
 import { otherResults } from "./result-types.js";
-import { joinSystem, missesSystem, systemModule, systemUse, type SystemUse } from "./system-program.js";
+import { joinSystem, missesSystem, providedMembers, systemUse, type SystemUse } from "./system-program.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -276,9 +276,7 @@ export async function compileOnIrPath(given: IrPathProgram, options: CompileOpti
   const refused = requestLacks(given, options);
   if (refused.length > 0) return failed(refused);
   const isCommand = isWasiCommand(options);
-  // A command's own `process` and `fs` stand on WASI, where Node's stand on what only Node has.
-  const isProvided = (specifier: string) => isCommand && systemModule(specifier) !== undefined;
-  const program = await withNodeModules({ ...given, files }, { isProvided });
+  const program = await withNodeModules({ ...given, files }, isCommand ? { provided: providedMembers } : undefined);
   const ast = analyzeMultiSource(
     program.files,
     program.entry,

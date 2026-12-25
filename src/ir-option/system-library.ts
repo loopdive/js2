@@ -9,6 +9,7 @@ import {
   INPUT,
   MEMORY,
   OUTPUT,
+  PLACES,
   STREAMS,
   TEXT,
 } from "../stdlib/generated/system-library.js";
@@ -23,7 +24,7 @@ interface Member {
 /** What the parts that talk to the system share. */
 const CORE = [MEMORY, TEXT];
 /** Every part, behind those it uses while it starts. */
-const PARTS = [...CORE, STREAMS, FILES, ENVIRONMENT, ENDING, OUTPUT, INPUT];
+const PARTS = [...CORE, STREAMS, PLACES, FILES, ENVIRONMENT, ENDING, OUTPUT, INPUT];
 
 const PROCESS_MEMBERS: Readonly<Record<string, Member>> = {
   argv: { parts: [...CORE, ENVIRONMENT], code: "get argv() { return programArguments(); }" },
@@ -73,7 +74,7 @@ export function systemTexts(
 ): Readonly<Record<SystemModule | "system", string>> {
   const members = [...used.process].map((name) => PROCESS_MEMBERS[name]!);
   const needed = new Set(members.flatMap(({ parts }) => parts));
-  if (used.fs.size > 0) for (const part of [...CORE, STREAMS, FILES]) needed.add(part);
+  if (used.fs.size > 0) for (const part of [...CORE, STREAMS, PLACES, FILES]) needed.add(part);
   const from = `from "${systemFile("system")}";\n`;
   const functions = listed(used.fs);
   return {

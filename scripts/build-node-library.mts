@@ -34,7 +34,7 @@ function generated(): string {
   ];
   checkMembers(library, files);
   const asked = new Set([whole, ...alone].flatMap(({ bindings }) => bindings.map(({ name }) => name)));
-  const runtime = ["loader", "process", ...[...asked].sort().map((name) => `bindings/${name}`)];
+  const runtime = ["loader", "process", ...[...asked].sort().map((name) => `bindings/${name}`), ...library.wasiParts()];
   const constant = (name: string, entries: readonly (readonly [string, string])[]): string =>
     `export const ${name}: Readonly<Record<string, string>> = {\n${entries
       .map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},\n`)

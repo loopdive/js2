@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * js2's part of Node for a WASI command: `runtime/wasi/` in place of the parts of the same name, which reach the host by
+ * the binding `wasi`. That one is the library of `process` and `node:fs` of a command (`src/stdlib/system`).
+ */
+import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
+import { HOST_CALL_PARAMETERS } from "../shared/contracts/system-calls.js";
+import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
+import { MEMORY, PLACES, STREAMS, TEXT } from "../stdlib/generated/system-library.js";
+import type { LibraryFiles } from "./library-file.js";
+
+/** Each call of the host as a function of its own: only a call by the name itself reaches it. */
+const CALLS = Object.entries(HOST_CALL_PARAMETERS).map(([name, types]) => {
+  const parameters = types.map((_, index) => `p${index}`).join(", ");
+  return `${name}: (${parameters}) => ${VALUE_BRIDGE_PREFIX}${name}(${parameters}),\n`;
+});
+
+const BINDING = `const [SHARED, SHARED_SIZE] = [${HOST_AREA.system.start}, ${HOST_AREA.system.size}];
+${MEMORY}${TEXT}${STREAMS}${PLACES}
+module.exports = {
+calls: {
+${CALLS.join("")}},
+load: (address) => ${VALUE_BRIDGE_PREFIX}load(address),
+WORDS, BYTES, BYTES_SIZE, loadWord, loadBytes, storeNumber, storeBytes,
+check, locate, partsOf, readBytes, writeBytes, decode, encode,
+};
+`;
+
+export const WASI_PARTS = "wasi/";
+
+/** The texts of `runtime(name)` for a command, where `text(name)` are js2's parts by name. */
+export const wasiRuntime =
+  (text: LibraryFiles["runtime"]): LibraryFiles["runtime"] =>
+  (name) =>
+    name === "bindings/wasi" ? BINDING : (text(`${WASI_PARTS}${name}`) ?? text(name));

@@ -21,7 +21,7 @@ import {
 } from "./module-statements.js";
 import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
-import { SHIPPED_LIBRARY } from "./shipped-library.js";
+import { SHIPPED_LIBRARY, WASI_LIBRARY } from "./shipped-library.js";
 import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
 
 interface NodeImport {
@@ -53,8 +53,11 @@ export interface ProgramFiles {
 }
 
 export interface NodeImportOptions {
-  /** Whether the program's environment has a module of its own for the specifier, as a WASI command has for `process`. */
-  readonly isProvided?: (specifier: string) => boolean;
+  /**
+   * For a WASI command: what its environment has of the module by itself, or undefined for a module it has not. Node's own
+   * module stands where the program takes more.
+   */
+  readonly provided?: (specifier: string) => ReadonlySet<string> | "all" | undefined;
 }
 
 /** The members that `statement` takes by name; a namespace takes those that are read of it. */
@@ -74,12 +77,11 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 }
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers. */
-function nodeImports(name: string, { files, resolutions }: ProgramFiles, options?: NodeImportOptions): NodeImport[] {
+function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeImport[] {
   const answered = (specifier: string): boolean =>
-    options?.isProvided?.(specifier) ||
-    (resolutions
+    resolutions
       ? specifier in (resolutions[name] ?? {})
-      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier));
+      : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
   const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
   let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {
@@ -101,6 +103,19 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles, options
       },
     ];
   });
+}
+
+/** `imports` without those of a module that the environment has with all that they take of it. */
+function notProvided<Import extends NodeImport>(
+  imports: readonly Import[],
+  provided: NodeImportOptions["provided"],
+): readonly Import[] {
+  if (provided === undefined) return imports;
+  const beyond = imports.filter(({ specifier: { text }, members }) => {
+    const own = provided(text);
+    return own !== "all" && (own === undefined || members === "all" || [...members].some((name) => !own.has(name)));
+  });
+  return imports.filter(({ id }) => beyond.some((other) => other.id === id));
 }
 
 function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
@@ -137,24 +152,27 @@ export function joinNodeModules(program: ProgramFiles, options?: NodeImportOptio
   const uses: ModuleUses = new Map();
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
-  for (const [name, text] of Object.entries(program.files))
-    for (const { specifier, id, members, names, whole, typeOnly } of nodeImports(name, program, options)) {
-      if (!typeOnly) addUse(uses, id, members);
-      const known = taken.get(id);
-      taken.set(id, {
-        names: new Set([...(known?.names ?? []), ...names]),
-        whole: whole || known?.whole === true,
-        typeOnly: typeOnly && known?.typeOnly !== false,
-      });
-      const start = specifier.end - specifier.text.length - 1;
-      files[name] = files[name]!.slice(0, start) + withoutScheme(specifier.text) + text.slice(specifier.end - 1);
-      resolutions[name] = { ...resolutions[name], [withoutScheme(specifier.text)]: moduleFile(id) };
-    }
+  const imports = Object.keys(program.files).flatMap((file) =>
+    nodeImports(file, program).map((taking) => ({ file, ...taking })),
+  );
+  for (const { file, specifier, id, members, names, whole, typeOnly } of notProvided(imports, options?.provided)) {
+    if (!typeOnly) addUse(uses, id, members);
+    const known = taken.get(id);
+    taken.set(id, {
+      names: new Set([...(known?.names ?? []), ...names]),
+      whole: whole || known?.whole === true,
+      typeOnly: typeOnly && known?.typeOnly !== false,
+    });
+    const start = specifier.end - specifier.text.length - 1;
+    files[file] =
+      files[file]!.slice(0, start) + withoutScheme(specifier.text) + program.files[file]!.slice(specifier.end - 1);
+    resolutions[file] = { ...resolutions[file], [withoutScheme(specifier.text)]: moduleFile(id) };
+  }
   if (taken.size === 0) return program;
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
   if (uses.size > 0) {
     const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-    const library = libraryText(SHIPPED_LIBRARY, uses, (name) => words.has(name));
+    const library = libraryText(options?.provided ? WASI_LIBRARY : SHIPPED_LIBRARY, uses, (name) => words.has(name));
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`;
   }
   return { files, resolutions };

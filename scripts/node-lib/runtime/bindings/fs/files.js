@@ -13,6 +13,7 @@ const MOST_LINKS = 40;
 const LONGEST_NAME = 255;
 const BLOCK_SIZE = 4096;
 const SECTOR_SIZE = 512;
+const TMPFS_MAGIC = 0x01021994;
 
 class Refusal {
   constructor(code) {
@@ -233,6 +234,8 @@ Object.assign(module.exports, {
   directoryTypes: { S_IFDIR, S_IFLNK, S_IFSOCK },
   typeOf,
   BLOCK_SIZE,
+  hasStandardStreams: false,
+  systemType: TMPFS_MAGIC,
 
   stat: (path, isFollowed) => existing(path, isFollowed).node,
   realpath: (path) => nameOf(existing(path)),
@@ -349,6 +352,9 @@ Object.assign(module.exports, {
   },
 
   statOf: (descriptor) => openFile(descriptor).node,
+
+  /** Nothing waits to be written. */
+  sync: (descriptor) => void openFile(descriptor),
 
   /** Fills `target` from `position`, or from where the last operation ended, and says how many bytes it was. */
   read(descriptor, target, position) {

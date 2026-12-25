@@ -8,6 +8,8 @@ export const SHIPPED_MODULES: ReadonlySet<string> = new Set([
   "constants",
   "diagnostics_channel",
   "events",
+  "fs",
+  "fs/promises",
   "path",
   "path/posix",
   "path/win32",

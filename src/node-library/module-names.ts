@@ -110,7 +110,11 @@ export class ModuleNames {
     };
     const functions: ts.FunctionDeclaration[] = [];
     const visit = (node: ts.Node): void => {
-      if (isAssignment(node)) hold(node.left, node.right);
+      if (isAssignment(node)) {
+        hold(node.left, node.right);
+        // `module.exports = fs = { … }`
+        if (isAssignment(node.right)) hold(node.right.left, node);
+      }
       if (ts.isVariableDeclaration(node)) {
         if (node.initializer) hold(node.name, node.initializer);
         if (ts.isIdentifier(node.name) && isExported(node)) addMeaning(held, node.name.text, undefined);
