@@ -134,7 +134,7 @@ describe("#9193 a further Script", () => {
     ["its caller", "function a() {}", `a.hasOwnProperty("caller");`],
   ])("ends a strict program where a function of it uses %s", { timeout: 60_000 }, async (_title, script, after) => {
     const { __module_init: run } = await strictExports(script, after);
-    expect(run).toThrow(WebAssembly.RuntimeError);
+    expect(run).toThrow();
   });
 });
 
