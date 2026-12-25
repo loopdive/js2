@@ -9,7 +9,6 @@ import { createDataProperty } from "./dynamic-array-like.js";
 import { whereBranded } from "./dynamic-builtin-methods.js";
 import { forEachEnumerableOwn } from "./dynamic-copy-properties.js";
 import { TO_PROPERTY_DESCRIPTOR, definePropertyOrThrow, describedBy } from "./dynamic-define-property.js";
-import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { carried, type Arm } from "./dynamic-value-chains.js";
@@ -29,7 +28,7 @@ function describeProperties(b: ObjectStaticBuilders, instr: IrInstr, source: IrV
     realmCall("js.object.create-null", [], result),
     ...forEachEnumerableOwn(b, instr, source, "Object.defineProperties", (attributes, key) => {
       const record = b.fresh();
-      const described = describedBy(b, instr, attributes, (r) => toPropertyDescriptor(b, attributes, r));
+      const described = describedBy(b, instr, attributes, (fields) => (r) => [carried(fields, r)]);
       return [...described(record), ...createDataProperty(b, result, key, record)];
     }),
   ];

@@ -10166,21 +10166,20 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
  * #2964 enumeration ABI.
  *
  * Keys are snapshotted once, then each candidate is checked for liveness
- * immediately before the user body. The loop itself reuses `for.loop`, so
- * break/continue and early return keep the structured-control semantics
- * already shipped by the earlier #2952 slices.
+ * immediately before the user body. The loop itself reuses `for.loop`.
  */
 function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerForInStatement(stmt, cx));
     return;
   }
-  const plan = cx.resolver?.dynamicForInPlan?.();
+  const plan = cx.resolver?.dynamicForInPlan?.(stmt.expression);
   if (!plan)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
-  const receiver = forInReceiver(stmt.expression, cx);
+  const value = forInReceiver(stmt.expression, cx);
+  const receiver = plan.object ? cx.builder.emitCall(plan.object, [value], irDynamic()) : value;
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
   const keys = cx.builder.emitCall(plan.keys, [receiver], externref);

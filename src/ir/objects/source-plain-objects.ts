@@ -252,6 +252,11 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
     /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
     reads: (name: string): boolean => reads.has(name),
     noteRenamed: (name: string) => void reads.add(name),
+    /** (#9343) `Reflect[name]`, which `node` reads off the realm's plain `object`, may be any of its methods. */
+    noteComputed({ methods }: RealmObject, node: ts.Node) {
+      const key = computedReadKey(node.parent);
+      if (key !== undefined && key !== node && !ts.isStringLiteralLike(key)) methods.forEach((name) => reads.add(name));
+    },
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
       if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
@@ -398,6 +403,10 @@ function headIteratesString(
   const { expression } = node;
   return ts.isArrayLiteralExpression(expression) && expression.elements.some((element) => iteratesAsString?.(element));
 }
+
+/** (#9343) Whether `node` is a for-in over a string, whose String object it walks (`dynamicForInObject`). */
+const walksString = (node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean =>
+  ts.isForInStatement(node) && stringTyped?.(node.expression) === true;
 
 /** (#8129) Whether the source at `node` iterates a value that may be a string (`ProgramLane`'s `iteratesAsString`). */
 function iteratesStringAt(node: ts.Node, iteratesAsString: ProgramLane["iteratesAsString"]): boolean {
@@ -758,7 +767,7 @@ export function programObjects(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
     );
-    callsStringMethods ||= namesStringMethod(node, lane.declaresMember);
+    callsStringMethods ||= namesStringMethod(node, lane.declaresMember) || walksString(node, lane.stringTyped);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -785,6 +794,7 @@ export function programObjects(
     listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
+      methods.noteComputed(read.object, node);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
       // property is observed, or the direct pow member is replaced.
       if (read.object.family === "math")

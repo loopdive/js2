@@ -23,7 +23,7 @@ import { hasProperty, paddedArguments, toPropertyKey, type ObjectStaticBuilders 
 import { byProxy } from "./proxy-dispatch.js";
 import {
   descriptorField,
-  toPropertyDescriptor,
+  ordinaryAttributes,
   descriptorFlag,
   ownDescriptor,
   unlessDescriptorFlag,
@@ -778,10 +778,12 @@ function reportedDescriptor(
       const [absent, unconfigurable, unwritable] = [b.fresh(), b.fresh(), b.fresh()];
       const writableField: Arm = (s) =>
         whereSetFalse(b, instr, completed, "writable", (t) => descriptorFlag(b, instr, current, "writable", t), s);
+      const described = ordinaryAttributes(b, instr, answer);
       return [
         objectOperation(b, "is-extensible", [target], extensible),
+        ...described.instrs,
         realmCall("js.object.create-null", [], scratch),
-        realmCall("js.object.descriptor-define", [scratch, key, answer]),
+        realmCall("js.object.descriptor-define", [scratch, key, described.value]),
         realmCall("js.object.own-descriptor", [scratch, key], completed),
         ...b.kindTest(instr, "undefined", current, absent),
         ...compatible(b, instr, "getOwnPropertyDescriptor", { current, absent, extensible }, completed),
@@ -811,14 +813,14 @@ function reportedDescriptor(
 
 /**
  * §10.5.5 [[GetOwnProperty]](key): the trap's answer, `undefined` (where the target's own property may be reported
- * absent) or a descriptor object ({@link reportedDescriptor}); a proxy as the answer is the chains' abort.
+ * absent) or a descriptor object ({@link reportedDescriptor}).
  */
 const getOwnPropertyDescriptor: ObjectTrapMethods["getOwnPropertyDescriptor"] = (b, instr, [key]) => ({
   trap: "getOwnPropertyDescriptor",
   resultType: CARRIER,
   operands: [key],
   called: (target, answer, result) =>
-    b.splitKinds(
+    b.answeringProxies.splitKinds(
       instr,
       answer,
       (kind) => kind === "undefined",
@@ -827,7 +829,7 @@ const getOwnPropertyDescriptor: ObjectTrapMethods["getOwnPropertyDescriptor"] = 
         b.intrinsic(instr, "js.value.undefined", [], r),
       ],
       (others) => (r) =>
-        b.splitKinds(
+        b.answeringProxies.splitKinds(
           instr,
           answer,
           (kind) => IS_OBJECT[kind],
@@ -904,7 +906,6 @@ function definedOnTarget(
 const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, attributes, failure]) => {
   const [record, descriptor] = [b.fresh(), b.fresh()];
   b.kinds.learn(record, ["object"]);
-  const converted: Arm = (r) => toPropertyDescriptor(b, attributes, r);
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   const forward =
     (target: IrValueId): Arm =>
@@ -921,7 +922,7 @@ const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, att
     trap: "defineProperty",
     resultType: BOOLEAN,
     before: [
-      ...describedBy(b, instr, attributes, converted)(record),
+      ...describedBy(b, instr, attributes, (fields) => (r) => [carried(fields, r)])(record),
       realmCall("js.object.create-default", [], descriptor),
       realmCall("js.object.descriptor-fields", [descriptor, record]),
     ],

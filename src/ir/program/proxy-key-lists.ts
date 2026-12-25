@@ -11,7 +11,7 @@ import { INDEX, writeSlot } from "./dynamic-index-loop.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, booleanConst, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey, type DescribeKey } from "./own-key-loop.js";
 
