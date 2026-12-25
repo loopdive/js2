@@ -11,7 +11,7 @@ import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
 import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
-import { constructorCode } from "../../src/ir/classes/sealed-classes.ts";
+import { codeOf } from "../../src/ir/classes/sealed-classes.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
@@ -85,7 +85,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const { contexts, functions } = known.flow;
   const isReached = (fn: ts.Node): boolean => contexts.each(fn, () => functions.isReached(fn)).some(Boolean);
   const constructorAt = (node: ts.Node, context: Context | undefined): SealedConstructor | undefined =>
-    facts.constructors.find((each) => constructorCode(each.layout.declaration) === node && each.context === context);
+    facts.constructors.find((each) => codeOf(each.layout.declaration) === node && each.context === context);
   const constructorOf = new Map(facts.constructors.map((each) => [each.layout, each]));
   const wrong = new Set<string>();
   const made = new Map<object, SealedConstructor>();
