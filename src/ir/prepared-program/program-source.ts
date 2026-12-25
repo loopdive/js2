@@ -1607,12 +1607,11 @@ function prepareInitializedSources(
     }
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
-    const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readOrigin && sharedReadBase) {
+    const readBase = dynamicContracts.propertyReadBase?.(functions);
+    if (entryOwner && readOrigin && readBase) {
       diagnostic.active = entryOwner.id;
-      functions.push(sharedReadBase);
-      const { unitId: id } = sharedReadBase;
-      derivedUnits.push({ ...readOrigin, id, sourceId: entryId, terminalOwnerId: entryOwner.id });
+      functions.push(readBase);
+      derivedUnits.push({ ...readOrigin, id: readBase.unitId, sourceId: entryId, terminalOwnerId: entryOwner.id });
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;

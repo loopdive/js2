@@ -75,7 +75,7 @@ function checkerErrors(
     }));
 }
 
-/** A program of one text is the user's own, as on the default path; a graph of files can hold a package. */
+/** Whether the program is one text of the user's own: a graph of files, or a file of a project, can be a package's. */
 const isLoneText = ({ files, resolutions }: IrPathProgram): boolean => !resolutions && Object.keys(files).length === 1;
 
 /**

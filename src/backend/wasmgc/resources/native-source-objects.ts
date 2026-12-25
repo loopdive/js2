@@ -120,12 +120,6 @@ import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values
 import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
-import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
-import {
-  skipLeadingWhitespace,
-  skipTrailingWhitespace,
-  trimStringBounds,
-} from "../../../runtime/wasmgc/values/string-whitespace.js";
 import { buildStringEscapeQuoteDefinition } from "../../../runtime/wasmgc/values/string-html-escape-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
@@ -204,6 +198,7 @@ import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PAGE_ROWS } from "./native-page.js";
 import { TEXT_COPY_ROWS } from "./native-text-copies.js";
+import { STRING_ROWS } from "./native-string-rows.js";
 import { TIME_ROWS } from "./native-realm-time.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -566,29 +561,6 @@ const stringAffixRow = (affix: StringAffix): Row => ({
   body: ({ kernel, flatten }, tx) =>
     buildStringAffixDefinition(stringLayout(tx, kernel), flatten.flatten.handle, affix),
 });
-/** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
-const stringCaseRow: Row = {
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel }, tx, _helpers, [fn]) => ({
-    locals: [],
-    body: [
-      { op: "local.get", index: 0 },
-      { op: "value.to_object" },
-      {
-        op: "object.as",
-        type: stringLayout(tx, kernel).anyStrTypeIdx,
-      },
-      { op: "call", funcIdx: fn! },
-      { op: "value.from_object" },
-    ],
-  }),
-};
-/** (#8697) §22.1.3.32 TrimString of the ends `narrow` moves. */
-const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel, flatten }, tx) =>
-    buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle, narrow),
-});
 /** An adapter that calls its one helper, the entry of a pack bound at reservation, then runs `after`. */
 const packEntryRow = (signature: Signature, after: readonly NeutralInstr[] = []): Row => ({
   signature,
@@ -869,11 +841,7 @@ const ROWS = {
       );
     },
   },
-  "js.object.string-to-upper": stringCaseRow,
-  "js.object.string-to-lower": stringCaseRow,
-  "js.object.string-trim": stringTrimRow(trimStringBounds),
-  "js.object.string-trim-start": stringTrimRow(skipLeadingWhitespace),
-  "js.object.string-trim-end": stringTrimRow(skipTrailingWhitespace),
+  ...STRING_ROWS,
   "js.object.string-escape-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
