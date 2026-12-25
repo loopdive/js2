@@ -23,6 +23,8 @@ export async function buildNumberProgram(source: string, backend: Backend) {
     value: (exports.run as () => number)(),
     bytes: result.binary.length,
     realm: ["BYTES_PER_ELEMENT", "Array.prototype."].some((name) => Buffer.from(result.binary).includes(name)),
+    // A store into an object.
+    storesMembers: Buffer.from(result.binary).includes("__member_set"),
   };
 }
 
