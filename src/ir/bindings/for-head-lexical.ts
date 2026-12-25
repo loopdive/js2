@@ -20,10 +20,12 @@ export function readsForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
   return !!id.parent && !isLexicalBindingWrite(id) && namesForHeadTdz(id, cx);
 }
 
+const declarationOf = (id: ts.Identifier, { oracle, checker }: Resolution): ts.Declaration | undefined =>
+  (oracle ?? (checker ? checkerOracleOf(checker) : undefined))?.valueDeclarationOf(id);
+
 /** Whether `id`, in the right-hand side of a loop, names a `let` or `const` its head declares. */
 function namesForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
-  const oracle = cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
-  const decl = oracle?.valueDeclarationOf(id);
+  const decl = declarationOf(id, cx);
   if (!decl || !(ts.isVariableDeclaration(decl) || ts.isBindingElement(decl))) return false;
   const list = bindingDeclarationList(decl);
   if (!list || !(list.flags & ts.NodeFlags.BlockScoped)) return false;
@@ -35,6 +37,12 @@ function namesForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
     if (n === loop.expression) return true;
   }
   return false;
+}
+
+/** Whether `id` names a binding of a function or block inside `rhs`, which hides the name around it. */
+function isDeclaredIn(rhs: ts.Expression, id: ts.Identifier, cx: Resolution): boolean {
+  const declaration = declarationOf(id, cx);
+  return declaration !== undefined && ts.findAncestor(declaration, (node) => node === rhs) !== undefined;
 }
 
 function refuseHeadName(funcName: string): never {
@@ -62,7 +70,7 @@ export function forHeadShadowNames(
   for (const name of names) {
     const refs = ts.isIdentifier(rhs) ? (rhs.text === name.text ? [rhs] : []) : referencesNamed(name, rhs);
     for (const id of refs) {
-      if (isNonReferenceName(id)) continue;
+      if (isNonReferenceName(id) || isDeclaredIn(rhs, id, cx)) continue;
       if (isLexicalBindingWrite(id) || !readsForHeadTdz(id, cx)) refuseHeadName(cx.funcName);
       readsHead = true;
     }
