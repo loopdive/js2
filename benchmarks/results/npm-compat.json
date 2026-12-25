@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-25T11:30:37.820Z",
+  "generatedAt": "2026-12-25T12:09:50.314Z",
   "measuredRange": {
-    "oldest": "2026-12-24T08:52:42.722Z",
-    "newest": "2026-12-25T11:29:27.086Z"
+    "oldest": "2026-12-25T11:12:43.004Z",
+    "newest": "2026-12-25T12:08:48.857Z"
   },
   "correctness": {
     "definition": {
@@ -148,10 +148,30 @@
   "refresh": {
     "status": "partial",
     "stalePackages": [
-      "lit",
-      "react-dom"
+      "acorn",
+      "axios",
+      "clsx",
+      "cookie",
+      "eslint",
+      "hono",
+      "jest",
+      "jsdom",
+      "lodash",
+      "lodash-es",
+      "marked",
+      "moment",
+      "prettier",
+      "react",
+      "redux",
+      "styled-components",
+      "stylelint",
+      "tailwindcss",
+      "three",
+      "typescript",
+      "uuid",
+      "webpack"
     ],
-    "freshCount": 22,
+    "freshCount": 2,
     "totalCount": 24
   },
   "packages": [
@@ -848,7 +868,12 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096
+      "weeklyDownloads": 275892096,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:17:15.386Z"
+      }
     },
     {
       "name": "typescript",
@@ -2543,7 +2568,12 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863
+      "weeklyDownloads": 250686863,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:29:27.086Z"
+      }
     },
     {
       "name": "acorn",
@@ -3012,7 +3042,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 240886853
+      "weeklyDownloads": 240886853,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:14:22.483Z"
+      }
     },
     {
       "name": "cookie",
@@ -3460,7 +3495,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452
+      "weeklyDownloads": 173435452,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:12:48.026Z"
+      }
     },
     {
       "name": "lodash",
@@ -3937,7 +3977,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858
+      "weeklyDownloads": 164859858,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:17:11.297Z"
+      }
     },
     {
       "name": "react",
@@ -5201,7 +5246,12 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688
+      "weeklyDownloads": 162687688,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:16:59.054Z"
+      }
     },
     {
       "name": "eslint",
@@ -5609,7 +5659,12 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132
+      "weeklyDownloads": 152308132,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:15:31.731Z"
+      }
     },
     {
       "name": "react-dom",
@@ -5619,11 +5674,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 1810071,
+        "durationMs": 3184133,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 2,
-        "binaryBytes": 78235896,
+        "binaryBytes": 99714357,
         "categories": {
           "compiler-diagnostic": {
             "count": 2,
@@ -5633,14 +5688,14 @@
         "errors": [
           {
             "message": "Unsupported new expression for class: ErrorEvent",
-            "line": 725,
+            "line": 1320,
             "column": 29,
             "severity": "warning",
             "file": "node_modules/.pnpm/react@19.2.6/node_modules/react/cjs/react.development.js"
           },
           {
             "message": "Unsupported new expression for class: ErrorEvent",
-            "line": 725,
+            "line": 1320,
             "column": 29,
             "severity": "warning",
             "file": "node_modules/.pnpm/react@19.2.6/node_modules/react/cjs/react.development.js"
@@ -5679,8 +5734,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 121202,
-            "binaryBytes": 16023099,
+            "durationMs": 157486,
+            "binaryBytes": 21083052,
             "invalidBatches": 0
           },
           "validation": {
@@ -5699,8 +5754,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 281705,
-            "binaryBytes": 14926922,
+            "durationMs": 566992,
+            "binaryBytes": 19241061,
             "invalidBatches": 7
           },
           "validation": {
@@ -5719,8 +5774,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 115999,
-            "binaryBytes": 6053659,
+            "durationMs": 200791,
+            "binaryBytes": 7879047,
             "invalidBatches": 2
           },
           "validation": {
@@ -5739,8 +5794,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 35890,
-            "binaryBytes": 950394,
+            "durationMs": 39413,
+            "binaryBytes": 1252190,
             "invalidBatches": 0
           },
           "validation": {
@@ -11888,23 +11943,26 @@
             "optimizationVerified": true,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 25568.523642,
-            "preparedCompileDurationMs": 13569.569698000001,
-            "binaryBytes": 808507,
-            "optimizationLevel": 4,
+            "compileDurationMs": 44281.546745,
+            "preparedCompileDurationMs": 27015.270468000002,
+            "binaryBytes": 1178498,
+            "optimizationLevel": 2,
             "optimizationLevelRequested": 4,
+            "optimizationLevelReason": "-O4 skipped: needs at least 38541 ms, 34739 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
+                "outcome": "skipped",
+                "detail": "needs at least 38541 ms, 34739 ms available"
+              },
+              {
+                "level": 2,
                 "outcome": "optimized",
-                "durationMs": 11990
+                "durationMs": 17255
               }
             ],
-            "rawBinaryBytes": 981976,
-            "optimizeDurationMs": 11990,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "rawBinaryBytes": 1541629,
+            "optimizeDurationMs": 17255
           },
           "standaloneDynamic": {
             "status": "runtime-error",
@@ -11915,28 +11973,31 @@
             "optimizationVerified": true,
             "compilerPath": "prepared-ir",
             "phase": "instantiate",
-            "compileDurationMs": 24730.343288,
-            "preparedCompileDurationMs": 12752.360298,
-            "binaryBytes": 808954,
-            "optimizationLevel": 4,
+            "compileDurationMs": 44195.565991999996,
+            "preparedCompileDurationMs": 26795.128108999997,
+            "binaryBytes": 1178797,
+            "optimizationLevel": 2,
             "optimizationLevelRequested": 4,
+            "optimizationLevelReason": "-O4 skipped: needs at least 38550 ms, 34838 ms available",
             "optimizationAttempts": [
               {
                 "level": 4,
+                "outcome": "skipped",
+                "detail": "needs at least 38550 ms, 34838 ms available"
+              },
+              {
+                "level": 2,
                 "outcome": "optimized",
-                "durationMs": 11969
+                "durationMs": 17388
               }
             ],
-            "rawBinaryBytes": 982502,
-            "optimizeDurationMs": 11969,
-            "optimizationOmittedPasses": [
-              "flatten"
-            ]
+            "rawBinaryBytes": 1542003,
+            "optimizeDurationMs": 17388
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-24T08:52:42.722Z",
+      "measuredAt": "2026-12-25T12:08:48.857Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -12096,12 +12157,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-24T08:52:42.722Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",
@@ -12437,7 +12493,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232
+      "weeklyDownloads": 117242232,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:13:37.697Z"
+      }
     },
     {
       "name": "tailwindcss",
@@ -13055,7 +13116,12 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768
+      "weeklyDownloads": 117155768,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:24:09.076Z"
+      }
     },
     {
       "name": "axios",
@@ -15256,7 +15322,12 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408
+      "weeklyDownloads": 112353408,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:22:28.486Z"
+      }
     },
     {
       "name": "clsx",
@@ -15628,7 +15699,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549
+      "weeklyDownloads": 104930549,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:12:43.004Z"
+      }
     },
     {
       "name": "jsdom",
@@ -16115,7 +16191,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829
+      "weeklyDownloads": 89317829,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:21:53.026Z"
+      }
     },
     {
       "name": "marked",
@@ -16607,7 +16688,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 60496071
+      "weeklyDownloads": 60496071,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:14:28.934Z"
+      }
     },
     {
       "name": "webpack",
@@ -17541,7 +17627,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769
+      "weeklyDownloads": 55617769,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:20:21.311Z"
+      }
     },
     {
       "name": "hono",
@@ -19849,7 +19940,12 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258
+      "weeklyDownloads": 53123258,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:16:42.867Z"
+      }
     },
     {
       "name": "jest",
@@ -23060,7 +23156,12 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732
+      "weeklyDownloads": 46631732,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:24:54.321Z"
+      }
     },
     {
       "name": "lodash-es",
@@ -23533,7 +23634,12 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984
+      "weeklyDownloads": 42294984,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:15:02.898Z"
+      }
     },
     {
       "name": "redux",
@@ -24304,7 +24410,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956
+      "weeklyDownloads": 40344956,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:21:06.324Z"
+      }
     },
     {
       "name": "moment",
@@ -25469,7 +25580,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671
+      "weeklyDownloads": 34294671,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:23:25.268Z"
+      }
     },
     {
       "name": "three",
@@ -27046,7 +27162,12 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515
+      "weeklyDownloads": 12487515,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:28:06.136Z"
+      }
     },
     {
       "name": "styled-components",
@@ -27645,7 +27766,12 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759
+      "weeklyDownloads": 11029759,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:20:07.844Z"
+      }
     },
     {
       "name": "stylelint",
@@ -29977,7 +30103,12 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988
+      "weeklyDownloads": 10427988,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-12-25T11:26:50.138Z"
+      }
     },
     {
       "name": "lit",
@@ -29987,7 +30118,7 @@
       "shape": "esm-project",
       "compile": {
         "success": false,
-        "durationMs": 13219,
+        "durationMs": 15298,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 6,
@@ -32264,7 +32395,7 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 1139.5272450000002,
+            "compileDurationMs": 1190.1658939999998,
             "optimizationLevel": 4
           },
           "standaloneDynamic": {
@@ -32275,13 +32406,13 @@
             "optimizationRequested": true,
             "optimizationVerified": false,
             "compilerPath": "prepared-ir",
-            "compileDurationMs": 1185.8793560000004,
+            "compileDurationMs": 1185.9797389999994,
             "optimizationLevel": 4
           }
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-12-24T17:37:36.755Z",
+      "measuredAt": "2026-12-25T11:21:47.035Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -32309,12 +32440,7 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-12-24T17:37:36.755Z"
-      }
+      "weeklyDownloads": 6829692
     }
   ]
 }
