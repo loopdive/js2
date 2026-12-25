@@ -288,6 +288,21 @@ export function capturePreparedFrontendJobExpectation(job) {
   });
 }
 
+/**
+ * The phases of the compiler that prove a negative of each Test262 phase. The shared early-error owner also supplies static
+ * SyntaxErrors required by Test262 parse negatives that TypeScript's syntactic parser accepts.
+ */
+const FRONTEND_PHASES = new Map([
+  ["parse", ["syntax", "early"]],
+  ["early", ["early"]],
+  ["resolution", ["resolution"]],
+]);
+
+/** Asked by the worker for each response, and again by the report for each row. */
+export function frontendPhaseMatches(phase, expected) {
+  return FRONTEND_PHASES.get(expected)?.includes(phase) === true;
+}
+
 function frontendExpectedPhase(expectation) {
   if (
     data(expectation, "isNegative") !== true ||
@@ -296,15 +311,8 @@ function frontendExpectedPhase(expectation) {
   )
     fail("frontend report requires an exact non-runtime SyntaxError negative");
   const expected = data(expectation, "negativePhase");
-  if (expected !== "parse" && expected !== "early" && expected !== "resolution")
-    fail("frontend negative phase is unavailable");
+  if (!FRONTEND_PHASES.has(expected)) fail("frontend negative phase is unavailable");
   return expected;
-}
-
-function frontendPhaseMatches(phase, expected) {
-  // The shared early-error owner also supplies static SyntaxErrors required by
-  // Test262 parse negatives that TypeScript's syntactic parser accepts.
-  return expected === "parse" ? phase === "syntax" || phase === "early" : phase === expected;
 }
 
 // Match the public virtual-source spelling without importing the compiler or
