@@ -27,7 +27,7 @@ import {
   textWithOwnNames,
 } from "./parameter-eval-vars.js";
 import { heldText, suspendsCaller } from "./text-at-call.js";
-import { WRITTEN_NAME_PREFIX } from "./written-names.js";
+import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 /** The edits that write every literal eval of `file` that can run in its caller there. */
 export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): readonly TextEdit[] {
@@ -105,8 +105,6 @@ function runInParameters(
   return declaringRun(run, vars);
 }
 
-const VALUE = `${WRITTEN_NAME_PREFIX}value`;
-
 /** The value of `source` where it is no string (§19.2.1.1 step 2); `guess` runs, any other goes to `eval` as a value. */
 function checkedArgument(
   source: string,
@@ -115,7 +113,7 @@ function checkedArgument(
 ): string {
   const expected = guess === undefined ? undefined : run(guess, "guess");
   return (
-    `((${VALUE}) => ${expected === undefined ? "" : `${VALUE} === ${JSON.stringify(guess)} ? ${expected} : `}` +
-    `typeof ${VALUE} === "string" ? ((${VALUE}_eval) => ${VALUE}_eval(${VALUE}))(eval) : ${VALUE})(${source})`
+    `((${WRITTEN_VALUE}) => ${expected === undefined ? "" : `${WRITTEN_VALUE} === ${JSON.stringify(guess)} ? ${expected} : `}` +
+    `typeof ${WRITTEN_VALUE} === "string" ? ((${WRITTEN_VALUE}_eval) => ${WRITTEN_VALUE}_eval(${WRITTEN_VALUE}))(eval) : ${WRITTEN_VALUE})(${source})`
   );
 }

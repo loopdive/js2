@@ -52,7 +52,12 @@ import { lowerNativeConsoleLine } from "./host/console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./objects/native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { scopeScanClosureHint } from "./analysis/scope-scan-guards.js";
-import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./realm/script-property-reference.js";
+import {
+  scriptProperty,
+  scriptPropertyReference,
+  throwIfUnresolvable,
+  updatedScriptProperty,
+} from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
 import {
   emitScannerLookahead,
@@ -12951,8 +12956,7 @@ function lowerCompoundAssignment(
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
-    return lowerCarrierCompound(id, compoundOp, rhs, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx)
-      .updated;
+    return lowerCarrierCompound(id, compoundOp, rhs, updatedScriptProperty(id, cx), cx).updated;
   }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
@@ -13103,7 +13107,7 @@ function lowerIncrementDecrement(
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx);
+    return lowerCarrierCompound(id, op, null, updatedScriptProperty(id, cx), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);

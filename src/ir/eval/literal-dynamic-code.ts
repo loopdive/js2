@@ -330,6 +330,7 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
     input.sourceFiles,
     input.entrySource,
     standalone && input.entrySourceGoal === "script",
+    standalone && input.entrySourceGoal !== undefined,
   );
   return standalone ? { ...receipt, guardedSites: new Set() } : receipt;
 }
@@ -339,13 +340,15 @@ export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralD
  * whose text is the site's, no source occurs twice, and a site does only with candidate texts. Returns each related eval call's and function site's
  * source, every related source and the called ones among them (an eval's: its call site runs it), and each source's
  * dependency on the source of its site: the inventory orders a source after its dependencies, so that source
- * is planned and lowered before the texts it runs, whatever the names sort to.
+ * is planned and lowered before the texts it runs, whatever the names sort to. `rejectsInvalidTexts`: the goal of the
+ * entry is known, so an invalid text throws its SyntaxError where it would run.
  */
 export function verifyLiteralDynamicCodeSources(
   rows: readonly LiteralDynamicCodeSource[] | undefined,
   sourceFiles: readonly ts.SourceFile[],
   entry: ts.SourceFile,
   allowPublication = false,
+  rejectsInvalidTexts = allowPublication,
 ): LiteralDynamicCodeReceipt {
   const standaloneGlobalEval = allowPublication && needsStandaloneGlobalEval(rows ?? [], entry);
   const allowStringBindings =
@@ -407,7 +410,7 @@ export function verifyLiteralDynamicCodeSources(
     completionSources,
     publishingEvalSources,
     ...declarationEvalSites(entry, sites, allowPublication),
-    ...(allowPublication
+    ...(rejectsInvalidTexts
       ? syntaxErrorSites(entry, allowStringBindings)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
     dependencies: new Map((rows ?? []).map(({ site, source }) => [source, [site.getSourceFile()]])),

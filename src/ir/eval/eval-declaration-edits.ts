@@ -10,7 +10,7 @@ import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { insertion, nameMark, type TextEdit } from "../../shared/written-over-source.js";
 import type { NamePlaces } from "./eval-name-places.js";
-import { WRITTEN_NAME_PREFIX } from "./written-names.js";
+import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 export interface DeclarationEdits {
   /** What runs before the text's first statement: the instantiation of its declarations (§19.2.1.3). */
@@ -66,7 +66,7 @@ export function declarationEdits(
     if (!written) return undefined;
     edits.push(...written);
     const { text } = row.declaration.name;
-    setters.push(`let ${setterOf(text)} = (value) => { ${text} = value; };`);
+    setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${text} = ${WRITTEN_VALUE}; };`);
   }
   const created = [...places].flatMap(([name, place]) =>
     place === "global" ? createGlobal(name, receiver, functions.has(name), deletable) : [],

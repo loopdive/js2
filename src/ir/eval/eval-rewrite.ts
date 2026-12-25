@@ -47,7 +47,12 @@ export const runAtScriptStart = (rewrite: EvalRewrite, body: string): string =>
 
 /** A call of the function that `made` answers at the script's start. */
 export function callMadeAtScriptStart({ atScript }: EvalRewrite, made: string): string {
-  const name = `${WRITTEN_NAME_PREFIX}text_${atScript.length}`;
-  atScript.push(`const ${name} = ${made}; `);
-  return `${name}()`;
+  return `${declaredAtScriptStart(atScript, `text_${atScript.length}`, made)}()`;
+}
+
+/** The constant `name` that the script's start gets, once, with the value of `made`. */
+export function declaredAtScriptStart(atScript: string[], name: string, made: string): string {
+  const declaration = `const ${WRITTEN_NAME_PREFIX}${name} = ${made}; `;
+  if (!atScript.includes(declaration)) atScript.push(declaration);
+  return `${WRITTEN_NAME_PREFIX}${name}`;
 }
