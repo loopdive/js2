@@ -1,9 +1,10 @@
 ---
 id: 9165
 title: "Sealed structs in programs of several modules"
-status: in-progress
+status: done
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
