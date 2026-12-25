@@ -12,10 +12,11 @@ import { directUses, type IrBinop, type IrInstr, type IrValueId } from "../core/
 import type { IrType } from "../core/types.js";
 import { dynamicOperationOf } from "./number-loops.js";
 import type { IrLoop } from "./slot-ssa.js";
-import { isLengthKey, variableRead } from "./steady-array-reads.js";
+import { isLengthKey, variableRead, type Definitions } from "./steady-array-reads.js";
+import { numberInBox } from "./value-types.js";
 
 export interface CopyLoop {
-  /** The slot that counts the elements, as an f64 or an i32. */
+  /** The slot that counts the elements. It holds an f64, an i32 or a value that a test must find to be a Number. */
   readonly counter: number;
   /** What a pass writes into it. */
   readonly step: IrValueId;
@@ -28,11 +29,6 @@ export interface CopyLoop {
   readonly end: IrValueId | "target length" | "source length";
   /** Whether the loop itself defines the value of `instr`. */
   readonly isInside: (instr: IrInstr) => boolean;
-}
-
-interface Definitions {
-  readonly defs: ReadonlyMap<IrValueId, IrInstr>;
-  readonly types: ReadonlyMap<IrValueId, IrType>;
 }
 
 type Member = Extract<IrInstr, { kind: "dyn.member_get" }>;
@@ -109,7 +105,7 @@ class SteadyValues {
     if (this.isVariable(value)) return true;
     const def = this.inner(value)!;
     if (def.kind === "const") return true;
-    const same = sameNumberIn(def, this.facts.types);
+    const same = sameNumberIn(def, this.facts);
     const operands = same === undefined ? numberOperationOf(def)?.operands : [same];
     return operands?.every((operand) => this.holds(operand)) === true;
   }
@@ -117,13 +113,13 @@ class SteadyValues {
   /** The instruction that calculates the Number `value`, behind the steps that only give it another form. */
   private numberIn(value: IrValueId): IrInstr | undefined {
     const def = this.inner(value);
-    const same = def && sameNumberIn(def, this.facts.types);
+    const same = def && sameNumberIn(def, this.facts);
     return same === undefined ? def : this.numberIn(same);
   }
 
   private isCounter(value: IrValueId): boolean {
     const def = this.numberIn(value);
-    return def?.kind === "slot.read" && def.slotIndex === this.counter && isNumberType(def.resultType ?? undefined);
+    return def?.kind === "slot.read" && def.slotIndex === this.counter;
   }
 
   countsUp(next: IrValueId): boolean {
@@ -190,14 +186,14 @@ const isNumberType = (type: IrType | undefined, kind?: "f64" | "i32"): boolean =
   type?.kind === "val" && (kind ? type.val.kind === kind : type.val.kind === "f64" || type.val.kind === "i32");
 
 /** The value that `instr` only puts into a box, takes out of one or converts, if a Number stays the same Number. */
-export function sameNumberIn(instr: IrInstr, types: Definitions["types"]): IrValueId | undefined {
+export function sameNumberIn(instr: IrInstr, { defs, types }: Definitions): IrValueId | undefined {
   switch (instr.kind) {
     case "dyn.to_number":
       return instr.value;
     case "unbox":
       return isNumberType(instr.resultType ?? undefined, "f64") ? instr.value : undefined;
     case "box":
-      return instr.toType.kind === "dynamic" && isNumberType(types.get(instr.value), "f64") ? instr.value : undefined;
+      return numberInBox(instr.result!, types, defs);
     case "unary":
       return instr.op === "f64.convert_i32_s" ? instr.rand : undefined;
     default:

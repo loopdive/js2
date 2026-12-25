@@ -14,9 +14,6 @@ const PRELUDE = `var out = "", asked = 0;
 function text(v) { return Object.is(v, -0) ? "-0" : typeof v === "string" ? '"' + v + '"' : String(v); }
 function put(v) { out += text(v) + ";"; }
 function show(o) { if (o === null || typeof o !== "object") return put(o); for (var i = -1; i < 9; i++) out += text(o[i]) + ","; out += ";"; }
-function upTo(to, from, o, p, i, n) { while (i < n) { to[o + i] = from[p + i]; i = i + 1; } return i; }
-function whole(to, from) { for (var i = 0; i < from.length; i++) to[i] = from[i]; return i; }
-function filled(to, from, p) { for (var i = 0; to.length > i; ++i) { to[i] = from[i + p]; } return i; }
 function run(loop, to, from, a, b, c, d) {
   asked = 0;
   try { put(loop(to, from, a, b, c, d)); } catch (e) { put(e.name); }
@@ -26,7 +23,22 @@ var counted = { valueOf: function () { asked++; return 3; } };
 var bytes = function () { return new Uint8Array([1, 2, 3, 4, 5, 6, 250, 255]); };
 `;
 
-const ROWS: readonly (readonly [string, string])[] = [
+/** A store at a key of any kind may give an object a `length`, so the loops that end at one are in other programs. */
+const UP_TO = `function upTo(to, from, o, p, i, n) { while (i < n) { to[o + i] = from[p + i]; i = i + 1; } return i; }
+`;
+const LENGTHS = `function whole(to, from) { var i = 0; for (; i < from.length; i++) to[i] = from[i]; return i; }
+function filled(to, from, p) { var i = 0; for (; to.length > i; ++i) { to[i] = from[i + p]; } return i; }
+`;
+
+/** Objects that are no typed arrays, or not only one. */
+const OTHERS = `function others() {
+  return [[1, 2, 3], [], [1, , "x"], { length: 2, 0: 7 }, "abc", 5, null, undefined, new Float64Array([0.5, 1.5]), new DataView(new ArrayBuffer(4)),
+    { get length() { asked++; return 2; }, get 0() { asked++; return 9; }, set 0(v) { asked++; } },
+    new Proxy(bytes(), { get: function (t, k) { asked++; return t[k]; }, set: function (t, k, v) { asked++; t[k] = v; return true; } })];
+}
+`;
+
+const ROWS: readonly (readonly [title: string, source: string])[] = [
   [
     "places in and out of the arrays, and what is no place",
     `var places = [0, -0, 1, 3, -1, 0.5, 8, 1e300, -1e300, 4294967296, NaN, "1", undefined];
@@ -34,7 +46,6 @@ for (var k = 0; k < places.length; k++) {
   run(upTo, new Uint8Array(6), bytes(), places[k], 0, 0, 4);
   run(upTo, new Uint8Array(6), bytes(), 0, places[k], 0, 4);
   if (places[k] !== -1e300) run(upTo, new Uint8Array(6), bytes(), 1, 2, places[k], 3); // -1e300 + 1 is -1e300
-  run(filled, new Uint8Array(6), bytes(), places[k]);
 }`,
   ],
   [
@@ -44,6 +55,7 @@ for (var k = 0; k < ends.length; k++) {
   run(upTo, new Uint8Array(8), bytes(), 0, 0, 0, ends[k]);
   run(upTo, new Uint8Array(8), bytes(), 1, 0, 0, ends[k]);
   run(upTo, new Uint8Array(8), bytes(), 0, 0, 2, ends[k]);
+  run(upTo, new Uint8Array(8), bytes(), 3, 3, -3, ends[k]);
 }`,
   ],
   [
@@ -62,26 +74,18 @@ for (var k = 0; k < shifts.length; k++) {
 for (var k = 0; k < kinds.length; k++) for (var m = 0; m < kinds.length; m++) {
   var from = new kinds[m]([1.5, -1, 300, 70000, -0]);
   run(upTo, new kinds[k](5), from, 0, 0, 0, 5);
-  run(whole, new kinds[k](6), from);
 }`,
   ],
   [
     "objects that are no typed arrays",
-    `function others() {
-  return [[1, 2, 3], [], [1, , "x"], { length: 2, 0: 7 }, "abc", 5, null, undefined, new Float64Array([0.5, 1.5]), new DataView(new ArrayBuffer(4)),
-    { get length() { asked++; return 2; }, get 0() { asked++; return 9; }, set 0(v) { asked++; } },
-    new Proxy(bytes(), { get: function (t, k) { asked++; return t[k]; }, set: function (t, k, v) { asked++; t[k] = v; return true; } })];
-}
-for (var k = 0; k < others().length; k++) {
-  run(whole, bytes(), others()[k]); run(whole, others()[k], bytes()); run(whole, others()[k], others()[k]);
-  run(filled, others()[k], bytes(), 1); run(upTo, others()[k], bytes(), 1, 0, 0, 2); run(upTo, bytes(), others()[k], 0, 1, 0, 2);
+    `${OTHERS}for (var k = 0; k < others().length; k++) {
+  run(upTo, others()[k], bytes(), 1, 0, 0, 2); run(upTo, bytes(), others()[k], 0, 1, 0, 2); run(upTo, others()[k], others()[k], 0, 0, 0, 2);
 }`,
   ],
   [
     "a detached buffer and empty arrays",
     `var gone = bytes(); gone.buffer.transfer();
-run(upTo, gone, bytes(), 0, 0, 0, 3); run(upTo, bytes(), gone, 0, 0, 0, 3); run(whole, bytes(), gone); run(filled, gone, bytes(), 0);
-run(whole, new Uint8Array(0), bytes()); run(whole, bytes(), new Uint8Array(0)); run(whole, new Uint8Array(3), bytes());`,
+run(upTo, gone, bytes(), 0, 0, 0, 3); run(upTo, bytes(), gone, 0, 0, 0, 3); run(upTo, new Uint8Array(0), bytes(), 0, 0, 0, 3);`,
   ],
   [
     "loops that do more, or something else",
@@ -125,46 +129,105 @@ run(outer, bytes()); show(target); start = 0; run(outer, bytes()); show(target);
 target = { set 1(v) { start = 5; target = []; } }; run(outer, bytes()); put(start);`,
   ],
 ];
-const LENGTHS = `var a = bytes(), b = new Uint8Array(4);
+/** Programs with {@link LENGTHS}, and whether its loops are tried. */
+const LENGTH_ROWS: readonly (readonly [title: string, source: string, isTried: boolean])[] = [
+  [
+    "kinds of arrays, and places that the source has not",
+    `var kinds = [Int8Array, Uint8Array, Uint8ClampedArray, Float32Array, Float64Array], places = [0, -0, 1, -1, 2, 3, 0.5, NaN, "1", undefined];
+for (var k = 0; k < kinds.length; k++) for (var m = 0; m < kinds.length; m++) {
+  var from = new kinds[m]([1.5, -1, 300, 70000, -0]);
+  run(whole, new kinds[k](6), from); run(whole, new kinds[k](3), from); run(filled, new kinds[k](3), from, 1);
+}
+for (var k = 0; k < places.length; k++) run(filled, new Uint8Array(6), bytes(), places[k]);
+var a = bytes(); run(whole, a, a); run(filled, a, a, 0); run(filled, a.subarray(2), a, 1); show(a); run(whole, a.subarray(1), a.subarray(0, 5)); show(a);`,
+    true,
+  ],
+  [
+    "objects that are no typed arrays",
+    `${OTHERS}for (var k = 0; k < others().length; k++) {
+  run(whole, bytes(), others()[k]); run(whole, others()[k], bytes()); run(whole, others()[k], others()[k]); run(filled, others()[k], bytes(), 1);
+}`,
+    false,
+  ],
+  [
+    "detached and empty arrays, and views of a buffer that changes its size",
+    `var gone = bytes(); gone.buffer.transfer();
+run(whole, bytes(), gone); run(filled, gone, bytes(), 0); run(whole, new Uint8Array(0), bytes()); run(whole, bytes(), new Uint8Array(0));
+var buffer = new ArrayBuffer(8, { maxByteLength: 16 }), all = new Uint8Array(buffer), part = new Uint8Array(buffer, 2, 4);
+run(whole, all, bytes()); buffer.resize(12); run(whole, part, all);
+buffer.resize(5); run(whole, part, bytes()); run(whole, all, bytes()); run(whole, bytes(), part); buffer.resize(16); run(whole, bytes(), part); run(filled, part, all, 0);`,
+    true,
+  ],
+  [
+    "BigInt arrays",
+    `run(whole, new BigInt64Array(4), new BigInt64Array([1n, -2n, 3n])); run(whole, new BigUint64Array(4), new BigInt64Array([1n, -2n, 3n]));
+run(whole, new BigInt64Array(4), bytes()); run(whole, bytes(), new BigInt64Array([1n])); run(filled, new BigInt64Array(4), new BigInt64Array([1n, -2n, 3n, 4n, 5n]), 1);`,
+    true,
+  ],
+  [
+    "lengths that the program answers for",
+    `var a = bytes(), b = new Uint8Array(4);
 Object.defineProperty(b, "length", { get: function () { asked++; return asked < 3 ? 4 : 0; } });
 run(whole, a, b); run(filled, b, a, 0);
 var c = new Uint8Array(4); Object.setPrototypeOf(c, null); run(whole, bytes(), c);
 Object.defineProperty(Object.getPrototypeOf(Uint8Array.prototype), "length", { get: function () { asked++; return 2; } });
-run(whole, new Uint8Array(5), bytes());`;
-const RESIZED = `var buffer = new ArrayBuffer(8, { maxByteLength: 16 }), all = new Uint8Array(buffer), part = new Uint8Array(buffer, 2, 4);
-run(whole, all, bytes()); buffer.resize(12); run(whole, part, all); run(upTo, all, bytes(), 8, 0, 0, 4);
-buffer.resize(5); run(whole, part, bytes()); run(whole, all, bytes()); run(whole, bytes(), part); buffer.resize(16); run(whole, bytes(), part);`;
-const BIGINTS = `run(whole, new BigInt64Array(4), new BigInt64Array([1n, -2n, 3n])); run(whole, new BigUint64Array(4), new BigInt64Array([1n, -2n, 3n]));
-run(whole, new BigInt64Array(4), bytes()); run(whole, bytes(), new BigInt64Array([1n]));`;
+run(whole, new Uint8Array(5), bytes());`,
+    false,
+  ],
+  [
+    "a length that is deleted by a key which is calculated",
+    `var name = "len" + "gth"; delete Object.getPrototypeOf(Uint8Array.prototype)[name]; run(whole, new Uint8Array(4), bytes());`,
+    false,
+  ],
+  [
+    "a length out of the descriptors of an array",
+    `var own = bytes(); Object.defineProperties(own, Object.getOwnPropertyDescriptors(["x"])); run(whole, new Uint8Array(4), own);`,
+    false,
+  ],
+];
 
 const optionsOf = (backend: "wasmgc" | "linear") => ({ ...runnerOptions(), ...laneOptions(backend) });
-const MORE = [
-  ["lengths that the program answers for", LENGTHS],
-  ["views of a buffer that changes its size", RESIZED],
-  ["BigInt arrays", BIGINTS],
-] as const;
 
 describe.each(["wasmgc", "linear"] as const)("#9450 loops that copy on %s", (backend) => {
-  it.each([...ROWS, ...MORE])(
-    "%s",
-    async (_, source) => {
-      await agreesWithNode(PRELUDE + source, true, optionsOf(backend), freshRealmOut);
-    },
-    SLOW,
-  );
+  const agrees = (source: string) => agreesWithNode(source, false, optionsOf(backend), freshRealmOut);
+  it.each(ROWS)("up to a count: %s", async (_, source) => agrees(PRELUDE + UP_TO + source), SLOW);
+  it.each(LENGTH_ROWS)("up to a length: %s", async (_, source) => agrees(PRELUDE + LENGTHS + source), SLOW);
 });
+
+/** The functions among `names` that try to copy at once in the program `source`. */
+async function tryingIn(source: string, names: readonly string[]): Promise<readonly string[]> {
+  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  const calls = (name: string) => watCallTargets(result.wat!, watFunction(result.wat!, name));
+  return names.filter((name) => calls(name).some((target) => target.includes("typed-array-copy")));
+}
 
 /** Whether `loop` in a function of two typed arrays and Numbers tries to copy at once. */
 async function triesCopy(loop: string, beside = ""): Promise<boolean> {
   const source = `var out = ""; ${beside}
 function f(to, from, p, q, n) { ${loop} }
 f(new Uint8Array(4), new Uint8Array(4), 0, 0, 4); f([], {}, "a", "b", 1); out += "x";`;
-  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
-  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-  return watCallTargets(result.wat!, watFunction(result.wat!, "f")).some((name) => name.includes("typed-array-copy"));
+  return (await tryingIn(source, ["f"])).length > 0;
 }
 
 describe("#9450 the loops that are tried", () => {
+  // Without this the programs above may compare the loop as it was with node.
+  it(
+    "up to a count",
+    async () => {
+      const source = `${PRELUDE}${UP_TO}run(upTo, bytes(), bytes(), 0, 0, 0, 3); run(upTo, [], "a", "b", null, "c", {});`;
+      expect(await tryingIn(source, ["upTo"])).toEqual(["upTo"]);
+    },
+    SLOW,
+  );
+  it.each(LENGTH_ROWS)(
+    "up to a length: %s",
+    async (_, source, isTried) => {
+      const names = ["whole", "filled"].filter((name) => source.includes(name));
+      expect(await tryingIn(PRELUDE + LENGTHS + source, names)).toEqual(isTried ? names : []);
+    },
+    SLOW,
+  );
   it(
     "copy one element after the other and count up",
     async () => {
@@ -172,6 +235,7 @@ describe("#9450 the loops that are tried", () => {
       expect(await triesCopy("for (let i = 0; i < from.length; i++) to[i] = from[i];")).toBe(true);
       expect(await triesCopy("for (let i = 0; i < to.length; ++i) to[i] = from[p + q * 2 + i];")).toBe(true);
       expect(await triesCopy("for (let i = 0; i < 4; i++) to[i] = from[i];")).toBe(true);
+      expect(await triesCopy("for (var i = 0; i < n; i++) to[i] = from[i]; return i;")).toBe(true);
       expect(await triesCopy("for (let i = 0; i < n; i++) to[i] = from[i] + 1;")).toBe(false);
       expect(await triesCopy("for (let i = 0; i < n; i += 2) to[i] = from[i];")).toBe(false);
       expect(await triesCopy("for (let i = 0; i < from.length; i++) to[i] = from[i];", "({ length: 1 });")).toBe(false);

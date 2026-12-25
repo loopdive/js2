@@ -29,7 +29,8 @@ export interface SteadyArrays {
   readonly reads: ReadonlyMap<IrValueId, ArrayRead>;
 }
 
-interface Definitions {
+/** What a function says about its values. */
+export interface Definitions {
   readonly defs: ReadonlyMap<IrValueId, IrInstr>;
   readonly types: ReadonlyMap<IrValueId, IrType>;
 }

@@ -13,7 +13,7 @@ import {
   type RealmBufferOperands,
   slotOf,
 } from "./realm-buffer-bodies.js";
-import { liveElementCount } from "./realm-typed-array-bodies.js";
+import { elementStart, liveElementCount } from "./realm-typed-array-bodies.js";
 
 const [TARGET, SOURCE, TARGET_BASE, SOURCE_BASE, START, END, KIND_OF_END] = [0, 1, 2, 3, 4, 5, 6];
 const LOCALS = { target: 7, source: 8, size: 9, targetByte: 10, sourceByte: 11, bytes: 12 } as const;
@@ -50,17 +50,8 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
     { op: "f64.le" },
     { op: "i32.and" },
   ];
-  const firstByte = (view: number, base: number): NeutralInstr[] => [
-    get(view),
-    slotOf(d, "byteOffset"),
-    get(base),
-    get(START),
-    { op: "f64.add" },
-    { op: "i32.trunc_sat_f64_s" },
-    get(size),
-    { op: "i32.mul" },
-    { op: "i32.add" },
-  ];
+  const firstByte = (view: number, base: number): NeutralInstr[] =>
+    elementStart(d, [get(view)], [get(base), get(START), { op: "f64.add" }], get(size));
   const lengthAsEnd = (kind: number, view: number): NeutralInstr[] => [
     get(KIND_OF_END),
     i32(kind),
@@ -116,7 +107,7 @@ export function buildTypedArrayCopyDefinition(d: RealmBufferOperands): Definitio
           set(targetByte),
           ...firstByte(source, SOURCE_BASE),
           set(sourceByte),
-          // Below 0 as an unsigned number is far: the target begins in front of the source.
+          // 0 < targetByte - sourceByte < bytes, with one comparison: what is not above 0 turns into a large number.
           get(targetByte),
           get(sourceByte),
           { op: "i32.sub" },

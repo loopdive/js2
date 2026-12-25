@@ -38,6 +38,7 @@ nothing has happened and the loop runs as it was. This needs no proof about type
 | `src/ir/analysis/copy-loops.ts` | new. Which loops only copy: from what, to what, from where, up to where |
 | `src/ir/program/block-copy-loops.ts` | new. The tests, the copy and the general loop behind it |
 | `src/runtime/wasmgc/values/realm-typed-array-copy.ts` | new. The body of `js.object.typed-array-copy`, for both backends |
+| `src/ir/program/entry-tests.ts` | new. The tests in front of a loop and the box of a Number, moved out of `guarded-number-loops.ts`; both passes use them |
 | `src/ir/analysis/steady-array-reads.ts` | the read of a variable that the loop does not write is a function that both analyses use |
 | `src/ir/dynamic/source-dynamic-contracts.ts` | runs the pass in front of the one of #9050 |
 
@@ -46,7 +47,8 @@ nothing has happened and the loop runs as it was. This needs no proof about type
   the end is such a value or the length of one of the two arrays, and every instruction of the loop belongs to that.
 - **Where it copies nothing:** another element type (it converts), a place that is no integer or outside either array,
   a target that begins inside the source (the loop would read what it wrote), a detached buffer, any other object.
-- **Lengths** end a copy only if `length` is the realm's own in the whole program.
+- **Lengths** end a copy only if no code of the program can give an object another `length` or delete one. A store at a
+  key of any kind (`o[k] = v`) is such code, and so is any `delete`.
 - **Quality criterion:** one analysis and one body for both backends; nothing about typed arrays in the pass itself.
 
 ## Result
@@ -70,6 +72,14 @@ ns for one copy of n bytes by a function that also gets ordinary arrays (WasmGC 
 
 A loop that copies an ordinary array, or between two element types, pays 1 to 3 ns once for the test. The module of the
 host grows by 0.6 to 0.8 kB.
+
+## Review
+
+A review with fresh context (2026-12-25) found two wrong results, both repaired and in the tests: a counter that ended at
+`-0` where node has `0`, and a `length` that was deleted or defined by a name the source does not spell
+(`getOwnPropertyDescriptors` now counts as a source of such names). It also found that most programs of the first tests
+never reached the copy; the tests now check that they do. Counters that are parameters or are read behind the loop came
+from the review too.
 
 ## Limits
 

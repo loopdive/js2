@@ -7,8 +7,10 @@
  * The realm copies where both are typed arrays of one element type that hold every element the loop would touch, and the
  * loop would not read what it wrote. In every other case it changes nothing.
  */
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { copyLoopOf, sameNumberIn, numberOperationOf, type CopyLoop } from "../analysis/copy-loops.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
+import type { Definitions } from "../analysis/steady-array-reads.js";
 import { definitionsOf } from "../analysis/value-ranges.js";
 import { forEachInstr, irValueTypes } from "../analysis/value-types.js";
 import {
@@ -19,30 +21,26 @@ import {
   type IrInstr,
   type IrValueId,
 } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { irDynamic, type IrType } from "../core/types.js";
 import { TYPED_ARRAY_COPY_END } from "../../runtime/contracts/realm-buffer-family.js";
-import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { booleanOf, F64, I32, numberConst, statementIf } from "./dynamic-value-types.js";
+import { F64, I32, numberConst, statementIf, sum } from "./dynamic-value-types.js";
+import { boxedNumber, EntryTests, unboxedNumber } from "./entry-tests.js";
 
-export function copyInBlocks(fn: IrFunction, program: LegalizationProgram): IrFunction {
-  if (!holdsFamily(program, "typedArray")) return fn;
-  /** The `length` of a typed array is the realm's, so that no one can tell how often it was read. */
-  const readsLengths = (): boolean => program.memberIsRealms?.("length") === true && !program.objects.setsPrototypeOf;
-  let holdsStore = false;
-  forEachInstr(fn, ({ kind }) => (holdsStore ||= kind === "dyn.member_set"));
-  if (!holdsStore) return fn;
-  const facts: Facts = { defs: definitionsOf(fn), types: irValueTypes(fn) };
+export function copyInBlocks(fn: IrFunction, allocations: AllocSiteRegistry, program: LegalizationProgram): IrFunction {
+  if (!holdsFamily(program, "typedArray") || !holdsStoringLoop(fn)) return fn;
+  const facts: Definitions = { defs: definitionsOf(fn), types: irValueTypes(fn) };
   let valueCount = fn.valueCount;
-  const fresh = (): IrValueId => valueCount++ as IrValueId;
+  const front = (plan: CopyLoop) => new LoopValues(plan, facts, allocations, () => valueCount++ as IrValueId);
   const rewrite = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     flatMapArray(buffer, (instr) => {
       const plan = isIrLoop(instr) ? copyLoopOf(instr, facts) : undefined;
-      if (!plan || (typeof plan.end === "string" && !readsLengths())) return mapNestedBuffers(instr, rewrite);
-      return withBlockCopy(instr as IrLoop, plan, facts, fresh);
+      if (!plan || (typeof plan.end === "string" && !lengthsAreRealms(program)))
+        return mapNestedBuffers(instr, rewrite);
+      return withBlockCopy(instr as IrLoop, plan, front(plan), front(plan));
     });
   const blocks = mapArray(fn.blocks, (block) => {
     const instrs = rewrite(block.instrs);
@@ -51,52 +49,57 @@ export function copyInBlocks(fn: IrFunction, program: LegalizationProgram): IrFu
   return blocks === fn.blocks ? fn : { ...fn, valueCount, blocks };
 }
 
-type Facts = Parameters<typeof copyLoopOf>[1];
-
-function withBlockCopy(loop: IrLoop, plan: CopyLoop, facts: Facts, fresh: () => IrValueId): readonly IrInstr[] {
-  const { targetBase, sourceBase, end } = plan;
-  const front = new FrontValues(plan, facts, fresh);
-  const [target, source] = [front.variable(plan.target), front.variable(plan.source)];
-  const start = front.counted();
-  const copy = front.instrs;
-  const bases = [targetBase, sourceBase].map((base) => (base === undefined ? front.constant(0) : front.number(base)));
-  const [limit, endOf, copied] = [front.limit(end), fresh(), fresh()];
-  copy.push(i32Const(TYPED_ARRAY_COPY_END[typeof end === "string" ? end : "count"], endOf));
-  copy.push(realmCall("js.object.typed-array-copy", [target, source, ...bases, start, limit, endOf], copied));
-
-  const behind = new FrontValues(plan, facts, fresh);
-  const written = behind.writeCounter(behind.reached(end, { target, source }));
-  const isDone = fresh();
-  const [no, tests] = [fresh(), front.allTests()];
-  return [
-    ...front.reads,
-    ...tests.instrs,
-    {
-      kind: "if",
-      cond: tests.answer,
-      then: copy,
-      thenValue: copied,
-      else: [i32Const(0, no)],
-      elseValue: no,
-      result: isDone,
-      resultType: I32,
-    },
-    statementIf(isDone, [...behind.reads, ...behind.instrs, written], [loop]),
-  ];
+/** Whether a loop of `fn` may store into an element. */
+function holdsStoringLoop(fn: IrFunction): boolean {
+  let [loops, stores] = [false, false];
+  forEachInstr(fn, (instr) => {
+    loops ||= isIrLoop(instr);
+    stores ||= instr.kind === "dyn.member_set";
+  });
+  return loops && stores;
 }
 
-/** The steady values of a loop, read in front of it or behind it. */
-class FrontValues {
+/** Whether every typed array has the realm's `length`, so that no one can tell how often it was read. */
+const lengthsAreRealms = (program: LegalizationProgram): boolean =>
+  program.memberIsRealms?.("length") === true &&
+  !program.objects.setsPrototypeOf &&
+  !program.objects.deletes &&
+  !holdsFamily(program, "reflect");
+
+/** `loop` behind a try to copy at once. `front` and `behind` are its values in front of the copy and behind it. */
+function withBlockCopy(loop: IrLoop, plan: CopyLoop, front: LoopValues, behind: LoopValues): readonly IrInstr[] {
+  const { end } = plan;
+  const arrays = { target: front.variable(plan.target), source: front.variable(plan.source) };
+  const places = [plan.targetBase, plan.sourceBase].map((base) =>
+    base === undefined ? front.constant(0) : front.number(base),
+  );
+  const start = front.counted();
+  const limit = typeof end === "string" ? front.constant(0) : front.number(end);
+  const endOf = front.added((result) =>
+    i32Const(TYPED_ARRAY_COPY_END[typeof end === "string" ? end : "count"], result),
+  );
+  const operands = [arrays.target, arrays.source, ...places, start, limit, endOf];
+  const copied = front.added((result) => realmCall("js.object.typed-array-copy", operands, result));
+  const { instrs, answer } = front.ifNumbers(copied);
+  const written = behind.writeCounter(end, arrays);
+  return [...instrs, statementIf(answer, [...behind.reads, ...behind.instrs, ...written], [loop])];
+}
+
+/** The steady values and the counter of a loop, read outside of it. */
+class LoopValues {
   /** The variables, which come first, and what is calculated of them once they hold Numbers. */
   readonly reads: IrInstr[] = [];
   readonly instrs: IrInstr[] = [];
-  private readonly dynamic: IrValueId[] = [];
+  private readonly tests: EntryTests;
 
   constructor(
     private readonly plan: CopyLoop,
-    private readonly facts: Facts,
+    private readonly facts: Definitions,
+    private readonly allocations: AllocSiteRegistry,
     private readonly fresh: () => IrValueId,
-  ) {}
+  ) {
+    this.tests = new EntryTests(fresh);
+  }
 
   private inner(value: IrValueId): IrInstr | undefined {
     const def = this.facts.defs.get(value);
@@ -115,7 +118,7 @@ class FrontValues {
     return this.added((result) => numberConst(value, result));
   }
 
-  private added(make: (result: IrValueId) => IrInstr): IrValueId {
+  added(make: (result: IrValueId) => IrInstr): IrValueId {
     const result = this.fresh();
     this.instrs.push(make(result));
     return result;
@@ -140,7 +143,7 @@ class FrontValues {
   private calculated(value: IrValueId): IrValueId {
     const def = this.inner(value);
     if (def?.kind === "const") return this.added((result) => ({ ...def, result }));
-    const same = def && sameNumberIn(def, this.facts.types);
+    const same = def && sameNumberIn(def, this.facts);
     if (same !== undefined) return this.number(same);
     const operation = def && numberOperationOf(def);
     if (operation) {
@@ -149,52 +152,62 @@ class FrontValues {
       return this.added((result) => ({ kind: "binary", op: operation.number, lhs, rhs, result, resultType }));
     }
     const held = this.variable(value);
-    if (this.facts.types.get(value)!.kind !== "dynamic") return held;
-    this.dynamic.push(held);
-    return this.added((result) => ({
-      kind: "unbox",
-      value: held,
-      tagId: JS_TAG_IDS.NumberF64,
-      result,
-      resultType: F64,
-    }));
+    return this.isDynamic(value) ? this.opened(held) : held;
+  }
+
+  private isDynamic(value: IrValueId): boolean {
+    return this.facts.types.get(value)!.kind === "dynamic";
+  }
+
+  /** The Number in the box `held`, once the tests hold. */
+  private opened(held: IrValueId): IrValueId {
+    this.tests.number(held);
+    return this.added((result) => unboxedNumber(held, result));
   }
 
   /** The counter, as an f64. */
   counted(): IrValueId {
-    const type = this.facts.types.get(this.plan.step)!;
-    const start = this.added((result) => readSlot(this.plan.counter, result, type));
-    return this.isInteger(this.plan.step) ? this.converted("f64.convert_i32_s", start, F64) : start;
-  }
-
-  /** The write of the f64 `count` into the counter. */
-  writeCounter(count: IrValueId): IrInstr {
     const { counter, step } = this.plan;
-    return writeSlot(counter, this.isInteger(step) ? this.converted("i32.trunc_sat_f64_s", count, I32) : count);
+    const start = this.fresh();
+    this.reads.push(readSlot(counter, start, this.isDynamic(step) ? irDynamic() : this.facts.types.get(step)!));
+    if (this.isDynamic(step)) return this.opened(start);
+    return this.isInteger(step) ? this.converted("f64.convert_i32_s", start, F64) : start;
   }
 
-  /** The end that the copy is told, which is none where it takes a length. */
-  limit(end: CopyLoop["end"]): IrValueId {
-    return typeof end === "string" ? this.constant(0) : this.number(end);
+  /** Writes what the counter ends at. */
+  writeCounter(
+    end: CopyLoop["end"],
+    arrays: { readonly target: IrValueId; readonly source: IrValueId },
+  ): readonly IrInstr[] {
+    const { counter, step } = this.plan;
+    let last: IrValueId;
+    if (typeof end === "string") {
+      const array = end === "source length" ? arrays.source : arrays.target;
+      last = this.added((result) => realmCall("js.object.typed-array-count", [array], result));
+    } else {
+      // The counter was added up, so it is 0 where the end is -0.
+      const [limit, zero] = [this.number(end), this.constant(0)];
+      last = this.added((result) => sum(limit, zero, result));
+    }
+    if (this.isInteger(step)) last = this.converted("i32.trunc_sat_f64_s", last, I32);
+    else if (this.isDynamic(step)) last = this.added((result) => boxedNumber(last, result, this.allocations));
+    return [writeSlot(counter, last)];
   }
 
-  /** What the counter ends at. */
-  reached(end: CopyLoop["end"], arrays: { readonly target: IrValueId; readonly source: IrValueId }): IrValueId {
-    if (typeof end !== "string") return this.number(end);
-    const array = end === "source length" ? arrays.source : arrays.target;
-    return this.added((result) => realmCall("js.object.typed-array-count", [array], result));
-  }
-
-  /** Whether every variable that {@link number} opens holds a Number. */
-  allTests(): { readonly instrs: readonly IrInstr[]; readonly answer: IrValueId } {
-    const yes = this.fresh();
-    const instrs: IrInstr[] = [i32Const(1, yes)];
-    const answer = [...new Set(this.dynamic)].reduce((all, value) => {
-      const [isNumber, both] = [this.fresh(), this.fresh()];
-      instrs.push({ kind: "tag.test", value, tagId: JS_TAG_IDS.NumberF64, result: isNumber, resultType: I32 });
-      instrs.push(booleanOf("i32.and", all, isNumber, both));
-      return both;
-    }, yes);
-    return { instrs, answer };
+  /** Everything read here, and the i32 `answer` calculated here, which is 0 where a variable holds no Number. */
+  ifNumbers(answer: IrValueId): { readonly instrs: readonly IrInstr[]; readonly answer: IrValueId } {
+    if (this.tests.isEmpty) return { instrs: [...this.reads, ...this.instrs], answer };
+    const [cond, no, result] = [this.tests.all(), this.fresh(), this.fresh()];
+    const chosen: IrInstr = {
+      kind: "if",
+      cond,
+      then: this.instrs,
+      thenValue: answer,
+      else: [i32Const(0, no)],
+      elseValue: no,
+      result,
+      resultType: I32,
+    };
+    return { instrs: [...this.reads, ...this.tests.instrs, chosen], answer: result };
   }
 }
