@@ -180,6 +180,9 @@ export interface OptimizeOptions {
   wasmBranchProfile?: WasmBranchProfile;
   /** Opcode contexts for standalone Wasm without requiring names. Mutually exclusive with wasmBranchProfile. */
   wasmBranchContexts?: WasmBranchContextProfile;
+  /** (#8977) Without a profile that fits, rules about the code itself give the branch hints. {@link prefer} may leave
+   * them out. Only linear memory gains from them. */
+  staticBranchHints?: boolean;
   /**
    * Wall-clock limit for one `wasm-opt` CLI invocation, in ms (#6742).
    * Default 600000. A caller with its own budget (the npm-compat standalone
@@ -195,11 +198,15 @@ const COPIED_CALLEE_OPTION = "--flexible-inline-max-function-size";
 export function requestedOptimization({
   prefer,
   optimize = prefer !== undefined,
+  target,
 }: {
   readonly optimize?: boolean | 1 | 2 | 3 | 4;
   readonly prefer?: BuildPreference;
-}): Pick<OptimizeOptions, "level" | "prefer"> | undefined {
-  return optimize ? { level: optimize === true ? 3 : optimize, prefer } : undefined;
+  readonly target?: string;
+}): Pick<OptimizeOptions, "level" | "prefer" | "staticBranchHints"> | undefined {
+  return optimize
+    ? { level: optimize === true ? 3 : optimize, prefer, staticBranchHints: target === "linear" }
+    : undefined;
 }
 
 /** One `wasm-opt` pipeline: `-O<level>`, or `-Oz` for a compact build. */
@@ -359,27 +366,43 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   if (profile !== undefined && contexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
   const result = await optimizeRounds(binary, options);
-  if (profile === undefined && contexts === undefined) return result;
+  const withoutProfile = () =>
+    options.staticBranchHints && buildLimits(options.prefer).hintsBranches ? withStaticBranchHints(result) : result;
+  if (profile === undefined && contexts === undefined) return withoutProfile();
 
-  const warn = (message: string): OptimizeResult => ({
-    ...result,
+  // A profile that fits nowhere is no reason to ship less than without one.
+  const warn = async (message: string): Promise<OptimizeResult> => ({
+    ...(await withoutProfile()),
     warning: result.warning ? result.warning + "\n" + message : message,
   });
   if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
   try {
-    const { applyWasmBranchProfile, applyWasmBranchContexts } = await import("./emit/branch-hints.js");
+    const hints = await import("./emit/branch-hints.js");
+    // Binaryen carries the static hints of an earlier run along.
+    const plain = hints.withoutBranchHints(result.binary);
     const hinted =
       contexts !== undefined
-        ? applyWasmBranchContexts(result.binary, contexts)
-        : applyWasmBranchProfile(result.binary, profile!);
-    if (!hinted.hints && hinted.binary === result.binary)
+        ? hints.applyWasmBranchContexts(plain, contexts)
+        : hints.applyWasmBranchProfile(plain, profile!);
+    if (!hinted.hints && hinted.binary === plain)
       return warn("Wasm branch profile did not match any branch in the optimized module.");
-    if (!validateEmittedBinary(hinted.binary).valid)
-      return warn("Wasm branch profile produced invalid metadata; retaining the optimized module without new hints.");
+    if (!validateEmittedBinary(hinted.binary).valid) return warn("Wasm branch profile produced invalid metadata.");
     return { ...result, binary: hinted.binary, branchHints: hinted.hints };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return warn(`Wasm branch profile was not applied: ${reason.slice(0, 320)}`);
+  }
+}
+
+/** Nobody asked for these hints: a module that the decoder does not know ships without them and without a warning. */
+async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeResult> {
+  if (!result.optimized) return result;
+  try {
+    const { applyStaticBranchHints } = await import("./emit/branch-hints.js");
+    const { binary, hints } = applyStaticBranchHints(result.binary);
+    return hints ? { ...result, binary, branchHints: hints } : result;
+  } catch {
+    return result;
   }
 }
 

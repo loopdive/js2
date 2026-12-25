@@ -26,7 +26,7 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator"] as const;
+const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator", "prefer"] as const;
 const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
 
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {

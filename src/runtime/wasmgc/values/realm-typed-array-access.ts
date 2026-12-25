@@ -2,7 +2,7 @@
 /**
  * (#7978) The integer-indexed exotic object's internal methods (§10.4.5) in front of the realm's ordinary ones: a
  * kernel entry whose first parameter is the object gets an arm that answers a TypedArray's element key
- * (`js.object.typed-array-key`) before the ordinary body runs.
+ * (`js.object.typed-array-key`), or (#9036) its integer index, before the ordinary body runs.
  *
  * [[Get]], [[Set]], [[HasProperty]], [[GetOwnProperty]] and [[Delete]] are answered from the elements; (#8902) the
  * descriptor and the own-key list where the kernel's own `ownDescriptor` and `ownKeys` ask for them
@@ -278,12 +278,13 @@ function elementArm(
 /**
  * `definition`, the body of a kernel entry with `params` parameters, behind the arm of `access`: where the object is a
  * realm TypedArray and (but for the {@link UNMODELLED}) the key names an element. (#8782) The arm stands after the
- * definition's `ordinaryHits`, the leading instructions that return only what is right for a TypedArray too.
+ * definition's `ordinaryHits`, the leading instructions that return only what is right for a TypedArray too. (#9036)
+ * With `indexed`, the entry takes an integer index where others take a key, and that names an element of every TypedArray.
  */
 export function withTypedArrayAccess(
   d: TypedArrayAccessOperands,
   access: TypedArrayAccess,
-  params: number,
+  { params, indexed }: { readonly params: number; readonly indexed: boolean },
   definition: Definition & { readonly ordinaryHits?: number },
 ): Definition {
   if (access === "integrity")
@@ -297,18 +298,22 @@ export function withTypedArrayAccess(
         ...definition.body,
       ],
     };
-  const { body, ordinaryHits = 0 } = definition;
-  const index = params + definition.locals.length;
+  const { locals, body, ordinaryHits = 0 } = definition;
+  const elementIndex = params + locals.length;
+  const byKey: NeutralInstr[] = [
+    get(OBJECT),
+    get(KEY),
+    { op: "call", funcIdx: d.key },
+    { op: "local.tee", index: elementIndex },
+    f64(-2),
+    { op: "f64.gt" },
+  ];
+  const [test, index] = indexed ? [isBranded(d, OBJECT, REALM_BRAND.typedArray), KEY] : [byKey, elementIndex];
   return {
-    locals: [...definition.locals, { name: "elementIndex", type: { kind: "f64" } }],
+    locals: indexed ? locals : [...locals, { name: "elementIndex", type: { kind: "f64" } }],
     body: [
       ...body.slice(0, ordinaryHits),
-      get(OBJECT),
-      get(KEY),
-      { op: "call", funcIdx: d.key },
-      { op: "local.tee", index },
-      f64(-2),
-      { op: "f64.gt" },
+      ...test,
       ifEmpty([...elementArm(d, access, index), { op: "return" }]),
       ...body.slice(ordinaryHits),
     ],

@@ -46,7 +46,7 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
-import { isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
+import { EQUALITY_OPERATORS, isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 import {
   bindingIsUniqueAndNeverWritten,
   isBindingSiteName,
@@ -792,13 +792,6 @@ export function isObservedConstructor(name: ts.Node): boolean {
     !ts.isDeleteExpression(outermost(user).parent)
   );
 }
-
-const EQUALITY_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-]);
 
 /** `node` with the parentheses and type wrappers around it. */
 function outermost(node: ts.Expression): ts.Expression {
