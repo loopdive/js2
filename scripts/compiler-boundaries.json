@@ -155,6 +155,7 @@
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
         "src/ir/analysis/least-fixpoint.ts",
+        "src/ir/analysis/steps.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
