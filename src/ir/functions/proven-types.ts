@@ -27,6 +27,7 @@ export function provenTypes(
   const numbers: ReadonlySet<ProvenDeclaration["declaration"]> = new Set(provenNumbers(checker, sources, calls));
   const proven: ProvenDeclaration[] = [...numbers].map((declaration) => ({ declaration, type: "number" }));
   // The flow takes its file for the whole program: another module could change the objects and built-ins it reads.
+  // Where no module does more than pass values, the entry, whose results the host gets.
   const [source = entry, ...others] = sources.filter((each) => !onlyPassesValues(each, checker));
   if (others.length > 0) return proven;
   const types = knownTypes(source, checker, (node) =>

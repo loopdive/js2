@@ -71,4 +71,6 @@ Another module of the program that imports a function of numbers from the entry 
 for the host. A wrong argument there is refused, and a wrong result is converted to the declared type.
 
 A function of numbers stays dynamic inside, and so gets bigger, where its module is also exported as an object
-(`export * as m`) or where it is another module's `export default function` without a name.
+(`export * as m`, or `import * as m` anywhere) or where it is another module's `export default function` without a name. Linear modules also
+grow (87 to 1,202 bytes in a small one) where a function from another module takes a Boolean: the proof knows numbers and
+strings.

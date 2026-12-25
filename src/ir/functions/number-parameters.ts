@@ -212,7 +212,7 @@ export function provenNumbers(
   });
   // A function that only throws answers nothing.
   const answersOnlyNumbers = (fn: NamedFunction): boolean =>
-    !fn.type && !resultMayBeOther(fn) && returnedExpressions(fn)!.length > 0;
+    !fn.type && returnedExpressions(fn)?.length !== 0 && !resultMayBeOther(fn);
   return ([...calls.keys()] as NamedFunction[]).flatMap((fn) => [
     ...fn.parameters.filter((parameter) => !parameterMayBeOther(parameter)),
     ...(answersOnlyNumbers(fn) ? [fn] : []),

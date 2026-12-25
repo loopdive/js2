@@ -75,21 +75,19 @@ function openExports(
   sources: readonly ts.SourceFile[],
   entry: ts.SourceFile,
 ): ReadonlySet<ts.Declaration> {
-  const modules = [checker.getSymbolAtLocation(entry)];
-  const visit = (node: ts.Node): void => {
-    if (ts.isNamespaceImport(node) || ts.isNamespaceExport(node)) {
-      const namespace = checker.getSymbolAtLocation(node.name);
-      modules.push(namespace && aliasedSymbol(checker, namespace));
-    } else if (
-      ts.isSourceFile(node) ||
-      ts.isImportDeclaration(node) ||
-      ts.isExportDeclaration(node) ||
-      ts.isImportClause(node)
-    )
-      forEachChild(node, visit);
-  };
-  sources.forEach(visit);
+  const objects = sources.flatMap(({ statements }) => statements.flatMap((statement) => moduleObject(statement) ?? []));
+  const modules = objects.map(({ name }) => aliasedSymbol(checker, checker.getSymbolAtLocation(name)!));
+  modules.push(checker.getSymbolAtLocation(entry));
   return new Set(modules.flatMap((module) => exportedValues(checker, module).map(([, declaration]) => declaration)));
+}
+
+function moduleObject(statement: ts.Statement): ts.NamespaceImport | ts.NamespaceExport | undefined {
+  const bindings = ts.isImportDeclaration(statement)
+    ? statement.importClause?.namedBindings
+    : ts.isExportDeclaration(statement)
+      ? statement.exportClause
+      : undefined;
+  return bindings && (ts.isNamespaceImport(bindings) || ts.isNamespaceExport(bindings)) ? bindings : undefined;
 }
 
 /** `import()` and `require()` read the exports of a module that no name says. */
@@ -109,14 +107,15 @@ const passesNamesOn = (node: ts.Node): boolean =>
 
 /** The names that `import f, { g as h }` and `export { f as g }` add. */
 function renamed(statement: ts.Statement): readonly string[] {
+  const added = (specifiers: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>): string[] =>
+    specifiers.filter(({ propertyName }) => propertyName).map(({ name }) => name.text);
   if (ts.isExportDeclaration(statement)) {
     const { exportClause } = statement;
-    return exportClause && ts.isNamedExports(exportClause) ? exportClause.elements.map(({ name }) => name.text) : [];
+    return exportClause && ts.isNamedExports(exportClause) ? added(exportClause.elements) : [];
   }
   if (!ts.isImportDeclaration(statement)) return [];
   const { name: byDefault, namedBindings } = statement.importClause ?? {};
-  const elements = namedBindings && ts.isNamedImports(namedBindings) ? namedBindings.elements : [];
-  const names = elements.filter(({ propertyName }) => propertyName).map(({ name }) => name.text);
+  const names = namedBindings && ts.isNamedImports(namedBindings) ? added(namedBindings.elements) : [];
   return byDefault ? [byDefault.text, ...names] : names;
 }
 
