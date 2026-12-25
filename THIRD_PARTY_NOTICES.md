@@ -99,7 +99,7 @@ SOFTWARE.
 
 ## Unicode CLDR 48.2.0
 
-Used by: `src/stdlib/intl/locale-data.ts` — the tag aliases and likely subtags
+Used by: `src/stdlib/intl/locale-data.ts` and `locale-info-data.ts` — the tag aliases, likely subtags and the customs of regions
 that `Intl.getCanonicalLocales` and `Intl.Locale` need. The tables hold part of
 the data in `assets/intl/pinned-input/` in a shorter form. Also `third_party/formatjs/data/`, the data of `Intl` for languages, currencies
 and sorting.
