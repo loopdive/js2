@@ -20,7 +20,9 @@ import {
   compileMulti,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
+  requiredPreparedPerformanceReport,
 } from "../test262/test262-prepared-entry.js";
+import type { PerformanceReport } from "../ir/text/performance-report.js";
 import type { ForcedMisses } from "../shared/contracts/forced-misses.js";
 import type { LaneWidth } from "../shared/contracts/build-preference.js";
 import { ts } from "../ts-api.js";
@@ -58,6 +60,8 @@ export interface PreparedBenchmarkOptions {
   readonly forcedMisses?: ForcedMisses;
   /** Offline profile for a standalone benchmark's final Wasm. Requires optimizeLevel. */
   readonly wasmBranchProfile?: WasmBranchProfile;
+  /** (#9476) Asks for `reported`. */
+  readonly performanceReport?: boolean;
 }
 
 interface PreparedBenchmarkBuildBase {
@@ -76,6 +80,8 @@ export interface PreparedBenchmarkBinary extends PreparedBenchmarkBuildBase {
   readonly branchHints?: number;
   /** Names a run-time abort: a trap leaves its index in the exported global `__js_value_unsupported_site`. */
   readonly abortSites: readonly AbortSiteRow[];
+  /** The performance report, and the module before wasm-opt: its functions still have the names that the report knows. */
+  readonly reported?: { readonly report: PerformanceReport; readonly binary: Uint8Array };
 }
 
 export interface PreparedBenchmarkRefusal extends PreparedBenchmarkBuildBase {
@@ -180,6 +186,7 @@ async function buildPrepared(
     laneWidth,
     ...(program.projectResolutions ? { projectResolutions: program.projectResolutions } : {}),
     ...(options.forcedMisses ? { forcedMisses: options.forcedMisses } : {}),
+    ...(options.performanceReport ? { performanceReport: true } : {}),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
   });
   const base = {
@@ -204,6 +211,7 @@ async function buildPrepared(
       error: `${aborts.length} abort body(ies): ${listed.join("; ")}`,
     };
   }
+  const report = requiredPreparedPerformanceReport(result);
   const optimizeStarted = performance.now();
   const requested = options.wasmBranchProfile;
   const optimized = level
@@ -239,5 +247,6 @@ async function buildPrepared(
     ...(warning ? { optimizeWarning: warning } : {}),
     ...(optimized.branchHints === undefined ? {} : { branchHints: optimized.branchHints }),
     abortSites: requiredPreparedAbortSites(result) ?? [],
+    ...(report ? { reported: { report, binary: result.binary } } : {}),
   };
 }
