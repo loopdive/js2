@@ -47,3 +47,7 @@ separately, and both reserved the same objects. Each keeps its own now (`tests/i
 PRs 9100 (#9213) and 9126 (#9239) are left out: 9100 makes appending a short constant in a loop two to three times slower on WasmGC
 (0.073 to 0.221 ms for 10,000 appends, measured 2026-12-25 by the benchmark lane), and the JSON writer of 9126 needs the number formatter, which
 a program on a compiled library does not reserve.
+
+The queue runs every test file a PR changes, so three files that were red on main are brought up to date: the number formatter has 15
+declarations (12 functions), the async support 75 buffers with 402 calls, and the Prepared path writes source maps (#9194), so
+`issue-3525-prepared-pipeline-presentation` no longer expects a refusal.

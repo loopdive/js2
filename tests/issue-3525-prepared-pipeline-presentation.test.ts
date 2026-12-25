@@ -878,7 +878,6 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     expect(result).not.toHaveProperty("emission");
   });
   it.each([
-    { name: "source-map request", options: { sourceMap: true } },
     { name: "optimization request", options: { optimize: true } },
     { name: "C ABI request", options: { target: "linear", abi: "c" } },
   ] satisfies { name: string; options: CompileOptions }[])(

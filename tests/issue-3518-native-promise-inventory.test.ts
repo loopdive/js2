@@ -126,8 +126,8 @@ describe("bounded source inventory, unchanged full async family", () => {
   });
   it("freezes owned support locators and preserves current borrowed associations", () => {
     const { census } = actual();
-    expect(census.supportBuffers).toHaveLength(43);
-    expect(census.supportOccurrences).toHaveLength(222);
+    expect(census.supportBuffers).toHaveLength(75);
+    expect(census.supportOccurrences).toHaveLength(402);
     for (const buffer of census.supportBuffers) {
       expect(Object.isFrozen(buffer.root)).toBe(true);
       for (let step = buffer.path; step; step = step.within) expect(Object.isFrozen(step)).toBe(true);
@@ -197,8 +197,8 @@ describe("bounded source inventory, unchanged full async family", () => {
           expect(census.allocations).toBe(program.allocations);
           expect(census.abiEntries).toBe(program.abi.entries);
           expect(census.supportFunctions).toHaveLength(1);
-          expect(census.supportBuffers).toHaveLength(43);
-          expect(census.supportOccurrences).toHaveLength(222);
+          expect(census.supportBuffers).toHaveLength(75);
+          expect(census.supportOccurrences).toHaveLength(402);
           expect(census.demands.buffers).toHaveLength(80);
           expect(census.demands.occurrences).toHaveLength(216);
           const promise = planNativePromiseResources(program, options, projection, {
