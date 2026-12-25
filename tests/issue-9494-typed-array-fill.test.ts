@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #9494: fill of a typed array writes one element and copies its bytes. The programs compare with node.
+// Node 24 or newer: node 22's own `fill` ignores the end where the start is `undefined`, and fills what a resizable
+// buffer gained during the call, so two rows fail there although the program is right.
 import { describe, it } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { BACKENDS } from "./helpers/neutral-programs.js";
