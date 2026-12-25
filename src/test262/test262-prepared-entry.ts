@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { ConsoleAborts, consoleLibrary } from "../compiler/console-library.js";
+import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -687,6 +687,7 @@ function present(
   // no source library joins a program on a compiled one.
   const inspection = options.allowJs && !demanded.compiled ? consoleLibrary(analyzedAst) : undefined;
   if (inspection === undefined) return compileWith(demanded);
+  if (holdsNodeLibrary(analyzedAst)) return compileWith({ sources: [...demanded.sources, inspection] });
   const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.target === "wasi");
   try {
     const result = compileWith(demanded, aborts.meet);

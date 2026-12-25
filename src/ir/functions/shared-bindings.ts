@@ -7,6 +7,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { hasDynamicScope, identifierValueSymbol, identifierWritesOf } from "../../shared/binding-writes.js";
+import { perChecker } from "../../shared/per-checker.js";
 import { argumentsUsePlan } from "../analysis/ast-scope.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
@@ -22,8 +23,6 @@ interface NamedSymbols {
   readonly nested: ReadonlyMap<ts.Symbol, readonly ts.Identifier[]>;
   readonly written: ReadonlySet<ts.Symbol>;
 }
-
-const analysed = new WeakMap<ts.Node, NamedSymbols>();
 
 /**
  * The storage of `declaration`'s binding, or `undefined` where no function inside uses it. Also `undefined` for a written
@@ -57,7 +56,7 @@ export function mayBeWritten(declaration: LocalDeclaration, checker: ts.TypeChec
     symbol?.declarations?.length !== 1 ||
     owner === undefined ||
     hasDynamicScope(owner) ||
-    namedSymbols(owner, checker).written.has(symbol) ||
+    namedSymbols(checker, owner).written.has(symbol) ||
     (ts.isParameter(declaration) && writesThroughArguments(declaration.parent))
   );
 }
@@ -72,7 +71,7 @@ export function iterationNames({ initializer: list }: ts.ForStatement): readonly
 
 /** Whether a closure made in the head of `loop` itself captures a written name of the head. */
 function sharesHead(loop: ts.ForStatement, checker: ts.TypeChecker, resolver: InPlaceResolver | undefined): boolean {
-  const { nested, written } = namedSymbols(loop, checker);
+  const { nested, written } = namedSymbols(checker, loop);
   return iterationNames(loop).some((name) => {
     const symbol = checker.getSymbolAtLocation(name);
     if (symbol === undefined || !(written.has(symbol) || hasDynamicScope(loop))) return false;
@@ -88,7 +87,7 @@ export function storageWithin(
   checker: ts.TypeChecker,
   resolver: InPlaceResolver | undefined,
 ): SharedStorage | undefined {
-  const { nested, written } = namedSymbols(region, checker);
+  const { nested, written } = namedSymbols(checker, region);
   if (!areCaptures(nested.get(symbol), region, resolver)) return undefined;
   return written.has(symbol) || hasDynamicScope(region) ? "cell" : "copy";
 }
@@ -113,9 +112,7 @@ export function areCaptures(
 export const ownsBindings = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isSourceFile(node);
 
-function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {
-  const known = analysed.get(region);
-  if (known !== undefined) return known;
+const namedSymbols = perChecker((checker: ts.TypeChecker, region: ts.Node): NamedSymbols => {
   const [nested, written] = [new Map<ts.Symbol, ts.Identifier[]>(), new Set<ts.Symbol>()];
   const visit = (node: ts.Node, inside: boolean): void => {
     const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
@@ -135,10 +132,8 @@ function namedSymbols(region: ts.Node, checker: ts.TypeChecker): NamedSymbols {
     ts.forEachChild(node, (part) => visit(part, inside || (node !== region && runsLater(part, node))));
   };
   visit(region, false);
-  const symbols = { nested, written };
-  analysed.set(region, symbols);
-  return symbols;
-}
+  return { nested, written };
+});
 
 /**
  * Whether `part` runs as a function of its own: a child of a function, a class field (§15.7.10) or a static block, but

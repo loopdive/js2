@@ -49,16 +49,24 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
   return source;
 }
 
-/** The options that parse a file as a Module where neither an import nor an export makes it one. */
+/** (`ts` internal) The import or export that makes `file` a Module. */
+const { isFileProbablyExternalModule } = ts as unknown as {
+  isFileProbablyExternalModule(file: ts.SourceFile): ts.Node | undefined;
+};
+
+/**
+ * The options that parse a file as a Module where neither an import nor an export makes it one. Where one does, the
+ * mark is that node: the checker takes a file marked without one for a CommonJS module, whose default import is its
+ * namespace.
+ */
 export function asModule(options: ts.ScriptTarget | ts.CreateSourceFileOptions): ts.CreateSourceFileOptions {
   const given = typeof options === "object" ? options : { languageVersion: options };
   return {
     ...given,
     setExternalModuleIndicator(file) {
       given.setExternalModuleIndicator?.(file);
-      Object.assign(file, {
-        externalModuleIndicator: (file as ParsedModule).externalModuleIndicator ?? true,
-      });
+      const { externalModuleIndicator = isFileProbablyExternalModule(file) ?? true } = file as ParsedModule;
+      Object.assign(file, { externalModuleIndicator });
     },
   };
 }

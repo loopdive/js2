@@ -4,6 +4,7 @@
  * Read from the checked program before anything is compiled: the errors name what the program asks for and where.
  */
 import { isDomDeclaration, type MultiTypedAST } from "../checker/index.js";
+import { isNodeLibraryFile } from "../node-library/shipped-modules.js";
 import {
   GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
@@ -208,7 +209,8 @@ export function programNeeds({ sourceFiles, checker }: MultiTypedAST, provided: 
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
-    if (file.isDeclarationFile) continue;
+    // Node's library brings what it asks for.
+    if (file.isDeclarationFile || isNodeLibraryFile(file.fileName)) continue;
     missingModules(file, checker).forEach(add);
     visit(file);
   }
