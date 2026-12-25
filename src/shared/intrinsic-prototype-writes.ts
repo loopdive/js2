@@ -692,7 +692,7 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set([...DEFINED_KEY.keys(), "defin
  *     reached other than as a direct call; (#8005) `Reflect` itself other than
  *     as the object of a member with a literal name or `typeof Reflect`;
  *   - a mention of a built-in that makes keys from data or an exotic object:
- *     `Proxy`, `fromEntries`, and `JSON` other than `typeof JSON` and
+ *     `Proxy`, `fromEntries`, (#9450) `getOwnPropertyDescriptors`, whose map `defineProperties` takes, and `JSON` other than `typeof JSON` and
  *     `JSON.stringify` (assert.js's value formatter).
  */
 function installsUnspelledMember(node: ts.Node): boolean {
@@ -704,7 +704,7 @@ function installsUnspelledMember(node: ts.Node): boolean {
     const member = memberOn(node);
     return !isTypeofOperand(node) && (member === undefined || referencedName(member) === undefined);
   }
-  if (name === "Proxy" || name === "fromEntries") return true;
+  if (name === "Proxy" || name === "fromEntries" || name === DESCRIPTORS_READ) return true;
   if (name !== "JSON") return false;
   const use = outermost(node as ts.Expression);
   const user = use.parent;

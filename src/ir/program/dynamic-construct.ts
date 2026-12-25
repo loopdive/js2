@@ -20,13 +20,13 @@ import {
 } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructBoundBuiltin, constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { constructBoundBuiltin, constructInCalleesRealm, constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { mayBeProxy } from "./proxy-target-checks.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
+import { crossesRealms, holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
 import { CONSTRUCT_OTHER_HELPER, CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 
@@ -47,7 +47,7 @@ export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
     const arity = taggedArity(symbol, helper);
     if (arity === undefined) continue;
     const args = Array.from({ length: arity }, (_, index) => `argument${index}`);
-    return { name: `${name}:${arity}`, parameters: ["callee", ...args] };
+    return { name: `${name}:${arity}`, parameters: ["callee", ...args], realmOfParameter: 0 };
   }
   return undefined;
 };
@@ -67,7 +67,10 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, constructSource(b, instr, candidate));
   const symbol = CONSTRUCT_HELPER + args.length;
-  const shared: Arm = (r) => [sharedCall(instr, symbol, [callee, ...args], r, CARRIER)];
+  // (#8781) Another realm's constructor is that realm's to construct, but `new`'s TypeError is the running realm's.
+  const shared = constructInCalleesRealm(b, instr, callee, args, (r) => [
+    sharedCall(instr, symbol, [callee, ...args], r, CARRIER),
+  ]);
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   const ofClosure = constructClosure(b, instr, candidate);
@@ -110,11 +113,13 @@ const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
  */
 const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], onlyTypedArray: boolean): boolean =>
   sharesConverting(b.program) &&
-  (!onlyTypedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
+  (!onlyTypedArray ||
+    crossesRealms(b.program) ||
+    (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
 
 /** Whether a callee of the general form may be constructed by anything but `constructValue`. */
 const constructsBeyondSource = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
-  mayBeProxy(b, callee) || mayBeTypedArray(b, callee) || constructsByIdentity(b.program);
+  mayBeProxy(b, callee) || mayBeTypedArray(b, callee) || constructsByIdentity(b.program) || crossesRealms(b.program);
 
 /** Every callee `instr` may have, `ofSource` where none of the realm's own constructions applies. */
 function generalConstruct(b: ObjectStaticBuilders, instr: Construct, ofSource: Arm): IrInstr[] {

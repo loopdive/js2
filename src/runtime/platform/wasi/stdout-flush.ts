@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8920) The bodies that hand a program's printed text to its WASI host. The text is read through the two functions a
- * module prints with in every environment, its length and one UTF-16 code unit, so they serve every way to store it.
+ * (#8920) The bodies that hand a program's text to its WASI host. The text is read through a function that answers one of
+ * its UTF-16 code units, as every program has one for what it prints, so they serve every way to store it.
  */
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import {
@@ -31,7 +31,6 @@ interface Body {
   readonly body: Instr[];
 }
 
-const STDOUT = 1;
 /** `errno`: the call would block. */
 const ERRNO_AGAIN = 6;
 /** The most bytes UTF-8 needs for a code point. */
@@ -41,12 +40,12 @@ const REPLACEMENT = 0xfffd;
 const load = (address: number): Instr[] => [i32Const(address), { op: "i32.load", align: 2, offset: 0 }];
 
 /**
- * `(end) -> (failed)`: writes the bytes of the host area up to `end`. A pipe that is full for now is waited for; whatever
- * else the host refuses is lost.
+ * `(end, stream) -> (failed)`: writes the bytes of the host area up to `end`. A pipe that is full for now is
+ * waited for; whatever else the host refuses is lost.
  */
 export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number }): Body {
-  const end = 0;
-  const { at, locals } = localSlotTable(1, { from: i32Local("from"), error: i32Local("error") });
+  const [end, stream] = [0, 1];
+  const { at, locals } = localSlotTable(2, { from: i32Local("from"), error: i32Local("error") });
   const failed: Instr[] = [i32Const(1), { op: "return" }];
   return {
     locals,
@@ -61,7 +60,7 @@ export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number })
         ...storeAt("i32.store", HOST_AREA.vector, [localGet(at.from)]),
         ...storeAt("i32.store", HOST_AREA.vector + 4, [localGet(end), localGet(at.from), { op: "i32.sub" }]),
         ...storeAt("i32.store", HOST_AREA.word, [i32Const(0)]),
-        i32Const(STDOUT),
+        localGet(stream),
         i32Const(HOST_AREA.vector),
         i32Const(1),
         i32Const(HOST_AREA.word),
@@ -72,7 +71,7 @@ export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number })
             ...equals(at.error, ERRNO_AGAIN),
             { op: "i32.eqz" },
             ifEmpty<Instr>(failed),
-            ...waitForWrite(STDOUT, callees.pollOneoff),
+            ...waitForWrite(localGet(stream), callees.pollOneoff),
             ifEmpty<Instr>(failed),
           ],
           [
@@ -92,10 +91,16 @@ export function writeBytesBody(callees: { fdWrite: number; pollOneoff: number })
   };
 }
 
-/** `() -> ()`: writes the text the program keeps, which `forget` then drops. */
-export function flushBody(callees: { prepare: number; char: number; writeBytes: number }, forget: Instr[]): Body {
-  const { at, locals } = localSlotTable(0, {
-    length: i32Local("length"),
+/** `(stream) -> ()`: writes the text the program keeps, which `forget` then drops. */
+export const flushBody = (callees: { prepare: number; writeText: number }, forget: Instr[]): Body => ({
+  locals: [],
+  body: [{ op: "call", funcIdx: callees.prepare }, localGet(0), { op: "call", funcIdx: callees.writeText }, ...forget],
+});
+
+/** `(length, stream) -> ()`: writes the text of so many code units that `char` answers. */
+export function writeTextBody(callees: { char: number; writeBytes: number }): Body {
+  const [length, stream] = [0, 1];
+  const { at, locals } = localSlotTable(2, {
     position: i32Local("position"),
     to: i32Local("to"),
     point: i32Local("point"),
@@ -114,7 +119,12 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
   ];
   const start: Instr[] = [i32Const(HOST_AREA.bytes), localSet(at.to)];
   /** Whether the host refused the chunk stays on the stack. */
-  const writeChunk: Instr[] = [localGet(at.to), { op: "call", funcIdx: callees.writeBytes }, ...start];
+  const writeChunk: Instr[] = [
+    localGet(at.to),
+    localGet(stream),
+    { op: "call", funcIdx: callees.writeBytes },
+    ...start,
+  ];
   // Past the end the program answers 0, which is no surrogate.
   const joinPair: Instr[] = [
     ...read(at.next),
@@ -124,12 +134,10 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
   return {
     locals,
     body: [
-      { op: "call", funcIdx: callees.prepare },
-      localSet(at.length),
       ...start,
       ...whileLoopInstrs<Instr>([
         localGet(at.position),
-        localGet(at.length),
+        localGet(length),
         { op: "i32.ge_u" },
         { op: "br_if", depth: 1 },
         ...read(at.point),
@@ -148,7 +156,6 @@ export function flushBody(callees: { prepare: number; char: number; writeBytes: 
       ]),
       ...writeChunk,
       { op: "drop" },
-      ...forget,
     ],
   };
 }

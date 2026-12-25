@@ -2,12 +2,12 @@
 //
 // (#8446) A sealed Prepared program holds neutral operations. This is the one place that turns it into the form of its
 // backend, which decides how objects are stored.
-import type { StartModule } from "../wasm/physical/started-module.js";
+import { type StartModule, withEmptiedArray } from "../wasm/physical/started-module.js";
+import { KEPT_INDEX_TEXTS } from "../runtime/wasmgc/values/string-index-key-body.js";
 import { lowerToLinearMemory } from "../backend/linear/module-lowering.js";
 import { trappingOnServices, withHostServices } from "../runtime/platform/embedder/host-services.js";
 import { withTextMemory } from "../runtime/platform/text-memory.js";
-import { toWasiCommand } from "../runtime/platform/wasi/command-module.js";
-import { HOST_AREA } from "../runtime/platform/wasi/host-area.js";
+import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-module.js";
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
@@ -51,12 +51,13 @@ export function lowerPreparedProgram(
   const command = environment === "wasi";
   const lower = (neutral: typeof program, start?: StartModule): WasmModule => {
     if (backend === "linear")
-      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: HOST_AREA.end } : { start }));
+      return withTextMemory(lowerToLinearMemory(neutral, command ? { reserved: hostAreaEnd(neutral) } : { start }));
     const lowered = gcProgram(neutral);
     return start ? evaluateStartup(lowered, start) : lowered;
   };
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: typeof program, start?: StartModule): WasmModule => lower(shareLocals(passed), start);
+  const finish = (passed: typeof program, start?: StartModule): WasmModule =>
+    lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start);
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (onLibrary) return { module: finish(program), started: false };
   const { propertyReadProfiling: request, coldRegionProfile, fieldOrderProfile } = options;

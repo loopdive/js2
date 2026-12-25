@@ -3,7 +3,7 @@
 `server.cjs` is an ordinary Node server: a text, a JSON API with `GET` and
 `POST`, and server-sent events. js2wasm compiles it together with the original
 files of Node v24.24.0 (`lib/_http_server.js`, `lib/net.js`, streams, buffers and
-timers) to one WebAssembly module, whose only import is the clock.
+timers) to one WebAssembly module, whose only imports are the clock and the timers of its host.
 
 | File | What it is |
 | --- | --- |

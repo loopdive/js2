@@ -1,10 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE } from "../shared/contracts/host-time.js";
 import { EMBEDDER_PAGE } from "../shared/contracts/page-abi.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
+
+/** The clocks and the page, each under a name of its own. */
+const CLOCK_AND_PAGE_INTENTS: ReadonlyMap<string, ImportIntent> = new Map<string, ImportIntent>([
+  ["Date_new", { type: "date_new" }],
+  ["__date_now", { type: "date_now" }],
+  [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
+  [EMBEDDER_WAKE.name, { type: "wake_after" }],
+  [EMBEDDER_PAGE.name, { type: "page_exchange" }],
+]);
 
 function classifyImport(name: string, mod: WasmModule): ImportIntent {
   // String literals
@@ -40,9 +50,8 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name === "number_toExponential") return { type: "builtin", name };
 
   // Date
-  if (name === "Date_new") return { type: "date_new" };
-  if (name === "__date_now") return { type: "date_now" };
-  if (name === EMBEDDER_PAGE.name) return { type: "page_exchange" };
+  const clockOrPage = CLOCK_AND_PAGE_INTENTS.get(name);
+  if (clockOrPage) return clockOrPage;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 
   // Extern classes — check mod.externClasses

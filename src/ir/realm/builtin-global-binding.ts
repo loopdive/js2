@@ -62,7 +62,13 @@ import {
   realmGlobalMayHold,
   realmObjectOf,
 } from "../program/builtin-prototype-keys.js";
-import { argumentKeys, askedMemberKey, namesBesideGlobalObject, patternKeys } from "./global-names-by-key.js";
+import {
+  argumentKeys,
+  askedMemberKey,
+  namesBesideGlobalObject,
+  namesOfOtherRealms,
+  patternKeys,
+} from "./global-names-by-key.js";
 import { libraryGlobals, ownSources, perPart } from "../realm-library/program-parts.js";
 
 /**
@@ -291,8 +297,8 @@ function builtinGlobalFacts(
   );
   const replaced = [...rebound].filter((name) => HELD_GLOBALS.has(name) && !lexical.has(name));
   const live = new Set(replaced.filter((name) => !declaredByScript(name)));
-  const stored = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
-  const escaped = new Set([...found.escaped, ...stored]);
+  const own = new Set([...[...spelled].filter((name) => lexical.has(name) || !declaredByScript(name)), ...live]);
+  const escaped = new Set([...found.escaped, ...own]);
   // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
   // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
   const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
@@ -329,7 +335,7 @@ function builtinGlobalFacts(
         sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }),
     );
   // One answer per program, before any caller's closed sites are known: literal code counts as code that may write.
-  for (const name of stored) if (mayWriteKey(name, NO_SITES)) live.add(name);
+  for (const name of own) if (mayWriteKey(name, NO_SITES)) live.add(name);
   let globalsMayEscape: boolean | undefined;
   // The TS binder can expose a cancelled block function as a global in another Script.
   // Its declaration still belongs to that other Script's block, never this read's scope.
@@ -419,7 +425,9 @@ function builtinGlobalFacts(
       );
     },
     mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
-    globalNames: { stored, live },
+    // (#8781) Another realm's names are only stored: no bare name reads them, and every member write of the program's
+    // own global object, which could change one, stops (`js.object.set`), so none is live or escaped.
+    globalNames: { stored: new Set([...own, ...namesOfOtherRealms(sourceFiles)]), live },
   };
   byRepeated.set(repeated, facts);
   return facts;

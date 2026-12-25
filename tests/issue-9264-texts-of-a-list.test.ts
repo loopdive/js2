@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
 import { inlinedEvalEdits } from "../src/ir/eval/inline-eval-text.js";
-import { namesLibrary, type RealmLibrary } from "../src/ir/realm-library/demand.js";
+import { holdsGlobalObjectIn, namesLibrary, type RealmLibrary } from "../src/ir/realm-library/demand.js";
 import { applyEdits } from "../src/shared/written-over-source.js";
 import { ts } from "../src/ts-api.js";
 import { agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -64,7 +64,10 @@ describe("#9264 the library a program names", () => {
         getSourceFile: (name) => (name === "test.js" ? file : undefined),
       },
     );
-    return namesLibrary(program.getTypeChecker(), file, [], true, library);
+    return namesLibrary(program.getTypeChecker(), file, [], true, library, {
+      absent: new Set(),
+      isHeld: () => holdsGlobalObjectIn([file]),
+    });
   };
   const row = `var g = { global: globalThis }, row = { source: "Temporal" };`;
 

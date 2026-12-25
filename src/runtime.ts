@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import { pageBinding, type PageOptions } from "./runtime/page-host.js";
+import type { PageOptions } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -170,6 +170,7 @@ import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } fro
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
 import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { embedderHostImport } from "./runtime/embedder-hosts.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
@@ -4167,14 +4168,12 @@ export function buildImports(
       }
     }
     const importIndex = hostImportCallState.registerImport(imp.name);
-    let fn: Function;
-
     const domBinding = domCapabilityRuntime?.bindImport(imp);
     const clockBinding = imp.intent.type === "date_now" ? options?.[CLOCK_CAPABILITY_AUTHORITY] : undefined;
-    fn =
+    let fn: Function =
       domBinding ??
       clockBinding ??
-      pageBinding(imp.intent, options, callbackState.getExports) ??
+      embedderHostImport(imp.intent, options, callbackState.getExports, moduleExceptionToHost) ??
       resolveImport(
         imp.intent,
         deps,
@@ -4196,14 +4195,9 @@ export function buildImports(
       }
     }
 
-    const wrappedImport = hostImportCallState.wrap(imp, fn, importIndex);
-    fn = wrappedImport.fn;
-    if (wrappedImport.fastLeaf) {
-      env[imp.name] = fn;
-      continue;
-    }
-    domCapabilityRuntime?.recordWrappedImport(imp, domBinding, fn);
-    env[imp.name] = fn;
+    const { fn: wrapped, fastLeaf } = hostImportCallState.wrap(imp, fn, importIndex);
+    if (!fastLeaf) domCapabilityRuntime?.recordWrappedImport(imp, domBinding, wrapped);
+    env[imp.name] = wrapped;
   }
 
   domCapabilityRuntime?.finalizeImports(env);

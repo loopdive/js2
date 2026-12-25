@@ -3,6 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { perSystemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -143,6 +144,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
+  // (#8781) The global object of the next of the realms the program makes (`realm-entry.ts`); `selector`, the constant
+  // operand, counts them.
+  "js.object.create-realm": declaration("js.object.create-realm", [I32], [EXTERNAL]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
   "js.object.create-type-error": declaration("js.object.create-type-error", [EXTERNAL], [EXTERNAL]),
@@ -221,6 +225,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
   "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
   "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#9450) `target[targetBase + i] = source[sourceBase + i]` for each `i` from a start to an end, whose kind is one of
+  // `TYPED_ARRAY_COPY_END`. Answers 0, with nothing done, for any two values where that is no copy of bytes.
+  "js.object.typed-array-copy": declaration(
+    "js.object.typed-array-copy",
+    [EXTERNAL, EXTERNAL, FLAGS, FLAGS, FLAGS, FLAGS, I32],
+    [I32],
+  ),
   // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
   "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
   // The Number element at an index of a value that may be a TypedArray, NaN also where there is none, and whether the
@@ -652,12 +663,25 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
   "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
   "js.object.text-address": declaration("js.object.text-address", [EXTERNAL], [FLAGS]),
   "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),
   "js.object.text-to-mailbox": declaration("js.object.text-to-mailbox", [EXTERNAL], []),
+  // (#9157) The host's part in what the program prints (`host-io.ts`).
+  "js.object.host-flush": declaration("js.object.host-flush", [FLAGS], [FLAGS]),
+  "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
+  "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
+  // (#9287) What `process` and `node:fs` of a command ask the system.
+  ...perSystemContract((contract, arity) =>
+    declaration(
+      contract,
+      Array.from({ length: arity }, () => FLAGS),
+      [FLAGS],
+    ),
+  ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

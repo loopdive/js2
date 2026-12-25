@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -128,6 +129,8 @@ function current(tx: PhysicalModuleReservations, pack: NativeStringOwnDescriptor
   if (!owner || owner.tx !== tx) fail("unissued, copied or foreign owner");
   const fields = capture(owner.sourceDependencies);
   if (dependencyKeys.some((key) => fields[key] !== owner.dependencies[key])) fail("substituted dependency");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   const p = prerequisites(tx, owner.dependencies);
   const plan = declareNativeStringOwnDescriptorResources(owner.key, {
     object: p.objects.object.key,

@@ -131,7 +131,6 @@ import {
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
   nativeBuiltinFunctionSingletonBindings,
-  rowsWithoutAttributes,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
@@ -162,7 +161,7 @@ import {
 import {
   ARRAY_ACCESS_ROWS,
   KEY_LIST_ROWS,
-  nativePartialOwnKeyReceivers,
+  nativeRowPartialReceivers,
   type NativeIndexKeys,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
@@ -188,6 +187,8 @@ import { JOIN_STACK_ROWS, type JoinStackDependencies } from "./native-realm-join
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PAGE_ROWS } from "./native-page.js";
 import { TEXT_COPY_ROWS } from "./native-text-copies.js";
+import { SYSTEM_ROWS } from "./native-system-calls.js";
+import { IO_ROWS } from "./native-realm-io.js";
 import { STRING_ROWS } from "./native-string-rows.js";
 import { TIME_ROWS } from "./native-realm-time.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
@@ -292,6 +293,8 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/** The realm's global object, whatever the function's operands. */
+const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
@@ -372,17 +375,16 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-/** `refused`: the partially held rows whose keys the walk cannot visit. */
 function objectIntegrityOperands(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
-  refused: readonly string[],
+  feature: "js.object.set-integrity" | "js.object.test-integrity",
 ) {
   const { kernel } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx, d),
-    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, refused),
+    partialReceivers: nativeRowPartialReceivers(d, kernel, feature),
   };
 }
 function sourceFunctionInit(
@@ -723,9 +725,11 @@ const ROWS = {
       buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },
   ...DATE_ROWS,
+  ...IO_ROWS,
   ...TIME_ROWS,
   ...PAGE_ROWS,
   ...TEXT_COPY_ROWS,
+  ...SYSTEM_ROWS,
   ...MATH_RANDOM_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
@@ -925,17 +929,9 @@ const ROWS = {
   },
   [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
-  "js.object.global-binding-object": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => {
-      const object = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID);
-      if (!object) fail("global binding requires a held global object");
-      return {
-        locals: [],
-        body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
-      };
-    },
-  },
+  "js.object.global-binding-object": { signature: { params: [EXTERNREF], results: [EXTERNREF] }, body: globalObject },
+  // (#8781) `realm-copies.ts` makes one copy of the realm per realm the program makes, each with this entry.
+  "js.object.create-realm": { signature: { params: [I32], results: [EXTERNREF] }, body: globalObject },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
@@ -993,27 +989,18 @@ const ROWS = {
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.set-integrity": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
-    body: (dependencies, tx) => {
-      const { requests, functions } = dependencies.kernel;
-      // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do
-      // not carry their attributes is refused.
-      const fixed = new Set(rowsWithoutAttributes(requests.requirements).map(({ id }) => id));
-      return buildSetIntegrityDefinition({
-        ...objectIntegrityOperands(
-          dependencies,
-          tx,
-          requests.partialOwnKeys.filter((id) => fixed.has(id)),
-        ),
-        preventExtensions: functions.preventExtensions.handle,
-        defineAttributes: functions.defineAttributes.handle,
-      });
-    },
+    body: (dependencies, tx) =>
+      buildSetIntegrityDefinition({
+        ...objectIntegrityOperands(dependencies, tx, "js.object.set-integrity"),
+        preventExtensions: dependencies.kernel.functions.preventExtensions.handle,
+        defineAttributes: dependencies.kernel.functions.defineAttributes.handle,
+      }),
   },
   "js.object.test-integrity": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) =>
       buildTestIntegrityDefinition({
-        ...objectIntegrityOperands(dependencies, tx, dependencies.kernel.requests.partialOwnKeys),
+        ...objectIntegrityOperands(dependencies, tx, "js.object.test-integrity"),
         isExtensible: dependencies.kernel.functions.isExtensible.handle,
       }),
   },

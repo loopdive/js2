@@ -12,6 +12,7 @@ import {
 } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 180_000;
 const PUT = `function put(o, k, v) { o[k] = v; return o; }\n`;
@@ -71,6 +72,16 @@ it.each([
   agreesWithNode(shadowed, true, runnerOptions()),
 );
 
+// `agreesWithNode` runs node's side as a function body, where a `var` makes no property.
+it(
+  "a script's var of such a name is a property of the global object's own",
+  async () =>
+    printsAsNode(`var toString = function () { return "mine"; }, isPrototypeOf = 8;
+print(String(this) + this); print(this.isPrototypeOf + isPrototypeOf);
+print(Object.prototype.hasOwnProperty.call(this, "toString"));`),
+  SLOW,
+);
+
 it("importing or exporting under such a name holds no more than another name does", () => {
   const holds = (entry: string) => {
     const files = { "./entry.ts": entry, "./u.ts": `const toString = 1, a = 1; export { toString, a };` };
@@ -87,7 +98,7 @@ it("importing or exporting under such a name holds no more than another name doe
   expect(holds(`import { a } from "./u.js"; export const x = [a, toString];`)).toBe(true);
 });
 
-it("a name another module declares is not bound here, (#9243) also where a direct eval there may see it", () => {
+it("a name another module declares is not bound here; beside a direct eval the global object is asked", () => {
   const read = (other: string) => {
     const files = { "./entry.ts": `import "./other.js"; hidden;`, "./other.ts": other };
     const ast = analyzeMultiSource(files, "./entry.ts");
