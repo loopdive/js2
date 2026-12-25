@@ -12,6 +12,8 @@ export interface Macro {
 }
 
 const REST = "__VA_ARGS__";
+/** The text of a token that stands beside ## for an argument without tokens. */
+const NOTHING = "";
 const NONE: ReadonlySet<string> = new Set();
 
 /** The macro of the tokens behind `#define`. */
@@ -85,7 +87,9 @@ export class Macros {
       const before = body[index - 1]?.text;
       if (before === "#") return [quoted(own, token)];
       // Beside ## an argument is used as it is written.
-      return before === "##" || body[index + 1]?.text === "##" ? own : this.replaced(own);
+      const isJoined = before === "##" || body[index + 1]?.text === "##";
+      if (isJoined) return own.length ? own : [{ ...token, text: NOTHING }];
+      return this.replaced(own);
     });
   }
 }
@@ -127,9 +131,12 @@ function joined(body: readonly Token[]): readonly Token[] {
       continue;
     }
     result.pop();
-    const { spaced } = left;
-    result.push(...tokensOf(left.text + right.text, left.position.file).map((made) => ({ ...left, ...made, spaced })));
     index++;
+    // GCC and Clang take back the comma of `, ##__VA_ARGS__` where there are no arguments.
+    const spelling = left.text === "," && right.text === NOTHING ? NOTHING : left.text + right.text;
+    const { spaced } = left;
+    if (spelling === NOTHING) result.push({ ...left, text: NOTHING });
+    else result.push(...tokensOf(spelling, left.position.file).map((made) => ({ ...left, ...made, spaced })));
   }
-  return result;
+  return result.filter(({ text }) => text !== NOTHING);
 }

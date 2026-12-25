@@ -6,7 +6,7 @@ import { type Code, type CValue, irTypeOf } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import { lowerCall } from "./lower-call.js";
 import type { FunctionBody } from "./lower-function.js";
-import { addressOf, type Place, read, write } from "./places.js";
+import { addressOf, type AddressedPlace, type Place, read, write } from "./places.js";
 import type { BinaryOperator, ComparisonOperator, Expression, Node } from "./syntax.js";
 import {
   commonType,
@@ -51,11 +51,12 @@ export function lowerExpression(body: FunctionBody, expression: Expression): CVa
       return expression.before ? old : kept;
     }
     case "assign": {
-      const { operator, target, value, position } = expression;
+      const { operator, target, value } = expression;
+      // C leaves the order open. Clang calculates the value before the place.
+      const given = lowerExpression(body, value);
       const place = placeOf(body, target);
-      if (!operator) return write(code, place, lowerExpression(body, value), { position });
-      const old = read(code, place, expression);
-      return write(code, place, calculated(code, operator, old, lowerExpression(body, value), expression), expression);
+      const result = operator ? calculated(code, operator, read(code, place, expression), given, expression) : given;
+      return write(code, place, result, expression);
     }
     case "conditional":
       return lowerConditional(body, expression);
@@ -88,50 +89,54 @@ export function conditionOf(body: FunctionBody, expression: Expression): IrValue
 
 /** Whether the operator only answers zero and one. */
 const isTruth = (expression: Expression): boolean =>
-  expression.kind === "binary" && /^(?:[=!<>]=|[<>]|&&|\|\|)$/.test(expression.operator);
+  expression.kind === "binary" &&
+  (isComparison(expression.operator) || expression.operator === "&&" || expression.operator === "||");
 
 export function placeOf(body: FunctionBody, expression: Expression): Place {
   const { code } = body;
   switch (expression.kind) {
     case "name":
-      return body.find(expression.name, expression);
+      return body.find(expression);
     case "unary":
-      if (expression.operator === "*") return pointedTo(lowerExpression(body, expression.value), expression);
+      if (expression.operator === "*") return pointedTo(body, expression.value, expression);
       break;
     case "index": {
-      const base = lowerExpression(body, expression.base);
+      const { type, address, shared } = pointedTo(body, expression.base, expression);
       const index = lowerExpression(body, expression.index);
-      const { type, address } = pointedTo(base, expression);
       const size = sizeOf(type);
       if (size === undefined) refuse(`the size of ${describe(type)} is not known`, expression);
-      return { type, address: code.moved(address, index, size, "+", expression), offset: 0 };
+      return { type, address: code.moved(address, index, size, "+", expression), offset: 0, shared };
     }
     case "member": {
       const { name, arrow } = expression;
-      const base = arrow
-        ? pointedTo(lowerExpression(body, expression.base), expression)
-        : placeOf(body, expression.base);
+      const base = arrow ? pointedTo(body, expression.base, expression) : placeOf(body, expression.base);
       const member = base.type.kind === "struct" ? memberOf(base.type, name) : undefined;
       if (!member) refuse(`${describe(base.type)} has no member ${name}`, expression);
-      if ("slot" in base) break;
-      return { type: member.type, address: base.address, offset: base.offset + member.offset };
+      if (!("address" in base)) break;
+      const { address, offset, shared } = base;
+      return { type: member.type, address, offset: offset + member.offset, shared: shared || member.shared };
     }
   }
   return refuse("this is no place that has an address or can be assigned", expression);
 }
 
-function pointedTo({ type, id }: CValue, at: Node): Extract<Place, { offset: number }> {
+function pointedTo(body: FunctionBody, base: Expression, at: Node): AddressedPlace {
+  const place = isPlace(base) ? placeOf(body, base) : undefined;
+  const { type, id } = place ? read(body.code, place, base) : lowerExpression(body, base);
   if (type.kind !== "pointer") refuse(`${describe(type)} is not an address`, at);
-  return { type: type.to, address: id, offset: 0 };
+  // The elements of an array lie where the array does.
+  const shared = place !== undefined && "address" in place && place.type.kind === "array" && place.shared;
+  return { type: type.to, address: id, offset: 0, shared };
 }
+
+const isPlace = (expression: Expression): boolean =>
+  /^(?:name|index|member)$/.test(expression.kind) || (expression.kind === "unary" && expression.operator === "*");
 
 /** The expression is translated for its type only. */
 function typeOf(body: FunctionBody, expression: Expression): CType {
   let type!: CType;
   body.code.inside(() => {
-    const isPlace =
-      /^(?:name|index|member)$/.test(expression.kind) || (expression.kind === "unary" && expression.operator === "*");
-    ({ type } = isPlace ? placeOf(body, expression) : lowerExpression(body, expression));
+    ({ type } = isPlace(expression) ? placeOf(body, expression) : lowerExpression(body, expression));
   });
   return type;
 }
@@ -196,9 +201,24 @@ function lowerLogical(body: FunctionBody, { left, right }: Of<"binary">, isAnd: 
   return { type: INT, id: code.builder.emitIfElseValue(conditionOf(body, left), then, orElse, I32) };
 }
 
+/** It costs nothing to have both of two such values and to choose one, and a loop without branches can be made faster. */
+const isAtHand = (body: FunctionBody, value: Expression): boolean =>
+  value.kind === "number" || (value.kind === "name" && !("address" in body.find(value)));
+
 function lowerConditional(body: FunctionBody, expression: Of<"conditional">): CValue {
   const { code } = body;
   const cond = conditionOf(body, expression.condition);
+  if (isAtHand(body, expression.then) && isAtHand(body, expression.else)) {
+    const [then, orElse] = [lowerExpression(body, expression.then), lowerExpression(body, expression.else)];
+    const type = typeOfEither(then.type, orElse.type, expression);
+    if (isScalar(type)) {
+      const [a, b] = [then, orElse].map((value) => code.converted(value, type, expression).id) as [
+        IrValueId,
+        IrValueId,
+      ];
+      return { type, id: code.builder.emitSelect(cond, a, b, irTypeOf(kindOf(type))) };
+    }
+  }
   const arm = (value: Expression): { value: CValue; instrs: IrInstr[] } => {
     let result!: CValue;
     const instrs = code.inside(() => {

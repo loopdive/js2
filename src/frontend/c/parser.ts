@@ -49,9 +49,10 @@ class Parser extends DeclarationParser {
     if (body || !known) this.functions.set(name, { name, type, parameters: parameters!, body, position });
   }
 
-  private body(parameters: readonly Variable[]): Statement {
-    for (const { name } of parameters) this.scope.define(name, "other");
-    return this.statement();
+  private body(parameters: readonly Variable[]): Statement[] {
+    for (const { name, local } of parameters) this.scope.define(name, "other", local);
+    this.expect("{");
+    return this.statementsUntil("}");
   }
 
   private global(variable: Variable): void {

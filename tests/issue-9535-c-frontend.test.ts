@@ -36,7 +36,7 @@ async function run(binary: Uint8Array): Promise<{ status: number; output: string
 }
 const outputOf = async (text: string): Promise<string> => (await run(compile(text))).output;
 
-const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0 };
+const PROGRAMS = { numbers: 4, language: 3, files: 0, print: 0, loops: 0, rules: 0 };
 const hasClang = spawnSync("clang", ["--version"]).status === 0;
 
 describe.each(Object.entries(PROGRAMS))("#9535 %s.c", (name, status) => {
@@ -58,6 +58,7 @@ describe("#9535 the C frontend", () => {
     ["int main() {\n  return missing;\n}", /main\.c:2:10: .*missing/],
     ["int f(int x) { return x; }\nint main() { int (*g)(int) = f; return g(1); }", /main\.c:2:/],
     ["struct s { int a : 3; };\nint main() { return 0; }", /main\.c:1:/],
+    ["int main() { switch (1ll) { default: return 0; } }", /main\.c:1:.*64 bits/],
     ['#include "missing.h"\nint main() { return 0; }', /main\.c:1:.*missing\.h/],
   ])("refuses what it cannot translate, with the place: %s", (source, message) => {
     expect(() => compile(source)).toThrow(message);

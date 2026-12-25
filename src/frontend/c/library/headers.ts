@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The headers of the C library. They declare what `library.ts` defines, and some functions that it does not have. */
+import { INSTRUCTIONS, INTRINSICS_OF_ONE, ROUNDINGS } from "./math-names.js";
 
 const NULL = "#define NULL ((void *)0)";
 const FILE_TYPES = `
@@ -195,30 +196,7 @@ void perror(const char *text);
 #define isnan(x) ((x) != (x))
 #define isinf(x) (fabs(x) == HUGE_VAL)
 #define isfinite(x) (fabs(x) < HUGE_VAL)
-${[
-  "sqrt",
-  "fabs",
-  "floor",
-  "ceil",
-  "trunc",
-  "round",
-  "exp",
-  "expm1",
-  "log",
-  "log1p",
-  "log2",
-  "log10",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "sinh",
-  "cosh",
-  "tanh",
-  "cbrt",
-]
+${[...INSTRUCTIONS, ...ROUNDINGS, "round", ...INTRINSICS_OF_ONE]
   .map((name) => `double ${name}(double x); float ${name}f(float x);`)
   .join("\n")}
 ${["pow", "atan2", "fmin", "fmax", "fmod"]

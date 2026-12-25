@@ -46,10 +46,27 @@ function place(type: CType, initializer: Initializer, offset: number, parts: Ini
   return item ? place(type, item.value, offset, parts) : 0;
 }
 
-/** C lets a list leave out the braces of an inner list. */
-function requireBraces(type: CType, { value }: InitializerItem): void {
-  const isInner = type.kind === "array" && !(value.kind === "text" && isCharacters(type));
-  if (isInner && value.kind !== "list") refuse("write the values of an inner array in braces of their own", value);
+/** An item of a list. The later one counts if two name one place. */
+function placeItem(
+  type: CType,
+  { designator, value }: InitializerItem,
+  isOnly: boolean,
+  offset: number,
+  parts: InitializerPart[],
+): void {
+  if (designator !== undefined) {
+    const end = offset + sizeOf(type)!;
+    const others = parts.filter((part) => part.offset < offset || part.offset >= end);
+    parts.splice(0, parts.length, ...others);
+  }
+  const isText = type.kind === "array" && value.kind === "text" && isCharacters(type);
+  const isInner = !isText && (type.kind === "array" || (type.kind === "struct" && value.kind === "number"));
+  if (!isInner || value.kind === "list") place(type, value, offset, parts);
+  // `{0}`: the number belongs to the first thing in there that is one.
+  else if (isOnly && value.kind === "number")
+    place(type, { kind: "list", items: [{ value }], position: value.position }, offset, parts);
+  // C lets a list leave out the braces of an inner list.
+  else refuse("write the values of an inner array or struct in braces of their own", value);
 }
 
 function placeElements(type: ArrayType, { items }: InitializerList, start: number, parts: InitializerPart[]): number {
@@ -59,8 +76,7 @@ function placeElements(type: ArrayType, { items }: InitializerList, start: numbe
     if (typeof item.designator === "string") refuse(`an array has no member ${item.designator}`, item.value);
     index = item.designator ?? index;
     if (index >= (type.length ?? Infinity)) refuse(`${describe(type)} has no element ${index}`, item.value);
-    requireBraces(type.of, item);
-    place(type.of, item.value, start + index * size, parts);
+    placeItem(type.of, item, items.length === 1, start + index * size, parts);
     length = Math.max(length, ++index);
   }
   return length;
@@ -74,15 +90,8 @@ function placeMembers(type: StructType, { items }: InitializerList, start: numbe
     const named = typeof designator === "string" ? memberOf(type, designator) : undefined;
     if (named) next = members.findIndex(({ offset }) => offset === named.offset);
     const member = designator === undefined ? members[next] : named;
-    // `{0}` for a struct whose first member is a struct or an array.
     if (!member) refuse(`${describe(type)} has no member ${designator ?? `number ${next + 1}`}`, item.value);
-    const inner = member.type.kind === "struct" || member.type.kind === "array";
-    if (inner && item.value.kind === "number")
-      place(member.type, { ...item.value, kind: "list", items: [{ value: item.value }] }, start + member.offset, parts);
-    else {
-      requireBraces(member.type, item);
-      place(member.type, item.value, start + member.offset, parts);
-    }
+    placeItem(member.type, item, items.length === 1, start + member.offset, parts);
     next++;
   }
   return 1;

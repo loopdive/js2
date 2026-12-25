@@ -12,13 +12,18 @@ type Meaning =
   | "other";
 
 export class Scope {
-  private readonly names = new Map<string, Meaning>();
+  private readonly names = new Map<string, { readonly meaning: Meaning; readonly local: string | undefined }>();
   private readonly structs = new Map<string, StructType>();
 
   constructor(readonly outer?: Scope) {}
 
-  define(name: string, meaning: Meaning): void {
-    this.names.set(name, meaning);
+  /** `local`: that of the variable of a function. */
+  define(name: string, meaning: Meaning, local?: string): void {
+    this.names.set(name, { meaning, local });
+  }
+
+  local(name: string): string | undefined {
+    return this.known(name)?.local;
   }
 
   type(name: string): CType | undefined {
@@ -50,6 +55,10 @@ export class Scope {
   }
 
   private meaning(name: string): Meaning | undefined {
-    return this.names.get(name) ?? this.outer?.meaning(name);
+    return this.known(name)?.meaning;
+  }
+
+  private known(name: string): ReturnType<Scope["names"]["get"]> {
+    return this.names.get(name) ?? this.outer?.known(name);
   }
 }
