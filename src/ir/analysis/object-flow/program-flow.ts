@@ -44,6 +44,7 @@ import {
   type Key,
   type Shape,
   SYMBOL,
+  UNSPELLED,
 } from "./objects.js";
 import { Outside } from "./outside.js";
 
@@ -51,7 +52,13 @@ import { Outside } from "./outside.js";
 const CALLED_UNSEEN: ReadonlySet<Key> = new Set([...CONVERSIONS, "toJSON", "then", "exec", SYMBOL]);
 
 /** Objects that the code itself creates, and not each call of what it creates. */
-const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal", "created", HEIR]);
+const MADE_ONCE: ReadonlySet<string> = new Set(["function", "prototype", "literal", HEIR]);
+
+/** Objects that a built-in function makes, once where the code calls only that one. */
+const MADE_BY: ReadonlyMap<string, string> = new Map([
+  ["created", "Object.create"],
+  ["new", "Object"],
+]);
 
 const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
 
@@ -130,10 +137,11 @@ export class ProgramFlow implements Machine {
   /** What calls a function can still grow, so the answer is found when it is asked for. */
   #onlyOne(at: ts.Node | string, role: string): () => boolean {
     if (typeof at === "string") return () => true;
-    if (!MADE_ONCE.has(role)) return () => false;
+    const maker = MADE_BY.get(role);
+    if (!maker && !MADE_ONCE.has(role)) return () => false;
     const { contexts, functions } = this;
     const { current } = contexts;
-    const isMadeAtOnce = (): boolean => role !== "created" || functions.isOnlyCallee(at, "Object.create");
+    const isMadeAtOnce = (): boolean => !maker || functions.isOnlyCallee(at, maker);
     return () => isMadeAtOnce() && contexts.within(current, () => contexts.isOnlyOne(at, functions.isRunOnce));
   }
 
@@ -181,10 +189,10 @@ export class ProgramFlow implements Machine {
       if (type === "undefined" || type === "null") continue;
       if (key === "__proto__") {
         found.add(this.#above(type, at));
-        if (typeof type !== "string" && !type.names()) found.add(open("property whose name is not spelled", at));
+        if (typeof type !== "string" && !type.names()) found.add(open(UNSPELLED.read, at));
         continue;
       }
-      if (typeof type !== "string" && typeof key !== "string") type.list("property whose name is not spelled", at);
+      if (typeof type !== "string" && typeof key !== "string") type.list(UNSPELLED.read, at);
       if (key === ANY && this.audit?.canLeadAway(key)) found.add(this.#above(type, at));
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
@@ -220,8 +228,7 @@ export class ProgramFlow implements Machine {
     if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value, key);
     if (NUMBERS.has(key)) this.conversions.add(value);
     for (const object of this.outside.changed(into, key)) {
-      if (typeof key !== "string" || key === "__proto__")
-        object.list("store under a name that is not spelled", this.source);
+      if (typeof key !== "string" || key === "__proto__") object.list(UNSPELLED.store, this.source);
       const self = into.types.has(object) ? only(object) : openPart(into);
       // An object without a prototype takes `__proto__` for any other key.
       const isPrototype =

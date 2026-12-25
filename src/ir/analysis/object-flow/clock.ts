@@ -68,6 +68,9 @@ export class Clock {
   }
 }
 
+/** Whether `statement` at the top of the file stores at `moment`, itself and not a function that it calls. */
+export const isStoredBy = (statement: ts.Node, moment: number): boolean => moment === statement.pos + LAST;
+
 /** The statement at the top of the file that `node` is part of. */
 export const topStatementOf = (node: ts.Node): ts.Node =>
   api.findAncestor(node, ({ parent }) => api.isSourceFile(parent))!;

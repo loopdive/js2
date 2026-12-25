@@ -599,7 +599,7 @@ function constructSealed(
 export function lowerSealedCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId | undefined {
   return cx.sealedSites?.call(expr, cx.builder, {
     value: (source) => functionObjectDynamicValue(cx.lowerExpression(source), source, cx),
-    readMethod: (access, receiver) => void dynamicMemberRead(access, receiver, cx),
+    readMethod: (key, receiver) => void namedMemberRead(cx.builder, receiver, key),
     throwNotCallable: () => throwRealmError("%TypeError%", "Value is not callable", cx.builder),
   });
 }
@@ -628,13 +628,11 @@ export function dynamicMemberRead(
   cx: FunctionObjectLoweringHost,
 ): IrValueId {
   const sealed = cx.sealedSites?.member(access);
-  if (sealed) return sealed.readDynamic(cx.builder, receiver);
-  return ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  if (ts.isPropertyAccessExpression(access))
+    return sealed ? sealed.readDynamic(cx.builder, receiver) : namedMemberRead(cx.builder, receiver, access.name.text);
+  const { argumentExpression } = access;
+  const key = functionObjectDynamicValue(cx.lowerExpression(argumentExpression), argumentExpression, cx);
+  return sealed ? sealed.readDynamic(cx.builder, receiver, key) : cx.builder.emitDynMemberGet(receiver, key);
 }
 
 export function lowerFunctionObjectMemberCall(
@@ -664,9 +662,9 @@ export function lowerDynamicMemberCall(
     "optional/spread function-object member call is unsupported",
     cx,
   );
-  const receiver = createsFunctionObjects(cx)
-    ? functionObjectDynamicValue(lowerReceiver(), access.expression, cx)
-    : lowerReceiver();
+  const receiver = cx.builder.made(
+    createsFunctionObjects(cx) ? functionObjectDynamicValue(lowerReceiver(), access.expression, cx) : lowerReceiver(),
+  );
   const readCallee = () => dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(readCallee(), receiver, expr.arguments, notCallable("Value is not callable"), cx);

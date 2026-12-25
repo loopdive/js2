@@ -938,6 +938,22 @@ test("explicit unavailable status suppresses an older IR score instead of servin
     false,
     ["test262-standalone-ir-status.json"],
   ));
+test("the Temporal library is compiled for a full standalone run, and no shard depends on it (#9413)", () => {
+  const start = workflow.indexOf("  compile-realm-library:");
+  const library = workflow.slice(start, workflow.indexOf("  test262-ir-measurement-shard:"));
+  const shard = workflow.slice(start + library.length, workflow.indexOf("  merge-ir-measurement:"));
+  // Without `needs:` and without the queue's events it is skipped before a shard of the queue could wait.
+  assert.doesNotMatch(library, /needs:|merge_group|'push'/);
+  assert.match(library, /measurement_target != 'linear'/);
+  assert.match(library, /\n {4}continue-on-error: true\n/);
+  assert.match(library, /timeout-minutes: 10\n/);
+  const fetch = shard.slice(shard.indexOf("- name: Fetch the Temporal library"), shard.indexOf("- name: Take the"));
+  assert.match(fetch, /continue-on-error: true/);
+  const take = shard.slice(shard.indexOf("- name: Take the Temporal library"), shard.indexOf("- name: Run shard"));
+  assert.match(take, /if node scripts\/check-test262-realm-library\.mjs; then\s+echo "TEST262_REALM_LIBRARY=compiled"/);
+  assert.equal(workflow.split("TEST262_REALM_LIBRARY").length, 2);
+});
+
 test("IR shards keep the actual dynamic full-corpus harness and completion boundary", () => {
   const measurement = workflow.slice(
     workflow.indexOf("  test262-ir-measurement-shard:"),
@@ -948,7 +964,7 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
     block.slice(block.indexOf("      - name: Run shard"), block.indexOf("      - name: Upload shard artifacts")).trim();
   assert.equal(body(measurement), body(legacy));
   // (#8796) The gate is a required check itself, so the shards do not wait for it.
-  assert.match(measurement, /needs: compiler-path-measurement-plan\n/);
+  assert.match(measurement, /needs: \[compiler-path-measurement-plan, compile-realm-library\]\n/);
   assert.doesNotMatch(measurement, /needs\.gate/);
   assert.match(measurement, /TEST262_ORACLE_MODE: honest/);
   assert.match(measurement, /TEST262_PATH_FILTER: ""/);

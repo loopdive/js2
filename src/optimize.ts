@@ -29,6 +29,7 @@ import {
   sourceMapEntries,
   type SourceMapV3,
 } from "./emit/sourcemap.js";
+import { withFullInliningBudget } from "./emit/inlining-budget.js";
 import { emittedFunctionBodies } from "./wasm/code-immediates.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
 import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
@@ -372,10 +373,16 @@ function invalidCliBinaryWarning(validation: EmittedBinaryValidation): string {
  *      which backend produced it or which binaryen version is installed.
  */
 export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeOptions = {}): Promise<OptimizeResult> {
-  const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
-  if (profile !== undefined && contexts !== undefined)
+  if (options.wasmBranchProfile !== undefined && options.wasmBranchContexts !== undefined)
     throw new TypeError("wasmBranchProfile and wasmBranchContexts are mutually exclusive");
-  const result = await optimizeRounds(binary, options);
+  const result = await withBranchHints(await optimizeRounds(binary, options), options);
+  if (!result.optimized || !buildLimits(options.prefer).fillsInliningBudget) return result;
+  const enlarged = withFullInliningBudget(result.binary);
+  return withMovedCode(result, enlarged.binary, enlarged.moved);
+}
+
+async function withBranchHints(result: OptimizeResult, options: OptimizeOptions): Promise<OptimizeResult> {
+  const { wasmBranchProfile: profile, wasmBranchContexts: contexts } = options;
   const withoutProfile = () =>
     options.staticBranchHints && buildLimits(options.prefer).hintsBranches ? withStaticBranchHints(result) : result;
   if (profile === undefined && contexts === undefined) return withoutProfile();
@@ -416,14 +423,20 @@ async function withStaticBranchHints(result: OptimizeResult): Promise<OptimizeRe
   }
 }
 
-/** The hints are a section in front of the code, whose places in the source map move with it. */
-function withHints(result: OptimizeResult, { binary, hints }: { binary: Uint8Array; hints: number }): OptimizeResult {
-  const { sourceMap } = result;
-  const moved = binary.length - result.binary.length;
+/** The hints are a section in front of the code. */
+const withHints = (
+  result: OptimizeResult,
+  { binary, hints }: { binary: Uint8Array; hints: number },
+): OptimizeResult => ({
+  ...withMovedCode(result, binary, binary.length - result.binary.length),
+  branchHints: hints,
+});
+
+/** `result` with a `binary` whose code begins `moved` bytes later, as do its places in the source map. */
+function withMovedCode({ sourceMap, ...result }: OptimizeResult, binary: Uint8Array, moved: number): OptimizeResult {
   return {
     ...result,
     binary,
-    branchHints: hints,
     ...(sourceMap && { sourceMap: JSON.stringify(shiftSourceMap(JSON.parse(sourceMap) as SourceMapV3, moved)) }),
   };
 }

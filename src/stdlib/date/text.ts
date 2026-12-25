@@ -1,11 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8884) The texts of a valid time value, compiled by the compiler itself: `Date.prototype.toString`'s (ECMA-262
- * §21.4.4.41.4) and `toISOString`'s (§21.4.1.32). Local time is UTC, as for every native Date.
+ * §21.4.4.41.4), its parts and `toUTCString`'s (#9406), and `toISOString`'s (§21.4.1.32). Local time is UTC, as for
+ * every native Date.
  */
-import { DATE_MONTH_ABBR, DATE_WEEKDAY_ABBR } from "../../shared/contracts/date-components.js";
-import { F64, INT32, TEXT, TEXT_BUFFER, type LibraryEntry, type LibraryFunction } from "../library-function.js";
-import { code, TEXT_DIGITS, TEXT_FOUR_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET, TEXT_TWO_DIGITS } from "../text.js";
+import { DATE_MONTH_ABBR, DATE_PART_TEXTS, DATE_WEEKDAY_ABBR } from "../../shared/contracts/date-components.js";
+import { F64, I32, INT32, TEXT, TEXT_BUFFER, type LibraryEntry, type LibraryFunction } from "../library-function.js";
+import {
+  code,
+  TEXT_COPY,
+  TEXT_DIGITS,
+  TEXT_FOUR_DIGITS,
+  TEXT_NEW,
+  TEXT_OF,
+  TEXT_SET,
+  TEXT_TWO_DIGITS,
+} from "../text.js";
 import { CIVIL_DATE } from "./calendar.js";
 
 /** Four ASCII characters as the int32 `Date_fourUnits` writes. */
@@ -68,15 +78,17 @@ export function Date_clock(text: unknown, start: number, seconds: number, unit: 
 const ZONE = " GMT+0000 (Coordinated Universal Time)";
 const LONGEST = "Www Mmm DD -YYYYYY HH:mm:ss".length + ZONE.length;
 
-/** `Www Mmm DD YYYY HH:mm:ss GMT+0000 (Coordinated Universal Time)`, the year with a sign if negative and 4 to 6 digits. */
-export const DATE_TEXT: LibraryFunction = {
-  name: "Date_text",
-  params: [F64],
-  result: TEXT,
-  callees: [CIVIL_DATE, CLOCK, FOUR_UNITS, PAIR, TEXT_DIGITS, TEXT_NEW, TEXT_OF, TEXT_SET],
+/**
+ * Stores `Www Mmm DD YYYY HH:mm:ss GMT+0000 (Coordinated Universal Time)` in `text`, the year with a sign if negative
+ * and 4 to 6 digits; answers where the zone starts.
+ */
+const WRITE_DATE: LibraryFunction = {
+  name: "Date_write",
+  params: [TEXT_BUFFER, F64],
+  result: INT32,
+  callees: [CIVIL_DATE, CLOCK, FOUR_UNITS, PAIR, TEXT_DIGITS, TEXT_SET],
   source: `
-export function Date_text(time: number) {
-  const text = Text_new(${LONGEST});
+export function Date_write(text: unknown, time: number): number {
   const days = Math.floor(time / 86400000);
   const civil = Date_civilDate(days) | 0;
   const year = civil >> 9;
@@ -97,7 +109,63 @@ export function Date_text(time: number) {
   Date_clock(text, at + 1, (((time - days * 86400000) | 0) / 1000) | 0, 0);
   at = (at + 9) | 0;
 ${[...ZONE].map((unit, i) => `  Text_set(text, at + ${i}, ${code(unit)});`).join("\n")}
-  return Text_of(at + ${ZONE.length}, 0, text);
+  return at;
+}
+`,
+};
+
+/** The whole text `Date_write` stores. */
+export const DATE_TEXT: LibraryFunction = {
+  name: "Date_text",
+  params: [F64],
+  result: TEXT,
+  callees: [TEXT_NEW, TEXT_OF, WRITE_DATE],
+  source: `
+export function Date_text(time: number) {
+  const text = Text_new(${LONGEST});
+  const zone = Date_write(text, time) | 0;
+  return Text_of(zone + ${ZONE.length}, 0, text);
+}
+`,
+};
+
+/** Where the year starts in `Date_write`'s text, and in the UTC text. */
+const YEAR = "Www Mmm DD ".length;
+const UTC_YEAR = "Www, DD Mmm ".length;
+const CLOCK_LENGTH = "HH:mm:ss".length;
+
+/**
+ * (#9406) The text of the method at position `part` of {@link DATE_PART_TEXTS}: the day (§21.4.4.35) or the time of day
+ * (§21.4.4.42) of `Date_write`'s text, or its fields as `Www, DD Mmm YYYY HH:mm:ss GMT` (§21.4.4.43).
+ */
+export const DATE_PART_TEXT: LibraryFunction = {
+  name: "Date_partText",
+  params: [F64, I32],
+  result: TEXT,
+  callees: [TEXT_COPY, TEXT_NEW, TEXT_OF, TEXT_SET, WRITE_DATE],
+  source: `
+export function Date_partText(time: number, part) {
+  const text = Text_new(${LONGEST});
+  const zone = Date_write(text, time) | 0;
+  switch (part) {
+    case ${DATE_PART_TEXTS.indexOf("toDateString")}:
+      return Text_of(zone - ${CLOCK_LENGTH + 1}, 0, text);
+    case ${DATE_PART_TEXTS.indexOf("toTimeString")}:
+      return Text_of(${CLOCK_LENGTH + ZONE.length}, zone - ${CLOCK_LENGTH}, text);
+    default: {
+      const utc = Text_new(${LONGEST});
+      // "Www", ", ", "DD " and "Mmm ".
+      Text_copy(utc, 0, text, 0, 3);
+      Text_set(utc, 3, ${code(",")});
+      Text_set(utc, 4, ${code(" ")});
+      Text_copy(utc, 5, text, 8, 3);
+      Text_copy(utc, 8, text, 4, 4);
+      // From the year on both texts are the same, up to the " GMT" the zone starts with.
+      const rest = (zone + ${" GMT".length - YEAR}) | 0;
+      Text_copy(utc, ${UTC_YEAR}, text, ${YEAR}, rest);
+      return Text_of(rest + ${UTC_YEAR}, 0, utc);
+    }
+  }
 }
 `,
 };

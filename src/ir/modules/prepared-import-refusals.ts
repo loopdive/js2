@@ -312,8 +312,6 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
     else if (isImportMeta(node)) refuseImportMeta(input, node);
-    else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "")
-      refuse(input, node, "`new import.meta…`: TypeScript reads no callee there; write `new (import.meta.X)()`");
     else if (isImportCall(node))
       imports.sitesOf
         .get(node.getSourceFile())

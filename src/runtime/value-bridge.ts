@@ -8,6 +8,7 @@ import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint
 import { hostError } from "./thrown-value.js";
 import {
   isValueBridgeName,
+  TEXT_PACK,
   TYPED_ARRAY_NAMES,
   VALUE_BRIDGE_PREFIX,
   VALUE_BRIDGE_WRAPPER,
@@ -40,18 +41,31 @@ function passedCount(args: readonly unknown[]): number {
   return count;
 }
 
+/** How many code units become a string at once: a multiple of `TEXT_PACK` that fits into one call's arguments. */
+const TEXT_CHUNK = 1024 * TEXT_PACK;
+
 class ValueBridge {
   private pending: PendingPromise[] = [];
 
-  constructor(private readonly exports: Exports) {}
+  /** Whether a call carries `TEXT_PACK` code units of a string, as on the IR path. */
+  private readonly packsText: boolean;
+
+  constructor(private readonly exports: Exports) {
+    this.packsText = this.helper("text_pack") !== undefined;
+  }
+
+  /** An export of the bridge; the module has only those that its source needs. */
+  private helper(name: string): Function | undefined {
+    return this.exports[VALUE_BRIDGE_PREFIX + name];
+  }
 
   private invoke(name: string, ...args: unknown[]): any {
-    return this.exports[VALUE_BRIDGE_PREFIX + name](...args);
+    return this.helper(name)!(...args);
   }
 
   /** A value of a built-in the module's source never names has no builder there. */
   private build(name: string, value: unknown, ...args: unknown[]): any {
-    if (typeof this.exports[VALUE_BRIDGE_PREFIX + name] !== "function") {
+    if (!this.helper(name)) {
       throw new TypeError(`This Wasm module cannot take a ${typeName(value)}: its source does not use that type`);
     }
     return this.invoke(name, ...args);
@@ -89,7 +103,7 @@ class ValueBridge {
       return code(...args);
     } catch (error) {
       // Only that path's bridge runs the module's jobs.
-      const onIrPath = `${VALUE_BRIDGE_PREFIX}run_jobs` in this.exports;
+      const onIrPath = this.helper("run_jobs") !== undefined;
       if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
       throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
     }
@@ -113,8 +127,19 @@ class ValueBridge {
   }
 
   private openText(text: string): void {
-    this.invoke("text_start");
-    for (let index = 0; index < text.length; index++) this.invoke("text_push", text.charCodeAt(index));
+    this.invoke("text_start", text.length);
+    if (!this.packsText) {
+      for (let index = 0; index < text.length; index++) this.invoke("text_push", text.charCodeAt(index));
+      return;
+    }
+    const put = this.helper("text_put")!;
+    const putPack = this.helper("text_put_pack")!;
+    let index = 0;
+    for (; index + TEXT_PACK <= text.length; index += TEXT_PACK) {
+      const second = text.charCodeAt(index + 1) + text.charCodeAt(index + 2) * 65536;
+      putPack(index, text.charCodeAt(index) + second * 65536);
+    }
+    for (; index < text.length; index++) put(index, text.charCodeAt(index));
   }
 
   private toModule(value: unknown, seen: Map<object, Handle>): Handle {
@@ -182,13 +207,31 @@ class ValueBridge {
 
   private text(handle: Handle): string {
     const length = this.invoke("text_open", handle) as number;
-    const units: number[] = [];
     let text = "";
-    for (let index = 0; index < length; index++) {
-      units.push(this.invoke("text_unit", index));
-      if (units.length === 4096) text += String.fromCharCode(...units.splice(0));
+    for (let start = 0; start < length; start += TEXT_CHUNK) {
+      text += String.fromCharCode(...this.units(start, Math.min(length - start, TEXT_CHUNK)));
     }
-    return text + String.fromCharCode(...units);
+    return text;
+  }
+
+  /** `count` code units of the open text from `start` on. */
+  private units(start: number, count: number): number[] {
+    const units = new Array<number>(count);
+    let index = 0;
+    if (this.packsText) {
+      const packAt = this.helper("text_pack")!;
+      for (; index + TEXT_PACK <= count; index += TEXT_PACK) {
+        const pack = packAt(start + index) as number;
+        const rest = pack / 65536;
+        units[index] = pack & 0xffff;
+        units[index + 1] = rest & 0xffff;
+        // `| 0` keeps the array one of small integers, which becomes a string twice as fast.
+        units[index + 2] = (rest / 65536) | 0;
+      }
+    }
+    const unitAt = this.helper("text_unit")!;
+    for (; index < count; index++) units[index] = unitAt(start + index);
+    return units;
   }
 
   private elements(handle: Handle, seen: Map<Handle, unknown>, into: unknown[] = []): unknown[] {
@@ -255,7 +298,7 @@ class ValueBridge {
   }
 
   private typedArray(handle: Handle, seen: Map<Handle, unknown>): unknown {
-    const name = this.exports[`${VALUE_BRIDGE_PREFIX}view_name`]?.(handle);
+    const name = this.helper("view_name")?.(handle);
     return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.text(name));
   }
 
@@ -294,7 +337,7 @@ class ValueBridge {
 
   /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
-    const release = this.exports[`${VALUE_BRIDGE_PREFIX}release`];
+    const release = this.helper("release");
     if (!release) return;
     const kept = this.pending.map(({ state }) => (state as number) + 1);
     release(Math.max(0, ...kept));
@@ -303,7 +346,7 @@ class ValueBridge {
   /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for. */
   checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
-    const jobs = this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`];
+    const jobs = this.helper("run_jobs");
     if (jobs) this.run(jobs);
     if (this.pending.length > 0) queueMicrotask(() => this.settle());
   }

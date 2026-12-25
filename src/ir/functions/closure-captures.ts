@@ -10,6 +10,8 @@ import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/as
 import type { Encoding } from "../analysis/encoding.js";
 import { storesBinding, writtenOutside } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import type { SlotStorage } from "../classes/sealed-shapes.js";
+import { valueType } from "../classes/sealed-values.js";
 import { classRecordName } from "../classes/class-record.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -43,6 +45,7 @@ export function heldType(binding: ScopeBinding): IrType | undefined {
   if (binding.kind === "slot") return binding.asType ?? binding.type;
   if (binding.kind === "mappedParameter") return binding.type;
   if (binding.kind !== "local") return undefined;
+  if (binding.content) return valueType(binding.content);
   return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
 }
 
@@ -315,6 +318,8 @@ export interface NestedCapture {
   readonly type: IrType;
   readonly mutable: boolean;
   readonly outerValue: IrValueId;
+  /** (#9115) How the cell of a mutable capture holds its values. */
+  readonly content?: SlotStorage;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
   readonly mappedParameter?: true;
   /** (#8477) The cell that says whether the binding of the capture before this one, of the same name, is initialized. */
@@ -325,7 +330,13 @@ export interface NestedCapture {
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
   | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
-  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType; readonly entry?: EntryCell }
+  | {
+      readonly kind: "local";
+      readonly value: IrValueId;
+      readonly type: IrType;
+      readonly content?: SlotStorage;
+      readonly entry?: EntryCell;
+    }
   | {
       readonly kind: "withField";
       readonly receiver: IrValueId;
@@ -490,6 +501,7 @@ function codeCaptures(
       type: logicalType,
       mutable: isMutable,
       outerValue: binding.value,
+      ...(binding.content && { content: binding.content }),
     });
     const initialized = binding.entry?.initialized;
     if (initialized !== undefined) {
@@ -574,7 +586,7 @@ export function bindCapture(
   if (cap.mappedParameter) scope.set(cap.name, { kind: "mappedParameter", cell: value, type: irDynamic() });
   else if (cap.withField) scope.set(cap.name, { kind: "withField", receiver: value, ...cap.withField });
   else if (cap.initialized) bindInitializedCell(cap.name, value, scope);
-  else scope.set(cap.name, { kind: "local", value, type });
+  else scope.set(cap.name, { kind: "local", value, type, ...(cap.content && { content: cap.content }) });
 }
 
 /** Bind each captured field of a lifted closure before installing its own arguments binding. */
