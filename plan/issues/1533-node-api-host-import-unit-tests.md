@@ -1,9 +1,10 @@
 ---
 id: 1533
 title: "test: Node.js API host import unit tests (fs, crypto, process, console)"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-05-20
-updated: 2026-06-19
+updated: 2026-12-25
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -54,3 +55,7 @@ Compile each snippet with `compile(src, { fileName: 'test.ts', allowFs: true })`
 ## Frontmatter reconcile (2026-06-12)
 
 Was `in-progress` with no open PR, no active agent, and no Suspended Work section (session died sprints 42-52). Reset to `ready` during the sprint-62 issue review; re-validate against current main before claiming (#2148).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

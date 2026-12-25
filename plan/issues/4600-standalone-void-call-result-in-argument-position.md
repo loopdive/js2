@@ -1,10 +1,11 @@
 ---
 id: 4600
 title: "STANDALONE: a void-typed call result in ARGUMENT position arrives as a branded i32 zero — `typeof` reads \"boolean\", it stringifies \"0\", and `x === 0` is true"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-21
-updated: 2026-08-21
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -56,3 +57,7 @@ is the remaining static-call-path half.
 - The three rows pass, `target=standalone`.
 - GC-lane suites relative to the merge base (call-path type mapping is as
   lane-shared as it gets) + the 551-row guard.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4600.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

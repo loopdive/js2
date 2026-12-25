@@ -76,9 +76,11 @@ function mayStandInProgram(
   rewrite: EvalRewrite,
 ): boolean {
   const program = call.getSourceFile();
+  const { runsScript, isHostsEval } = rewrite.facts;
   // Whether a text other than a further Script's names `name`: an `eval` may declare it, too.
   const evalNames = (node: ts.Node, name: string): boolean =>
-    !(ts.isCallExpression(node) && rewrite.facts.runsScript(node)) &&
+    !(ts.isCallExpression(node) && runsScript(node)) &&
+    !isHostsEval(node) &&
     (codeMayName(node, name, program) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
   return (
     meansTheSameInCaller(call, site, rewrite) &&
@@ -87,7 +89,8 @@ function mayStandInProgram(
     ts.isSourceFile(call.parent.parent) &&
     scriptGlobalDeclarations(site.script.sourceFile).names.length === 0 &&
     lexical.every(
-      (name) => !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name) && !evalNames(program, name),
+      (name) =>
+        !realmGlobalMayHold(name) && namedOnlyAfter(program, call, name, isHostsEval) && !evalNames(program, name),
     )
   );
 }

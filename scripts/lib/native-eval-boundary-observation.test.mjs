@@ -56,7 +56,7 @@ const makeReader = (
     {
       readThrownValue,
       currentLinkedPeers: peers.map((peer) => rendering(render, { exports: peer })),
-      currentAbortBodies: [],
+      currentAborts: {},
       boundaryObservation,
     },
   );

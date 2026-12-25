@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Document pipeline</title>
+<meta name="claude:search" content="A working document pipeline built from WebAssembly modules and web components. A person picks or edits a sample invoice, rearranges the steps in an editor or in the JSON file, and sees the checked result. White page with three columns: document, pipeline, result.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap">
+<style>
+:root { color-scheme: light dark; --paper: light-dark(#fff, #10191e); --ink: light-dark(#121212, #f1f4f5);
+  --soft: light-dark(#4c565b, #a9b7bd); --line: light-dark(#a9b8bf, #4a5b64); --panel: light-dark(#e3ecf0, #1d2b33);
+  --slate: light-dark(#2e6f8e, #7fc0de); --on-slate: light-dark(#fff, #10191e);
+  --red: light-dark(#c60d06, #ff8a80); --on-red: light-dark(#fff, #10191e);
+  --display: "Source Serif 4", Georgia, serif; }
+:root[data-theme=light] { color-scheme: light } :root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 Inter, system-ui, sans-serif; overflow-x: clip }
+header, main, footer { max-width: 1240px; margin: auto; padding: 0 max(4vw, 16px) }
+body { border-top: 10px solid var(--red) }
+header { padding-top: 2rem }
+h1, h2 { font-family: var(--display); font-weight: 600; margin: 0 }
+h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.05 }
+header p { max-width: 65ch; margin: .75rem 0 1.75rem }
+h2 { font-size: 1.25rem; line-height: 1.2; margin-bottom: .75rem }
+main { display: grid; gap: 2rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-items: start }
+#results { display: grid; gap: 1rem }
+.note { margin: 0; padding: 1rem; background: var(--panel); border-radius: 4px; overflow-wrap: anywhere }
+footer { padding-block: 2.5rem 3rem }
+footer p { max-width: 70ch }
+textarea { width: 100%; padding: .75rem; font: 400 1rem/1.45 ui-monospace, monospace; color: inherit; background: var(--paper);
+  border: 1px solid var(--line); border-radius: 4px; resize: vertical }
+textarea:focus-visible { outline: 3px solid var(--slate) }
+#application-problem { color: var(--red); font-weight: 600; min-height: 1.6em; margin: .25rem 0 }
+</style>
+</head>
+<body>
+<header>
+  <h1>Document pipeline</h1>
+  <p>Each step is a WebAssembly module without a single import: it can reach no network, no file and no model. A step that
+    needs a model hands its question to the page. Move the steps, or add “nosy” and “endless” to see what a stranger’s
+    module can do. The documents and the model’s answers are made up; no model is asked here.</p>
+</header>
+<main>
+  <document-source></document-source>
+  <pipeline-editor></pipeline-editor>
+  <section aria-live="polite"><h2>Result</h2><div id="results"></div></section>
+</main>
+<footer>
+  <h2><label for="application">The same application as a file</label></h2>
+  <p>The editor writes this file, and an agent can write it as well. Both changes pass the same check. Swap the entries of
+    “views” to change what the result is shown with.</p>
+  <textarea id="application" rows="22" spellcheck="false"></textarea>
+  <p id="application-problem" role="status"></p>
+</footer>
+<script type="module" src="page.js"></script>
+</body>
+</html>

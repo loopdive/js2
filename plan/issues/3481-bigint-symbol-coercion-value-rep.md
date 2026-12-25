@@ -1,7 +1,8 @@
 ---
 id: 3481
 title: "bigint/symbol coercion: value-substrate ToPrimitive/ToNumeric fidelity (host ~164 fails) — architect-spec hand-off"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/opus-3481
 created: 2026-07-20
 priority: medium
@@ -1638,3 +1639,7 @@ empty-array case (no element to coerce) and the standalone zero-import floor.
 Of the original 18-row cluster, **2 rows now pass**; 11 more have had their
 Symbol coercion cause removed across #5174 and this slice and are blocked on
 named, attributable defects elsewhere.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-29. The open points above are unchanged.

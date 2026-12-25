@@ -1,10 +1,11 @@
 ---
 id: 7767
 title: "Reuse proven Number payloads in Prepared relational comparisons"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: easy
@@ -50,3 +51,7 @@ using a noncommutative operator. Integration controls exercised coercion and
 BigInt fallback. A targeted replay of 20 original Test262 files gave 16 passes
 and four matching compile errors on both builds. The full-parser timings
 describe the integration build. This targeted replay gives no new edition score.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7805 (`3feb07b4a3`, 2026-12-04).

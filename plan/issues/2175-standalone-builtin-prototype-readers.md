@@ -1,12 +1,12 @@
 ---
 id: 2175
 title: "architect spec: standalone builtin-prototype object representation + native-method-closure dispatch"
-status: in-progress
+status: ready
 model: fable
 fable_role: spec
 sprint: current
 created: 2026-06-16
-updated: 2026-09-01
+updated: 2026-12-25
 priority: high
 feasibility: hard
 model: fable
@@ -4456,3 +4456,7 @@ fresh-fetch and re-merge if upstream advances, re-audit the exact eight-path
 range, and publish one ready non-draft PR from `ttraenkler/js2` to
 `loopdive/js2:main`. User authorization is recorded above; no GitHub issue was
 created.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-09-01. The open points above are unchanged.
