@@ -126,7 +126,8 @@ function annotationsOf(source: ts.SourceFile): Map<string, ts.TypeNode> {
   const annotations = new Map<string, ts.TypeNode>();
   const visit = (node: ts.Node): void => {
     const type = api.isFunctionLike(node) || (isBinding(node) && !api.isBindingElement(node)) ? node.type : undefined;
-    if (type) annotations.set(annotationKey(node), type);
+    // `withDeclaredNumbers` declares a parameter at an empty place.
+    if (type && type.end > type.pos) annotations.set(annotationKey(node), type);
     api.forEachChild(node, visit);
   };
   visit(source);

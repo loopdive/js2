@@ -7,6 +7,7 @@
  */
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, markBrand } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
@@ -245,9 +246,9 @@ function generatorOr(
 
 /**
  * (#8167) `js.object.link-constructor-heritage(closure, heritage)`: ClassDefinitionEvaluation's link of a derived
- * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13): the closure's bag becomes a
- * `$DerivedConstructorBag` of the same own properties that holds the heritage as the closure's [[Prototype]]. (#8368)
- * Where the realm keeps source texts (`sourceBag`), it holds the closure's too, or null.
+ * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13), or (#9020) `Object.setPrototypeOf`'s
+ * of any source function: the closure's bag becomes a `$DerivedConstructorBag` of the same own properties that
+ * holds the new prototype. (#8368) Where the realm keeps source texts (`sourceBag`), it holds the closure's too, or null.
  */
 export function buildLinkConstructorHeritageDefinition(
   kernel: BuiltinFunctionPrototypeOperands,
@@ -278,7 +279,7 @@ export function buildLinkConstructorHeritageDefinition(
   };
 }
 
-/** The source text of the bag in local `bag`, or null: a class, a method or a bound function has none. */
+/** The source text of the bag in local `bag`, or null where it was created without one. */
 const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, bag: number): NeutralInstr[] => [
   get(bag),
   { op: "object.is", type: sourceBag },
@@ -290,7 +291,7 @@ const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, b
       { op: "object.as", type: sourceBag },
       { op: "record.get", type: sourceBag, field: kernel.firstSlot },
     ],
-    else: [{ op: "value.null" }],
+    else: linkedText(kernel, [get(bag)], [{ op: "value.null" }]),
   },
 ];
 
@@ -301,5 +302,32 @@ export function buildSourceFunctionIsConstructorDefinition(
   return {
     locals: [],
     body: [...isConstructorBit(kernel, [get(0), { op: "call", funcIdx: kernel.bag }])],
+  };
+}
+
+/** (#9020) `js.object.owns-read-only(object, key) -> i32`: whether an own property `key` is there and not writable. */
+export function buildOwnsReadOnlyDefinition(kernel: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const entry = 2;
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: kernel.entryTypeIdx } }],
+    body: [
+      get(0),
+      get(1),
+      { op: "call", funcIdx: kernel.findOwn },
+      { op: "local.tee", index: entry },
+      { op: "object.is_null" },
+      {
+        op: "if",
+        blockType: I32_RESULT,
+        then: [{ op: "i32.const", value: 0 }],
+        else: [
+          get(entry),
+          { op: "record.get", type: kernel.entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
+          { op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.writable },
+          { op: "i32.and" },
+          { op: "i32.eqz" },
+        ],
+      },
+    ],
   };
 }

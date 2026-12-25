@@ -38,12 +38,8 @@ import type { ConsumerReservation } from "./program-consumer.js";
 import type { AsyncFrameSetup } from "../program/async-frame-setup.js";
 import type { PreparedHostAsyncFramePlan } from "../program/prepared-async-frame-contracts.js";
 import type { FrameAuxiliaries, FrameAuxiliaryKey } from "../program/prepared-async-frame-declarations.js";
-import { PreparedIrProgramInvariantError } from "./program.js";
+import { emissionFailed } from "../program/errors.js";
 import type { PreparedIrFunction } from "../runtime/contracts/prepared.js";
-
-function emissionFailed(detail: string): never {
-  throw new PreparedIrProgramInvariantError("emission-failed", `program emission: ${detail}`);
-}
 
 /** The consumer's resolver maps a frame's struct and auxiliaries join. */
 interface FrameRegistries {

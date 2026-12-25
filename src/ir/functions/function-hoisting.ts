@@ -9,14 +9,16 @@ import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   assignedIdentifier,
+  hasDynamicScope,
   updatedIdentifier,
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
-  isForOfVarHeadList,
+  isStoringVarHeadList,
   isInWithBody,
   isVarDeclarationList,
   namesSimpleCatchParameter,
@@ -302,11 +304,16 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
   return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
-/** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
+/**
+ * The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of a pattern that stores
+ * them, (#8115) a for-of head's or a `with` body's.
+ */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
   if (ts.isIdentifier(node.name)) return [node.name];
-  return isForOfVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
+  return isStoringVarHeadList(node.parent) || isInWithBody(node)
+    ? [...patternLeaves(node.name)].map((leaf) => leaf.name)
+    : [];
 }
 
 /** A `var` declarator with a plain name whose function is `body`'s. */
@@ -450,11 +457,18 @@ export function functionMutations(
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
       if (objectMapped && objectMapped.has(name)) return false;
-      if (!mapped.has(name) && !mutatedLets.has(name)) return false;
+      if (!mapped.has(name) && !(mutatedLets.has(name) && mayBeWritten(parameter, options.checker))) return false;
       const inCell = mapped.has(name) || hoistedBody;
       return !inCell || !options.checker || sharedStorage(parameter, options.checker, options.resolver) === undefined;
     },
   };
+}
+
+/** Whether a write reaches `parameter` itself, not an inner declaration of its name. */
+function mayBeWritten(parameter: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): boolean {
+  const symbol = checker?.getSymbolAtLocation(parameter.name);
+  if (!checker || symbol?.declarations?.length !== 1 || hasDynamicScope(parameter.parent)) return true;
+  return bindingWrites(checker, [parameter.getSourceFile()], symbol).length > 0;
 }
 
 /**

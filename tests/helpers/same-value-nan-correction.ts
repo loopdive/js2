@@ -80,7 +80,10 @@ const strictFamilyHash = "5da61b10098455d89646b7b5503331a30d64e640fd1deac643207f
 const nativeStringHash = "536dffefe6efe2de00f632ba5bf85bea58a69be2ee22615b3f813f326a6a7091";
 // #8417 writes the same dispatch in neutral object operations.
 const neutralHash = "e364cd873fedb36abc1e8e1cfd08ea4901798f284093a99b05fb54c2912c381a";
-const isFamilySource = (source: string) => [strictFamilyHash, nativeStringHash, neutralHash].includes(hash(source));
+// #7682 adds the small-integer boxes and the identity of the ordinary object roots.
+const smallIntegerHash = "46414f3c51287ab488399c188085fa01ec6ad527e6c674429e4250fb6c9ea0d0";
+const isFamilySource = (source: string) =>
+  [strictFamilyHash, nativeStringHash, neutralHash, smallIntegerHash].includes(hash(source));
 /** Authenticate the new source before loading the immutable input of the older fold replay. */
 export function beforeFirstOperandStrictEquality(source: string): string {
   if (!isFamilySource(source)) throw Error("strict-equality family source mismatch");

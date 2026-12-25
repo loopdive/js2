@@ -32,6 +32,7 @@ import { effectsOf } from "./effects.js";
 import { slotTestsOf, type SlotTest } from "./slot-tests.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
+export const isIrLoop = (instr: IrInstr): instr is IrLoop => instr.kind === "for.loop" || instr.kind === "while.loop";
 
 /** Where a slot gets a value. */
 export type SlotValue =
@@ -213,14 +214,18 @@ function fork(state: State): State {
 /** The state where every reachable input may have been taken. */
 function join(states: readonly State[]): State {
   const live = states.filter((state): state is SlotDef[] => state !== null);
-  if (live.length === 0) return null;
-  return live[0]!.map((def, slot) => {
-    const inputs = live.map((state) => state[slot]!);
-    if (inputs.every((input) => input === def)) return def;
-    const value = unguarded(def);
-    if (inputs.some((input) => unguarded(input) !== value)) return { kind: "merge", inputs };
-    return inputs.reduce(sharedDef);
-  });
+  if (live.length < 2) return live[0] ?? null;
+  // Most slots have one definition on all ways, so only the others cost more than a look (a function can have
+  // thousands of slots and of branches).
+  return live[0]!.map((def, slot) =>
+    live.every((state) => state[slot] === def) ? def : joinDefs(live.map((state) => state[slot]!)),
+  );
+}
+
+function joinDefs(inputs: readonly SlotDef[]): SlotDef {
+  const value = unguarded(inputs[0]!);
+  if (inputs.some((input) => unguarded(input) !== value)) return { kind: "merge", inputs };
+  return inputs.reduce(sharedDef);
 }
 
 /** Of two definitions of one value, what both have in front of the branch that they part at. */

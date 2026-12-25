@@ -3,7 +3,9 @@
  * (#8565) The operations explicit resource management runs on its resources, whoever holds them. The resources of a
  * DisposeCapability are a list linked from the last one added, `null` when empty: a resource is an argument vector
  * `[method, this, previous, ...arguments]`, `previous` the resources before it. {@link addDisposableResource} adds a
- * value's own `@@dispose`, {@link resource} any other call; {@link disposeResources} calls each alike.
+ * value's own `@@dispose`, {@link callResource} any other call; {@link disposeResources} calls each alike. An
+ * async capability's ({@link addAsyncDisposableResource}, {@link asyncCallResource}) are disposed by a frame
+ * (`async/async-disposal.ts`).
  */
 import { RESOURCE } from "../../shared/contracts/dynamic-disposal-helper.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -27,15 +29,36 @@ export const noResources = (result: IrValueId): IrInstr => ({
   resultType: CARRIER,
 });
 
-/** `previous` with the resource on top whose disposal calls `method` on `self` with `args`. */
-export const resource = (
+/** The resources `previous` with one more on top, into `result`. */
+export type ResourceOn = (previous: IrValueId, result: IrValueId) => IrInstr[];
+
+/** The resource whose disposal calls `method` on `self` with `args`. */
+export type CallResource = (
   b: ObjectStaticBuilders,
-  previous: IrValueId,
   method: IrValueId,
   self: IrValueId,
   args: readonly IrValueId[],
-  result: IrValueId,
-): IrInstr[] => vectorOf(b, [method, self, previous, ...args], result);
+) => ResourceOn;
+
+export const callResource: CallResource = (b, method, self, args) => (previous, result) =>
+  vectorOf(b, [method, self, previous, ...args], result);
+
+/** (#8898) {@link callResource} whose disposal awaits the call's answer. */
+export const asyncCallResource: CallResource = (b, method, self, args) => (previous, result) => {
+  const none = b.fresh();
+  return [noResources(none), ...vectorOf(b, [method, self, previous, none, none, ...args], result)];
+};
+
+/**
+ * AddDisposableResource(`value`): `add` puts the resource made of `value` and its method on the capability. The method is
+ * read first, and its getter may add resources too, so `add` reads those of the capability after it.
+ */
+export type AddResource = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  add: (resource: ResourceOn) => IrInstr[],
+) => IrInstr[];
 
 const invalidResource =
   (b: ObjectStaticBuilders, instr: IrInstr, message: string): Arm =>
@@ -128,24 +151,38 @@ function disposeMethodOf(
   ];
 }
 
-/**
- * AddDisposableResource(`value`, sync-dispose): `add` puts the resource of `value` and its method on the capability;
- * `undefined` and `null` add nothing. The method is read first, and its getter may add resources too, so `add` reads
- * those of the capability after it.
- */
-export function addDisposableResource(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  add: (method: IrValueId) => IrInstr[],
-): IrInstr[] {
+/** AddDisposableResource(`value`, sync-dispose): `undefined` and `null` add nothing. */
+export const addDisposableResource: AddResource = (b, instr, value, add) => {
   const absent = b.holds(instr, value, ["undefined", "null"]);
   const method = b.fresh();
+  const found = disposeMethodOf(b, instr, value, syncDisposer(b, instr), method);
+  return [...absent.instrs, statementIf(absent.cond, [], [...found, ...add(callResource(b, method, value, []))])];
+};
+
+/**
+ * AddDisposableResource(`value`, async-dispose): `undefined` and `null` add a resource without a method, whose disposal
+ * only awaits.
+ */
+export const addAsyncDisposableResource: AddResource = (b, instr, value, add) => {
+  const drops = b.slot("drops the disposer's answer", VALUE);
+  const [none, dropped, method] = [b.fresh(), b.fresh(), b.fresh()];
+  const absent = b.holds(instr, value, ["undefined", "null"]);
+  const disposer = asyncDisposer(b, instr, (object) => [writeSlot(drops, object)]);
   return [
+    noResources(none),
+    writeSlot(drops, none),
     ...absent.instrs,
-    statementIf(absent.cond, [], [...disposeMethodOf(b, instr, value, syncDisposer(b, instr), method), ...add(method)]),
+    b.branch(
+      absent.cond,
+      (r) => [carried(none, r)],
+      (r) => disposeMethodOf(b, instr, value, disposer, r),
+      method,
+      CARRIER,
+    ),
+    readSlot(drops, dropped, CARRIER),
+    ...add((previous, result) => vectorOf(b, [method, value, previous, none, dropped], result)),
   ];
-}
+};
 
 /** The completion DisposeResources carries from one disposal to the next: whether it is a throw, and what it throws. */
 interface PendingThrow {
@@ -236,47 +273,24 @@ export function disposeResources(b: ObjectStaticBuilders, resources: IrValueId):
   return [...completion.open(), ...disposeEach(b, resources, completion), ...completion.close()];
 }
 
-/** `IR_DYN_RESOURCE_ADD(resources, value)`: AddDisposableResource, whose answer is the resources with `value`'s. */
-export function dynamicResourceAdd(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [resources, value] = instr.args as [IrValueId, IrValueId];
-  const all = b.slot("resources", VALUE);
-  const add = (method: IrValueId): IrInstr[] => {
-    const added = b.fresh();
-    return [...resource(b, resources, method, value, [], added), writeSlot(all, added)];
+/** `(resources, value)`: `addResource` of `value`, whose answer is the resources with its own. */
+const resourceAdd =
+  (addResource: AddResource) =>
+  (b: ObjectStaticBuilders, instr: Call): IrInstr[] => {
+    const [resources, value] = instr.args as [IrValueId, IrValueId];
+    const all = b.slot("resources", VALUE);
+    const add = (resource: ResourceOn): IrInstr[] => {
+      const added = b.fresh();
+      return [...resource(resources, added), writeSlot(all, added)];
+    };
+    return [writeSlot(all, resources), ...addResource(b, instr, value, add), readSlot(all, instr.result!, CARRIER)];
   };
-  return [
-    writeSlot(all, resources),
-    ...addDisposableResource(b, instr, value, add),
-    readSlot(all, instr.result!, CARRIER),
-  ];
-}
 
-/**
- * `IR_DYN_ASYNC_RESOURCE_ADD(resources, value)`: AddDisposableResource(`value`, async-dispose), whose answer is the
- * resources with `value`'s. One of `undefined` or `null` has no method, and its disposal only awaits.
- */
-export function dynamicAsyncResourceAdd(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [resources, value] = instr.args as [IrValueId, IrValueId];
-  const drops = b.slot("drops the disposer's answer", VALUE);
-  const [none, dropped] = [b.fresh(), b.fresh()];
-  const absent = b.holds(instr, value, ["undefined", "null"]);
-  const method = b.fresh();
-  const disposer = asyncDisposer(b, instr, (object) => [writeSlot(drops, object)]);
-  return [
-    noResources(none),
-    writeSlot(drops, none),
-    ...absent.instrs,
-    b.branch(
-      absent.cond,
-      (r) => [carried(none, r)],
-      (r) => disposeMethodOf(b, instr, value, disposer, r),
-      method,
-      CARRIER,
-    ),
-    readSlot(drops, dropped, CARRIER),
-    ...resource(b, resources, method, value, [none, dropped], instr.result!),
-  ];
-}
+/** `IR_DYN_RESOURCE_ADD(resources, value)`. */
+export const dynamicResourceAdd = resourceAdd(addDisposableResource);
+
+/** `IR_DYN_ASYNC_RESOURCE_ADD(resources, value)`. */
+export const dynamicAsyncResourceAdd = resourceAdd(addAsyncDisposableResource);
 
 /** `IR_DYN_SUPPRESSED_ERROR(error, suppressed)`: a new SuppressedError of both. */
 export const dynamicSuppressedError = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
