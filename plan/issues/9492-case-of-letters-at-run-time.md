@@ -53,6 +53,8 @@ A RegExp that is a literal of the program itself was never affected.
 - Acorn on linear memory reads moment.js and gets Node's tree size; all 66 RegExp literals of the file can be built.
 - `tests/issue-9492-case-at-run-time.test.ts`: all cased characters up to U+FFFF with `i` and up to U+1FFFF with `iu`,
   each searched in the text of all of them, plus sets, `v` sets, modifiers and lookbehind, on both backends.
+- 2,400 random patterns (sets, groups, modifiers, lookaround, flags `u`, `v`, `s`, `m`), 1,200 per backend, give Node's
+  match and groups; about half of them find something.
 - `casefold.ts` gives the same sets as before for all 65,536 characters and 1,500 random sets.
 - Size of a small program that builds RegExps at run time, after `wasm-opt -O3`: WasmGC 109,790 to 111,971 bytes, linear
   memory 170,936 to 178,990 bytes. Linear memory writes the table one number at a time; a copy from the data segment
