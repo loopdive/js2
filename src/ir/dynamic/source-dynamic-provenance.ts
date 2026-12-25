@@ -73,7 +73,7 @@ type Carries = (expression: ts.Expression) => boolean;
  * realm's value (`isRealmValue`); or (#8856) it is what the dispatcher answers (`dispatcherResult`) or a call of the
  * program's own code whose contract is dynamic (`resultCarries`). Any other value from-ast may lower typed: it is not
  * the dynamic value here. (#8668) Both questions first ask whether from-ast lowers the value to a number whatever it
- * reads (`answersNumber`). (#8378) In a program that holds BigInts `in-function` asks the program of a numeric
+ * reads (`answersTyped`). (#8378) In a program that holds BigInts `in-function` asks the program of a numeric
  * operator's operands and a member too: from-ast emits the operator by the program's answer.
  */
 type Question = "may-carry" | "in-function";
@@ -271,14 +271,11 @@ function provenanceWith(
   };
   // Of the calls `resultCarries` does not answer: any method call but an annotated receiver's, which a built-in method
   // answers through the dispatcher whatever the checker types it (`s.substring(…)` on an inferred string,
-  // `Object.keys(o)`; not `Math`'s, `answersNumber`), (#8532) one with a spread argument, and (#8856) any other call but a
-  // conversion of the realm.
+  // `Object.keys(o)`), (#8532) one with a spread argument, and (#8856) any other call.
   const callsDispatcher = (call: ts.CallExpression): boolean => {
     if (hasSpreadArgument(call)) return true;
     const callee = skipOuterExpressions(call.expression);
-    return isMember(callee)
-      ? !isAnnotatedBinding(skipOuterExpressions(callee.expression))
-      : !preparedTypedConversionCall(call);
+    return !isMember(callee) || !isAnnotatedBinding(skipOuterExpressions(callee.expression));
   };
   const isAnnotatedBinding = (receiver: ts.Expression): boolean => {
     if (!ts.isIdentifier(receiver) || pristine(receiver)) return false;
@@ -289,11 +286,12 @@ function provenanceWith(
       syntacticAnnotation(declaration) !== undefined
     );
   };
-  // (#8668) A value from-ast lowers to a number whatever it reads: a call of the unchanged `Math`, whose intrinsic
-  // converts its arguments, (#7350 B3a) a constant a realm constructor holds (`Number.MAX_VALUE`), the length of a
+  // (#8668) A value from-ast lowers to a typed one whatever it reads: a call of the unchanged `Math`, whose intrinsic
+  // converts its arguments, (#9408) one of a realm conversion (`Number(v)`, `String(v)`), (#7350 B3a) a constant a realm constructor holds (`Number.MAX_VALUE`), the length of a
   // typed string, and a member read planned to unbox a number.
-  const answersNumber = (node: ts.Expression): boolean => {
-    if (ts.isCallExpression(node)) return answersRealmNumber(node, foldsBuiltinMember);
+  const answersTyped = (node: ts.Expression): boolean => {
+    if (ts.isCallExpression(node))
+      return answersRealmNumber(node, foldsBuiltinMember) || preparedTypedConversionCall(node);
     if (!ts.isPropertyAccessExpression(node)) return false;
     if (realmConstantRead(node, pristine) !== undefined) return true;
     if (stringMemberReadLowerable(node.name.text) && isTypedString(node.expression)) return true;
@@ -342,7 +340,7 @@ function provenanceWith(
     if (typedDynamic(node) || ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
-    if (answersNumber(node)) return false;
+    if (answersTyped(node)) return false;
     if (ts.isPrefixUnaryExpression(node)) return isToNumericPrefixOperator(node.operator) && mayBeBigInt(node.operand);
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
