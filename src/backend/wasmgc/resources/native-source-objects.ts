@@ -138,6 +138,7 @@ import {
   BUFFER_FAMILY_CONTRACTS,
   NATIVE_VALUE_INTRINSICS,
   realmIntrinsicSelector,
+  NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_INTRINSIC_SELECTORS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
@@ -287,6 +288,14 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/**
+ * (#9218) The intrinsics `js.object.intrinsic` answers only where the program asks for them: only one that makes realms
+ * asks for an error's prototype, which many hold, and every realm has %ThrowTypeError%.
+ */
+const WHERE_ASKED: ReadonlySet<string> = new Set([
+  THROW_TYPE_ERROR_ID,
+  ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}.prototype%`),
+]);
 /** The realm's global object, whatever the function's operands. */
 const globalObject: Body = ({ kernel }, tx) => ({ locals: [], body: heldObject(tx, kernel, GLOBAL_OBJECT_ID) });
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
@@ -1105,6 +1114,7 @@ const ROWS = {
       const { root, intrinsics } = kernel.requests.requirements;
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const value = (id: string): readonly NeutralInstr[] | undefined => {
+        if (WHERE_ASKED.has(id) && !intrinsicSelectors.has(realmIntrinsicSelector(id))) return undefined;
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
         // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
@@ -1116,10 +1126,7 @@ const ROWS = {
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : // (#9218) %ThrowTypeError%, the other bootstrap entry, is one where the program asks for it.
-              id === THROW_TYPE_ERROR_ID
-              ? intrinsicSelectors.has(realmIntrinsicSelector(id))
-              : kernel.entries.some((entry) => entry.id === id);
+            : id === THROW_TYPE_ERROR_ID || kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return object && readBuiltinRealmGlobal(d, object.global);
