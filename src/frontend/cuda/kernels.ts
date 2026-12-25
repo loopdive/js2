@@ -13,8 +13,8 @@ import { Layout, UnsupportedLlvmError } from "../llvm/layout.js";
 import { FunctionBody, type FunctionHome } from "../llvm/lower-function.js";
 import { parseLlvm } from "../llvm/parse-module.js";
 import { withoutImpossibleWays } from "../llvm/reachable.js";
-import type { LlvmFunction, LlvmModule } from "../llvm/syntax.js";
-import { type Ids, isGlobal, knownInteger } from "../llvm/values.js";
+import type { Instruction, LlvmFunction, LlvmModule } from "../llvm/syntax.js";
+import { type Ids, isGlobal, knownInteger, operandsOf } from "../llvm/values.js";
 import { alignedTo, irTypeOf } from "../machine-code.js";
 import { sourceUnitId } from "../program-input.js";
 import { carrierOf, Numbers } from "../rust/numbers.js";
@@ -124,14 +124,15 @@ class KernelHome implements FunctionHome {
   }
 }
 
-function globalNames({ blocks }: LlvmFunction): Set<string> {
+/** What the operands of a function name, also within constants. */
+function namesIn({ blocks }: LlvmFunction, kind: "global" | "local"): Set<string> {
   const names = new Set<string>();
-  JSON.stringify(blocks, (_, value: unknown) => {
-    if (typeof value === "bigint") return Number(value);
-    if (typeof value === "object" && value && "kind" in value && value.kind === "global" && "name" in value)
-      names.add(String(value.name));
-    return value;
-  });
+  const visit = (instruction: Instruction): void => {
+    for (const { operand } of operandsOf(instruction))
+      if (operand.kind === kind) names.add(operand.name);
+      else if (operand.kind === "constant") visit(operand.instruction);
+  };
+  for (const { statements } of blocks!) for (const { instruction } of statements) visit(instruction);
   return names;
 }
 
@@ -140,10 +141,14 @@ function kernelOf(module: LlvmModule, layout: Layout, definition: LlvmFunction, 
   const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "<kernels>" });
   const id = { unitId: sourceUnitId(sourceId, "top-level-function", ordinal), name };
   const builder = new IrFunctionBuilder(id, [], false, new AllocSiteRegistry());
-  const home = new KernelHome(module, layout, globalNames(definition));
+  const home = new KernelHome(module, layout, namesIn(definition, "global"));
   const blocks = inPhases(withoutImpossibleWays(definition.blocks!));
   const body = new FunctionBody(home, definition, blocks, new Numbers(builder));
+  const read = namesIn(definition, "local");
   for (const parameter of definition.parameters) {
+    // One that only has a type, such as `std::true_type`, is never read.
+    if (parameter.byValue && read.has(parameter.name))
+      throw new UnsupportedLlvmError(`a struct as an argument of the kernel ${name}`);
     const { kind } = body.leaf(parameter.type);
     body.values.setParameter(parameter.name, [builder.addParam(`arg${parameter.name}`, irTypeOf(carrierOf(kind)))]);
   }

@@ -23,13 +23,14 @@ void __webgpu_launch(int kernel, const unsigned int *arguments, int count, const
 void __webgpu_finish(void);
 
 /* ---- memory of the device ---- */
-#define __ALIGNMENT 256
+#define __ALIGNMENT 256ul
 struct __piece { unsigned long at; unsigned long size; int used; struct __piece *next; };
 /* The first bytes stay empty, because the address zero means none. */
 static struct __piece __first_piece = {0, __ALIGNMENT, 1, NULL};
 static int __last_error = 0;
 
 int cudaMalloc(void **to, size_t size) {
+  if (size > -__ALIGNMENT) return __last_error = 2;
   size = (size + __ALIGNMENT - 1) / __ALIGNMENT * __ALIGNMENT;
   struct __piece *last = &__first_piece;
   for (struct __piece *piece = last; piece; piece = piece->next) {
@@ -88,34 +89,14 @@ int cudaMemGetInfo(size_t *left, size_t *total) {
 }
 int cudaMallocHost(void **to, size_t size) { *to = malloc(size); return *to ? 0 : 2; }
 int cudaFreeHost(void *address) { free(address); return 0; }
-/* Memory for both processors lies in that of the main one, because it cannot see the device's. The device can use it
-   no more than the reverse, so a program that wants that is stopped. */
-struct __managed { unsigned long at; unsigned long size; struct __managed *next; };
-static struct __managed *__all_managed = NULL;
-
-int cudaMallocManaged(void **to, size_t size, unsigned int flags) {
-  if (cudaMallocHost(to, size)) return __last_error = 2;
-  struct __managed *made = malloc(sizeof(struct __managed));
-  made->at = (unsigned long)*to;
-  made->size = size;
-  made->next = __all_managed;
-  __all_managed = made;
-  return 0;
-}
-static unsigned long __on_device(unsigned long address) {
-  for (struct __managed *piece = __all_managed; piece; piece = piece->next)
-    if (address - piece->at < piece->size) {
-      fprintf(stderr, "the device cannot use memory of cudaMallocManaged\n");
-      exit(1);
-    }
-  return address;
-}
+/* Memory that both processors see at one address does not exist here. */
+int cudaMallocManaged(void **to, size_t size, unsigned int flags) { return __last_error = 2; }
 int cudaMemAdvise(const void *address, size_t size, int advice, int device) { return 0; }
 
 int cudaMemcpy(void *to, const void *from, size_t size, int kind) {
-  if (kind == 1) __webgpu_write(__on_device((unsigned long)to), from, size);
-  else if (kind == 2) __webgpu_read(to, __on_device((unsigned long)from), size);
-  else if (kind == 3) __webgpu_copy(__on_device((unsigned long)to), __on_device((unsigned long)from), size);
+  if (kind == 1) __webgpu_write((unsigned long)to, from, size);
+  else if (kind == 2) __webgpu_read(to, (unsigned long)from, size);
+  else if (kind == 3) __webgpu_copy((unsigned long)to, (unsigned long)from, size);
   else memcpy(to, from, size);
   return 0;
 }
@@ -123,14 +104,15 @@ int cudaMemcpyAsync(void *to, const void *from, size_t size, int kind, void *str
   return cudaMemcpy(to, from, size, kind);
 }
 int cudaMemset(void *to, int byte, size_t size) {
-  __webgpu_fill(__on_device((unsigned long)to), byte, size);
+  __webgpu_fill((unsigned long)to, byte, size);
   return 0;
 }
 int cudaMemsetAsync(void *to, int byte, size_t size, void *stream) { return cudaMemset(to, byte, size); }
 
 /* ---- kernels ---- */
 struct __dim3 { unsigned int x, y, z; };
-#define __MOST_ARGUMENTS 64
+/* The host has 256 bytes for them and the 6 words before them. */
+#define __MOST_ARGUMENTS 58
 static unsigned int __sizes[7];
 static unsigned int __arguments[__MOST_ARGUMENTS];
 static int __argument_count;
@@ -150,7 +132,7 @@ int cudaSetupArgument(const void *from, size_t size, size_t offset) {
   }
   unsigned int word = 0;
   memcpy(&word, from, size);
-  __arguments[__argument_count++] = __on_device(word);
+  __arguments[__argument_count++] = word;
   return 0;
 }
 int cudaLaunch(const void *kernel) {

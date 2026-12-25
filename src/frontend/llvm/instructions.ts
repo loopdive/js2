@@ -57,13 +57,6 @@ const call: Read = (reader) => {
   return { kind: "call", callee, returns: type.kind === "function" ? type.returns : type, arguments: passed };
 };
 
-/** Calls that can end with an exception end a block; the program ends where one is thrown. */
-const invoke: Read = (reader, word) => {
-  const called = call(reader, word) as Extract<Instruction, { kind: "call" }>;
-  while (!reader.takes("to")) reader.take();
-  return { ...called, next: label(reader) };
-};
-
 function path(reader: LlvmReader): Value[] {
   const indexes: Value[] = [];
   while (reader.takes(",")) {
@@ -81,7 +74,6 @@ const READERS: Readonly<Record<string, Read>> = {
   tail: call,
   musttail: call,
   notail: call,
-  invoke,
   fneg: (reader) => {
     reader.skipFlags();
     return { kind: "negate", value: reader.value() };
@@ -145,13 +137,6 @@ const READERS: Readonly<Record<string, Read>> = {
     value: following(reader),
     path: [following(reader)],
   }),
-  shufflevector: (reader) => ({
-    kind: "shuffle",
-    left: reader.value(),
-    right: following(reader),
-    mask: following(reader),
-  }),
-  landingpad: (reader) => ({ kind: "landing", type: reader.type() }),
   br: (reader) => {
     if (reader.next.text === "label") return { kind: "jump", to: label(reader) };
     const condition = reader.value();
@@ -178,7 +163,6 @@ const READERS: Readonly<Record<string, Read>> = {
     const type = reader.type();
     return { kind: "return", value: type.kind === "void" ? undefined : { type, operand: reader.operand(type) } };
   },
-  resume: () => ({ kind: "unreachable" }),
   unreachable: () => ({ kind: "unreachable" }),
 };
 

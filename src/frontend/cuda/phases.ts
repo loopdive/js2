@@ -115,6 +115,22 @@ const GO = "round.go";
 const BOTTOM = "round.end";
 const END = "round.done";
 
+/** The values of the frame: where a thread goes on, what it waits for, and whether the barrier opens. */
+const [PLACE, WAITS_FOR, OPENS] = ["round.place", "round.waits", "round.opens"] as const;
+const [NEXT_PLACE, NEXT_WAIT, ANSWER] = ["round.next", "round.nextWait", "round.answer"] as const;
+
+const wordOf = (rows: readonly (readonly [Value, string])[]): Instruction => ({
+  kind: "phi",
+  type: WORD,
+  incoming: rows.map(([value, from]) => ({ value, from })),
+});
+const equals = (name: string, value: number): Instruction => ({
+  kind: "compare",
+  predicate: "eq",
+  left: local(name),
+  right: word(value),
+});
+
 /** A thread arrives at the end of a round with the place where it goes on, and what it waits for until then. */
 interface Arrival {
   readonly from: string;
@@ -225,80 +241,61 @@ class Rounds {
 
   /** The loop around the rounds. A thread that has ended comes along until all have. */
   private frame(carried: readonly Statement[]): Block[] {
-    const phi = (rows: readonly (readonly [Value, string])[]): Instruction => ({
-      kind: "phi",
-      type: WORD,
-      incoming: rows.map(([value, from]) => ({ value, from })),
-    });
-    const [place, waitsFor, opens] = ["round.place", "round.waits", "round.opens"];
-    const [nextPlace, nextWaits, answer] = ["round.next", "round.nextWaits", "round.answer"];
-    const same = (left: Value, value: number): Instruction => ({
-      kind: "compare",
-      predicate: "eq",
-      left,
-      right: word(value),
-    });
-    const [isNeighbour, isOpen, goesOn, ended] = ["round.neighbour", "round.open", "round.goes", "round.ended"];
-    const cases = this.places.map((to, index) => ({ value: BigInt(index), to }));
-    const top = this.block(TOP, [
-      [
-        place,
-        phi([
-          [word(0), START],
-          [local(nextPlace), BOTTOM],
-        ]),
-      ],
-      [
-        waitsFor,
-        phi([
-          [word(NEIGHBOURS), START],
-          [local(nextWaits), BOTTOM],
-        ]),
-      ],
-      [
-        opens,
-        phi([
-          [word(BARRIER_OPENS), START],
-          [local(answer), BOTTOM],
-        ]),
-      ],
-      [isNeighbour, same(local(waitsFor), NEIGHBOURS)],
-      [isOpen, same(local(opens), BARRIER_OPENS)],
+    const end = this.block(END, [{ kind: "return", value: undefined }]);
+    return [this.top(), this.chooseRunning(), this.go(carried), this.bottom(), end];
+  }
+
+  /** Whose wait is over goes on, the others wait again. */
+  private top(): Block {
+    const [isNeighbour, isOpen, goesOn] = ["round.neighbour", "round.open", "round.goes"];
+    const since = (first: number, next: string): Instruction =>
+      wordOf([
+        [word(first), START],
+        [local(next), BOTTOM],
+      ]);
+    return this.block(TOP, [
+      [PLACE, since(0, NEXT_PLACE)],
+      [WAITS_FOR, since(NEIGHBOURS, NEXT_WAIT)],
+      [OPENS, since(BARRIER_OPENS, ANSWER)],
+      [isNeighbour, equals(WAITS_FOR, NEIGHBOURS)],
+      [isOpen, equals(OPENS, BARRIER_OPENS)],
       [goesOn, { kind: "binary", operator: "or", left: local(isNeighbour, TRUTH), right: local(isOpen, TRUTH) }],
       { kind: "branch", condition: local(goesOn, TRUTH), then: CHOOSE, else: BOTTOM },
     ]);
-    const isRunning = "round.running";
-    const chooseAlive = this.block(CHOOSE, [
-      [isRunning, { kind: "compare", predicate: "ne", left: local(waitsFor), right: word(NOTHING) }],
-      { kind: "branch", condition: local(isRunning, TRUTH), then: GO, else: BOTTOM },
+  }
+
+  private chooseRunning(): Block {
+    const hasEnded = "round.over";
+    return this.block(CHOOSE, [
+      [hasEnded, equals(WAITS_FOR, NOTHING)],
+      { kind: "branch", condition: local(hasEnded, TRUTH), then: BOTTOM, else: GO },
     ]);
+  }
+
+  private go(carried: readonly Statement[]): Block {
     const target = "round.target";
     const targets = this.detours.map(({ name, to }) => [word(this.places.indexOf(to)), name] as const);
-    const choose = this.block(GO, [
-      [target, phi([[local(place), CHOOSE], ...targets])],
+    const cases = this.places.map((to, index) => ({ value: BigInt(index), to }));
+    const block = this.block(GO, [
+      [target, wordOf([[local(PLACE), CHOOSE], ...targets])],
       { kind: "switch", value: local(target), otherwise: this.places[0]!, cases: cases.slice(1) },
     ]);
-    const go = { ...choose, statements: [...carried, ...choose.statements] };
-    const kept = [TOP, CHOOSE];
-    const bottom = this.block(BOTTOM, [
-      [
-        nextPlace,
-        phi([
-          ...kept.map((from) => [local(place), from] as const),
-          ...this.arrivals.map((arrival) => [word(arrival.place), arrival.from] as const),
-        ]),
-      ],
-      [
-        nextWaits,
-        phi([
-          ...kept.map((from) => [local(waitsFor), from] as const),
-          ...this.arrivals.map((arrival) => [word(arrival.waitsFor), arrival.from] as const),
-        ]),
-      ],
-      [answer, callOf(WAIT, WORD, [local(nextWaits)])],
-      [ended, same(local(answer), ALL_ENDED)],
-      { kind: "branch", condition: local(ended, TRUTH), then: END, else: TOP },
+    return { ...block, statements: [...carried, ...block.statements] };
+  }
+
+  private bottom(): Block {
+    const allEnded = "round.ended";
+    const arriving = (kept: string, given: (arrival: Arrival) => number): Instruction =>
+      wordOf([
+        ...[TOP, CHOOSE].map((from) => [local(kept), from] as const),
+        ...this.arrivals.map((arrival) => [word(given(arrival)), arrival.from] as const),
+      ]);
+    return this.block(BOTTOM, [
+      [NEXT_PLACE, arriving(PLACE, ({ place }) => place)],
+      [NEXT_WAIT, arriving(WAITS_FOR, ({ waitsFor }) => waitsFor)],
+      [ANSWER, callOf(WAIT, WORD, [local(NEXT_WAIT)])],
+      [allEnded, equals(ANSWER, ALL_ENDED)],
+      { kind: "branch", condition: local(allEnded, TRUTH), then: END, else: TOP },
     ]);
-    return [top, chooseAlive, go, bottom, this.block(END, [{ kind: "return", value: undefined }])];
   }
 }

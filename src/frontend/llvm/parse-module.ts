@@ -13,7 +13,6 @@ const LINKAGE = new Set(
   ).split(" "),
 );
 const KERNEL = /^!\d+ = !\{ptr @([-\w$.]+|"[^"]+"), !"kernel", i32 1\}/gm;
-const EXCEPTION_CLAUSES = ["cleanup", "catch", "filter"];
 
 function readParameters(reader: LlvmReader): { parameters: LlvmParameter[]; variadic: boolean } {
   let variadic = false;
@@ -34,7 +33,6 @@ function readStatement(reader: LlvmReader): Statement {
   if (result !== undefined) reader.expect("=");
   const instruction = readInstruction(reader);
   reader.skipRest();
-  if (instruction.kind === "landing") while (EXCEPTION_CLAUSES.includes(reader.next.text)) reader.skipLine();
   return { result, instruction, line };
 }
 

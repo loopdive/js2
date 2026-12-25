@@ -9,6 +9,12 @@ const LAUNCH_WORDS = 6;
 const ARGUMENTS_SIZE = 256;
 const LAUNCHES_AT_ONCE = 64;
 
+/** WebGPU copies whole words. */
+function wholeWords(...numbers) {
+  if (numbers.some((number) => number % 4))
+    throw new Error("only whole words of 4 bytes, at addresses that are multiples of 4, can be written, copied or set");
+}
+
 const aligned = (size) => Math.ceil(size / 4) * 4;
 
 export class Device {
@@ -95,11 +101,13 @@ export class Device {
   }
 
   write(to, bytes) {
+    wholeWords(to, bytes.length);
     this.#send();
     this.device.queue.writeBuffer(this.buffer, to, bytes);
   }
 
   async read(from, bytes) {
+    wholeWords(from);
     this.#send();
     const size = aligned(bytes.length);
     const { MAP_READ, COPY_DST } = GPUBufferUsage;
@@ -111,12 +119,20 @@ export class Device {
     this.#check();
   }
 
+  /** Within one buffer, WebGPU only copies by way of another. */
   copy(to, from, size) {
+    wholeWords(to, from, size);
     this.#send();
-    this.#now((commands) => commands.copyBufferToBuffer(this.buffer, from, this.buffer, to, size));
+    const between = this.#newBuffer(size);
+    this.#now((commands) => {
+      commands.copyBufferToBuffer(this.buffer, from, between, 0, size);
+      commands.copyBufferToBuffer(between, 0, this.buffer, to, size);
+    });
+    between.destroy();
   }
 
   fill(to, byte, size) {
+    wholeWords(to, size);
     this.#send();
     if (byte === 0) this.#now((commands) => commands.clearBuffer(this.buffer, to, size));
     else this.device.queue.writeBuffer(this.buffer, to, new Uint8Array(size).fill(byte));

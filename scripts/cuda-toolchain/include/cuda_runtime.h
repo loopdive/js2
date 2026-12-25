@@ -69,6 +69,18 @@ __device__ __forceinline__ float __shfl_xor_sync(unsigned, float value, int by) 
 __device__ __forceinline__ float __shfl_down_sync(unsigned, float value, int by, int width = 32) {
   return __gpu_shuffle_down(value, by, width);
 }
+/** The exchange carries 32 bits as they are, and nothing wider or narrower. */
+template <class T, class... Rest> __device__ T __shfl_xor_sync(unsigned, T, Rest...) = delete;
+template <class T, class... Rest> __device__ T __shfl_down_sync(unsigned, T, Rest...) = delete;
+#define __GPU_SHUFFLES(T)                                                                                    \
+  __device__ __forceinline__ T __shfl_xor_sync(unsigned mask, T value, int by) {                             \
+    return __builtin_bit_cast(T, __shfl_xor_sync(mask, __builtin_bit_cast(float, value), by));               \
+  }                                                                                                          \
+  __device__ __forceinline__ T __shfl_down_sync(unsigned mask, T value, int by, int width = 32) {            \
+    return __builtin_bit_cast(T, __shfl_down_sync(mask, __builtin_bit_cast(float, value), by, width));       \
+  }
+__GPU_SHUFFLES(int)
+__GPU_SHUFFLES(unsigned)
 __device__ __forceinline__ float atomicAdd(float *to, float value) { return __gpu_atomic_add(to, value); }
 __device__ __forceinline__ unsigned atomicInc(unsigned *to, unsigned most) { return __gpu_atomic_inc(to, most); }
 

@@ -70,8 +70,15 @@ GPU on this machine, so nothing here says how fast it is on one.
   compiled by clang, with the gradient clipping and `beta2` of the CUDA version. Losses of 11 steps differ by at most
   0.000006, the validation loss (8.533712) not at all in the digits printed. The gradients of the first step agree in all
   16 tensors to the 6 digits printed.
-- `tests/fixtures/cuda/kernels.cu`: 6 checks, none wrong.
+- `tests/fixtures/cuda/kernels.cu`: 8 checks, none wrong.
 - 26 kernels, 8 s to compile, of which clang takes most.
+
+An adversarial review with fresh context found nine ways to a silent wrong result outside of `train_gpt2.cu`: constructors
+of variables that never ran, structs as kernel arguments, exchanges of integers, device memory across a barrier, NaN tests,
+powers of negative numbers, floats that do not fit an integer, managed memory, asserts. All but the last are fixed or
+refused, and those with a value to compare are in `kernels.cu`; that asserts in kernels are not checked is documented. Its
+findings on duplicates and dead code are fixed too, except one: `numbers.ts` and `integers.ts` still lie in
+`src/frontend/rust/`, because the pull request that adds them is open. They move next to `machine-code.ts` after it lands.
 
 Not done: the matrix product runs in rounds although its loops are the same for all threads, which costs barriers;
 an analysis that sees this is the next step for speed. The GELU that cuBLAS can add to a product is refused, so the

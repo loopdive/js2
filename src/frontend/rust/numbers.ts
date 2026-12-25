@@ -91,11 +91,6 @@ export class Numbers extends MachineCode {
     return this.builder.emitSelect(condition, whenTrue, whenFalse, irTypeOf(carrier));
   }
 
-  /** `select` for a number of a kind. */
-  pick(condition: IrValueId, whenTrue: IrValueId, whenFalse: IrValueId, kind: NumberKind): IrValueId {
-    return this.select(condition, whenTrue, whenFalse, carrierOf(kind));
-  }
-
   not(condition: IrValueId): IrValueId {
     return this.unary("i32.eqz", condition, "i32");
   }

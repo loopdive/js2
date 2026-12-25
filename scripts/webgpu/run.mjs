@@ -39,6 +39,7 @@ const ended = new Promise((resolve, reject) => {
 });
 try {
   process.exitCode = await Promise.race([ended, device.serve(worker, signal)]);
+  await device.finish();
 } catch (error) {
   console.error(String(error));
   process.exitCode = 1;

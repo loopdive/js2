@@ -5,17 +5,21 @@
  * Who launches it sets the constants `group_size_x` and its siblings, and `group_words`, the size of the memory that
  * the threads of a group share.
  */
-import type { IrFunction, IrInstr } from "../../core/nodes.js";
-import { DECLARATIONS } from "./machine.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr } from "../../core/nodes.js";
+import { DECLARATIONS, gpuFunction } from "./machine.js";
 import { type WgslType, wgslTypeOf } from "./names.js";
 import { Statements } from "./statements.js";
 
 const AXES = ["x", "y", "z"];
-/** What the launch says stands before the arguments: how many groups there are, and which of them is the first here. */
-export const LAUNCH_WORDS = 6;
 
-const usesAtomics = (instructions: readonly IrInstr[]): boolean =>
-  JSON.stringify(instructions, (_, value: unknown) => (typeof value === "bigint" ? 0 : value)).includes('"gpu.atomic');
+function usesAtomics(instructions: readonly IrInstr[]): boolean {
+  let found = false;
+  const visit = (instruction: IrInstr) => {
+    if (instruction.kind === "call") found ||= gpuFunction(instruction.target)?.isAtomic === true;
+  };
+  for (const instruction of instructions) forEachInstrDeep(instruction, visit);
+  return found;
+}
 
 export function wgslOfKernel({ params, slots = [], blocks }: IrFunction): string {
   const { instrs } = blocks[0]!;
@@ -26,6 +30,7 @@ export function wgslOfKernel({ params, slots = [], blocks }: IrFunction): string
   params.forEach(({ value }, index) => statements.names.set(value, `arguments.p${index}`, parameterTypes[index]!));
   statements.write(instrs);
 
+  // How many groups there are, and which of them is the first of this launch.
   const launch = ["groups", "first_group"].flatMap((name) => AXES.map((axis) => `${name}_${axis}: u32,`));
   return [
     "struct Arguments {",

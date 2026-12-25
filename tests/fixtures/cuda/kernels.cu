@@ -51,6 +51,26 @@ __global__ void histogram_kernel(float *sums, unsigned *counts, const int *bins,
   atomicInc(&counts[bins[i]], 1000);
 }
 
+/** What one thread writes to the device's memory, the others see behind the barrier; an exchange keeps all 32 bits. */
+__global__ void seen_kernel(int *out, const int *in) {
+  if (threadIdx.x == 0) out[COUNT] = in[1];
+  __syncthreads();
+  int me = blockIdx.x * blockDim.x + threadIdx.x;
+  out[me] = out[COUNT] + __shfl_xor_sync(0xffffffff, in[threadIdx.x], 5);
+}
+
+/** Where WGSL promises less than CUDA. */
+__global__ void edges_kernel(float *out, const float *in) {
+  float value = in[threadIdx.x];
+  out[threadIdx.x * 4] = isnan(value) ? 1.0f : 0.0f;
+  out[threadIdx.x * 4 + 1] = powf(value, 3.0f);
+  out[threadIdx.x * 4 + 2] = powf(value, 2.0f);
+  out[threadIdx.x * 4 + 3] = (int)fminf(value, 1e6f);
+}
+
+/** Set before `main` begins. */
+int from_constructor = atoi("41") + 1;
+
 template <class T> T *on_device(const T *from, int count) {
   T *to;
   if (cudaMalloc((void **)&to, count * sizeof(T)) != cudaSuccess) exit(1);
@@ -97,6 +117,19 @@ void check_product() {
   });
 }
 
+void check_edges() {
+  const float in[4] = {-2.0f, 3.0f, 0.0f, NAN};
+  const float expected[16] = {0, -8, 4, -2, 0, 27, 9, 3, 0, 0, 0, 0, 1, 0, 0, 1e6f};
+  float *out = on_device<float>(nullptr, 16);
+  edges_kernel<<<1, 4>>>(out, on_device(in, 4));
+  float found[16];
+  cudaMemcpy(found, out, sizeof(found), cudaMemcpyDeviceToHost);
+  // The powers of a NaN are none, too, so that no number is expected there.
+  int wrong = !isnan(found[13]) + !isnan(found[14]);
+  for (int i = 0; i < 16; i++) wrong += i != 13 && i != 14 && !(fabs(found[i] - expected[i]) < 1e-3);
+  printf("edges: %d of 16 wrong\n", wrong);
+}
+
 int main() {
   float in[COUNT];
   int bins[COUNT];
@@ -126,6 +159,14 @@ int main() {
   auto hits = [&](int bin) { return (unsigned)std::count(bins, bins + COUNT, bin); };
   check("histogram counts", counts, 10, hits);
   check("histogram sums", sums, 10, [&](int bin) { return hits(bin) * 0.5f * bin; });
+  int large[COUNT + 1];
+  for (int i = 0; i <= COUNT; i++) large[i] = 16777217 + 2 * i;
+  int *words = on_device<int>(nullptr, COUNT + 1), *copied = on_device<int>(nullptr, COUNT + 1);
+  seen_kernel<<<GROUPS, THREADS>>>(words, on_device(large, COUNT + 1));
+  cudaMemcpy(copied, words, COUNT * sizeof(int), cudaMemcpyDeviceToDevice);
+  check("seen and copied", copied, COUNT, [&](int i) { return large[1] + large[(i % THREADS) ^ 5]; });
+  check_edges();
   check_product();
+  printf("constructor: %d\n", from_constructor);
   return 0;
 }

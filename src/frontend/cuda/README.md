@@ -41,10 +41,16 @@ crashes in its garbage collector at times.
 
 ## The rule
 
-A program calculates what it does on NVIDIA's processors up to the rounding of
-WGSL, whose `exp`, division and the like are less exact, or it is refused.
-Refused while compiling: `double`, 64-bit integers, 16-bit floats
-and loads of less than 4 bytes in kernels, and variables of theirs whose address
-is taken. Refused while running: kernels that use memory of `cudaMallocManaged`,
-and matrix products other than `alpha = 1`, `beta = 0` or `1`. A program and its
-GPU memory have 32-bit addresses, so each has 4 GB at most.
+A program calculates what it does on NVIDIA's processors, or it is refused.
+Three differences are known: `exp`, division and the like are less exact in
+WGSL; an order between a NaN and a number is left to the GPU's driver, while
+`isnan` and `x != x` are right; and `assert` in a kernel is not checked.
+
+- Refused while compiling: `double`, 64-bit integers, 16-bit floats and loads of
+  less than 4 bytes in kernels, variables of theirs whose address is taken, and
+  structs as their arguments; calls through a pointer in the main program.
+- Refused while running: `cudaMallocManaged` (it answers that there is no
+  memory), copies that are not whole words of 4 bytes, and matrix products other
+  than `alpha = 1`, `beta = 0` or `1`.
+
+A program and its GPU memory have 32-bit addresses, so each has 4 GB at most.

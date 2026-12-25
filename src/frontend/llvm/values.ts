@@ -39,8 +39,6 @@ export function operandsOf(instruction: Instruction): readonly Value[] {
       return [instruction.from, ...instruction.path];
     case "insert":
       return [instruction.into, instruction.value, ...instruction.path];
-    case "shuffle":
-      return [instruction.left, instruction.right, instruction.mask];
     case "branch":
       return [instruction.condition];
     case "return":

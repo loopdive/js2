@@ -3,6 +3,8 @@
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { IrFuncRef } from "../../ir/core/value-references.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
+import { STACK_ALIGNMENT } from "../addressed-module.js";
+import { ARGUMENT_SIZE } from "../c/frame.js";
 import { CModule } from "../c/module.js";
 import type { TranslationUnit } from "../c/syntax.js";
 import type { NumberKind as Carrier } from "../../ir/core/machine-operators.js";
@@ -19,9 +21,6 @@ type Of<K extends Instruction["kind"]> = Extract<Instruction, { kind: K }>;
 
 /** What our C library has under another name, because the function is an operator of C there. */
 const OWN_NAME = "__own_";
-const STACK_ALIGNMENT = 16;
-/** Each of the arguments of a function that takes any number of them has this many bytes, as in our C. */
-const ARGUMENT_SIZE = 8;
 const POSITION = { file: "<llvm>", line: 1, column: 1 };
 const NODE = { position: POSITION };
 const I32 = irTypeOf("i32");
@@ -78,6 +77,8 @@ export class LlvmProgram extends CModule {
     const body = new FunctionBody(frame, definition, definition.blocks!, numbers);
     for (const { name, ids, byValue } of parameters)
       body.values.setParameter(name, byValue ? [frame.copyOf(byValue, ids[0]!)] : ids);
+    if (definition.name === "main")
+      for (const name of this.constructors()) builder.emitCall(this.callee(name).ref, [], null);
     body.write();
     builder.terminate({ kind: "unreachable" });
   }
@@ -103,12 +104,26 @@ export class LlvmProgram extends CModule {
     return address;
   }
 
+  /** What gives the variables of the program their first values, in the order in which it has to run. */
+  private constructors(): string[] {
+    const list = this.llvm.globals.get("llvm.global_ctors")?.initializer;
+    if (list?.kind !== "aggregate") return [];
+    const rows = list.items.map(({ operand }) => {
+      const [priority, begins] = operand.kind === "aggregate" ? operand.items : [];
+      if (!priority || !begins || !isGlobal(begins.operand))
+        throw new UnsupportedLlvmError("a begins of variables that is not a function");
+      return { priority: knownInteger(priority)!, name: begins.operand.name };
+    });
+    return rows.sort((a, b) => a.priority - b.priority).map(({ name }) => name);
+  }
+
   /** A function of the program, or of the library. */
   callee(name: string): { ref: IrFuncRef; variadicBehind: number | undefined } {
     const own = this.functionElsewhere(name);
     if (own) return { ref: own, variadicBehind: undefined };
     const [unit] = this.library;
     const found = this.functionType(OWN_NAME + name, unit!) ? OWN_NAME + name : name;
+    if (!this.functionType(found, unit!)) throw new UnsupportedLlvmError(`the function ${name}`);
     const { ref, type } = this.function(found, unit!, NODE);
     return { ref, variadicBehind: type.variadic ? type.parameters.length : undefined };
   }

@@ -48,7 +48,7 @@ async function runWithoutDevice(source: CudaSource): Promise<{ launches: Launch[
     fill: (to: number, byte: number, size: number) => void device.fill(byte, to, to + size),
     launch: (kernel: number, args: number, count: number, sizes: number) =>
       launches.push({ kernel: kernels[kernel]!.name, words: words(args, count), sizes: words(sizes, 7) }),
-    copy: () => {},
+    copy: (to: number, from: number, size: number) => void device.copyWithin(to, from, from + size),
     finish: () => {},
   };
   const wasi = {
@@ -82,6 +82,8 @@ describe("#9581 a stored CUDA program", () => {
       ["sum", [3, 1, 1, 64, 1, 1, 8]],
       ["uneven", [3, 1, 1, 64, 1, 1, 0]],
       ["histogram", [3, 1, 1, 64, 1, 1, 0]],
+      ["seen", [3, 1, 1, 64, 1, 1, 0]],
+      ["edges", [1, 1, 1, 4, 1, 1, 0]],
       ["cublas_multiply", [2, 3, 1, 16, 16, 1, 0]],
     ]);
     const [out, from, by, count] = launches[0]!.words;
@@ -89,12 +91,23 @@ describe("#9581 a stored CUDA program", () => {
     expect(new Float32Array(Uint32Array.of(by!).buffer)[0]).toBe(3);
     expect(count).toBe(187);
     expect(text).toContain("sums: 3 of 3 wrong");
+    expect(text).toContain("constructor: 42");
   });
 
   it("writes the kernels as WGSL", async () => {
     const { kernels } = compileCuda(stored());
     const text = kernels.map(({ name, wgsl }) => `// ${name}\n${wgsl}`).join("\n");
     await expect(text).toMatchFileSnapshot(join(FIXTURES, "kernels.wgsl"));
+  });
+
+  it("refuses a kernel that takes a struct", () => {
+    const { device, ...others } = stored();
+    const source = {
+      ...others,
+      device: device.replace(/(define dso_local void @_Z\w*edges_kernel\w*\(ptr )/, "$1byval(float) "),
+    };
+    expect(source.device).not.toBe(device);
+    expect(() => compileCuda(source)).toThrow(/a struct as an argument/);
   });
 
   it("names what a kernel uses that the GPU does not have", () => {
@@ -162,7 +175,7 @@ describe.skipIf(!JS2_WEBGPU)("#9581 a CUDA program on WebGPU", () => {
       execFileSync("npx", ["tsx", script, join(FIXTURES, "kernels.cu"), "--out", folder], { cwd: ROOT });
       symlinkSync(join(JS2_WEBGPU!, "node_modules"), join(folder, "node_modules"));
       const text = execFileSync(process.execPath, [join(folder, "run.mjs")], { encoding: "utf8" });
-      expect(text.match(/: 0 of \d+ wrong/g)).toHaveLength(6);
+      expect(text.match(/: 0 of \d+ wrong/g)).toHaveLength(8);
       expect(text).not.toMatch(/: [1-9]\d* of/);
     } finally {
       rmSync(folder, { recursive: true });

@@ -4,9 +4,9 @@ import type { MemorySpace } from "../../core/memory-access.js";
 import type { IrInstr, IrValueId } from "../../core/nodes.js";
 import { completes, isEndless } from "./completion.js";
 import { Jumps } from "./jumps.js";
-import { type Declaration, GPU_FUNCTIONS } from "./machine.js";
+import { type Declaration, gpuFunction } from "./machine.js";
 import { Names, numberText, UnsupportedOnGpuError, type WgslType, wgslTypeOf } from "./names.js";
-import { binaryExpression, unaryExpression } from "./operators.js";
+import { binaryExpression, type Expression, unaryExpression } from "./operators.js";
 
 type Of<K extends IrInstr["kind"]> = Extract<IrInstr, { kind: K }>;
 
@@ -37,6 +37,11 @@ export class Statements {
     this.names.set(id, `v${id}`, type);
   }
 
+  private express(id: IrValueId | null, { text, type, needs = [] }: Expression): void {
+    for (const name of needs) this.needs.add(name);
+    this.define(id, text, type);
+  }
+
   private instruction(instruction: IrInstr): void {
     const { names, lines } = this;
     switch (instruction.kind) {
@@ -44,13 +49,11 @@ export class Statements {
         this.constant(instruction);
         return;
       case "binary": {
-        const { text, type } = binaryExpression(names, instruction.op, instruction.lhs, instruction.rhs);
-        this.define(instruction.result, text, type);
+        this.express(instruction.result, binaryExpression(names, instruction.op, instruction.lhs, instruction.rhs));
         return;
       }
       case "unary": {
-        const { text, type } = unaryExpression(names, instruction.op, instruction.rand);
-        this.define(instruction.result, text, type);
+        this.express(instruction.result, unaryExpression(names, instruction.op, instruction.rand));
         return;
       }
       case "select": {
@@ -136,8 +139,7 @@ export class Statements {
   }
 
   private call({ target, args, result }: Of<"call">): void {
-    const { binding } = target;
-    const known = binding.kind === "intrinsic" ? GPU_FUNCTIONS[binding.symbol.replace(/^gpu\./, "")] : undefined;
+    const known = gpuFunction(target);
     if (!known) throw new UnsupportedOnGpuError(`function ${target.name}`);
     known.needs?.forEach((name) => this.needs.add(name));
     const text = known.text(args.map((id, index) => this.names.as(id, known.parameters[index]!)));

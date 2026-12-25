@@ -50,8 +50,11 @@ void *_Znwj(unsigned int size) {
   if (!address) __fail("out of memory");
   return address;
 }
+void *_Znaj(unsigned int size) { return _Znwj(size); }
 void _ZdlPv(void *address) { free(address); }
 void _ZdlPvj(void *address, unsigned int size) { free(address); }
+void _ZdaPv(void *address) { free(address); }
+void _ZdaPvj(void *address, unsigned int size) { free(address); }
 void _ZSt20__throw_length_errorPKc(const char *what) { __fail(what); }
 void _ZSt28__throw_bad_array_new_lengthv(void) { __fail("the length of an array does not fit"); }
 void _ZSt17__throw_bad_allocv(void) { __fail("out of memory"); }

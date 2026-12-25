@@ -61,13 +61,9 @@ export type Instruction =
       readonly callee: Operand;
       readonly returns: LlvmType;
       readonly arguments: readonly Value[];
-      readonly next?: string;
     }
   | { readonly kind: "extract"; readonly from: Value; readonly path: readonly Value[] }
   | { readonly kind: "insert"; readonly into: Value; readonly value: Value; readonly path: readonly Value[] }
-  | { readonly kind: "shuffle"; readonly left: Value; readonly right: Value; readonly mask: Value }
-  /** Where a C++ exception arrives. */
-  | { readonly kind: "landing"; readonly type: LlvmType }
   | { readonly kind: "jump"; readonly to: string }
   | { readonly kind: "branch"; readonly condition: Value; readonly then: string; readonly else: string }
   | {

@@ -3,7 +3,7 @@
 import type { MemorySpace } from "../../ir/core/memory-access.js";
 import type { IrValueId } from "../../ir/core/nodes.js";
 import { writeFlow } from "../flow.js";
-import { accessOf, type Numbers } from "../rust/numbers.js";
+import { accessOf, carrierOf, type Numbers } from "../rust/numbers.js";
 import { calculatedNumber, castNumber, comparedNumbers, negated } from "./calculate.js";
 import { type Layout, type Leaf, UnsupportedLlvmError } from "./layout.js";
 import type { Block, Instruction, LlvmFunction, LlvmType, Statement, Value } from "./syntax.js";
@@ -70,7 +70,7 @@ export class FunctionBody {
     const { instruction, result, line } = statement;
     if (instruction.kind === "phi") return;
     try {
-      const type = typeOf(instruction);
+      const type = typeOf(this.home.layout, instruction);
       const ids = this.calculate(instruction, type);
       if (result !== undefined) this.values.define(result, type, ids);
     } catch (error) {
@@ -152,7 +152,9 @@ export class FunctionBody {
     const { layout } = this.home;
     return layout
       .leavesOf(then.type)
-      .map(({ kind }, index) => this.numbers.pick(conditions[index] ?? conditions[0]!, a[index]!, b[index]!, kind));
+      .map(({ kind }, index) =>
+        this.numbers.select(conditions[index] ?? conditions[0]!, a[index]!, b[index]!, carrierOf(kind)),
+      );
   }
 
   private load(type: LlvmType, address: IrValueId, space: MemorySpace | undefined): Ids {
@@ -296,15 +298,8 @@ export const memoryOf = (space: number): MemorySpace | undefined => (space === 3
 const TRUTH: LlvmType = { kind: "integer", bits: 1 };
 const NOTHING: LlvmType = { kind: "void" };
 
-function partOf(type: LlvmType, path: readonly Value[]): LlvmType {
-  return pathOf(path).reduce<LlvmType>(
-    (whole, index) => (whole.kind === "struct" ? whole.fields[index]! : "of" in whole ? whole.of : whole),
-    type,
-  );
-}
-
 /** The type of the result. */
-export function typeOf(instruction: Instruction): LlvmType {
+function typeOf(layout: Layout, instruction: Instruction): LlvmType {
   switch (instruction.kind) {
     case "binary":
       return instruction.left.type;
@@ -321,7 +316,6 @@ export function typeOf(instruction: Instruction): LlvmType {
       return instruction.then.type;
     case "load":
     case "phi":
-    case "landing":
       return instruction.type;
     case "address":
       return instruction.base.type;
@@ -330,11 +324,9 @@ export function typeOf(instruction: Instruction): LlvmType {
     case "call":
       return instruction.returns;
     case "extract":
-      return partOf(instruction.from.type, instruction.path);
+      return layout.leavesAt(instruction.from.type, pathOf(instruction.path)).type;
     case "insert":
       return instruction.into.type;
-    case "shuffle":
-      return instruction.left.type;
     default:
       return NOTHING;
   }
