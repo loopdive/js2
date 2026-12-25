@@ -43,6 +43,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
+import { errorText } from "./error-text.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
@@ -263,13 +264,13 @@ function wrapperMethodTest(
 }
 
 /**
- * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: the realm's for an object; a TypeError for a primitive,
+ * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: its text for an object; a TypeError for a primitive,
  * which reaches it only where a program can write it to a wrapper prototype (`wrappers`) or (#7557) call it with any
  * `this` (a `detached` call).
  */
-function errorToString(b: ChainBuilders, call: ConversionCall, wrappers: boolean): Arm {
+function errorToString(b: BuiltinMethodBuilders, call: ConversionCall, wrappers: boolean): Arm {
   const { instr, receiver } = call;
-  const object: Arm = (r) => [realmCall("js.object.error-to-string", [receiver], r)];
+  const object: Arm = (r) => errorText(b, instr, receiver, r);
   if (!wrappers && call.detached !== true && !thisKinds(b, call).includes("proxy")) return object;
   return (r) =>
     b.kindChain(
