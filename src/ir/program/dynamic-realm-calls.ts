@@ -387,6 +387,7 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
  */
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
+export const SUPER_CONSTRUCT_LIST_HELPER = "__ir_super_construct_list";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 /** (#8385) The front end's helper symbol for `Type(value) is Object`, a Boolean (`#x in value`, `private-elements.ts`). */
 export const IS_OBJECT_HELPER = "__ir_is_object";

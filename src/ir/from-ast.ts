@@ -670,7 +670,7 @@ import {
   environmentRead,
   leadingEnvironment,
 } from "./functions/this-binding.js";
-import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
+import { derivedSuperCall, implicitResult, takesDerivedFrame } from "./classes/derived-constructors.js";
 import {
   lowerSuperReferenceForm,
   superReference,
@@ -1913,7 +1913,7 @@ export function lowerImplicitConstructorAstToIr(
  */
 function terminateTailFallOut(cx: LowerCtx): void {
   if (cx.returnType === null || cx.returnType.kind === "dynamic") {
-    const values = cx.returnType ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [];
+    const values = cx.returnType ? [implicitResult(cx)] : [];
     cx.builder.terminate({ kind: "return", values });
   } else cx.builder.terminate({ kind: "unreachable" });
 }
@@ -1939,7 +1939,7 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
-      terminateImplicitSourceReturn(cx, [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+      terminateImplicitSourceReturn(cx, [implicitResult(cx)]);
       return;
     }
     if (cx.returnType !== null)
@@ -2477,7 +2477,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
   // implicit `return undefined` (the selector checked the same pair).
   if (cx.returnType?.kind === "dynamic" && ts.isExpressionStatement(stmt)) {
     if (!lowerStatementListPrefix([stmt], 0, cx)) {
-      terminateImplicitSourceReturn(cx, [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+      terminateImplicitSourceReturn(cx, [implicitResult(cx)]);
     }
     return;
   }
@@ -2517,7 +2517,7 @@ function lowerTailStatement(stmt: ts.Statement, cx: LowerCtx): void {
       const implicitReturn = (): void =>
         cx.builder.terminate({
           kind: "return",
-          values: isDynamicReturn ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] : [],
+          values: isDynamicReturn ? [implicitResult(cx)] : [],
         });
       if (thenArmTerminates(stmt.thenStatement)) {
         // `if (c) { …; return x; }` as the tail: lower like an if/else whose
@@ -3711,11 +3711,7 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
 
 /** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
 function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
-  lowerDynamicBindingPattern(
-    pattern,
-    source,
-    dynamicPatternHost(cx, (leaf) => (value) => bind(leaf, value)),
-  );
+  lowerDynamicBindingPattern(pattern, source, dynamicPatternHost(cx, bind));
 }
 
 /** (#8113) Assign `pattern`'s targets from the dynamic `source`, each through its reference's PutValue. */
@@ -3831,7 +3827,7 @@ function patternLoweringHost<Read>(
     // The externref hint is advisory: each value keeps its own IR type.
     lowerValue: (expression) => lowerExpr(expression, cx, irVal({ kind: "externref" })),
     read,
-    bind,
+    bind: (leaf, value) => bind(leaf)(value),
     typeError: typeErrorMaker(cx),
   };
 }
@@ -3841,11 +3837,12 @@ function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
   return functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError";
 }
 
-type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
+/** Resolves where a leaf's value goes and answers the store. The dynamic walk reads the value in between (§14.3.3). */
+type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
-  return (leaf, value) => {
+  return (leaf) => (value) => {
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
     if (cx.scope.has(leaf.name.text)) {
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
@@ -3854,14 +3851,14 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   };
 }
 
-/** (#8115) A `var` leaf of a loop head assigns the function's or the script's hoisted binding it names. */
-function varLeafBinder(cx: LowerCtx): LeafBinder {
-  return (leaf, value) => assignmentTargetReference(leaf.name, cx)(value);
+/** (#8115) A leaf whose name is hoisted already (a `var` pattern of a loop head or a `with` body) assigns the binding. */
+function hoistedLeafBinder(cx: LowerCtx): LeafBinder {
+  return (leaf) => assignmentTargetReference(leaf.name, cx);
 }
 
 /** (#7106 S5) A module-init `var` leaf writes its own `__mod_<name>` slot, boxed into a dynamic one. */
 function moduleLeafBinder(cx: LowerCtx): LeafBinder {
-  return (leaf, value) => {
+  return (leaf) => (value) => {
     const binding = cx.moduleBindings?.get(leaf.name.text);
     const carried = binding?.type.kind === "dynamic" ? leafAsDynamic(leaf, value, cx) : value;
     if (!binding || carried === null) {
@@ -11673,7 +11670,7 @@ function forHeadDeclarationStore(
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
-      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
+      : (value, bodyCx) => lowerDynamicPattern(head, value, hoistedLeafBinder(bodyCx), bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   const shadow = forHeadShadowNames(head, iterated, names, cx);
   const isResource = disposal.declaresResources(init, cx);
@@ -12326,6 +12323,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
         refuse(`with body writes the SSA local "${name.text}"`);
       assignmentTargetReference(name, past(scope))(value);
     },
+    bindPattern: (pattern, value) => lowerDynamicPattern(pattern, value, hoistedLeafBinder(cx), cx),
     globalFallback: (name, scope) =>
       !scope.has(name.text) &&
       !resolvesToSourceBinding(name) &&
@@ -12334,7 +12332,6 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
     construct: (expr) => functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx)),
     deleteHelper: (expr) =>
       cx.resolver?.dynamicDeleteSymbol?.(expr) ?? refuse("delete of a with binding has no [[Delete]]"),
-    refuse,
   };
 }
 
@@ -13356,6 +13353,12 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 }
 
 /**
+ * (#9223) The claims one question has answered. A claim asks for the claims of the conditionals in its arms, more than
+ * once each: without these answers a chain `a ? 1 : b ? 2 : …` costs twice as much for every link.
+ */
+type MixedPrimitiveConditionalClaims = Map<ts.ConditionalExpression, MixedPrimitiveConditionalProof | null>;
+
+/**
  * #5092 — the selector's `expr-mixed-conditional-proof` gate, restated at
  * build. This is the CLAIM predicate: when it holds, selection has already
  * committed the enclosing function to the IR route, so no consumer of this
@@ -13364,11 +13367,22 @@ function lowerConvertedMixedConditional(proof: ExactMixedPrimitiveWrapperProof, 
 function mixedPrimitiveConditionalClaim(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
+  claims: MixedPrimitiveConditionalClaims = new Map(),
+): MixedPrimitiveConditionalProof | null {
+  let claim = claims.get(expr);
+  if (claim === undefined) claims.set(expr, (claim = computeMixedPrimitiveConditionalClaim(expr, cx, claims)));
+  return claim;
+}
+
+function computeMixedPrimitiveConditionalClaim(
+  expr: ts.ConditionalExpression,
+  cx: LowerCtx,
+  claims: MixedPrimitiveConditionalClaims,
 ): MixedPrimitiveConditionalProof | null {
   if (!cx.checker) return null;
   // (#7354 W) The checker types a script var by its declaration, but its dynamic home yields the dynamic value
   // (`undefined` before the initializer runs): an arm that may yield it has no single primitive representation.
-  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx)))) return null;
+  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx, claims)))) return null;
   const classifyPrimitive = makeIrPrimitiveExpressionClassifier(cx.checker);
   const classifyDeclared = makeIrDeclaredPrimitiveExpressionClassifier(cx.checker);
   const shadowed = (name: string) => cx.scope.has(name);
@@ -13385,9 +13399,11 @@ function proveMixedPrimitiveConditional(
   expr: ts.ConditionalExpression,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const claim = mixedPrimitiveConditionalClaim(expr, cx);
-  if (claim === null) return null;
-  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof" ? null : claim;
+  return mixedPrimitiveConditionalProofIsGone() ? null : mixedPrimitiveConditionalClaim(expr, cx);
+}
+
+function mixedPrimitiveConditionalProofIsGone(): boolean {
+  return readEnv("JS2WASM_TEST_TAMPER_IR_MIXED_PRIMITIVE_CONDITIONAL") === "proof";
 }
 
 /**
@@ -13408,9 +13424,8 @@ function requireMixedPrimitiveConditionalProof(
   site: string,
   cx: LowerCtx,
 ): MixedPrimitiveConditionalProof | null {
-  const proof = proveMixedPrimitiveConditional(expr, cx);
-  if (proof !== null) return proof;
-  if (mixedPrimitiveConditionalClaim(expr, cx) === null) return null;
+  const claim = mixedPrimitiveConditionalClaim(expr, cx);
+  if (claim === null || !mixedPrimitiveConditionalProofIsGone()) return claim;
   throw new IrInvariantError(
     "selection-preparation-mismatch",
     "build",
@@ -14351,7 +14366,7 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 }
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
-function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
+function dynamicLeaves(cx: LowerCtx, claims: MixedPrimitiveConditionalClaims = new Map()): CarrierLeaves {
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
@@ -14379,7 +14394,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
       return regExpCall ? REGEXP_CARRIER_METHODS[regExpCall.method].result === "dynamic" : undefined;
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
-    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
+    conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx, claims) !== null,
     addsAsCarrier: (operand) => addsAsObject(operand, cx),
     boxedForItsUser: cx.resolver?.vectorNumberStaysDynamic,
   };

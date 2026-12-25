@@ -9,6 +9,8 @@
 //            REFRESH_INTERVAL_MS ago or longer: dispatch an IR-only full measurement (compiler_path_measurement, no promotion)
 //   none     nothing is due. A failed attempt counts as one, so a real failure cannot loop.
 //
+// It does so for each lane of LANES: WasmGC, and once a day linear memory (#9211).
+//
 // Usage: node scripts/test262-ir-site-refresh.mjs   (GITHUB_REPOSITORY and GH_TOKEN set)
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -19,14 +21,27 @@ export const MEASUREMENT_WORKFLOW = "test262-sharded.yml";
 export const DEPLOY_WORKFLOW = "deploy-pages.yml";
 /** The job that uploads a full IR measurement (test262-sharded.yml), as in test262-ir-site-measurements.mjs. */
 export const PRODUCER_JOB = "merge complete IR standalone measurement";
-/** Project-lead decision of 2026-12-24 (#9060; six hours before, #8636): a measurement holds 20 runners for over an hour. */
-export const REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000;
-/** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read. */
-const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
+const HOUR_MS = 60 * 60 * 1000;
+/** Project-lead decision of 2026-12-24 (#9060; six hours before, #8636). */
+export const REFRESH_INTERVAL_MS = 2 * HOUR_MS;
+/** The run title of a linear measurement (`run-name` in test262-sharded.yml). */
+export const LINEAR_TITLE = "Test262 IR measurement, linear memory";
+/** Each lane's interval, the dispatch inputs that name it, and which runs are its own. */
+export const LANES = {
+  wasmgc: { intervalMs: REFRESH_INTERVAL_MS, inputs: [], owns: (run) => run.display_title !== LINEAR_TITLE },
+  linear: {
+    intervalMs: 24 * HOUR_MS,
+    inputs: ["-f", "measurement_target=linear"],
+    owns: (run) => run.display_title === LINEAR_TITLE,
+  },
+};
+/** Events whose Test262 Sharded run on main can measure the full IR corpus, and how many of each to read: more than a day's. */
+const FULL_EVENTS = { workflow_dispatch: 30, schedule: 2 };
 
 /**
  * The next step, from plain data.
  * @param {object} state
+ * @param {number} state.intervalMs the least time between the starts of two attempts
  * @param {string} state.tip main's tip commit
  * @param {number} state.now epoch milliseconds
  * @param {Array<{id:number,event:string,status:string,head_sha:string,created_at:string,updated_at:string,producer?:string}>} state.runs
@@ -36,7 +51,7 @@ const FULL_EVENTS = { workflow_dispatch: 10, schedule: 2 };
  * @param {(sha:string)=>boolean} state.unchangedSince whether main has nothing new to measure since a commit
  * @returns {{action:"wait"|"measure"|"deploy"|"none", reason:string}}
  */
-export function decide({ tip, now, runs, deploys, unchangedSince }) {
+export function decide({ intervalMs, tip, now, runs, deploys, unchangedSince }) {
   const inFlight = runs.find((run) => run.status !== "completed");
   if (inFlight) return { action: "wait", reason: `run ${inFlight.id} (${inFlight.event}) is still in flight` };
   const attempts = runs.filter((run) => run.producer !== "absent");
@@ -48,15 +63,15 @@ export function decide({ tip, now, runs, deploys, unchangedSince }) {
   if (measured && !deployed(measured))
     return { action: "deploy", reason: `run ${measured.id} measured ${measured.head_sha}; no deploy started after it` };
   const last = attempts[0];
-  if (last && now - Date.parse(last.created_at) < REFRESH_INTERVAL_MS)
+  if (last && now - Date.parse(last.created_at) < intervalMs)
     return { action: "none", reason: `run ${last.id} started ${last.created_at}, less than the refresh interval ago` };
   if (last && unchangedSince(last.head_sha))
     return { action: "none", reason: `nothing to measure changed since run ${last.id} (${last.head_sha})` };
   return { action: "measure", reason: `tip ${tip} is due for a full IR measurement` };
 }
 
-/** Reads the state from the Actions API. */
-export function readState({ repository, gh = ghWithRetry }) {
+/** Reads one state per lane from the Actions API. */
+export function readStates({ repository, gh = ghWithRetry }) {
   const api = (path) => JSON.parse(gh(["api", path]));
   const tip = api(`repos/${repository}/commits/main`).sha;
   const runs = Object.entries(FULL_EVENTS)
@@ -68,7 +83,22 @@ export function readState({ repository, gh = ghWithRetry }) {
     )
     .filter((run) => run.head_repository?.full_name === repository)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  // Older runs than the newest measured one decide nothing.
+  const deploys = api(
+    `repos/${repository}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=main&per_page=20`,
+  ).workflow_runs;
+  return Object.entries(LANES).map(([lane, { intervalMs, owns }]) => ({
+    lane,
+    intervalMs,
+    tip,
+    now: Date.now(),
+    runs: withProducers(api, repository, runs.filter(owns)),
+    deploys,
+    unchangedSince: (base) => unchangedSince({ repository, base, head: tip, gh }),
+  }));
+}
+
+/** Notes the producer job's conclusion on `runs`, newest first. Older runs than the newest measured one decide nothing. */
+function withProducers(api, repository, runs) {
   for (const run of runs) {
     if (run.status !== "completed") continue;
     const jobs = [];
@@ -79,36 +109,23 @@ export function readState({ repository, gh = ghWithRetry }) {
     run.producer = !producer || producer.conclusion === "skipped" ? "absent" : producer.conclusion;
     if (run.producer === "success") break;
   }
-  const deploys = api(
-    `repos/${repository}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=main&per_page=20`,
-  ).workflow_runs;
-  return {
-    tip,
-    now: Date.now(),
-    runs,
-    deploys,
-    unchangedSince: (base) => unchangedSince({ repository, base, head: tip, gh }),
-  };
+  return runs;
 }
 
-/** Takes the step `decide` names. */
+/** Takes the step `decide` names for each lane, with one deploy at most, and returns the steps by lane. */
 export function refresh({ repository, gh = ghWithRetry, log = console.log }) {
-  const step = decide(readState({ repository, gh }));
-  log(`${step.action}: ${step.reason}`);
-  if (step.action === "measure")
-    gh([
-      "workflow",
-      "run",
-      MEASUREMENT_WORKFLOW,
-      "--repo",
-      repository,
-      "--ref",
-      "main",
-      "-f",
-      "compiler_path_measurement=true",
-    ]);
-  if (step.action === "deploy") gh(["workflow", "run", DEPLOY_WORKFLOW, "--repo", repository, "--ref", "main"]);
-  return step;
+  const steps = {};
+  const dispatch = (workflow, ...inputs) =>
+    gh(["workflow", "run", workflow, "--repo", repository, "--ref", "main", ...inputs]);
+  for (const { lane, ...state } of readStates({ repository, gh })) {
+    const step = decide(state);
+    log(`${lane}: ${step.action}: ${step.reason}`);
+    if (step.action === "measure")
+      dispatch(MEASUREMENT_WORKFLOW, "-f", "compiler_path_measurement=true", ...LANES[lane].inputs);
+    steps[lane] = step.action;
+  }
+  if (Object.values(steps).includes("deploy")) dispatch(DEPLOY_WORKFLOW);
+  return steps;
 }
 
 const invokedDirectly = process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);

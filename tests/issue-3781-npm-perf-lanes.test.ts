@@ -98,6 +98,30 @@ describe("#3781 npm performance harness placement", () => {
     });
   });
 
+  it("keeps the linear-memory lane apart from the standalone lanes (#9175)", () => {
+    const lane = (placement: string, ratio: number) => ({
+      status: "measured",
+      placement,
+      inputMode: "runtime-dynamic",
+      wasmUs: 1 / ratio,
+      nodeUs: 1,
+      ratio,
+    });
+    const perf = packagePerfRecord("op", {
+      standaloneDynamic: lane("standalone", 0.4),
+      linearDynamic: lane("linear", 0.5),
+    });
+    const packages = [{ name: "pkg", entryFile: "index.js", perf }];
+
+    expect(npmPerfRows(packages).map((row) => [row.name, row.harnessPlacement])).toEqual([
+      ["pkg · standalone · runtime dynamic", "standalone"],
+      ["pkg · linear memory · runtime dynamic", "linear"],
+    ]);
+    expect(npmPerfHistoryPoint(packages, "2026-12-25T00:00:00.000Z").packages).toEqual({
+      pkg: { jsHost: {}, standalone: { dynamic: 0.4 }, linear: { dynamic: 0.5 } },
+    });
+  });
+
   it("does not claim optimization without a verified compiler receipt", () => {
     const lane = {
       status: "measured",
