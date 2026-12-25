@@ -13,6 +13,8 @@ import {
   PLAIN_NUMBERS_PREFIX,
   RUN_REALM_JOBS,
   TEXT_CALLS,
+  VALUES_BEGIN,
+  VALUES_END,
   TEXT_CALL_TYPES,
   VALUE_BRIDGE_PREFIX as B,
 } from "./shared/contracts/value-bridge-abi.js";
@@ -107,6 +109,30 @@ function memoryHelpers(helper: HelperWriter): string {
     openValue(helper),
     helper("text_address", {}, "number", `return ${ADDRESS_CALL}(${B}text);`),
   ].join("");
+}
+
+/** Lets go of the values from the number `from` on. */
+const FORGET =
+  `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
+  `if (from < ${B}values.length) ${B}values.length = from;`;
+
+/**
+ * (#9352) With linear memory the values of a call go together, so nothing older may refer to them: the table is one of them,
+ * unless a promise of an earlier call still has a value there.
+ */
+function addMemoryScope(sources: BridgeSources): void {
+  sources.number(
+    VALUES_BEGIN,
+    [],
+    "void",
+    `if (${B}numbers === undefined || ${B}values.length === 0) { ${B}values = []; ${B}numbers = new Map(); }`,
+  );
+  sources.number(
+    VALUES_END,
+    ["from"],
+    "void",
+    `if (from > 0) { ${FORGET} } else ${B}values = ${B}numbers = undefined; ${B}text = ""; ${B}box = undefined;`,
+  );
 }
 
 /** What carries the strings of a module. */
@@ -205,13 +231,8 @@ function addValueFunctions(
   // The IR path tells typed arrays apart, so the caller need not know the declared type.
   const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
   if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
-  helper(
-    "release",
-    { from: "number" },
-    "void",
-    `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
-      `if (from < ${B}values.length) ${B}values.length = from;`,
-  );
+  if (texts === "memory") addMemoryScope(sources);
+  else sources.number(VALUES_END, ["from"], "void", FORGET);
 }
 
 const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;

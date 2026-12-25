@@ -4,6 +4,14 @@
 /** Every export of the bridge starts with this; `wrapExports` hides them. */
 export const VALUE_BRIDGE_PREFIX = "__js2b_";
 
+/**
+ * (#9352) The exports `() -> ()` and `(from: number) -> ()` around the calls that carry the values of one call: the module
+ * forgets the values from the number `from` on, and with linear memory gives back what the calls allocated. The two come
+ * in pairs that do not lie inside each other, while the host has no other call of the module to finish but older ones.
+ */
+export const VALUES_BEGIN = `${VALUE_BRIDGE_PREFIX}begin`;
+export const VALUES_END = `${VALUE_BRIDGE_PREFIX}release`;
+
 /** `<this><public name>`: the form of an untyped function that takes and returns numbers; it gets the public name. */
 export const PLAIN_NUMBERS_PREFIX = `${VALUE_BRIDGE_PREFIX}plain_`;
 

@@ -42,11 +42,13 @@ it("#9314 tells any embedder where a string lies in linear memory", async () => 
   const units = (length: number, at: number) => new Uint16Array(helpers.__js2b_memory.buffer, at, length);
 
   const text = "h\u00e9\ud800";
+  helpers.__js2b_begin();
   units(3, helpers.__js2b_text_create(3)).set([0x68, 0xe9, 0xd800]);
   const copy = helpers.__js2b_call_any_join(2, helpers.__js2b_text_end(), helpers.__js2b_text_end());
   const length = helpers.__js2b_text_open(copy);
   expect(length).toBe(7);
   expect(String.fromCharCode(...units(length, helpers.__js2b_text_address()))).toBe(`${text}-${text}`);
+  helpers.__js2b_release(0);
 });
 
 describe.each(["standalone", "linear"] as const)("#9300 strings across the boundary: %s", (target) => {

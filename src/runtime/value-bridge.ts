@@ -11,6 +11,8 @@ import {
   isValueBridgeName,
   TYPED_ARRAY_NAMES,
   VALUE_BRIDGE_PREFIX,
+  VALUES_BEGIN,
+  VALUES_END,
   VALUE_BRIDGE_WRAPPER,
   VALUE_KIND as K,
 } from "../shared/contracts/value-bridge-abi.js";
@@ -50,6 +52,8 @@ export const settleAfterCall = (exports: Exports): void => bridges.get(exports)?
 class ValueBridge {
   private pending: PendingPromise[] = [];
 
+  private depth = 0;
+
   private readonly texts: TextTransfer;
 
   constructor(private readonly exports: Exports) {
@@ -75,11 +79,20 @@ class ValueBridge {
   }
 
   call(wrapper: Function, hasRest: boolean, result: string, args: readonly unknown[]): unknown {
-    try {
+    return this.withValues(() => {
       const value = this.callWithValues(wrapper, hasRest, args);
       return result === "any" ? value : asTypedArray(value, result);
+    });
+  }
+
+  /** The values that `carry` names stay until the outermost of such calls ends: JavaScript may call from within one. */
+  private withValues<T>(carry: () => T): T {
+    if (this.depth === 0) this.exports[VALUES_BEGIN]?.();
+    this.depth++;
+    try {
+      return carry();
     } finally {
-      this.release();
+      if (--this.depth === 0) this.release();
     }
   }
 
@@ -295,7 +308,7 @@ class ValueBridge {
 
   /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
   private release(): void {
-    const release = this.helper("release");
+    const release = this.exports[VALUES_END];
     if (!release) return;
     const kept = this.pending.map(({ state }) => (state as number) + 1);
     release(Math.max(0, ...kept));
@@ -306,7 +319,7 @@ class ValueBridge {
     scheduleNativeMicrotaskCheckpoint(this.exports);
     const jobs = this.helper("run_jobs");
     if (jobs) this.run(jobs);
-    if (this.pending.length > 0) queueMicrotask(() => this.settle());
+    if (this.pending.length > 0) queueMicrotask(() => this.withValues(() => this.settle()));
   }
 
   private settle(): void {
@@ -327,7 +340,6 @@ class ValueBridge {
     }
     // A settled promise can hold another one, which nothing has looked at yet.
     if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
-    this.release();
   }
 }
 

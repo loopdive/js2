@@ -24827,6 +24827,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/host-regions.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/memory-regions.ts",
       "state": "clean",
       "layer": "backend-linear"

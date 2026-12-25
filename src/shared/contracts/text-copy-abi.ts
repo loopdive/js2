@@ -5,6 +5,7 @@
  * - With linear memory the embedder itself reads and writes the code units: the module exports its memory as
  *   `TEXT_MEMORY`. `text_create(length)` answers the address of a new string's units, and `text_address()` that of the
  *   units of the string that `text_open` opened. It is valid until the next call. They are UTF-16, little-endian.
+ *   All of it happens between `VALUES_BEGIN` and `VALUES_END`.
  * - With WasmGC and `jsStringBuiltins` the string waits in the exported global `MAILBOX`, and the engine's
  *   `wasm:js-string` functions copy it into or out of the module's own array of code units.
  */
