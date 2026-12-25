@@ -1177,7 +1177,7 @@ function runPipeline(input: PipelineInput): CompileResult {
  */
 export function runPreparedIrPipelinePresentation(
   input: PipelineInput &
-    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
+    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources" | "onSourcesLowered"> & {
       /** (#8894) The modules an `import()` of a single-source program may load. */
       readonly importableModules?: readonly ts.SourceFile[];
     },
@@ -1232,6 +1232,7 @@ export function runPreparedIrPipelinePresentation(
       ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
+      onSourcesLowered: snapshot.onSourcesLowered,
     },
     backendOptions,
     output: {

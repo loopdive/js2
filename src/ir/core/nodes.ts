@@ -2112,22 +2112,34 @@ export interface IrModule extends IrModuleDeclarations {
 
 type FieldsOf<T> = { readonly [name: string]: T };
 
+type InstrBuffer = readonly IrInstr[];
+const NO_BUFFERS: readonly InstrBuffer[] = [];
+
 /**
- * Invoke `fn` once per nested `IrInstr[]` buffer carried directly by `instr`
- * (NOT recursively — see `forEachInstrDeep` for the deep walk).
+ * The nested `IrInstr[]` buffers carried directly by `instr` (NOT recursively — see `forEachInstrDeep` for the deep
+ * walk).
  *
  * Buffer order is the lowering/evaluation order (cond before body before
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
-export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInstr[]) => void): void {
-  for (const name of bufferFields(instr.kind)) {
+function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
+  const names = bufferFields(instr.kind);
+  // Most instructions hold no buffer, and every pass walks this way.
+  if (names.length === 0) return NO_BUFFERS;
+  const buffers: InstrBuffer[] = [];
+  for (const name of names) {
     const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
     if (field === undefined) continue;
-    if (isBufferList(name, field)) field.forEach((buffer) => fn(buffer));
-    else if ("body" in field) fn(field.body);
-    else fn(field);
+    if (isBufferList(name, field)) buffers.push(...field);
+    else buffers.push("body" in field ? field.body : field);
   }
+  return buffers;
+}
+
+/** Invoke `fn` once per buffer of {@link nestedBuffers}. */
+export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: InstrBuffer) => void): void {
+  for (const buffer of nestedBuffers(instr)) fn(buffer);
 }
 
 /**
@@ -2138,11 +2150,7 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
  */
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
-  // Most instructions hold no buffer, and every pass walks this way.
-  if (bufferFields(instr.kind).length === 0) return;
-  forEachNestedBuffer(instr, (buffer) => {
-    for (const sub of buffer) forEachInstrDeep(sub, visit);
-  });
+  for (const buffer of nestedBuffers(instr)) for (const sub of buffer) forEachInstrDeep(sub, visit);
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */

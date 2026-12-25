@@ -20,13 +20,14 @@ import {
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import { ts } from "../../ts-api.js";
 import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
-import { type ArrayFill, fillStatement, isOnlyConstructed, referencesTo } from "../arrays/typed-array-uses.js";
+import { type ArrayFill, fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import {
   BUFFER_LAYOUTS,

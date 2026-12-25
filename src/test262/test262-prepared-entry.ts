@@ -620,24 +620,39 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (supplies: readonly RealmLibrarySupply[]): CompileResult => {
+  const compileWith = (supplies: readonly RealmLibrarySupply[], onSourcesLowered?: SitesReader): CompileResult => {
     libraries = supplies;
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added),
+      presentAnalyzed(request, graph, ast, added, onSourcesLowered),
     );
   };
   const demanded =
     singleSource && options.realmLibraries
       ? demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text))
       : [];
-  const result = compileWith(demanded);
-  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library.
-  const inspection = options.allowJs ? consoleLibrary(results.get(result)?.abortSites ?? [], analyzedAst) : undefined;
-  if (inspection === undefined) return result;
-  const inspecting = compileWith([...demanded, inspection]);
-  return inspecting.success ? inspecting : result;
+  // The library is JavaScript, as every library.
+  if (!options.allowJs) return compileWith(demanded);
+  try {
+    return compileWith(demanded, (sites) => {
+      const library = consoleLibrary(sites, analyzedAst);
+      if (library) throw new ConsoleLibraryDemand(library);
+    });
+  } catch (demand) {
+    if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
+    const inspecting = compileWith([...demanded, demand.library]);
+    return inspecting.success ? inspecting : compileWith(demanded);
+  }
+}
+/** Reads the run-time abort sites of a program whose sources are lowered. */
+type SitesReader = (sites: readonly AbortSiteRow[]) => void;
+/**
+ * (#7172) Only the compile knows which values a program prints. (#9174) It does once the sources are lowered, so a
+ * program that needs the console library ends its compile there: nothing optimises or emits it without the library.
+ */
+class ConsoleLibraryDemand {
+  constructor(readonly library: RealmLibrarySupply) {}
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
@@ -685,6 +700,7 @@ function presentAnalyzed(
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
+  onSourcesLowered?: SitesReader,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -742,6 +758,7 @@ function presentAnalyzed(
     options: pipelineOptions,
     literalDynamicCodeSources,
     importableModules,
+    onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
   );
