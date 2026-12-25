@@ -88,21 +88,44 @@ int cudaMemGetInfo(size_t *left, size_t *total) {
 }
 int cudaMallocHost(void **to, size_t size) { *to = malloc(size); return *to ? 0 : 2; }
 int cudaFreeHost(void *address) { free(address); return 0; }
-/* The main processor cannot see the memory of the device here, so this lies in its own, where no kernel can use it. */
-int cudaMallocManaged(void **to, size_t size, unsigned int flags) { return cudaMallocHost(to, size); }
+/* Memory for both processors lies in that of the main one, because it cannot see the device's. The device can use it
+   no more than the reverse, so a program that wants that is stopped. */
+struct __managed { unsigned long at; unsigned long size; struct __managed *next; };
+static struct __managed *__all_managed = NULL;
+
+int cudaMallocManaged(void **to, size_t size, unsigned int flags) {
+  if (cudaMallocHost(to, size)) return __last_error = 2;
+  struct __managed *made = malloc(sizeof(struct __managed));
+  made->at = (unsigned long)*to;
+  made->size = size;
+  made->next = __all_managed;
+  __all_managed = made;
+  return 0;
+}
+static unsigned long __on_device(unsigned long address) {
+  for (struct __managed *piece = __all_managed; piece; piece = piece->next)
+    if (address - piece->at < piece->size) {
+      fprintf(stderr, "the device cannot use memory of cudaMallocManaged\n");
+      exit(1);
+    }
+  return address;
+}
 int cudaMemAdvise(const void *address, size_t size, int advice, int device) { return 0; }
 
 int cudaMemcpy(void *to, const void *from, size_t size, int kind) {
-  if (kind == 1) __webgpu_write((unsigned long)to, from, size);
-  else if (kind == 2) __webgpu_read(to, (unsigned long)from, size);
-  else if (kind == 3) __webgpu_copy((unsigned long)to, (unsigned long)from, size);
+  if (kind == 1) __webgpu_write(__on_device((unsigned long)to), from, size);
+  else if (kind == 2) __webgpu_read(to, __on_device((unsigned long)from), size);
+  else if (kind == 3) __webgpu_copy(__on_device((unsigned long)to), __on_device((unsigned long)from), size);
   else memcpy(to, from, size);
   return 0;
 }
 int cudaMemcpyAsync(void *to, const void *from, size_t size, int kind, void *stream) {
   return cudaMemcpy(to, from, size, kind);
 }
-int cudaMemset(void *to, int byte, size_t size) { __webgpu_fill((unsigned long)to, byte, size); return 0; }
+int cudaMemset(void *to, int byte, size_t size) {
+  __webgpu_fill(__on_device((unsigned long)to), byte, size);
+  return 0;
+}
 int cudaMemsetAsync(void *to, int byte, size_t size, void *stream) { return cudaMemset(to, byte, size); }
 
 /* ---- kernels ---- */
@@ -127,7 +150,7 @@ int cudaSetupArgument(const void *from, size_t size, size_t offset) {
   }
   unsigned int word = 0;
   memcpy(&word, from, size);
-  __arguments[__argument_count++] = word;
+  __arguments[__argument_count++] = __on_device(word);
   return 0;
 }
 int cudaLaunch(const void *kernel) {

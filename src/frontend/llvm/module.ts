@@ -70,6 +70,9 @@ export class LlvmProgram extends CModule {
         .leavesOf(parameter.type)
         .map(({ kind }) => builder.addParam(`arg${parameter.name}`, irTypeOf(carrierOf(kind)))),
     }));
+    // The library gives `main` the arguments of the program, also where it takes none.
+    if (definition.name === "main")
+      for (let count = parameters.length; count < 2; count++) builder.addParam("unused", I32);
     builder.openBlock();
     const frame = new Frame(this, definition, numbers);
     const body = new FunctionBody(frame, definition, definition.blocks!, numbers);
@@ -127,7 +130,7 @@ class Frame implements FunctionHome {
     this.layout = program.layout;
     const statements = blocks!.flatMap((block) => block.statements);
     const passed = statements.map(({ instruction }) =>
-      instruction.kind === "call" && instruction.arguments.length ? instruction.arguments.length : 0,
+      instruction.kind === "call" ? instruction.arguments.length : 0,
     );
     let size = usesRest(program, statements) ? Math.max(0, ...passed) * ARGUMENT_SIZE : 0;
     const place = (bytes: number, alignment: number): number => {

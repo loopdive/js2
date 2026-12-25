@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * CUDA's interface as clang needs it to read a program, without NVIDIA's software. What only a GPU has is a function
- * that begins with `__gpu_`, which the translation to our IR knows (`../kernels.ts`). The functions of the main
- * processor are in `../runtime.ts`.
+ * that begins with `__gpu_`, which the translation to our IR knows (`src/frontend/cuda/kernels.ts`). The functions of the main
+ * processor are in `src/frontend/cuda/runtime.ts`.
  */
 #pragma once
 #define __host__ __attribute__((host))
@@ -14,13 +14,14 @@
 #define __launch_bounds__(...)
 #define __gpu_together __attribute__((convergent))
 
-#include <algorithm>
 #include <assert.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+// These use malloc and free.
+#include <algorithm>
 #include <utility>
 
 // The C library's headers can take these names away.
