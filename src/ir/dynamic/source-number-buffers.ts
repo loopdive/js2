@@ -27,7 +27,7 @@ import { ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import { isEqualityOperator, isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerRange, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { type ArrayFill, fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import {
@@ -123,6 +123,7 @@ export const NO_NUMBER_BUFFERS: SourceNumberBuffers = {
 export interface NumberBufferProgram extends MissingNumbers {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
+  readonly ranges: StaticIntegerRangeContext;
   readonly solved: FixpointQuestions;
   readonly typedArrays: TypedArrayFlow;
   /** What the declaration of a module's variable makes, whatever is done with it. */
@@ -145,7 +146,7 @@ interface KnownMemory extends NumberMemory {
 }
 
 export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberBuffers {
-  const { sourceFiles, oracle, solved, isNumber, isReadAsNumber, prototypesArePristine } = program;
+  const { sourceFiles, oracle, ranges, solved, isNumber, isReadAsNumber, prototypesArePristine } = program;
   const { mayBeMissing, mayBeNaN, isNumberOrMissing, typedArrays, bufferIn } = program;
   const described = new Map<ts.VariableDeclaration | TypedArrayGroup, KnownMemory | undefined>();
 
@@ -179,7 +180,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
   const allocatedLength = (source: ts.Expression | View | undefined): number | undefined => {
     if (!source || isView(source)) return undefined;
-    return isTable(source) ? source.elements.length : constantInteger(source, oracle);
+    return isTable(source) ? source.elements.length : constantInteger(source, ranges);
   };
   /** (#9091) What the constructor gets, if it is a length or a literal of numbers. */
   const numbersFor = (allocation: ts.NewExpression): ts.Expression | undefined => {
@@ -295,7 +296,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
     const { expression, argumentExpression } = element;
     if (typedArrays.groupOf(expression) && countedLoopProvesElementRead(element)) return true;
     const length = knownMemory(expression)?.length;
-    const range = length === undefined ? undefined : staticIntegerRange({ oracle }, argumentExpression);
+    const range = length === undefined ? undefined : staticIntegerRange(ranges, argumentExpression);
     return range !== undefined && range.min >= 0 && range.max < length!;
   };
   const answersUndefined = solved(

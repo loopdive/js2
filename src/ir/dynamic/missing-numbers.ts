@@ -13,7 +13,7 @@ import { numericLiteralValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { appliedOperator, compoundStepOperator, isBitwiseOperator } from "../analysis/operand-admissibility.js";
 import { reachingWrites } from "../analysis/reaching-writes.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerRange, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { type CallsInSight, calledFunction, type NamedFunction, passedArguments } from "../functions/calls-in-sight.js";
 import { returnedExpressions } from "../functions/function-body-shape.js";
@@ -22,6 +22,7 @@ import type { InitializedLocal } from "./proven-numbers.js";
 
 export interface MissingNumberProgram {
   readonly oracle: TypeOracle;
+  readonly ranges: StaticIntegerRangeContext;
   readonly solved: FixpointQuestions;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
@@ -39,7 +40,7 @@ export interface MissingNumbers {
 }
 
 export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
-  const { oracle, solved, isInitializedLocal, otherWrites, findsElement, mayHoldNonFinite, calls } = program;
+  const { oracle, ranges, solved, isInitializedLocal, otherWrites, findsElement, mayHoldNonFinite, calls } = program;
   const writesSeenBy = new Map<InitializedLocal, ReturnType<typeof reachingWrites>>();
   /** The writes of `local` that `read` may see. */
   const seenWrites = (local: InitializedLocal, writes: readonly IdentifierWrite[], read: ts.Identifier) => {
@@ -81,7 +82,7 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   const mayBeNaN = (value: ts.Expression): boolean =>
     someYieldedValue(skipOuterExpressions(value), (yielded) => {
       const node = skipOuterExpressions(yielded);
-      if (staticIntegerRange({ oracle }, node) || numericLiteralValue(node) !== undefined) return false;
+      if (staticIntegerRange(ranges, node) || numericLiteralValue(node) !== undefined) return false;
       if (isNegation(node)) return makesNaN(node.operand);
       if (ts.isElementAccessExpression(node)) return mayHoldNonFinite(node.expression);
       const operation = numberOperation(node);
@@ -113,7 +114,7 @@ export function missingNumbers(program: MissingNumberProgram): MissingNumbers {
   const isBounded = (operand: ts.Expression): boolean => {
     const node = skipOuterExpressions(operand);
     if (ts.isElementAccessExpression(node)) return !mayHoldNonFinite(node.expression);
-    return Number.isFinite(numericLiteralValue(node)) || staticIntegerRange({ oracle }, node) !== undefined;
+    return Number.isFinite(numericLiteralValue(node)) || staticIntegerRange(ranges, node) !== undefined;
   };
   const readsNaN = reads(mayBeNaN);
   const calleeOf = (node: ts.Expression): NamedFunction | undefined =>

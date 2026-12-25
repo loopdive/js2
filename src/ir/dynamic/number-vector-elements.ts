@@ -47,7 +47,7 @@ export interface VectorElements {
 const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
 export function vectorElements(program: VectorGroups): VectorElements {
-  const { oracle, groupOf, bodyOf, solved, mayBeMissing } = program;
+  const { oracle, ranges, groupOf, bodyOf, solved, mayBeMissing } = program;
 
   /**
    * The declaration that allocates the vector: each name of one is initialized by the literal or by a name declared
@@ -98,7 +98,7 @@ export function vectorElements(program: VectorGroups): VectorElements {
 
   const roomOf: VectorElements["roomOf"] = (literal, completesNormally) => {
     const { name } = ts.findAncestor(literal, ts.isVariableDeclaration)!;
-    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!, completesNormally), MAX_ELEMENTS_AHEAD);
+    return Math.min(surePushes(ranges, arrayOf(name as ts.Identifier)!, completesNormally), MAX_ELEMENTS_AHEAD);
   };
 
   return {

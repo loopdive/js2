@@ -13,7 +13,7 @@ import type { Change } from "../analysis/index-bounds/changes.js";
 import { GREATEST_LENGTH, type Length, type Quantity, ZERO } from "../analysis/index-bounds/claims.js";
 import { type IndexProof, indexProof } from "../analysis/index-bounds/proof.js";
 import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibility.js";
-import { staticIntegerRange } from "../analysis/static-numeric-range.js";
+import { staticIntegerRange, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
 import { leastPushes } from "../arrays/array-length-proof.js";
 import { stepOf } from "../analysis/update-step.js";
 import { isFilledArray } from "../../shared/filled-arrays.js";
@@ -23,6 +23,7 @@ import { enclosingFunction } from "../functions/function-declaration-values.js";
 
 export interface VectorIndexProgram {
   readonly oracle: Pick<TypeOracle, "valueDeclarationOf" | "variableDeclarationOf">;
+  readonly ranges: StaticIntegerRangeContext;
   /** The declaration that allocates the vector, if one does. */
   readonly allocationOf: (vector: ts.Expression) => ts.VariableDeclaration | undefined;
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -40,7 +41,7 @@ export interface VectorIndexProof {
 }
 
 export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof {
-  const { oracle, allocationOf, isNumber, otherWrites, isPristineGlobal, calls } = program;
+  const { oracle, ranges, allocationOf, isNumber, otherWrites, isPristineGlobal, calls } = program;
   const variables = new Map<ts.Declaration, Quantity>();
   const lengths = new Map<ts.Declaration, Length>();
   const changes = new Map<Quantity, readonly Change[] | undefined>();
@@ -84,13 +85,13 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
 
   const leastGrowth = (loop: ts.IterationStatement, { declaration: allocation }: Length): number => {
     const isReceiver = (vector: ts.Expression): boolean => allocationOf(vector) === allocation;
-    return leastPushes({ oracle }, { allocation, isReceiver }, [loop]);
+    return leastPushes(ranges, { allocation, isReceiver }, [loop]);
   };
 
   const proof: IndexProof = indexProof({
     leastGrowth,
     quantityOf: (expression) => quantityOf(skipOuterExpressions(expression)),
-    rangeOf: (expression) => staticIntegerRange({ oracle }, expression),
+    rangeOf: (expression) => staticIntegerRange(ranges, expression),
     mathMethodOf: ({ expression }) => {
       if (!ts.isPropertyAccessExpression(expression) || !ts.isIdentifier(expression.expression)) return undefined;
       return expression.expression.text === "Math" && isPristineGlobal(expression.expression)

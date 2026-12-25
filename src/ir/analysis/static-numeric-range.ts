@@ -15,6 +15,8 @@ import {
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
+  /** Every read of the variable, which need not be a `const`, finds the value of its initializer. */
+  readonly keepsInitializer?: (declaration: ts.VariableDeclaration) => boolean;
   /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
   readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
   /** The answers so far, `null` for no range. Without them `a ^ b ^ c …` and `const b = a + a` ask twice per level. */
@@ -31,7 +33,7 @@ export function staticRangeContextOf(source: {
   return oracle && { oracle };
 }
 
-/** Conservative integer range proof for literals, `const` bindings and counted loops. */
+/** Conservative integer range proof for literals, constant variables and counted loops. */
 export function staticIntegerRange(
   ctx: StaticIntegerRangeContext | undefined,
   expression: ts.Expression,
@@ -65,17 +67,18 @@ const WRAPPING_ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AsteriskToken,
 ]);
 
-/** What declarations have been found to hold, for everyone who asks with the same oracle. Some oracles outlive programs. */
+/** What declarations have been found to hold, for everyone who asks with the same facts. Some oracles outlive programs. */
 interface KnownRanges {
   readonly constants: WeakMap<ts.VariableDeclaration, StaticIntegerRange | undefined>;
   readonly loops: WeakMap<ts.VariableDeclaration, CountedLoop | undefined>;
 }
 
-const knownRanges = new WeakMap<StaticIntegerRangeContext["oracle"], KnownRanges>();
+const knownRanges = new WeakMap<object, KnownRanges>();
 
-function knownRangesOf({ oracle }: StaticIntegerRangeContext): KnownRanges {
-  let known = knownRanges.get(oracle);
-  if (!known) knownRanges.set(oracle, (known = { constants: new WeakMap(), loops: new WeakMap() }));
+function knownRangesOf({ oracle, keepsInitializer }: StaticIntegerRangeContext): KnownRanges {
+  const facts = keepsInitializer ?? oracle;
+  let known = knownRanges.get(facts);
+  if (!known) knownRanges.set(facts, (known = { constants: new WeakMap(), loops: new WeakMap() }));
   return known;
 }
 
@@ -177,9 +180,6 @@ function constIdentifierRange(
   visiting: Set<ts.VariableDeclaration>,
 ): StaticIntegerRange | undefined {
   if (!declaration.initializer) return undefined;
-  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)) {
-    return undefined;
-  }
   // Do not fold a lexical binding through its temporal dead zone. Comparing
   // source positions also rejects a later declaration referenced from an
   // earlier const initializer.
@@ -187,7 +187,15 @@ function constIdentifierRange(
     return undefined;
   }
   const { initializer } = declaration;
-  return once(knownRangesOf(ctx).constants, declaration, () => staticIntegerRangeInner(ctx, initializer, visiting));
+  return once(knownRangesOf(ctx).constants, declaration, () =>
+    isConst(declaration) || ctx.keepsInitializer?.(declaration)
+      ? staticIntegerRangeInner(ctx, initializer, visiting)
+      : undefined,
+  );
+}
+
+function isConst({ parent }: ts.VariableDeclaration): boolean {
+  return ts.isVariableDeclarationList(parent) && (parent.flags & ts.NodeFlags.Const) !== 0;
 }
 
 /** `for (counter = start; counter < bound; counter += step)`, into whose counter nothing else stores while it runs. */

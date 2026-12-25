@@ -93,7 +93,7 @@ export interface SourceNumberVectors extends Pick<NumberConsumption, "convertsAr
 export interface NumberVectorProgram
   extends
     Pick<NumberSources, "carries" | "otherWrites">,
-    Omit<ModuleVariables, "oracle">,
+    Omit<ModuleVariables, "ranges">,
     Pick<NumberConsumption, "convertsArguments"> {
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly oracle: TypeOracle;
@@ -126,8 +126,7 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
   if (program === undefined) return NO_NUMBER_VECTORS;
-  const { sourceFiles, oracle, solved, carries, otherWrites, isHoisted, isPristineGlobal, calls, convertsArguments } =
-    program;
+  const { sourceFiles, oracle, solved, carries, otherWrites, isPristineGlobal, calls, convertsArguments } = program;
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
 
@@ -175,9 +174,14 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     declaration.initializer !== undefined &&
     ts.isIdentifier(declaration.name) &&
     enclosingFunctionBody(declaration) !== undefined &&
-    !isHoisted(declaration);
+    !program.isHoisted(declaration);
+  const keepsInitializer = (variable: ts.VariableDeclaration): boolean =>
+    (isInitializedLocal(variable) || program.isInitializedInModule(variable)) &&
+    otherWrites(variable.name as ts.Identifier)?.length === 0;
+  const ranges = { oracle, keepsInitializer };
   const { mayBeMissing, mayBeNaN } = missingNumbers({
     oracle,
+    ranges,
     solved,
     isInitializedLocal,
     otherWrites,
@@ -187,6 +191,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   });
   const elements = vectorElements({
     oracle,
+    ranges,
     groupOf,
     bodyOf,
     solved,
@@ -216,10 +221,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     (files: readonly ts.SourceFile[]) =>
       !prototypesArePristine("Array", files, (key) => isTypedNumber(key) || isNumberOrMissing(key)),
   );
-  const bufferIn = moduleNumberBuffers(program);
+  const bufferIn = moduleNumberBuffers({ ...program, ranges });
   const buffers = sourceNumberBuffers({
     sourceFiles,
     oracle,
+    ranges,
     solved,
     bufferIn,
     typedArrays: typedArrayFlow({
@@ -229,8 +235,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       isBuiltinConstructor: isPristineGlobal,
       // The memory of a module's variable has a fixed length, which its type alone (`proven-types.ts`) does not ask for.
       keepsInitializer: (variable) =>
-        (isInitializedLocal(variable) || bufferIn(variable) !== undefined) &&
-        otherWrites(variable.name as ts.Identifier)?.length === 0,
+        keepsInitializer(variable) && (isInitializedLocal(variable) || bufferIn(variable) !== undefined),
     }),
     isNumber,
     isNumberOrMissing,
