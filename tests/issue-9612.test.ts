@@ -58,16 +58,21 @@ ${RUN} { return Number(data.numbers[1]) * 10 + String(version).length + (require
     expect(await run(files, "main.mjs")).toBe(5);
   }, 120_000);
 
-  it("requires the CommonJS form of a package from an entry that is CommonJS", async () => {
-    const files = {
-      "main.js": `const dual = require("dual");\nexports.run = /** @returns {number} */ function () { return Number(dual.value); };`,
-      "node_modules/dual/package.json": `{ "name": "dual", "type": "module", "main": "./index.cjs",
+  it("requires the CommonJS form of a package and imports the other one, in one file", async () => {
+    const dual = (name: string) => ({
+      [`node_modules/${name}/package.json`]: `{ "name": "${name}", "type": "module", "main": "./index.cjs",
         "exports": { "import": "./index.js", "require": "./index.cjs" } }`,
-      "node_modules/dual/index.js": "export const value = 1;",
-      "node_modules/dual/index.cjs": "exports.value = 2;",
+      [`node_modules/${name}/index.js`]: "export const value = 1;",
+      [`node_modules/${name}/index.cjs`]: "exports.value = 2;",
+    });
+    const files = {
+      "main.mjs": `import { value } from "imported";
+const required = require("required");
+${RUN} { return Number(value) * 10 + Number(required.value); }`,
+      ...dual("imported"),
+      ...dual("required"),
     };
-    const { success, errors } = await compiled(files, "main.js");
-    expect(success, JSON.stringify(errors.slice(0, 3))).toBe(true);
+    expect(await run(files, "main.mjs")).toBe(12);
   }, 120_000);
 
   it("still refuses a created `require` that loads a script", async () => {

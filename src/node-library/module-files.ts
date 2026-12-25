@@ -75,12 +75,12 @@ function isTypeOnly(statement: ModuleStatement): boolean {
 
 /** The imports of Node's modules in the file `name` that nothing else in the program answers. */
 function nodeImports(name: string, { files, resolutions }: ProgramFiles, options?: NodeImportOptions): NodeImport[] {
+  if (name.endsWith(".json")) return [];
   const answered = (specifier: string): boolean =>
     options?.isProvided?.(specifier) ||
     (resolutions
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier));
-  if (name.endsWith(".json")) return [];
   const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
   let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {

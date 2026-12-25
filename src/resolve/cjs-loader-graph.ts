@@ -48,9 +48,12 @@ function readText(filePath: string): string | undefined {
   }
 }
 
+const importedSpecifiers = (source: ts.SourceFile): Set<string> =>
+  new Set(source.statements.flatMap((statement) => importSpecifier(statement) ?? []));
+
 interface LoadedFile extends LoadedModule {
-  /** Whether imports of an ES module stand for `require` calls, which resolve without the `import` condition. */
-  readonly importsStandForRequires: boolean;
+  /** What an ES module requires, for which it has imports that resolve as a `require` does. */
+  readonly requires: ReadonlySet<string>;
   readonly loads: { target: string; leading: boolean }[];
   isTimeless: boolean;
   /** Specifier to module, as `projectResolutions` holds it. */
@@ -153,12 +156,12 @@ class CjsLoaderGraph {
     return file;
   }
 
-  private linkImports(filePath: string, { source, imports, loads, importsStandForRequires }: LoadedFile): void {
+  private linkImports(filePath: string, { source, imports, loads, requires }: LoadedFile): void {
     for (const statement of source.statements) {
       const specifier = importSpecifier(statement);
       if (specifier === undefined) continue;
-      const target = importsStandForRequires
-        ? (this.resolver.resolveRequire(specifier, filePath) ?? this.resolver.resolve(specifier, filePath))
+      const target = requires.has(specifier)
+        ? this.resolver.resolveRequireInModule(specifier, filePath)
         : this.resolver.resolve(specifier, filePath, "esm-import");
       const module = target === null ? undefined : this.importTarget(target);
       if (module === undefined) continue;
@@ -200,11 +203,13 @@ class CjsLoaderGraph {
     const own = (isCommonJs ? undefined : withJsonImports(source)) ?? source.text;
     // Node has no other `require` in an ES module, but TypeScript and bundlers do.
     const text = isCommonJs ? own : rewriteCjsRequire(own);
-    const importsStandForRequires = text !== own;
+    const written = text === source.text ? source : parseModule(filePath, text);
+    const requires = importedSpecifiers(written);
+    for (const specifier of importedSpecifiers(source)) requires.delete(specifier);
     return {
-      source: text === source.text ? source : parseModule(filePath, text),
+      source: written,
       isCommonJs,
-      importsStandForRequires,
+      requires,
       loads: [],
       isTimeless: false,
       imports: new Map(),

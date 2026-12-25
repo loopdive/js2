@@ -39,7 +39,8 @@ Compiled on the IR path on 2026-12-25 (main 42e7ee0bfd, `ir: true`, `hostBridge:
 - `src/resolve/created-require.ts`, called by `cjs-loader-graph.ts`: each `require` of a JSON file becomes a default
   import. Where such a `require` loads anything else, the module stays as it is and is refused as before: a script may
   have effects, and an import would run it earlier.
-- `cjs-loader-graph.ts`: an import that stands for a `require` resolves as one. The name of the module that an import of
+- `cjs-loader-graph.ts`: an import that stands for a `require` of a package resolves as one, the file's own
+  imports as imports. The name of the module that an import of
   a CommonJS or JSON file reaches has one home, `commonJsImport`, which `module-export-resolution.ts` recognises.
 - Code quality: one file for the rewrite, no second list of the bridge's files (`isValueBridgeFile`).
 - Acceptance: `tests/issue-9612.test.ts`; the programs of `scripts/prepared-byte-identity.mts` stay byte-identical.
