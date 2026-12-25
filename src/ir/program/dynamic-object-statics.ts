@@ -74,6 +74,7 @@ import {
   article,
   holdsFamily,
   isSymbolKind,
+  propertyKeyKinds,
   objectKinds,
   type CarrierKind,
   type LegalizationProgram,
@@ -120,9 +121,6 @@ const served = (kind: CarrierKind): boolean =>
 /** `undefined` and `null`, which ToObject refuses. */
 const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
-/** The kinds of a property key. */
-const isPropertyKeyKind = (kind: CarrierKind): boolean => kind === "string" || isSymbolKind(kind);
-
 /** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its property key. */
 function keyKeeping(
   b: ObjectStaticBuilders,
@@ -144,7 +142,7 @@ function keyKeeping(
 
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
- * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
+ * key, any other value its ToString, (#8994) or the Symbol an object converts to. Literal strings stay visible to the realm's own-property requirement analysis.
  */
 export function toPropertyKey(
   b: ObjectStaticBuilders,
@@ -166,7 +164,7 @@ export function toPropertyKey(
  */
 export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const result = instr.result!;
-  b.kinds.learn(result, b.admitted.filter(isPropertyKeyKind));
+  b.kinds.learn(result, propertyKeyKinds(b.admitted));
   return toPropertyKey(b, instr, instr.args[0]!, result);
 }
 
@@ -188,7 +186,7 @@ const evaluatedKey = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId,
 function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrValueId): void {
   const held = b.kinds.kindsOf(value);
   const primitives = held.filter((kind) => !IS_OBJECT[kind]);
-  const converted = primitives.length < held.length ? b.admitted.filter(isPropertyKeyKind) : [];
+  const converted = primitives.length < held.length ? propertyKeyKinds(b.admitted) : [];
   b.kinds.learn(key, [...new Set([...primitives, ...converted])]);
 }
 

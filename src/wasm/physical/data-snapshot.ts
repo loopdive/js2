@@ -109,3 +109,42 @@ export function matchesPhysicalDataSnapshot(data: unknown, expected: PhysicalDat
   };
   return matches(data, expected);
 }
+
+// Snapshots describe plain compiler-produced data, not transport authentication.
+// JSON alone erases NaN/infinities/-0 and present-undefined fields. Encode all
+// scalar kinds and own field presence explicitly, including array holes/length.
+// No Node dependency: the same snapshots work in the browser compiler.
+// `omit` names a property that does not count.
+export function dataText(data: unknown, omit?: string): string {
+  const active = new Set<object>();
+  const numberBits = new DataView(new ArrayBuffer(8));
+  const encode = (value: unknown): string => {
+    if (value === null) return "null";
+    if (value === undefined) return "undefined";
+    switch (typeof value) {
+      case "string":
+        return `string:${JSON.stringify(value)}`;
+      case "boolean":
+        return `boolean:${value}`;
+      case "bigint":
+        return `bigint:${value}`;
+      case "number":
+        // Same Float64 store as WasmEncoder.f64: even distinct NaN payloads
+        // can change emitted bytes. Do not normalize or stringify the value.
+        numberBits.setFloat64(0, value, true);
+        return `number:${numberBits.getUint32(4, true).toString(16).padStart(8, "0")}${numberBits.getUint32(0, true).toString(16).padStart(8, "0")}`;
+      case "object": {
+        if (active.has(value)) throw new Error("cyclic physical descriptor");
+        active.add(value);
+        const tag = Array.isArray(value) ? `array:${value.length}` : value instanceof Uint8Array ? "bytes" : "object";
+        const entries = Object.entries(value).filter(([key]) => key !== omit);
+        const fields = entries.map(([key, entry]) => `${JSON.stringify(key)}:${encode(entry)}`);
+        active.delete(value);
+        return `${tag}{${fields.join(",")}}`;
+      }
+      default:
+        throw new Error("unsupported physical descriptor value");
+    }
+  };
+  return encode(data);
+}

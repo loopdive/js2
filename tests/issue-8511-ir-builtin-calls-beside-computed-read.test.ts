@@ -70,10 +70,6 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
       "returned",
     ));
 
-  it.each(["Math.hypot(3, 4)"])("aborts by name where this path cannot write the method: %s", async (call) =>
-    expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call};`)).toBe(ABORT),
-  );
-
   // A limit (#8543): a call through a value answers the built-ins whose names the source spells.
   it.each([
     ["called at once", `Math["flo" + "or"](1.5);`],
@@ -91,7 +87,7 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
   it("leaves out the Math methods without a form this path can write", () => {
     const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
     const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
-    expect(without.sort().join(" ")).toBe("f16round hypot");
+    expect(without.sort().join(" ")).toBe("f16round");
   });
 });
 

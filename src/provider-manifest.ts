@@ -11,7 +11,7 @@
 
 import * as nodeCrypto from "node:crypto";
 import type { LinkedProviderMetadata } from "./index.js";
-import { WasmEncoder } from "./emit/encoder.js";
+import { readCustomSections, withCustomSection } from "./emit/wasm-sections.js";
 
 export const PROVIDER_MANIFEST_SECTION_NAME = "js2wasm.provider.v1" as const;
 export const PROVIDER_MANIFEST_FORMAT_VERSION = 1 as const;
@@ -70,11 +70,7 @@ interface ProviderManifestExpectations {
   recgroupAbiVersion?: number;
 }
 
-interface WasmCustomSection {
-  name: string;
-  payload: Uint8Array;
-}
-
+const ARTIFACT = "provider artifact";
 const UTF8 = new TextEncoder();
 const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true });
 
@@ -112,53 +108,6 @@ export function canonicalProviderManifestJson(manifest: unknown): string {
   const json = JSON.stringify(canonicalValue(manifest));
   if (json === undefined) throw new TypeError("provider manifest did not serialize");
   return json;
-}
-
-function readU32(bytes: Uint8Array, offset: number, label: string): { value: number; next: number } {
-  let value = 0;
-  let shift = 0;
-  let pos = offset;
-  for (let count = 0; count < 5; count++) {
-    if (pos >= bytes.length) throw new Error(`malformed Wasm ${label} length`);
-    const byte = bytes[pos++];
-    if (count === 4 && (byte & 0x7f) > 0x0f) throw new Error(`Wasm ${label} length overflows u32`);
-    value += (byte & 0x7f) * 2 ** shift;
-    if ((byte & 0x80) === 0) return { value, next: pos };
-    shift += 7;
-  }
-  throw new Error(`malformed Wasm ${label} length`);
-}
-
-function readUtf8Name(bytes: Uint8Array, offset: number, label: string): { value: string; next: number } {
-  const lengthInfo = readU32(bytes, offset, `${label} name`);
-  const length = lengthInfo.value;
-  const end = lengthInfo.next + length;
-  if (end > bytes.length) throw new Error(`malformed Wasm ${label} name`);
-  return { value: UTF8_FATAL.decode(bytes.subarray(lengthInfo.next, end)), next: end };
-}
-
-function readCustomSections(binary: Uint8Array): WasmCustomSection[] {
-  if (binary.length < 8 || binary[0] !== 0x00 || binary[1] !== 0x61 || binary[2] !== 0x73 || binary[3] !== 0x6d) {
-    throw new Error("provider artifact is not a Wasm binary");
-  }
-  if (binary[4] !== 0x01 || binary[5] !== 0x00 || binary[6] !== 0x00 || binary[7] !== 0x00) {
-    throw new Error("provider artifact has an unsupported Wasm version");
-  }
-  const sections: WasmCustomSection[] = [];
-  let offset = 8;
-  while (offset < binary.length) {
-    const id = binary[offset++];
-    const sizeInfo = readU32(binary, offset, "section");
-    offset = sizeInfo.next;
-    const end = offset + sizeInfo.value;
-    if (end > binary.length) throw new Error("malformed Wasm section length");
-    if (id === 0) {
-      const name = readUtf8Name(binary.subarray(offset, end), 0, "custom section");
-      sections.push({ name: name.value, payload: binary.subarray(offset + name.next, end) });
-    }
-    offset = end;
-  }
-  return sections;
 }
 
 function stringArray(value: unknown, label: string): string[] {
@@ -325,7 +274,9 @@ export function decodeProviderManifest(
   binary: Uint8Array,
   expectations: Required<ProviderManifestExpectations>,
 ): ProviderManifestV1 {
-  const matching = readCustomSections(binary).filter((section) => section.name === PROVIDER_MANIFEST_SECTION_NAME);
+  const matching = readCustomSections(binary, ARTIFACT).filter(
+    (section) => section.name === PROVIDER_MANIFEST_SECTION_NAME,
+  );
   if (matching.length === 0) throw new Error("provider artifact is missing its manifest custom section");
   if (matching.length !== 1) throw new Error("provider artifact has duplicate manifest custom sections");
   let json: string;
@@ -349,16 +300,11 @@ export function decodeProviderManifest(
 export function appendProviderManifest(binary: Uint8Array, manifest: ProviderManifestV1): Uint8Array {
   // Refuse duplicate sections rather than creating an artifact whose authority
   // depends on which decoder happens to return first.
-  if (readCustomSections(binary).some((section) => section.name === PROVIDER_MANIFEST_SECTION_NAME)) {
+  if (readCustomSections(binary, ARTIFACT).some((section) => section.name === PROVIDER_MANIFEST_SECTION_NAME)) {
     throw new Error("provider artifact already contains a manifest custom section");
   }
-  const enc = new WasmEncoder();
-  enc.bytes(binary);
-  enc.section(0, (section) => {
-    section.name(PROVIDER_MANIFEST_SECTION_NAME);
-    section.bytes(UTF8.encode(canonicalProviderManifestJson(manifest)));
-  });
-  return enc.finish();
+  const json = canonicalProviderManifestJson(manifest);
+  return withCustomSection(binary, PROVIDER_MANIFEST_SECTION_NAME, UTF8.encode(json));
 }
 
 /** Content hash of the finalized provider bytes. */
