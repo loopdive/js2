@@ -152,9 +152,11 @@ interface ScopeTables {
   writes?: ScopeWrites;
 }
 
-/** The writes in a scope, nested functions included: plain targets, and each `var` declarator's own. */
+/** The writes in a scope by name, nested functions included, each list in source order. */
 interface ScopeWrites {
-  readonly targets: ReadonlySet<string>;
+  readonly targets: ReadonlyMap<string, readonly ts.Identifier[]>;
+  /** Every declaration of a variable, and those that write it: a `var` with an initializer. */
+  readonly declarations: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
   readonly declarators: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
 }
 
@@ -206,20 +208,44 @@ function scopeWrites(scope: ts.Node): ScopeWrites {
   return (tablesOf(scope).writes ??= collectScopeWrites(scope));
 }
 
+function append<T>(lists: Map<string, T[]>, name: string, item: T): void {
+  const list = lists.get(name);
+  if (list) list.push(item);
+  else lists.set(name, [item]);
+}
+
 function collectScopeWrites(scope: ts.Node): ScopeWrites {
-  const targets = new Set<string>();
+  const targets = new Map<string, ts.Identifier[]>();
+  const declarations = new Map<string, ts.VariableDeclaration[]>();
   const declarators = new Map<string, ts.VariableDeclaration[]>();
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) targets.add(node.text);
+    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) append(targets, node.text, node);
     if (ts.isVariableDeclaration(node)) {
-      for (const id of varDeclaratorWrittenNames(node)) {
-        const writers = declarators.get(id.text);
-        if (writers) writers.push(node);
-        else declarators.set(id.text, [node]);
-      }
+      for (const name of new Set(collectPatternBindingNames(node.name))) append(declarations, name, node);
+      for (const id of varDeclaratorWrittenNames(node)) append(declarators, id.text, node);
     }
     forEachChild(node, visit);
   };
   visit(scope);
-  return { targets, declarators };
+  return { targets, declarations, declarators };
+}
+
+/**
+ * (#9260) Whether `code`, a function or its body, writes `name` outside of `inner`: a store that `counts`, or (#6992) a
+ * `var` with an initializer for a name that `code` has declared before, as its `parameters` are.
+ */
+export function writtenOutside(
+  inner: ts.Node,
+  name: string,
+  code: ts.Node,
+  parameters: ReadonlySet<string>,
+  counts: (store: ts.Identifier) => boolean,
+): boolean {
+  const { targets, declarations, declarators } = scopeWrites(code);
+  const outside = (node: ts.Node): boolean => !ts.findAncestor(node, (around) => around === inner);
+  if (targets.get(name)?.some((store) => outside(store) && storesBinding(store) && counts(store))) return true;
+  const writers = declarators.get(name);
+  if (writers === undefined) return false;
+  const declared = declarations.get(name)!.filter(outside);
+  return declared.slice(parameters.has(name) ? 0 : 1).some((declaration) => writers.includes(declaration));
 }
