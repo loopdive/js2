@@ -6,9 +6,10 @@
  * Two grammars fill the same field locals, and one tail validates and composes them:
  *   - the Date Time String Format (§21.4.1.32): `YYYY[-MM[-DD]]` (or a ±YYYYYY expanded year), then optionally
  *     `THH:mm[:ss[.sss]]` and `Z` or `±HH:mm`;
- *   - a string that starts with a letter: the RFC 2822 / toString / toDateString forms the formatters write
- *     (`date-format-body.ts`, `src/stdlib/date/text.ts`): an optional weekday, `DD Mon YYYY` or `Mon DD YYYY` with a year of four to six digits, an
- *     optional `HH:mm[:ss]` with `AM` / `PM`, an optional zone by name (`ZONE_WORDS`) and by `±HHMM`, and an optional
+ *   - a string that starts with a letter or (#9345) with a day: the RFC 2822 / toString / toDateString forms the
+ *     formatters write (`date-format-body.ts`, `src/stdlib/date/text.ts`) and the RFC 850 form of cookies: an optional
+ *     weekday, `DD Mon YYYY` or `Mon DD YYYY`, with spaces or `-` between them, an optional `HH:mm[:ss]` with `AM` /
+ *     `PM`, an optional zone by name (`ZONE_WORDS`) and, after a time or a name, by `±HHMM`, and an optional
  *     comment in parentheses (a `(Coordinated Universal Time)` suffix). Any other text is no date: skipping it would
  *     give a wrong time.
  * Without a host there is no timezone database, so local time is UTC (offset 0).
@@ -181,7 +182,8 @@ function scanner(dataTypeIdx: number) {
     blockType: { kind: "empty" },
     body: [...peek, { op: "if", blockType: { kind: "empty" }, then: [...advance(1), ...then, { op: "br", depth: 1 }] }],
   });
-  const skipSpaces = (): NeutralInstr => skipWhile(ifMore(cIsSpace(), [i32c(0)], "i32"));
+  const peekSpace = (): NeutralInstr[] => ifMore(cIsSpace(), [i32c(0)], "i32");
+  const skipSpaces = (): NeutralInstr => skipWhile(peekSpace());
   const skipDigits = (): NeutralInstr => skipWhile(ifMore(cInRange(C_ZERO, C_NINE), [i32c(0)], "i32"));
   /** Exactly `n` decimal digits at `i` into `dest` (an i64), advancing `i`; fewer set `fail`. */
   const readDigits = (n: number, dest: number): NeutralInstr[] => [
@@ -234,6 +236,7 @@ function scanner(dataTypeIdx: number) {
     peekIs,
     peekSign,
     peekLetter,
+    peekSpace,
     ifDigitNext,
     ifNext,
     skipWhile,
@@ -387,7 +390,7 @@ function isoFields(s: Scanner): NeutralInstr[] {
   ];
 }
 
-/** The letters at `i` lowercased into `m0`..`m2`, consumed. A fourth letter stays, and no form goes on with one. */
+/** The letters at `i` lowercased into `m0`..`m2`, consumed. A fourth letter stays. */
 const readWord = (s: Scanner): NeutralInstr[] => [
   ...[L_M0, L_M1, L_M2].flatMap((reg) => [i32c(0), setI(reg)]),
   ...[L_M0, L_M1, L_M2].flatMap((reg): NeutralInstr[] => [
@@ -416,10 +419,11 @@ const byWord = (words: readonly (readonly [string, NeutralInstr[]])[], otherwise
     otherwise,
   );
 
-/** The month named by the word at `i` (any case) into `month`; any other word sets `fail`. */
+/** The month whose name starts the word at `i` (any case) into `month`; any other word sets `fail`. */
 const monthName = (s: Scanner): NeutralInstr[] =>
   guarded([
     ...readWord(s),
+    s.skipWhile(s.peekLetter()),
     ...byWord(
       DATE_MONTH_ABBR.map((name, index) => [name, [i64c(BigInt(index + 1)), setI(L_MONTH)]]),
       fail(),
@@ -448,45 +452,37 @@ const halfDay = (offset: bigint): NeutralInstr[] => [
   setI(L_HOUR),
 ];
 
-/**
- * An optional weekday: three letters followed by ',' (toUTCString) or by a space and a letter (toString); a leading month
- * is followed by a space and a digit. A string that ends before the code unit at i+4 holds no weekday.
- */
-const weekday = (s: Scanner): NeutralInstr[] =>
-  guarded([
-    ...s.peekLetter(),
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        getI(L_I),
-        i32c(5),
-        { op: "i32.add" },
-        getI(L_LEN),
-        { op: "i32.le_s" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            ...s.loadAt(3),
-            getI(L_C),
-            i32c(C_COMMA),
-            { op: "i32.eq" },
-            ...cIsSpace(),
-            ...s.loadAt(4),
-            ...cIsAlpha(),
-            { op: "i32.and" },
-            { op: "i32.or" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [...advance(3), ...s.ifNext(C_COMMA), s.skipSpaces()],
-            },
-          ],
-        },
-      ],
-    },
-  ]);
+/** Any word but a month's name, a weekday's above all, with its comma; a month's is left for the date. */
+const weekday = (s: Scanner): NeutralInstr[] => [
+  getI(L_I),
+  setI(L_WORD),
+  ...readWord(s),
+  s.skipWhile(s.peekLetter()),
+  ...byWord(
+    DATE_MONTH_ABBR.map((name) => [name, [getI(L_WORD), setI(L_I)]]),
+    [...s.ifNext(C_COMMA), s.skipSpaces()],
+  ),
+];
+
+/** (#9345) What stands between day, month and year: one `-`, as in a cookie's `24-Jun-2026`, or spaces. */
+const dateSeparator = (s: Scanner): NeutralInstr[] => [...s.ifNext(C_MINUS), s.skipSpaces()];
+
+/** The i64 `then` leaves where the year is below `limit`, else what `otherwise` leaves. */
+const belowYear = (limit: bigint, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
+  getI(L_YEAR),
+  i64c(limit),
+  { op: "i64.lt_s" },
+  { op: "if", blockType: { kind: "val", type: { kind: "i64" } }, then, else: otherwise },
+];
+
+/** A year of one to six digits; (#9345) one below 50 is of this century, any other below 100 of the last, as in Node. */
+const calendarYear = (s: Scanner): NeutralInstr[] => [
+  ...s.readDigitRun(1, 6, L_YEAR),
+  getI(L_YEAR),
+  ...belowYear(50n, [i64c(2000n)], belowYear(100n, [i64c(1900n)], [i64c(0n)])),
+  { op: "i64.add" },
+  setI(L_YEAR),
+];
 
 /** `Mon DD YYYY` (letter first) or `DD Mon YYYY` (digit first). */
 const calendarDate = (s: Scanner): NeutralInstr[] => {
@@ -496,23 +492,42 @@ const calendarDate = (s: Scanner): NeutralInstr[] => {
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...monthName(s), s.skipSpaces(), ...day()],
-      else: [...day(), s.skipSpaces(), ...monthName(s)],
+      then: [...monthName(s), ...dateSeparator(s), ...day()],
+      else: [...day(), ...dateSeparator(s), ...monthName(s)],
     },
+    ...s.ifNext(C_COMMA),
+    ...dateSeparator(s),
+    ...guarded(calendarYear(s)),
+    ...s.ifNext(C_COMMA),
     s.skipSpaces(),
-    ...guarded(s.readDigitRun(4, 6, L_YEAR)),
   ]);
 };
+
+/** Fails for a sign: an offset stands after a time or a zone's name, as in Node. */
+const noOffset = (s: Scanner): NeutralInstr[] => [
+  ...s.peekSign(),
+  { op: "if", blockType: { kind: "empty" }, then: fail() },
+];
+
+/** Fails for a letter directly after a time's digits; (#9345) Node reads only `Z` there. */
+const noAttachedWord = (s: Scanner): NeutralInstr[] => [
+  ...s.peekLetter(),
+  ...s.peekIs(C_Z),
+  { op: "i32.eqz" },
+  { op: "i32.and" },
+  { op: "if", blockType: { kind: "empty" }, then: fail() },
+];
 
 /** An optional HH:mm[:ss], with an optional AM or PM. Any other word is left for the zone. */
 const clockTime = (s: Scanner): NeutralInstr[] =>
   guarded([
-    s.skipSpaces(),
+    ...noOffset(s),
     ...s.ifDigitNext([
       ...s.readDigitRun(1, 2, L_HOUR),
       ...s.expectChar(C_COLON),
       ...s.readDigits(2, L_MIN),
       ...guarded(s.ifNext(C_COLON, s.readDigits(2, L_SEC))),
+      ...noAttachedWord(s),
       s.skipSpaces(),
       getI(L_I),
       setI(L_WORD),
@@ -548,7 +563,25 @@ const comments = (s: Scanner): NeutralInstr[] =>
     s.skipWhile(s.peekIs(C_OPEN), [s.skipWhile(s.peekIs(C_CLOSE, "i32.ne")), ...s.ifNext(C_CLOSE), s.skipSpaces()]),
   ]);
 
-/** The RFC 2822 / toString / toDateString forms' fields. */
+/** Leaves an i32 bool: a digit that starts no run of three, where the ISO format has a year or a sign. */
+const startsWithDay = (s: Scanner): NeutralInstr[] => {
+  const digitAt = (k: number): NeutralInstr[] => [...s.loadAt(k), ...cInRange(C_ZERO, C_NINE)];
+  return [
+    getI(L_I),
+    i32c(2),
+    { op: "i32.add" },
+    getI(L_LEN),
+    { op: "i32.lt_s" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [...digitAt(0), ...digitAt(1), ...digitAt(2), { op: "i32.and" }, { op: "i32.eqz" }, { op: "i32.and" }],
+      else: [i32c(0)],
+    },
+  ];
+};
+
+/** The RFC 2822 / RFC 850 / toString / toDateString forms' fields. */
 const rfcFields = (s: Scanner): NeutralInstr[] => [
   ...weekday(s),
   ...calendarDate(s),
@@ -674,8 +707,9 @@ export function buildDateParse(
     locals: parseLocals(layout),
     body: [
       ...prelude(layout, flatten),
-      // A string whose first code unit is a letter is the RFC 2822 / toString family; any other, the ISO format.
       ...s.peekLetter(),
+      ...startsWithDay(s),
+      { op: "i32.or" },
       { op: "if", blockType: { kind: "empty" }, then: rfcFields(s), else: isoFields(s) },
       ...validated(),
       ...composed(daysFromCivil),

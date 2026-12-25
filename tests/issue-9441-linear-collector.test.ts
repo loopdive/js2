@@ -7,6 +7,7 @@ import type { ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { compiledForLinearMemory, type WithMemory } from "./helpers/linear-memory.js";
+import { linearProgramOnPage } from "./helpers/linear-page-program.js";
 import {
   constant,
   EMPTY,
@@ -265,5 +266,47 @@ describe("#9441 random calls agree with JavaScript", () => {
         ]);
     }
     expect(actual.memory.buffer.byteLength).toBeLessThan(80 * MEGABYTE);
+  });
+});
+
+describe("#9441 values that cross the exports", () => {
+  const PROGRAM = `
+const newest = new Map();
+const button = document.createElement("button");
+document.body.appendChild(button);
+export function keep(key, value) { newest.set(key, value); return newest.size; }
+export function kept(key) { return newest.get(key); }
+/** Its objects are in its variables only while the page calls the program. */
+export function wait(label) {
+  const held = [];
+  for (let i = 0; i < 20; i++) held.push({ name: label + i });
+  button.click();
+  return held.map(({ name }) => name).join();
+}
+export function waitFor(n: number): number { return wait("n" + n).length; }
+`;
+  const LONG = "0123456789abcdef".repeat(4096);
+
+  it("go once the program lets go of them, but not while a call waits for the page", { timeout: 120_000 }, async () => {
+    const { api, button, bytes } = (await linearProgramOnPage(PROGRAM))();
+    let made = 0;
+    const churn = (): void => {
+      for (let i = 0; i < 200; i++, made++) api.keep!(made % 5, { text: LONG + made, list: [made, { made }] });
+    };
+    const check = (): void => {
+      for (let n = made - 5; n < made; n++)
+        expect(api.kept!(n % 5)).toEqual({ text: LONG + n, list: [n, { made: n }] });
+    };
+    button.addEventListener("click", churn);
+    const names = (label: string): string => Array.from({ length: 20 }, (_, i) => label + i).join();
+    for (let round = 0; round < 10; round++) {
+      churn();
+      check();
+      expect(api.wait!(`round ${round} `)).toBe(names(`round ${round} `));
+      expect(api.waitFor!(round)).toBe(names(`n${round}`).length);
+      check();
+    }
+    // They were 750 MB in all.
+    expect(bytes()).toBeLessThan(200 * MEGABYTE);
   });
 });

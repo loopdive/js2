@@ -23,6 +23,7 @@ import { evaluateStartup, type ProgramState, type StartedProgram } from "./evalu
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
+import { HostRegions } from "./host-regions.js";
 import { keepsObjects } from "./kept-objects.js";
 import { LiveHeap } from "./live-heap.js";
 import { LoopFields } from "./loop-fields.js";
@@ -35,15 +36,25 @@ import { SequenceScans } from "./sequence-scans.js";
 import { StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
-/** A program without objects has nothing to lower and is returned as it is. With `start`, top-level code runs now (#9024). */
+/** What the module begins with. */
+interface LinearStart {
+  /** Runs its top-level code now (#9024). */
+  readonly start?: StartModule;
+  /** See {@link StaticImage}. */
+  readonly reserved?: number;
+  /** Whether the host may call the program while a call of it waits for the host. */
+  readonly nestedCalls?: boolean;
+}
+
+/** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(
   program: M,
-  start?: StartModule,
+  { start, reserved, nestedCalls = false }: LinearStart = {},
 ): WithBodies<M, Instr> {
   if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
-  const lowering = new ModuleLowering(program);
+  const lowering = new ModuleLowering(program, nestedCalls, reserved);
   const lowered = { ...program, ...lowering.lower() };
   return start ? evaluateStartup(lowered, lowering, start) : lowered;
 }
@@ -91,34 +102,38 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   };
   readonly #image: StaticImage;
   readonly #allocator: BumpAllocator;
-  /** Whether nothing that a call of the host allocates is there in the next one. */
-  readonly #keepsNothing: boolean;
-  /** Whether no host holds an address, so that every object may move between two calls. */
-  readonly #closed: boolean;
   readonly #collector: Collector;
+  readonly #host: HostRegions;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
   readonly #helpers = new Map<string, number>();
 
-  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, nested: boolean, reserved?: number) {
     this.#program = program;
     const closed = hasNumericInterface(program);
     this.types = new DeclaredTypes(program.types, closed);
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
-    this.#image = new StaticImage(this.types, this.layouts, this.functions);
+    this.#image = new StaticImage(this.types, this.layouts, this.functions, reserved);
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
-    this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image.end);
+    this.#collector = new Collector(this, this.types, this.layouts, this.#allocator, roots, this.#image);
     this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, this.#collector);
     const calls = new CallGraph(program);
-    this.#closed = closed;
-    this.#keepsNothing = closed && !keepsObjects(program, this.types, calls);
+    const keepsNothing = closed && !nested && !keepsObjects(program, this.types, calls);
     this.allocating = new AllocatingCode(program, this.types, calls);
     this.loopFields = new LoopFields(program, this.types, calls);
+    this.#host = new HostRegions(
+      this,
+      this.types,
+      this.regions,
+      this.#allocator,
+      program.exports.map(({ name }) => name),
+      { mayMove: closed, keepsNothing, nested, collector: this.#collector },
+    );
     this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
     this.scans = new SequenceScans(this, this.layouts);
   }
@@ -139,7 +154,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
-    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc) }));
+    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry) }));
     return {
       ...this.#output,
       ...this.functions.resources(),
@@ -166,15 +181,10 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
-  #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
+  #exported({ name, desc }: WasmExport): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     if (desc.kind !== "func" || !this.#allocator.used) return desc;
-    const callee = this.callee(desc.index);
-    const before = this.#collector.beforeCall(this.#closed && !this.#keepsNothing);
-    const index = this.#keepsNothing
-      ? this.regions.entryKeepingNothing(callee, before)
-      : this.regions.entry(callee, before);
-    return { ...desc, index };
+    return { ...desc, index: this.#host.entry(name, this.callee(desc.index)) };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {

@@ -6,11 +6,11 @@ here because the published package strips source comments.
 ## V8 `src/base/ieee754.cc` (itself adapted from fdlibm)
 
 Used by: `src/stdlib/math/` — the bodies of `Math.exp`, `Math.expm1`,
-`Math.log`, `Math.log1p`, `Math.log2`, `Math.log10`, `Math.pow` (which also
-serves the `**` operator), `Math.cbrt`, `Math.atan`, `Math.atan2`, `Math.asin`,
-`Math.acos`, `Math.sin`, `Math.cos`, `Math.tan`, `Math.sinh`, `Math.cosh`,
-`Math.tanh`, `Math.asinh`, `Math.acosh` and `Math.atanh`. These bodies are
-compiled into every program that calls those members.
+`Math.log`, `Math.log1p`, `Math.log2`, `Math.log10`, `Math.cbrt`, `Math.atan`,
+`Math.atan2`, `Math.asin`, `Math.acos`, `Math.sin`, `Math.cos`, `Math.tan`,
+`Math.sinh`, `Math.cosh`, `Math.tanh`, `Math.asinh`, `Math.acosh` and
+`Math.atanh`. These bodies are compiled into every program that calls those
+members.
 
 `ieee754.cc` carries the following notice:
 
@@ -62,11 +62,47 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Arm optimized-routines v24.05
+
+Used by: `src/stdlib/math/pow.ts` and `src/stdlib/math/pow-table.ts`, the body
+and the tables of `Math.pow` (which also serves the `**` operator), and
+`src/wasm/physical/pow-steps.ts`. They are compiled into every program that uses
+one of the two.
+
+The project is licensed under "MIT OR Apache-2.0 WITH LLVM-exception". Its MIT
+notice:
+
+```
+MIT License
+-----------
+
+Copyright (c) 1999-2022, Arm Limited.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Unicode CLDR 48.2.0
 
 Used by: `src/stdlib/intl/locale-data.ts` — the tag aliases and likely subtags
 that `Intl.getCanonicalLocales` and `Intl.Locale` need. The tables hold part of
-the data in `assets/intl/pinned-input/` in a shorter form.
+the data in `assets/intl/pinned-input/` in a shorter form. Also `third_party/formatjs/data/`, the data of `Intl` for languages, currencies
+and sorting.
 
 ```
 UNICODE LICENSE V3
@@ -141,4 +177,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
+```
+
+## FormatJS
+
+Used by: `third_party/formatjs/`, a changed copy of the packages `@formatjs/ecma402-abstract`, `@formatjs/bigdecimal` and
+`@formatjs/intl-*`. A program that names `Intl` gets the parts that it uses. Their data for languages, currencies and sorting comes
+from Unicode CLDR (above), and the time zones from the tz database, which is in the public domain.
+
+```
+MIT License
+
+Copyright (c) 2023 FormatJS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```

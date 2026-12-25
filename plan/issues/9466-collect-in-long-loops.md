@@ -96,3 +96,14 @@ and for one shape of the variables that move.
 - Between two calls the heap still needs room for a copy of what it holds (#9441). A loop needs it only for what it has
   allocated itself.
 - After a call with a high peak the loops of later calls may use up to 1 GB before they collect.
+
+## After the merge of #9168 and #9352 (2026-12-25)
+
+- Since then the page can call the program while a loop is running. The region of the calls that follow then begins behind
+  the place where the loop did, and after a collection behind the end of the heap: the end of the call cleared memory that is
+  not there. Such a region gives nothing back now (`#leaveAll`). A test in `tests/issue-9466-collect-in-loops.test.ts` traps
+  without that.
+- A WASI command shares the first bytes of the memory with its host. The collector begins behind them (`StaticImage.start`).
+- The tests of #8513, #8531, #8917, #8920, #8980, #9168, #9195, #9257, #9298, #9314, #9352, #9441 and this issue pass, also
+  with a collector that runs after a few bytes. Three expectations of #9024 and this issue on limits and memory do not hold
+  in that setting, and #9183 tests the waiting times that it takes away.

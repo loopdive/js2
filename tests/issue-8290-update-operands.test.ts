@@ -16,9 +16,7 @@ for (const op of ["++", "--"]) {
   it.each(["\n", "\r", "\r\n", "\u2028", "\u2029", "/*\n*/"])(
     `requires a prefix operand after a line break before ${op} (%j)`,
     (breakText) => {
-      expect(errors(`x${breakText}${op};`).map((error) => error.message)).toContain(
-        "Expression expected after prefix update operator",
-      );
+      expect(errors(`x${breakText}${op};`).map((error) => error.message)).toContain("Expression expected");
       expect(errors(`x${breakText}${op}y;`)).toEqual([]);
     },
   );

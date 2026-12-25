@@ -2,6 +2,7 @@
 //
 // (#9466) Linear memory frees what the passes of a long loop no longer keep, while functions are active.
 import { describe, expect, it } from "vitest";
+import { linearProgramOnPage } from "./helpers/linear-page-program.js";
 import { compiledForLinearMemory } from "./helpers/linear-memory.js";
 import type { Exports } from "./helpers/neutral-programs.js";
 
@@ -95,5 +96,35 @@ describe("#9466 a loop that runs in one call", () => {
     const expected = new Function(`${source} return run;`)() as (n: number) => number;
     for (const n of [passes, 10, passes]) expect(run!(n)).toBe(expected(n));
     expect(memory.buffer.byteLength).toBeLessThan(120 * MEGABYTE);
+  });
+});
+
+describe("#9466 a loop that runs while the page calls the program", () => {
+  const PROGRAM = `
+const button = document.createElement("button");
+document.body.appendChild(button);
+const kept = [];
+export function keep(value) { kept.push(value); return kept.length; }
+export function keptAt(index) { return kept[index]; }
+export function run(passes) {
+  let last = [];
+  let sum = 0;
+  for (let i = 0; i < passes; i++) {
+    last = [i, last.length, { i }];
+    sum += last[2].i;
+    if (i % 100000 === 0) button.click();
+  }
+  return sum + last[0];
+}
+`;
+
+  it("collects, and the call can end", { timeout: 60_000 }, async () => {
+    const { api, button, bytes } = (await linearProgramOnPage(PROGRAM))();
+    let count = 0;
+    button.addEventListener("click", () => expect(api.keep!({ count })).toBe(++count));
+    for (let round = 0; round < 3; round++) expect(api.run!(500_000)).toBe((499_999 * 500_000) / 2 + 499_999);
+    for (let index = 0; index < count; index++) expect(api.keptAt!(index)).toEqual({ count: index });
+    expect(count).toBe(15);
+    expect(bytes()).toBeLessThan(64 * 2 ** 20);
   });
 });

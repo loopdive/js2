@@ -24,7 +24,7 @@ it.each([
   ["var x; try{}catch({x}){}", true],
   ["try{}catch(x){var x=2;}", true],
   ["var x;try{}catch(x){var x=2;}", true],
-  ["var x;{let x=2;}", true],
+  ["var x;{let x=2;}", false],
   ["var x;var x;", true],
   ["var x;try{}catch(x){};{var y;}", false],
 ] as const)("checks overlapping declarations in %s", (body, expected) => {

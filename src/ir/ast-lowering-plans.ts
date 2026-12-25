@@ -603,8 +603,6 @@ export interface IrFromAstResolver
   sourceClosureCallableParameter?(node: ts.FunctionTypeNode): boolean;
   /** (#7106 A2c) The runtime-eval function a certified global eval calls; absent: no provider (#7363, Prepared). */
   globalEvalTarget?(call: ts.CallExpression): IrFuncRef | null;
-  /** A verified global eval binds this function only in the entered block. */
-  isLexicalEvalBlockFunction?(node: ts.FunctionDeclaration): boolean;
   /** Exact pre-scanned sparse constructor sites. */
   isHoleyArrayConstructor?(expr: ts.NewExpression): boolean;
   /** Exact direct filter consumers of those sparse constructors. */
@@ -749,9 +747,11 @@ export interface IrFromAstResolver
    * snapshot of a receiver, its length and element, and per-visit liveness.
    * Every plan shares one externref/i32 ABI and preserves the #2964 snapshot
    * ordering. The ordinary pipeline binds runtime symbols; (#7377) the
-   * Prepared producer binds the realm's `js.object.*` contracts.
+   * Prepared producer binds the realm's `js.object.*` contracts. (#9343)
+   * `object` makes the object to walk of a receiver that may be a string.
    */
-  dynamicForInPlan?(): {
+  dynamicForInPlan?(receiver: ts.Expression): {
+    readonly object?: IrFuncRef;
     readonly keys: IrFuncRef;
     readonly len: IrFuncRef;
     readonly get: IrFuncRef;
@@ -951,8 +951,8 @@ export interface IrFromAstResolver
   readsScriptVarProperty?(node: ts.Identifier): boolean;
   /** (#7372 slice 3) The script property `node` reads exists only after a sloppy write: absent, a read throws. */
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
-  /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
-  annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
+  /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
+  scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
   /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
   templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
   /**

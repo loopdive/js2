@@ -19,7 +19,7 @@ import { call, get, I32, I64, i32, i64, loop, op, readGlobal, set, tee, when, wr
 import type { LoweredGlobal } from "./function-lowering.js";
 import type { ModuleSink } from "./module-sink.js";
 import { HEADER_COUNT, HEADER_TYPE, type Layouts, load, store } from "./record-layout.js";
-import { FIRST_ADDRESS, REGION_SIZE } from "./static-image.js";
+import { REGION_SIZE, type StaticImage } from "./static-image.js";
 import { TypeSwitch } from "./type-switch.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 
@@ -80,7 +80,7 @@ export class Collector {
   readonly #allocator: BumpAllocator;
   readonly #roots: readonly Variable[];
   readonly #blocks: TypeSwitch;
-  readonly #staticEnd: number;
+  readonly #static: Pick<StaticImage, "start" | "end">;
   /** Those that the program needs: none where nothing collects. */
   readonly #variables = new Map<HeapVariable, number>();
 
@@ -90,7 +90,7 @@ export class Collector {
     layouts: Layouts,
     allocator: BumpAllocator,
     globals: readonly ModuleVariable[],
-    staticEnd: number,
+    image: Pick<StaticImage, "start" | "end">,
   ) {
     this.#sink = sink;
     this.#types = types;
@@ -100,13 +100,13 @@ export class Collector {
       .filter(({ type }) => types.isReference(type))
       .map(({ type, index }) => ({ type, read: readGlobal(index), write: writeGlobal(index) }));
     this.#blocks = new TypeSwitch(types);
-    this.#staticEnd = staticEnd;
+    this.#static = image;
   }
 
   #variable(name: HeapVariable): number {
     let index = this.#variables.get(name);
     if (index === undefined) {
-      const init = [i32(START[name](this.#staticEnd))];
+      const init = [i32(START[name](this.#static.end))];
       index = this.#sink.addGlobal({ name: `__heap_${name}`, type: I32, mutable: name !== "base", init });
       this.#variables.set(name, index);
     }
@@ -129,13 +129,21 @@ export class Collector {
     return this.#read("loopLimit");
   }
 
-  /** `[] -> []`, between two calls of the host. The heap is collected only where every object `mayMove`. */
-  beforeCall(mayMove: boolean): Instr[] {
-    const collect = (): Instr[] => [
+  /**
+   * `[] -> []`, where a call of the host begins. The heap is collected while each of the globals `busy` is zero, and never
+   * where they are undefined.
+   */
+  beforeCall(busy: readonly number[] | undefined): Instr[] {
+    const collect = (globals: readonly number[]): Instr[] => [
       ...[this.#allocator.top, this.#read("callLimit"), op("i32.gt_u")],
-      when(this.#collect([this.#read("base")], [], "callLimit")),
+      when(
+        globals.reduce(
+          (then, index) => [readGlobal(index), op("i32.eqz"), when(then)],
+          this.#collect([this.#read("base")], [], "callLimit"),
+        ),
+      ),
     ];
-    return [...(mayMove ? collect() : []), ...(this.#variables.has("loopLimit") ? [this.lowerLoopLimit()] : [])];
+    return [...(busy ? collect(busy) : []), ...(this.#variables.has("loopLimit") ? [this.lowerLoopLimit()] : [])];
   }
   /**
    * `[] -> []`, after memory was given back: a limit from a time when the heap was large may be so high that there is no
@@ -212,7 +220,7 @@ export class Collector {
     ];
     return this.#sink.helper("__collect_rest", [], [], [I32, I32], () => [
       ...[from, shift, op("i32.add"), set(copies)],
-      ...follow(i32(FIRST_ADDRESS), from),
+      ...follow(i32(this.#static.start), from),
       ...follow(get(copies), top),
       ...[from, get(copies), top, get(copies), op("i32.sub"), op("memory.copy")],
       ...this.#allocator.release([top, shift, op("i32.sub")]),

@@ -97,7 +97,8 @@ tracing collector, not reference counts, and it is not pluggable.
 
 - It copies what is in use, and only between two calls from the host. No function is active then, so compiled code neither
   counts references nor describes its variables, and pays nothing.
-- A module whose calls provably keep no object, and one that hands references to its host, gets none.
+- A module whose calls provably keep no object, and one that hands references to its host, gets none. Values that cross as
+  numbers are no references. Nothing is collected while a call waits for the page, which may call the program.
 - Regions stay the first choice: they free memory at a known place and need no search.
 
 ## Amendment 2026-12-25 (#9466): the collector also runs in loops
