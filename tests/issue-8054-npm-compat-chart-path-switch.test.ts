@@ -72,3 +72,28 @@ describe("#8054 npm-compat speed history across the Prepared switch", () => {
     expect(hostToggle({ jsHost: lane, standaloneDynamic: lane })).toBe("JS host");
   });
 });
+
+describe("#9175 npm-compat chart with both backends", () => {
+  const legend = (lanes: object) =>
+    [...render(lanes, { runs: [] }).querySelectorAll(".standalone-dynamic-chart .chart-legend-item")].map((item) =>
+      item.textContent!.replace(/\s+/g, " ").trim(),
+    );
+
+  it("draws linear memory beside WasmGC and names both", () => {
+    const items = legend({ standaloneDynamic: lane, linearDynamic: { ...lane, wasmUs: 4, ratio: 0.25 } });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^Linear memory .*4/);
+    expect(items[1]).toMatch(/^WasmGC .*2/);
+  });
+
+  it("says so when the linear lane has no measurement", () => {
+    const items = legend({ standaloneDynamic: lane, linearDynamic: { status: "compile-error" } });
+    expect(items[0]).toBe("Linear memory not measured");
+  });
+
+  it("leaves a package without a linear lane as it was", () => {
+    const items = legend({ standaloneDynamic: lane });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatch(/^Dynamic /);
+  });
+});
