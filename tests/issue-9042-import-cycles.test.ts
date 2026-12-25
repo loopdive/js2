@@ -4,6 +4,7 @@
 // Before that a `var` is undefined, a function exists, and a `let`, `const`, class or default export throws.
 import { describe, expect, it } from "vitest";
 import {
+  modulesAgreeWithNode,
   modulesPrintAsNode,
   modulesRefusal,
   typedModulesAnswer,
@@ -152,12 +153,11 @@ describe("#9042 import cycles", { timeout: 240_000 }, () => {
     await typedModulesAnswer(files, "undefined");
   });
 
-  it("refuses by name an early read of a var that can have no home: an entry that forwards exports", async () => {
-    const files = {
-      "a.ts": `import { early } from "./b.ts"; export var n = 5; export const s = early;`,
-      "b.ts": `import { n } from "./a.ts"; export const early = String(n);`,
-      "entry.mjs": `export { s, n } from "./a.ts"; var out = "ran";`,
-    };
-    expect(await modulesRefusal(files)).toContain("module var n may be read before its module has run");
+  it("(#9243) reads undefined early from a var that the entry forwards", async () => {
+    await modulesAgreeWithNode({
+      "a.mjs": `import { early } from "./b.mjs"; export var n = 5; export const s = early;`,
+      "b.mjs": `import { n } from "./a.mjs"; export const early = String(n);`,
+      "entry.mjs": `import { s, n } from "./a.mjs"; export { s, n } from "./a.mjs"; var out = s + n;`,
+    });
   });
 });

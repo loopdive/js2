@@ -19,7 +19,7 @@ import { ts } from "../../ts-api.js";
 import { completionEdits, holdsOnlyExpressions } from "./eval-completion.js";
 import { declarationEdits } from "./eval-declaration-edits.js";
 import { placeNames } from "./eval-name-places.js";
-import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
+import { type EvalRewrite, type InlineEvalFacts, heldBuiltin, runAtScriptStart } from "./eval-rewrite.js";
 import { discardsValue, type EvalTextSite, isValidEvalSite } from "./literal-eval-site.js";
 import { globalArgumentsStores, sloppyFunctionCall } from "./sloppy-function-call.js";
 import { meansTheSameStrict } from "./strict-eval-text.js";
@@ -40,12 +40,8 @@ export function inlinedText(
   const { script, text, direct } = site;
   const { facts, fresh, declaring } = rewrite;
   const isEval = kind !== "script";
-  if (!isValidEvalSite(site) || hasOtherMeaningInCaller(script.sourceFile)) return undefined;
-  const isSloppy =
-    !direct &&
-    !script.bodyIsStrict &&
-    isStrictContext(call) &&
-    !meansTheSameStrict(call, site, facts.observesGlobalObject);
+  if (!hasMeaningInCaller(site)) return undefined;
+  const isSloppy = isSloppyInStrictCaller(call, site, facts);
   const argumentsStores = isSloppy ? globalArgumentsStores(call, site) : [];
   if (!argumentsStores || (isSloppy && !isEval)) return undefined;
   const atScript = isSloppy || (!direct && !(isEval && bindsTheSameAtCall(call, site, fresh)));
@@ -54,8 +50,16 @@ export function inlinedText(
   const body = direct ? callerBody(call) : undefined;
   const freshBefore = (body && fresh.get(body)) ?? NONE;
   const places = placeNames(call, site, freshBefore, facts.observesGlobalObject, atScript);
+  const held = isEval ? undefined : (path: string) => heldBuiltin(rewrite, path);
   const declarations =
-    places && declarationEdits(script, places, !atScript && callerBody(call) ? "globalThis" : "this", isEval);
+    places &&
+    declarationEdits(
+      script,
+      places,
+      !atScript && callerBody(call) ? "globalThis" : "this",
+      held,
+      facts.observesGlobalObject,
+    );
   if (!declarations) return undefined;
   const freshNames = [...places].filter(([, place]) => place === "fresh").map(([name]) => name);
   // The caller has its `var`s whatever the guess is worth.
@@ -74,6 +78,24 @@ export function inlinedText(
   if (!atScript) return expressions ?? `(() => ${run})()`;
   return runAtScriptStart(rewrite, run);
 }
+
+const hasMeaningInCaller = (site: EvalTextSite): boolean =>
+  isValidEvalSite(site) && !hasOtherMeaningInCaller(site.script.sourceFile);
+
+/** Whether `site` is sloppy code whose strict caller would give it another meaning. */
+const isSloppyInStrictCaller = (
+  call: ts.CallExpression,
+  site: EvalTextSite,
+  { observesGlobalObject }: InlineEvalFacts,
+): boolean =>
+  !site.direct &&
+  !site.script.bodyIsStrict &&
+  isStrictContext(call) &&
+  !meansTheSameStrict(call, site, observesGlobalObject);
+
+/** Whether the statements of `site` run as code of the caller as they do in a script of their own. */
+export const meansTheSameInCaller = (call: ts.CallExpression, site: EvalTextSite, facts: InlineEvalFacts): boolean =>
+  hasMeaningInCaller(site) && !isSloppyInStrictCaller(call, site, facts);
 
 /** `(0, a, b)` for the text `a; b`. */
 const expressionsOf = ({ sourceFile, statements }: ParsedEvalScript): string =>

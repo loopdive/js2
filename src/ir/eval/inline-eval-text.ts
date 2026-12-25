@@ -76,8 +76,8 @@ const inFieldInitializer = (call: ts.CallExpression): boolean =>
 function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewrite): string | undefined {
   const { facts } = rewrite;
   const callee = globalEvalCallee(call);
-  if (!isHeld && !(callee && calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier))) return undefined;
-  if (callee && !facts.isBuiltin(callee.evalIdentifier)) return undefined;
+  if (callee ? !calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier) : !isHeld) return undefined;
+  if (callee && !facts.mayReplaceEval && !facts.isBuiltin(callee.evalIdentifier)) return undefined;
   if (call.questionDotToken && (facts.mayReplaceEval || inFieldInitializer(call))) return undefined;
   const [source, ...ignored] = call.arguments;
   if (!source) return "void 0";

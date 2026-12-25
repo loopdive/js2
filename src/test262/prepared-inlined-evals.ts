@@ -7,7 +7,7 @@ import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
 import { literalFunctionTexts } from "../ir/eval/literal-dynamic-code.js";
-import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../ir/realm/builtin-global-binding.js";
+import { mayWriteGlobalKey, pristineBuiltinGlobal, rebindsGlobal } from "../ir/realm/builtin-global-binding.js";
 import {
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
@@ -62,6 +62,7 @@ const holdsGlobalObject = (sources: readonly ts.SourceFile[], functions: Functio
 
 /** Whether the code of the program, the written texts included, may replace the global `eval`. */
 function mayReplaceEval({ checker, sourceFiles }: MultiTypedAST): boolean {
+  if (rebindsGlobal(checker, sourceFiles, "eval")) return true;
   const functions = sourceFiles.flatMap(literalFunctionTexts);
   // A store by the name needs no global object.
   if ([...sourceFiles, ...functions.map(({ source }) => source)].some((source) => isStoredInto(source, "eval")))
@@ -124,8 +125,7 @@ export function withInlinedEvals(
   const facts = factsOf(ast);
   const asBefore: Graph = { files, ast, writtenOver: new Map() };
   const plain = passing(written(asBefore, { ...facts, mayReplaceEval: false }, analyze));
-  if (!plain) return asBefore;
-  if (!mayReplaceEval(plain.ast)) return plain;
+  if (!mayReplaceEval((plain ?? asBefore).ast)) return plain ?? asBefore;
   if (!facts.isOnlyScript) return asBefore;
   return passing(written(asBefore, { ...facts, mayReplaceEval: true }, analyze)) ?? asBefore;
 }

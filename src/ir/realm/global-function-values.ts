@@ -4,6 +4,7 @@ import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { identifierValueSymbol, isNonReferenceName, outermostParenthesized } from "../../shared/binding-writes.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
+import { enclosingWithStatements } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";
@@ -11,14 +12,19 @@ import { mayWriteGlobalKey } from "./builtin-global-binding.js";
 /**
  * A candidate global function value. Direct calls, including parenthesized eval, and an exact `(0, eval)(source)` have
  * their own lowering (#8042): read as a value, a call the literal path does not serve would trap instead of refusing.
+ * A name under a `with` is a value also as a callee: the object may hold another function, and only a call that does
+ * reach the realm's own, which the realm cannot call through a value, ends the program.
  */
 export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
   if (!GLOBAL_FUNCTION_IDS.has(expr.text)) return false;
   const site = outermostParenthesized(expr);
-  if (ts.isCallExpression(site.parent) && site.parent.expression === site) return false;
+  if (ts.isCallExpression(site.parent) && site.parent.expression === site) return isUnderWithObject(expr);
   const call = ts.isBinaryExpression(site.parent) ? outermostParenthesized(site.parent).parent : undefined;
   return !call || !ts.isCallExpression(call) || exactGlobalEvalCall(call)?.evalIdentifier !== expr;
 }
+
+/** Whether a `with` body holds `node`, also through functions, unlike `isInWithBody`. */
+const isUnderWithObject = (node: ts.Node): boolean => enclosingWithStatements(node).length > 0;
 
 /** The global functions whose property and bare name could disagree (`IrModuleInitPlan.globalNames`). */
 export interface DetachedGlobalFunctions {

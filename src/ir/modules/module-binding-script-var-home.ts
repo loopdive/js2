@@ -73,14 +73,10 @@ export function irOwnedScriptVarHome(
   startupSources: readonly ts.SourceFile[],
   { mayBeReadEarly }: Pick<ModuleExports, "mayBeReadEarly">,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
-  entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   // (#8373) A realm library is the sole source of its own part, and leaves the program's sole source the sole one.
   const soleSources = new Set(programParts(startupSources).flatMap((part) => (part.length === 1 ? part : [])));
-  const presentsExports =
-    storesDynamic !== undefined && entrySource !== undefined && entryExportsOnlyLocalBindings(checker, entrySource);
-  // (#7715, #8569) Importers read the same source-owned slot, and the entry presents its own exports. A public
-  // forwarding boundary still uses the existing ABI.
+  // (#7715, #8569) Importers read the same source-owned slot, and the entry presents its own exports.
   const ownsStartup = (declaration: NamedVariableDeclaration | BindingLeaf): boolean => {
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
@@ -88,7 +84,7 @@ export function irOwnedScriptVarHome(
       soleSources.has(source) ||
       (ts.isExternalModule(source) &&
         binding !== undefined &&
-        (presentsExports || !sourceModuleExportsSymbol(source, binding, checker)))
+        (storesDynamic !== undefined || !sourceModuleExportsSymbol(source, binding, checker)))
     );
   };
   return (declaration) => {
@@ -154,22 +150,6 @@ export function irOwnedScriptVarHome(
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
-}
-
-/** Exclude forwarding until the public ABI can join imports and re-exports to their source-owned homes (#7685 b). */
-function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.SourceFile): boolean {
-  const module = checker.getSymbolAtLocation(entry);
-  // (#8894) A Script exports nothing; the modules beside it are those its `import()` loads.
-  if (!module) return true;
-  try {
-    return checker.getExportsOfModule(module).every((exported) => {
-      const target = (exported.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(exported) : exported;
-      const declarations = target.declarations ?? [];
-      return declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile() === entry);
-    });
-  } catch {
-    return false;
-  }
 }
 
 function isNamedBinding(

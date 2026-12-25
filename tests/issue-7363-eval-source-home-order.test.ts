@@ -8,7 +8,8 @@
 // - Startup: the zero-demand branch of the presentation's startup join is reached by a program with no executable
 //   init, never by a called one: the entry holds the site's statement, so it always runs at startup.
 // A site after `break` is never lowered, so its program compiles. Since A4 a site lowers while the global `eval` is
-// pristine; the rows that show the site's gap first write `eval` after it, so the site refuses by A4's name.
+// pristine; the rows that show the site's gap first write `eval` after it, so the site refuses by A4's name. (#9226) Such
+// a program spells a name of the eval rewrite, since a rewritten call would ask for its callee.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import {
@@ -18,6 +19,7 @@ import {
 } from "../src/ir/eval/literal-dynamic-code.js";
 import { runsAtStartup } from "../src/ir/program/startup.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { WRITTEN_NAME_PREFIX } from "../src/ir/eval/written-names.js";
 import {
   compile,
   compileMulti,
@@ -43,7 +45,7 @@ const options = {
 
 const NOT_PRISTINE = "ir/from-ast: eval literal: the global eval is not pristine (#7363 A4)";
 /** A write of the global `eval` after the site: the site refuses by A4's name. */
-const REBIND = "\neval = 0;";
+const REBIND = `\neval = 0; "${WRITTEN_NAME_PREFIX}";`;
 const NO_HOME = (name: string) => `module binding ${name} has no exact typed storage: not-direct`;
 /** A qualifying site of `text` that is never lowered. */
 const deadSite = (text: string) => `do { break; eval(${JSON.stringify(text)}); } while (false);`;

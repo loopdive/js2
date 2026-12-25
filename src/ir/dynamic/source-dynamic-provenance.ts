@@ -198,7 +198,6 @@ function provenanceWith(
     startupSources,
     moduleExports,
     dynamicCarrier ? storesCarry : undefined,
-    entrySource,
   );
   const solved = leastFixpointOfQuestions();
   const locals = sourceDynamicLocals(

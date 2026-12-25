@@ -118,6 +118,14 @@ export function isInWithBody(node: ts.Node, anyFunction = false): boolean {
   return false;
 }
 
+/** The `with` statements whose bodies hold `node`, its functions crossed, outermost first. */
+export function enclosingWithStatements(node: ts.Node): ts.WithStatement[] {
+  const statements: ts.WithStatement[] = [];
+  for (let child = node, parent = node.parent; parent; child = parent, parent = child.parent)
+    if (ts.isWithStatement(parent) && parent.statement === child) statements.unshift(parent);
+  return statements;
+}
+
 /**
  * Whether the selected pipeline can instantiate these script variables. A function-local declaration, and a `with`
  * body or a catch parameter redeclaration the model does not resolve (`ScriptVarModel`), keep their own rules.
