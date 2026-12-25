@@ -16,7 +16,7 @@ import {
   onPreparedDynamicLane,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
-import { denseI32SwitchRange } from "../core/switch-table.js";
+import { unmatchedI32 } from "../core/switch-table.js";
 import { numericCaseTestValue, stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
 
 const I32 = irVal({ kind: "i32" });
@@ -61,18 +61,15 @@ export function switchDiscriminant(
   const discKind = asVal(discType)?.kind ?? discType.kind;
   if (kind === "string" && discKind === "string")
     return { disc: stringDispatch(disc, stmt, host.builder), byIndex: true };
-  if (kind === "numeric" && (discKind === "f64" || (discKind === "i32" && !lane))) return { disc, byIndex: false };
-  const carrier = lane ? carrierOperand(disc, stmt.expression, host) : null;
-  if (carrier !== null && kind === "numeric") {
-    const tests = stmt.caseBlock.clauses.map((clause) =>
-      ts.isCaseClause(clause) ? numericCaseTestValue(clause.expression) : null,
-    );
-    const range = denseI32SwitchRange(tests);
-    if (range) {
-      const miss = range.min === -0x80000000 ? range.min + range.span : range.min - 1;
-      return { disc: numericCarrierKey(carrier, miss, host.builder), byIndex: false };
-    }
+  const miss = lane && kind === "numeric" ? unmatchedI32(numericTests(stmt)) : null;
+  if (kind === "numeric" && discKind === "f64") {
+    const keyed = miss !== null && stmt.caseBlock.clauses.length >= WORTH_A_KEY;
+    return { disc: keyed ? exactKey(disc, miss, host.builder) : disc, byIndex: false };
   }
+  if (kind === "numeric" && discKind === "i32" && !lane) return { disc, byIndex: false };
+  const carrier = lane ? carrierOperand(disc, stmt.expression, host) : null;
+  if (carrier !== null && miss !== null)
+    return { disc: numericCarrierKey(carrier, miss, host.builder), byIndex: false };
   if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, caseBlock), byIndex: true };
   if (kind === "string")
     // Selector mirror (`switch-disc-not-string`): a named Unsupported reason demotes cleanly under IR-first (#2138).
@@ -84,8 +81,21 @@ export function switchDiscriminant(
   return demoteToLegacy("body-shape-rejected", `ir/from-ast: switch disc must lower to i32/f64 in ${host.funcName}`);
 }
 
+const numericTests = (stmt: ts.SwitchStatement): (number | null)[] =>
+  stmt.caseBlock.clauses.map((clause) => (ts.isCaseClause(clause) ? numericCaseTestValue(clause.expression) : null));
+
+/** With fewer clauses, comparing an f64 with each test is as good as making it an i32 first. */
+const WORTH_A_KEY = 5;
+
+/** `value` as an i32, or `miss`. The round trip admits both zeros and rejects NaN, fractions, and saturation. */
+function exactKey(value: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
+  const key = builder.emitUnary("i32.trunc_sat_f64_s", value, I32);
+  const roundTrip = builder.emitUnary("f64.convert_i32_s", key, irVal({ kind: "f64" }));
+  const exact = builder.emitBinary("f64.eq", value, roundTrip, I32);
+  return builder.emitSelect(exact, key, builder.emitConst({ kind: "i32", value: miss }, I32), I32);
+}
+
 // Strict equality against numeric literals never converts an object or a string.
-// The round trip admits both zeros and rejects NaN, fractions, and saturation.
 function numericCarrierKey(carrier: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
   const carrierSlot = builder.declareSlot("__switch_number_value", { kind: "externref" });
   const keySlot = builder.declareSlot("__switch_number_key", { kind: "i32" });
@@ -94,15 +104,7 @@ function numericCarrierKey(carrier: IrValueId, miss: number, builder: IrFunction
   const isNumber = builder.emitIntrinsic("js.value.is_number", [builder.emitSlotRead(carrierSlot)]);
   const then = builder.collectBodyInstrs(() => {
     const value = builder.emitIntrinsic("js.number.unbox", [builder.emitSlotRead(carrierSlot)]);
-    const key = builder.emitUnary("i32.trunc_sat_f64_s", value, I32);
-    const exact = builder.emitBinary(
-      "f64.eq",
-      value,
-      builder.emitUnary("f64.convert_i32_s", key, irVal({ kind: "f64" })),
-      I32,
-    );
-    const fallback = builder.emitConst({ kind: "i32", value: miss }, I32);
-    builder.emitSlotWrite(keySlot, builder.emitSelect(exact, key, fallback, I32));
+    builder.emitSlotWrite(keySlot, exactKey(value, miss, builder));
   });
   builder.emitIfStmt({ cond: isNumber, then, else: [] });
   return builder.emitSlotRead(keySlot);
