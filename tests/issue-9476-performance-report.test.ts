@@ -162,7 +162,9 @@ describe("#9476 the command", () => {
     const [off, on] = await Promise.all([command("-o", silent, "--no-performance-report"), command("-o", usual)]);
     expect([off.status, on.status]).toEqual([0, 0]);
     expect(existsSync(join(silent, "app.performance.json"))).toBe(false);
-    expect(on.stdout).toMatch(/app\.performance\.json {2}\(types: \d+ % proven, \d+ % guessed, \d+ % dynamic; 1 of \d+ functions decide at run time/);
+    expect(on.stdout).toMatch(
+      /app\.performance\.json {2}\(types: \d+ % proven, \d+ % guessed, \d+ % dynamic; 1 of \d+ functions decide at run time/,
+    );
     expect(JSON.parse(readFileSync(join(usual, "app.performance.json"), "utf8")).functions[0].name).toBe("read");
   }, 60_000);
 
