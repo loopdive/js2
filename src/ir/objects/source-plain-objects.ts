@@ -72,7 +72,6 @@ import {
   isGatedIteratorName,
   isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
-  COLLECTION_MEMBER_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
@@ -139,7 +138,7 @@ import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { isNameOrText, exactKey, keyValues, memberKeyOf } from "./key-values.js";
 import { newTargetCallee, newTargetSurvey } from "./new-target-survey.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
-import { renamedBuiltinNames, usesUnspelledMethods } from "./renamed-builtin-names.js";
+import { unspelledBuiltinNames } from "./renamed-builtin-names.js";
 
 /** Unlike a normal member call, super passes the resolved value to a different receiver.
  * A computed key may select any method available on the realm root. */
@@ -877,18 +876,14 @@ export function programObjects(
   const passed = handsOnConstructor ? spelledConstructors(sourceFiles, ({ family }) => realmFamilies.has(family)) : [];
   for (const { name } of [...globalConstructors, ...passed]) methodValues.add(name);
   iterates ||= passed.some(iteratesArgument);
-  if (listsOwnKeys) {
-    realmFamilies.add("array").add("symbol");
-    // A method the program may have copied under a name of its own (#8805), or reaches without a name, is read as a value.
-    const unspelled = realmFamilies.has("collection") && usesUnspelledMethods(sourceFiles);
-    for (const name of [...renamedBuiltinNames(sourceFiles), ...(unspelled ? COLLECTION_MEMBER_NAMES : [])]) {
-      methodNames.note(name);
-      memberNames.add(name);
-      methods.noteRenamed(name);
-      if (isLazyIteratorName(name)) lazyIteratorNames.add(name);
-      namesArrayIterationKind ||= isIterationKind(name);
-      replacesWithFunction ||= takesReplacement(name);
-    }
+  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  for (const name of unspelledBuiltinNames(sourceFiles, listsOwnKeys, realmFamilies.has("collection"))) {
+    methodNames.note(name);
+    memberNames.add(name);
+    methods.noteRenamed(name);
+    if (isLazyIteratorName(name)) lazyIteratorNames.add(name);
+    namesArrayIterationKind ||= isIterationKind(name);
+    replacesWithFunction ||= takesReplacement(name);
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws. (#8995) A `super(…)`
   // tests whether the parent is `Object`, which holds the root and the conversions that objects inherit from it.

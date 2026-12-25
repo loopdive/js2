@@ -693,6 +693,16 @@ export function lowerPreparedValueCallee(
   return lowerBindingCall(expr, undefined, host());
 }
 
+/** Whether a name nothing binds is asked of the global object when it runs, as (#9342) a built-in the program writes. */
+export const asksGlobalObject = (
+  id: ts.Identifier,
+  resolver: Pick<IrFromAstResolver, "unboundGlobalName"> | undefined,
+): boolean => resolver?.unboundGlobalName?.(id) === "global-object";
+
+/** Whether `id`, which no local scope binds, is a property of the global object to read or write when it runs. */
+export const namesGlobalProperty = (id: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
+  resolver?.readsScriptVarProperty?.(id) === true || asksGlobalObject(id, resolver);
+
 /**
  * (#7354 C2, G1) On the Prepared lane, whether an identifier no scope binds reads the dynamic value: a dynamic module
  * home, a built-in function object the realm holds (`realmIntrinsicRead`), or (#7363, #8004) a property of the global
@@ -704,8 +714,7 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
     resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
     readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
-    resolver?.readsScriptVarProperty?.(node) === true ||
-    resolver?.unboundGlobalName?.(node) === "global-object" ||
+    namesGlobalProperty(node, resolver) ||
     readsInheritedGlobal(node, resolver)
   );
 }

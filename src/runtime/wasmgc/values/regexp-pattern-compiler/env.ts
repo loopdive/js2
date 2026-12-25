@@ -105,7 +105,7 @@ export const ERR_UNSUPPORTED = 1;
 /** Definitely invalid pattern → SyntaxError. */
 export const ERR_SYNTAX = 2;
 
-/** Largest `{n,m}` bound the emitter expands (matches compile.ts). */
+/** Largest `{n,m}` bound the emitter expands. The compiler itself expands more for a pattern it knows (#9331). */
 export const MAX_REPEAT = 1000;
 
 /**

@@ -12710,7 +12710,7 @@ function identifierWriteTarget(
   if (reference) return { kind: "immutable", reference };
   const binding = cx.scope.get(id.text);
   if (binding) return { kind: "scope", binding };
-  if (cx.resolver?.readsScriptVarProperty?.(id)) return { kind: "script-property" };
+  if (functionObjects.namesGlobalProperty(id, cx.resolver)) return { kind: "script-property" };
   const readable = cx.resolver?.resolveModuleBinding?.(id);
   if (!readable) return undefined;
   requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
@@ -12956,7 +12956,7 @@ function lowerCompoundAssignment(
     refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
-  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
+  if (!cx.scope.has(id.text) && functionObjects.namesGlobalProperty(id, cx.resolver)) {
     return lowerCarrierCompound(id, compoundOp, rhs, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx)
       .updated;
   }
@@ -13108,7 +13108,7 @@ function lowerIncrementDecrement(
   const op = expr.operator;
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
-  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
+  if (!cx.scope.has(id.text) && functionObjects.namesGlobalProperty(id, cx.resolver))
     return lowerCarrierCompound(id, op, null, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {

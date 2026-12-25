@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * A bare name that is a property of the current realm's global object (`script-var-properties.ts`): (#7949) an
- * observed Script `var`, or (#7372 slice 3) a name only an assignment writes, whose property exists once a sloppy
- * write creates it.
+ * observed Script `var`, (#7372 slice 3) a name only an assignment writes, whose property exists once a sloppy write
+ * creates it, or (#9342) a built-in the program writes.
  */
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver } from "../from-ast.js";
-import { lowerUnresolvableRead } from "../functions/function-object-lowering.js";
+import { asksGlobalObject, lowerUnresolvableRead } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
@@ -14,7 +14,7 @@ import { ts } from "../../ts-api.js";
 
 export interface ScriptPropertyHost {
   readonly builder: IrFunctionBuilder;
-  readonly resolver?: Pick<IrFromAstResolver, "scriptPropertyMayBeAbsent">;
+  readonly resolver?: Pick<IrFromAstResolver, "scriptPropertyMayBeAbsent" | "unboundGlobalName">;
   readonly functionCodeStrict?: boolean;
 }
 
@@ -41,7 +41,7 @@ export function throwIfUnresolvable(
   reference: { readonly target: IrValueId; readonly key: IrValueId },
   cx: ScriptPropertyHost,
 ): void {
-  if (!cx.resolver?.scriptPropertyMayBeAbsent?.(id)) return;
+  if (!cx.resolver?.scriptPropertyMayBeAbsent?.(id) && !asksGlobalObject(id, cx.resolver)) return;
   const present = emitPreparedHasProperty(cx.builder, reference.target, reference.key);
   const unresolvable = cx.builder.collectBodyInstrs(() => lowerUnresolvableRead(id.text, cx.builder));
   cx.builder.emitIfStmt({ cond: present, then: [], else: unresolvable });
