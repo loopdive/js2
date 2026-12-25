@@ -320,6 +320,8 @@ it("takes the guarded punctuation exit and misses a replaced dispatcher", async 
 export function hit() {
   var scan = new Scanner();
   scan.input = "  (";
+  // The region reads ordinary objects: one whose keys are listed is none of the structs of #9165.
+  Object.keys(scan);
   scan.next();
   return +scan.result;
 }
