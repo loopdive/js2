@@ -1,7 +1,9 @@
 ---
 id: 7743
 title: "Lower unannotated synchronous arrow callbacks through the Prepared function ABI"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-12-03
 assignee: ttraenkler/codex
 priority: high
@@ -27,3 +29,7 @@ and keep the existing script or module binding when the arrow has no enclosing
 receiver. Leave the existing unresolved lexical arguments cases visible.
 Verify both concise and block bodies, ordinary captures and receiver identity,
 and replay the original exception tests under the required WasmGC harness.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 7945 (`e3b361430e`, 2026-12-07).

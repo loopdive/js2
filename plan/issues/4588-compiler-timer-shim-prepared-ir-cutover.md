@@ -1,9 +1,10 @@
 ---
 id: 4588
 title: "Prepare the compiler timer shim through exact IR ownership"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-08-21
-updated: 2026-08-31
+updated: 2026-12-25
 priority: critical
 feasibility: medium
 reasoning_effort: high
@@ -383,3 +384,7 @@ the Thomas Tränkler-authored commit, and push normally. Terra implements only
 after the dependency lock above; a fresh independent Sol reviewer must approve
 the exact pushed SHA before the regular PR is marked ready or enqueued. Use the
 protected merge queue with no admin or direct-merge bypass.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 4679 (`ff99f2e739`, 2026-08-21).

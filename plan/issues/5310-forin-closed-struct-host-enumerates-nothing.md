@@ -1,9 +1,10 @@
 ---
 id: 5310
 title: "for-in over a closed-struct receiver enumerates nothing in JS-host mode"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 created: 2026-09-03
-updated: 2026-09-04
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -123,3 +124,7 @@ The snippet at the top, via `compileAndRunHost`. The reverted test file
 `tests/issue-5310-forin-closed-struct-host.test.ts` (5 cases) is in PR #5557
 and can be restored verbatim by a follow-up that satisfies the three conditions
 above — but it must be validated in a `merge_group`, not on PR checks.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

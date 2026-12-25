@@ -94,6 +94,9 @@ export const DATE_TO_ISO_STRING = "toISOString";
 export const DATE_PART_TEXTS = ["toDateString", "toTimeString", "toUTCString"] as const;
 export type DatePartText = (typeof DATE_PART_TEXTS)[number];
 
+/** (#8903) §21.4.4.37: `toISOString` of any object whose primitive is no non-finite Number (`date-to-json.ts`). */
+export const DATE_TO_JSON = "toJSON";
+
 /** (#8297) ToDateString's method, which ToPrimitive of a Date calls (`valueOf` is a time method). */
 export const DATE_TO_STRING_METHOD = "toString";
 
@@ -124,4 +127,4 @@ export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 
 /** Every Date.prototype method the realm models with an algorithm. */
-export const DATE_METHODS = [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD, ...DATE_FIELD_METHODS] as const;
+export const DATE_METHODS = [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD, ...DATE_FIELD_METHODS, DATE_TO_JSON] as const;

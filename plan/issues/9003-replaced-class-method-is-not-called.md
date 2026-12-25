@@ -1,10 +1,11 @@
 ---
 id: 9003
 title: "A class method replaced through the prototype is not called"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -49,3 +50,7 @@ the program writes to the prototype.
 1. The program answers 5, also when the write is in a function, comes through a subclass or uses a computed key. A root test
    fails on main.
 2. A program that writes to no prototype keeps its bytes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/9003.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

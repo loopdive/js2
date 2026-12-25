@@ -1,7 +1,8 @@
 ---
 id: 6951
 title: "Standalone: a dynamic `ctor.prototype = v` write lands in the closure's property bag, and `[[Prototype]]` is resolved live through the per-name global instead of snapshotted at construction (Octane deltablue; standalone half of #6945)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/senior-dev
 sprint: current
 created: 2026-10-10
@@ -234,3 +235,7 @@ was the `__fnctor_proto_start` reservation next to #6944's
   (writable/configurable default false, and `{writable:false}` loses the
   value), because the define path seeds intrinsic `length`/`name` but not
   `prototype` (`fn-intrinsic-seed.ts`). A later write is then refused.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-10-11. The open points above are unchanged.

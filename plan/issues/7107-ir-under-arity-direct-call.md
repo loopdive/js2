@@ -1,10 +1,11 @@
 ---
 id: 7107
 title: "IR: under-arity direct calls (propertyHelper's `isWritable(obj, name)`) — `undefined` pads + `dyn.publish_argc`"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: hard
@@ -107,3 +108,7 @@ NaN in node); `__argc` is published only when the callee uses `arguments`
   `constructor-resolution-unsupported «Test262Error»` (#7106 Stage 3c). No unit
   changes outcome yet: `isWritable` itself is still legacy (module-binding
   alias, the next slice), so its callers stay behind `call-graph-closure`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `fc62f9ed1b` (2026-10-21).

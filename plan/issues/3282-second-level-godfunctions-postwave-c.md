@@ -1,7 +1,8 @@
 ---
 id: 3282
 title: "Decompose the second-level god-functions created by the Wave-B/C extractions (+ ensureAnyHelpers, + deferred object-runtime core)"
-status: in-progress
+status: ready
+updated: 2026-12-25
 assignee: ttraenkler/dev-opus-4
 sprint: current
 created: 2026-07-14
@@ -125,3 +126,7 @@ once these arms are small, named helpers — decompose first, then dedup.
   tsc 0, biome + check:godfiles clean. Epic remains open for the arithmetic
   (`__any_to_f64`/`__any_add`/`__any_div`/`__any_mod`/`__any_neg`) and
   `__any_typeof` tail families.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-07-24. The open points above are unchanged.

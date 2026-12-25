@@ -1,9 +1,10 @@
 ---
 id: 7789
 title: "Index anchored word alternatives in Prepared runtime RegExp programs"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-25
 priority: high
 feasibility: medium
 horizon: s
@@ -63,3 +64,7 @@ collisions, empty and duplicate alternatives, full-match captures, newlines,
 flags, escaped separators, character classes, captures, non-ASCII and invalid
 syntax. Fourteen byte-comparison fixtures each preserved the default JS host,
 forced-direct JS host and direct standalone outputs on the integrated stack.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `080293e2b3` (2026-12-04); covered by `tests/issue-7699-prepared-regexp-constructor.test.ts`.

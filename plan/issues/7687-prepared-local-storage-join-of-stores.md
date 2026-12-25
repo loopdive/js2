@@ -1,10 +1,11 @@
 ---
 id: 7687
 title: "Prepared IR path: a local's storage is the join of all its stores"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: hard
@@ -230,3 +231,7 @@ The merge keeps main's top-level/global handling and this issue's local handling
 - `localNeedsDynamicCarrier` stays this issue's (`source-dynamic-locals.ts`), never true for a module-init global.
 - `module-binding-script-var.ts` auto-merged without a semantic clash: main changed `callableBefore`, this branch
   added `preparedOtherWrites`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `f4cbdb1415` (2026-12-03).

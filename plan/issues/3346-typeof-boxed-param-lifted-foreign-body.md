@@ -1,10 +1,11 @@
 ---
 id: 3346
 title: "standalone: typeof a boxed-number param inside a lifted foreign body reports \"undefined\" (not \"number\")"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-07-17
-updated: 2026-07-17
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -68,3 +69,7 @@ delivers a usable value — arithmetic proves it).
 
 Found while landing the #2948 verification/regression-lock (opus-3, 2026-07-17).
 Umbrella: #2860 (standalone-vs-host gap). Goal: `runtime-eval`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3346.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`); the work is on main with PR 3227 (`2ed0e77c05`, 2026-07-17).
