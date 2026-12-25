@@ -200,3 +200,11 @@ Main now turns a TypeScript file into JavaScript and exports `f$host` as `f` by 
 tests lost their structs. `export { f as g }` gave `f` away while the statement runs; it now counts like `export function`,
 from the end of the file on (`exportedSince`). And names were compared by their source text, where an added function has
 the text of the one it stands for, so both counted as declared twice.
+
+### Correction: the key of a member that is only written
+
+`memberReference` converts a key once for a read and a write. #8948 also used it where a member is only written, so
+`[o[key()]] = list` called the key's `toString` before the iterator's step; two test262 rows in
+`language/expressions/assignment/destructuring` failed in the merge queue. `writeMember` is the store alone, and the
+store converts the key. Test: the row "a computed key of a target" in
+`tests/issue-8113-prepared-assignment-patterns.test.ts`.
