@@ -7,8 +7,12 @@
  *
  *     s = 0; for (; s < 9; ) s = s + 2;   →   for (p = 0; p < 9; next p = p + 2) {}
  *
- * A slot goes as a whole or stays as a whole. It stays where a read sees a join of two branches, a definition that the
- * view gives up, or no write at all: no instruction of the IR joins several values behind a branch.
+ * Where it is the join behind an `if` without a result, that `if` gets one (#9191):
+ *
+ *     if (c) s = 1;   →   j = c ? 1 : s;
+ *
+ * A slot goes as a whole or stays as a whole. It stays where a read sees any other join, a definition that the view
+ * gives up, or no write at all. An `if` has one result, so of the slots that one joins, the first one goes.
  */
 import { stateSlotsOf } from "../analysis/effects.js";
 import { slotSsaOf, unguarded, type IrLoop, type SlotDef, type SlotMerge, type SlotSsa } from "../analysis/slot-ssa.js";
@@ -20,6 +24,8 @@ import {
   mapNestedBuffers,
   type IrFunction,
   type IrInstr,
+  type IrInstrIf,
+  type IrInstrIfStmt,
   type IrInstrLoopParam,
   type IrSlotDef,
   type IrValueId,
@@ -31,7 +37,8 @@ export function slotsToValues(fn: IrFunction): IrFunction {
   const candidates = numberSlots(fn);
   const ssa = candidates.size > 0 ? slotSsaOf(fn) : undefined;
   if (!ssa) return fn;
-  for (const [index, slot] of candidates) if (!slot.seesValuesOnly(ssa)) candidates.delete(index);
+  const joined = new Set<IrInstr>();
+  for (const [index, slot] of candidates) if (!slot.seesValuesOnly(ssa, joined)) candidates.delete(index);
   return candidates.size > 0 ? new SlotRewrite(fn, candidates, ssa).apply() : fn;
 }
 
@@ -57,7 +64,7 @@ const isNumberSlot = ({ type, stringBuilder }: IrSlotDef): boolean =>
 
 class NumberSlot {
   readonly reads: IrValueId[] = [];
-  /** The loops' merges that its reads see, directly or through another one. */
+  /** The merges that its reads see, directly or through another one. */
   readonly merges = new Set<SlotMerge>();
   type: IrType | undefined;
   private hasOneType = true;
@@ -75,17 +82,20 @@ class NumberSlot {
     if (!irTypeEquals(this.type, type)) this.hasOneType = false;
   }
 
-  seesValuesOnly({ reaching }: SlotSsa): boolean {
+  /** Whether instructions can give all that its reads see. `joined` are the `if`s that give the value of a slot. */
+  seesValuesOnly({ reaching }: SlotSsa, joined: Set<IrInstr>): boolean {
     if (!this.hasOneType) return false;
     const seen = this.reads.map((read) => reaching.get(read)!);
     for (const def of seen) {
       const value = unguarded(def);
       if (value.kind === "write") continue;
-      if (value.kind !== "merge" || !value.loop) return false;
+      if (value.kind !== "merge" || !(value.loop || value.branch?.kind === "if.stmt")) return false;
       if (this.merges.has(value)) continue;
+      if (value.branch && joined.has(value.branch)) return false;
       this.merges.add(value);
       seen.push(...value.inputs);
     }
+    for (const { branch } of this.merges) if (branch) joined.add(branch);
     return true;
   }
 }
@@ -101,8 +111,10 @@ class SlotRewrite {
   private readonly single = new Map<SlotMerge, IrValueId | SlotMerge>();
   /** What each read that a copy stores stands for. */
   private readonly sources = new Map<IrValueId, IrValueId | SlotMerge>();
-  private readonly paramOf = new Map<SlotMerge, IrValueId>();
+  /** The parameter or the result that a merge becomes. */
+  private readonly valueOfMerge = new Map<SlotMerge, IrValueId>();
   private readonly paramsOf = new Map<IrLoop, Parameter[]>();
+  private readonly joinOf = new Map<IrInstr, { readonly merge: SlotMerge; readonly resultType: IrType }>();
   /** The value that each read of a slot becomes. */
   private readonly rename = new Map<IrValueId, IrValueId>();
   private readonly reads: ReadonlySet<IrValueId>;
@@ -117,7 +129,7 @@ class SlotRewrite {
     this.reads = new Set([...slots.values()].flatMap(({ reads }) => reads));
     this.findSingleValues();
     for (const { merges, name, type } of slots.values())
-      for (const merge of merges) if (!this.single.has(merge)) this.addParameter(merge, name, type!);
+      for (const merge of merges) if (!this.single.has(merge)) this.addValue(merge, name, type!);
     for (const read of this.reads) this.rename.set(read, this.valueOf(ssa.reaching.get(read)!));
   }
 
@@ -180,13 +192,17 @@ class SlotRewrite {
 
   private valueOf(def: SlotDef): IrValueId {
     const origin = this.originOf(def);
-    return typeof origin === "number" ? origin : this.paramOf.get(origin)!;
+    return typeof origin === "number" ? origin : this.valueOfMerge.get(origin)!;
   }
 
-  private addParameter(merge: SlotMerge, name: string, resultType: IrType): void {
-    const loop = merge.loop!;
+  private addValue(merge: SlotMerge, name: string, resultType: IrType): void {
     const result = asValueId(this.valueCount++);
-    this.paramOf.set(merge, result);
+    this.valueOfMerge.set(merge, result);
+    const { loop, branch } = merge;
+    if (!loop) {
+      this.joinOf.set(branch!, { merge, resultType });
+      return;
+    }
     const params = this.paramsOf.get(loop) ?? [];
     this.paramsOf.set(loop, params);
     params.push({ param: { kind: "loop.param", name, result, resultType, site: loop.site }, merge });
@@ -196,9 +212,17 @@ class SlotRewrite {
     flatMapArray(buffer, (instr) => {
       if ((instr.kind === "slot.read" || instr.kind === "slot.write") && this.slots.has(instr.slotIndex)) return [];
       const rewritten = renameDirectOperands(mapNestedBuffers(instr, this.rewrite), this.rename);
+      const join = this.joinOf.get(instr);
+      if (join) return this.withResult(rewritten as IrInstrIfStmt, join.merge, join.resultType);
       const params = this.paramsOf.get(instr as IrLoop);
       return params ? this.withParameters(rewritten as IrLoop, params) : rewritten;
     });
+
+  private withResult(branch: IrInstrIfStmt, merge: SlotMerge, resultType: IrType): IrInstrIf {
+    const [thenValue, elseValue] = merge.inputs.map((input) => this.valueOf(input));
+    const result = this.valueOfMerge.get(merge)!;
+    return { ...branch, kind: "if", thenValue: thenValue!, elseValue: elseValue!, result, resultType };
+  }
 
   private withParameters(loop: IrLoop, params: readonly Parameter[]): IrLoop {
     const carried = (input: 0 | 1): IrValueId[] => params.map(({ merge }) => this.valueOf(merge.inputs[input]!));
