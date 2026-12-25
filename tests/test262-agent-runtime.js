@@ -106,10 +106,13 @@
     };
     agent.operations = {
       wait: function* (typedArray, index, value, timeout) {
-        var waited = Atomics.waitAsync(typedArray, index, value, timeout);
-        if (!waited.async) return waited.value;
+        return yield* agent.operations.outcome(Atomics.waitAsync(typedArray, index, value, timeout).value);
+      },
+      // The string that `value`, the one of a result of `Atomics.waitAsync`, is or that its promise is fulfilled with.
+      outcome: function* (value) {
+        if (typeof value === "string") return value;
         var outcome;
-        while ((outcome = __js2wasm_agent_woken(waited.value)) === undefined) yield BLOCKED;
+        while ((outcome = __js2wasm_agent_woken(value)) === undefined) yield BLOCKED;
         return outcome;
       },
       sleep: function* (ms) {

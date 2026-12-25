@@ -10,7 +10,7 @@ export {};
 
 export const TEST262_REALM_LIBRARIES = [
   {
-    library: { name: "temporal", globals: ["Temporal"], members: ["toTemporalInstant"] },
+    library: { name: "temporal", globals: ["Temporal"], members: ["toTemporalInstant"], isLarge: true },
     kind: "source",
     text: TEMPORAL_TEXT,
   },

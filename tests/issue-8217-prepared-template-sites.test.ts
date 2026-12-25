@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions, refusal } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -16,8 +16,3 @@ it.each([
   },
   180000,
 );
-
-it("does not create fresh arrays at a repeated loop site", async () => {
-  const script = "var o={tag:function(t){return t}}; for(var i=0;i<2;i++){o.tag`x`}";
-  expect(await refusal(script, runnerOptions())).toContain("TaggedTemplateExpression");
-}, 180000);

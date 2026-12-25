@@ -75,6 +75,8 @@ const cases: [name: string, locals: ValType[], body: Instr[], slots: number][] =
     [get(0), tee(1), { op: "i64.extend_i32_s" }, tee(2), { op: "i32.wrap_i64" }],
     2,
   ],
+  ["(#9335) locals without a use", ints(9), [get(0), set(4), get(4)], 1],
+  ["(#9335) locals without a use, and none with one", ints(3), [get(0)], 0],
   ["a local read before it is written", ints(2), [...spent(1), get(2), get(0), add, num(1), set(2)], 2],
   [
     "a write in one arm, a read after the branch",

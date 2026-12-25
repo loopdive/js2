@@ -469,11 +469,13 @@ const measuredIrData = (data, target) => {
 // The category and per-file edition maps classify test files by frontmatter,
 // so one measured lane's copy serves both; every other artifact is one lane's.
 const irArtifactTarget = (relativePath) =>
-  /test262-(category|file)-editions\.json$/.test(relativePath)
-    ? undefined
-    : relativePath.includes("standalone")
-      ? "standalone"
-      : "gc";
+  relativePath.startsWith("ir/linear/")
+    ? "linear"
+    : /test262-(category|file)-editions\.json$/.test(relativePath)
+      ? undefined
+      : relativePath.includes("standalone")
+        ? "standalone"
+        : "gc";
 for (const relativePath of [
   "test262-ir-status.json",
   "test262-standalone-ir-status.json",
@@ -491,10 +493,22 @@ for (const relativePath of [
   "ir/runs/standalone-index.json",
   "ir/runs/editions-index.json",
   "ir/runs/standalone-editions-index.json",
+  // Linear memory (#9211): the standalone file names under its own directory.
+  "ir/linear/test262-standalone-ir-status.json",
+  "ir/linear/test262-standalone-ir-report.json",
+  "ir/linear/test262-standalone-editions.json",
+  "ir/linear/test262-category-editions.json",
+  "ir/linear/test262-file-editions.json",
+  "ir/linear/feature-examples-standalone.json",
+  "ir/linear/test262-standalone-categories.json",
+  "ir/linear/runs/standalone-index.json",
+  "ir/linear/runs/standalone-editions-index.json",
 ]) {
-  const statusName = relativePath.includes("standalone")
-    ? "test262-standalone-ir-status.json"
-    : "test262-ir-status.json";
+  const statusName = relativePath.startsWith("ir/linear/")
+    ? "ir/linear/test262-standalone-ir-status.json"
+    : relativePath.includes("standalone")
+      ? "test262-standalone-ir-status.json"
+      : "test262-ir-status.json";
   const statusSource = resolvePreferredFileOrNull(
     join(BENCHMARKS_RESULTS_DIR, statusName),
     join(PUBLIC_BENCH, statusName),
@@ -548,6 +562,8 @@ writeJson(join(PLAYGROUND_APP_DATA_DIR, "test262-file-results.json"), test262Dat
 const TOP_BENCH_RESULTS = join(PAGES_DIST, "benchmarks", "results");
 for (const fileName of [
   "benchmark-manifest.json",
+  "acorn-benchmark.json",
+  "octane.json",
   "playground-benchmark-sidebar.json",
   "playground-benchmark-sidebar-no-jit.json",
   "loadtime-benchmarks.json",
@@ -595,7 +611,13 @@ for (const file of [
   "t262-es5-checkpoints.js",
   "t262-view-state.js",
   "trend-chart.js",
-  "perf-benchmark-chart.js",
+  "benchmark-bar.js",
+  "benchmark-programs.js",
+  "benchmark-speed-data.js",
+  "benchmark-speeds.js",
+  "benchmark-table.css",
+  "benchmark-table.js",
+  "benchmark-trend.js",
   "npm-compat-chart.js",
   "npm-sample-calls.js",
 ]) {

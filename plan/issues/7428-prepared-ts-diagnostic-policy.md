@@ -1,7 +1,9 @@
 ---
 id: 7428
 title: "The Prepared front door and its test262 lane apply the ordinary compiler's diagnostic policy"
-status: in-review
+status: done
+completed: 2026-11-26
+pr: 7344
 sprint: current
 created: 2026-11-19
 updated: 2026-11-19

@@ -25,6 +25,7 @@ import { specializeReceiverReads } from "./receiver-layout.js";
 import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
+import { wideRecords } from "./wide-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
 import { outlineBackwardArrayScans } from "./outline-backward-array-scan.js";
 import { outlineCursorSliceMisses, outlineScannerDispatchMisses } from "./outline-cursor-slice-miss.js";
@@ -344,7 +345,12 @@ export function fusePropertyReads<
         specializeReads: undefined,
         inlineSites: undefined,
       };
-  const bound = receivers ? receivers.bindFields(result.module, identity) : result.module;
+  // Where compact records leave the module as it is, objects of constructors can be wide records.
+  const recorded =
+    result.module === fused && layout?.records && !layout.recordsOnly
+      ? wideRecords(fused, layout, { get: slots.get, fused: helper }, fast)
+      : result;
+  const bound = receivers ? receivers.bindFields(recorded.module, identity) : recorded.module;
   const paired = result.specializeWrites ? result.specializeWrites(bound) : bound;
   const fieldReaders: { predicate?: number; value?: number } = {};
   const fields =
@@ -508,7 +514,7 @@ export function fusePropertyReads<
   const profiled = profileOwnDataReads(
     withSlots,
     { ...training, fingerprint: (baseline) => training.fingerprint(projectKeys(baseline)) },
-    { fast: result.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
+    { fast: recorded.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
   );
   return projectKeys(profiled);
 }

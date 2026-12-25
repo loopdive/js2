@@ -11,6 +11,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { SHARED_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import {
   isTailCall,
   isLocalAccess,
@@ -332,6 +333,7 @@ function knownKindBranch(
       const predicate = ops[++i],
         id = target(predicate);
       if (id === checks.isUndefined) stack.push(kind === "undefined");
+      else if (id !== undefined && id === checks.isOrdinary) stack.push(kind === "object");
       else if (
         predicate?.op === "object.is_null" ||
         id === checks.isFunction ||
@@ -384,8 +386,11 @@ function allocationPath(b: NeutralInstr[], proto: number, target: Target, checks
 function keepsReceiver(ops: NeutralInstr[], receiver: number, answer: number, checks: Guards, target: Target) {
   if (answer === receiver) return false;
   const arm = knownKindBranch(ops, 0, answer, "undefined", checks, target);
+  if (!arm) return false;
+  // The value of the arm may pass through a temporary of its own.
+  const [save, result, ...rest] = ops.slice(arm.next);
   return (
-    arm?.next === ops.length &&
+    (save === undefined || (rest.length === 0 && reload(save, result))) &&
     !arm.spills.has(receiver) &&
     arm.selected.length === 1 &&
     local(arm.selected[0], receiver)
@@ -575,7 +580,8 @@ export function specializeConstructors(
         if (
           edge &&
           (terminal || edge.args.length === 1) &&
-          canMoveConstruction(f.body, ops, i, end, fallback, terminal)
+          canMoveConstruction(f.body, ops, i, end, fallback, terminal) &&
+          !forcesMiss()
         ) {
           const helper = handler(edge.bridge, edge.args.length, !terminal);
           if (helper !== undefined) {

@@ -27,6 +27,7 @@
  * route more sites through the choke point and promote zeroed classes to hard
  * errors via `STRICT_FALLBACK_CLASSES`.
  */
+import "./lib/direct-path.mjs";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

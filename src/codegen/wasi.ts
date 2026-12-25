@@ -61,8 +61,25 @@ function sourceUsesStreamWriteIo(sourceFile: ts.SourceFile): boolean {
   return found;
 }
 
+/**
+ * Whether top-level code may create a promise: it names `Promise`, awaits, or calls something in a source with an async
+ * function. A module whose exported functions alone do so is called by its host, never by `_start`, and must stay free
+ * of the imports that report an unhandled rejection.
+ */
+function mayRejectAtTopLevel(sourceFile: ts.SourceFile): boolean {
+  const isAsync = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.AsyncKeyword || (forEachChild(node, isAsync) ?? false);
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+    if (ts.isAwaitExpression(node) || (ts.isIdentifier(node) && node.text === "Promise")) return true;
+    if (ts.isCallExpression(node) && isAsync(sourceFile)) return true;
+    return forEachChild(node, visit) ?? false;
+  };
+  return visit(sourceFile);
+}
+
 /** Register WASI imports: fd_write, proc_exit, path_open, fd_close, linear memory, bump pointer global */
-export function registerWasiImports(ctx: CodegenContext, sourceFile: ts.SourceFile): void {
+export function registerWasiImports(ctx: CodegenContext, sources: readonly ts.SourceFile[]): void {
   // Add linear memory for string data + iovec structs.
   //
   // Layout (#1618 collision fix): page 0 (0..64KB) holds the iovec/nwritten
@@ -104,7 +121,7 @@ export function registerWasiImports(ctx: CodegenContext, sourceFile: ts.SourceFi
     // whenever the program does any stream write (explicit `import { writeSync }`
     // OR console.log/process.std*.write), `readSync` whenever it imports
     // `readSync` from node:fs.
-    const usesWriteSync = ctx.wasiNodeFsFuncs.has("writeSync") || sourceUsesStreamWriteIo(sourceFile);
+    const usesWriteSync = ctx.wasiNodeFsFuncs.has("writeSync") || sources.some(sourceUsesStreamWriteIo);
     const usesReadSync = ctx.wasiNodeFsFuncs.has("readSync");
     if (usesReadSync || usesWriteSync) {
       const fsIoType = addFuncType(
@@ -169,7 +186,7 @@ export function registerWasiImports(ctx: CodegenContext, sourceFile: ts.SourceFi
   // #2632 Phase 1 — source references a timer / microtask scheduler global
   // (setTimeout/setInterval/clearTimeout/clearInterval/queueMicrotask). Drives
   // ensureTimerHeap + the run-loop reactor in emitDeferredWasiHelpers, and the
-  // `getRunLoopFuncIdxForWasiStart` wiring in addWasiStartExport.
+  // `buildEventLoopOfStart` wiring in addWasiStartExport.
   let needsTimerHeap = false;
   // #2632 Phase 2 — source references the fd0 stdin reactor (a `__wasiStdinReadByte()`
   // call, or `process.stdin` streaming usage). Activates the multi-subscription
@@ -368,42 +385,13 @@ export function registerWasiImports(ctx: CodegenContext, sourceFile: ts.SourceFi
     }
     forEachChild(node, visit);
   }
-  forEachChild(sourceFile, visit);
+  sources.forEach(visit);
 
-  // (#2958) The native $Promise carrier reports an unhandled rejection at program
-  // exit (the WASI `_start` tail) via fd_write(stderr) + proc_exit(1). That
-  // reporter only observes rejections created by TOP-LEVEL execution (what
-  // `__module_init`/`main` runs), so we register its two imports only when the
-  // source uses `Promise`/`await` at top level — NOT inside a function/class body
-  // whose rejections would surface only when a host calls that export directly
-  // (those modules must stay import-free: they instantiate with `{}` and call the
-  // export, never `_start` — e.g. the #2867/#2865 host-free carrier tests). A
-  // module with only in-function promise usage keeps its exact prior import set;
-  // dead-import elimination also drops these two if the reporter turns out unemitted.
-  const scanTopLevelPromiseUsage = (node: ts.Node): void => {
-    // Do not descend into function/class bodies — their promise usage is not
-    // top-level execution.
-    if (
-      ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node) ||
-      ts.isConstructorDeclaration(node) ||
-      ts.isGetAccessorDeclaration(node) ||
-      ts.isSetAccessorDeclaration(node) ||
-      ts.isClassDeclaration(node) ||
-      ts.isClassExpression(node)
-    ) {
-      return;
-    }
-    if (ts.isAwaitExpression(node) || (ts.isIdentifier(node) && node.text === "Promise")) {
-      needsFdWrite = true;
-      needsProcExit = true;
-      return;
-    }
-    forEachChild(node, scanTopLevelPromiseUsage);
-  };
-  forEachChild(sourceFile, scanTopLevelPromiseUsage);
+  // (#2958) Reporting an unhandled rejection takes both.
+  if (sources.some(mayRejectAtTopLevel)) {
+    needsFdWrite = true;
+    needsProcExit = true;
+  }
 
   // #2524 — remember whether the source needs a stream/console *write* helper
   // (console.log/warn/error, process.std*.write) independent of the syscall

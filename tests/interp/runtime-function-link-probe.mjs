@@ -5,6 +5,7 @@
 // isolates the interpreter/compiler ABI and proves that the user module can
 // construct and invoke the returned callable through a core-Wasm import.
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 

@@ -23,6 +23,9 @@ import {
 /** The longest sequence: its size in bytes stays below 2 GiB, which `__alloc` needs, for every element size. */
 const MAX_LENGTH = 0x0fffffff;
 
+/** The most fields one function gets: with an address that is 1,000 parameters, above which V8 refuses a module. */
+const MAX_FIELDS = 999;
+
 export class Heap {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
@@ -54,20 +57,45 @@ export class Heap {
   }
 
   /** `[fields…] -> [address]`. */
-  record(type: number): number {
+  record(type: number): Instr[] {
     const params = this.#types.record(type).fields.map((field) => this.#types.carrier(field.type));
+    // The last fields are on top of the stack, so they come first.
+    let first = Math.max(0, params.length - MAX_FIELDS);
+    const code = [call(this.#newRecord(type, params.slice(first), first))];
+    while (first > 0) {
+      const end = first;
+      first = Math.max(0, end - MAX_FIELDS);
+      code.push(call(this.#earlierFields(type, params.slice(first, end), first)));
+    }
+    return code;
+  }
+
+  /** `[fields from first…] -> [address]`: a new record, with zero in the fields before `first`. */
+  #newRecord(type: number, params: ValType[], first: number): number {
     const address = params.length;
     return this.#sink.helper(`__new_${type}`, params, [I32], [I32], () => {
-      const { size, words, fields } = this.#layouts.record(type);
+      const { size, words } = this.#layouts.record(type);
       return [
         i32(size),
         ...this.#block(type, address),
         ...header(address, HEADER_COUNT, [i32(1)]),
         ...words.flatMap(({ offset, value }) => [get(address), i32(value), ...store({ storage: "i32", offset })]),
-        ...fields.flatMap((field, index) => [get(address), get(index), ...store(field)]),
-        get(address),
+        ...this.#storeFields(type, first, address),
       ];
     });
+  }
+
+  /** `[fields from first…, address] -> [address]`. */
+  #earlierFields(type: number, params: ValType[], first: number): number {
+    return this.#sink.helper(`__new_${type}_from_${first}`, [...params, I32], [I32], [], () =>
+      this.#storeFields(type, first, params.length),
+    );
+  }
+
+  /** `[] -> [address]`: the first `count` locals become the fields from `first` of the record in the local `count`. */
+  #storeFields(type: number, first: number, count: number): Instr[] {
+    const fields = this.#layouts.record(type).fields.slice(first, first + count);
+    return [...fields.flatMap((field, index) => [get(count), get(index), ...store(field)]), get(count)];
   }
 
   /** The carrier of a value the sequence stores. */

@@ -9,7 +9,8 @@ export type CompilerSourceProducer =
   | "process-stdin-prelude"
   | "iterator-statics-prelude"
   | "intl-listformat-prelude"
-  | "console-prelude";
+  | "console-prelude"
+  | "timers-prelude";
 
 export interface CompilerSourceOrigin {
   readonly producer: CompilerSourceProducer;

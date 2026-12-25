@@ -49,6 +49,7 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type OwnMissKeys,
   type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -72,6 +73,7 @@ import {
   NATIVE_BUILTIN_FUNCTION_LITERALS,
   type NativeBuiltinFunctionRequests,
   type NativeBuiltinFunctionRequirements,
+  type NativeBuiltinFunctionRequirement,
   type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
@@ -101,7 +103,7 @@ import {
   initialObjectStringKeys,
   listsEveryOwnKey,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
+import { lacksOwnKey, unstoredOwnKeys } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -141,6 +143,8 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
   readonly sourceBag?: TypeReservation;
   readonly derivedConstructor?: TypeReservation;
+  /** (#9317) Where the program links an ordinary object to %Function.prototype%. */
+  readonly functionHeirs?: true;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -273,6 +277,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "generator",
           "sourceBag",
           "derivedConstructor",
+          "functionHeirs",
           "iterator",
           "promise",
           "disposable",
@@ -420,6 +425,27 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
+/**
+ * What tells an own miss of the constructor `row`, held in part, each key as `literal` writes it. The bag's lookup has
+ * already missed, so a seeded key was deleted.
+ */
+function ownMissKeys<Key>(
+  row: NativeBuiltinFunctionRequirement,
+  held: readonly NativeBuiltinFunctionRequirement[],
+  literal: (key: string) => Key,
+): OwnMissKeys<Key> {
+  const seeded = row.properties ?? [];
+  const leftOut = unstoredOwnKeys(row.id, (name) => seeded.some(({ key }) => key === name));
+  if (leftOut) return { leftOut: leftOut.map(literal) };
+  const deletable = seeded.flatMap(({ key, configurable }) => (configurable && typeof key === "string" ? [key] : []));
+  const inherited = held.flatMap(({ id, behavior, initialName }) =>
+    (behavior === "object-prototype-method" || id === realmMethodId("Function.prototype", initialName)) &&
+    lacksOwnKey(row.id, initialName)
+      ? [initialName]
+      : [],
+  );
+  return { lacked: Array.from(new Set(["length", "name", ...deletable, ...inherited]), literal) };
+}
 /**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) The
@@ -823,37 +849,23 @@ function operands(
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
     propertySymbolType: lookup.symbols.types.symbol.typeIndex,
-    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
+    partialConstructors: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
-      // The bag lookup has already missed. A seeded key can be absent after
-      // deletion even if other properties on this singleton are unmodelled.
-      const keys = new Set(["length", "name", ...(row.ownMisses ?? [])]);
-      for (const { key, configurable } of row.properties ?? []) {
-        if (configurable && typeof key === "string") keys.add(key);
-      }
-      for (const member of pack.requests.requirements.intrinsics) {
-        if (
-          (member.behavior === "object-prototype-method" ||
-            member.id === realmMethodId("Function.prototype", member.initialName)) &&
-          lacksOwnKey(row.id, member.initialName)
-        )
-          keys.add(member.initialName);
-      }
-      return [
-        {
-          singleton: tx.physicalIndex(pack.entries[index]!.singleton),
-          keys: Array.from(keys, (key) => literal(key)),
-        },
-      ];
+      const singleton = tx.physicalIndex(pack.entries[index]!.singleton);
+      return [{ singleton, ...ownMissKeys(row, pack.requests.requirements.intrinsics, (key) => literal(key)) }];
     }),
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     ...(lookup.arrays && { arrays: { ...lookup.arrays.types, expose: lookup.arrays.expose.handle } }),
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
+    flatStringType: lookup.strings.layout.nativeStrTypeIdx,
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,
+    hashKey: dd.storageDependencies.lookup.hash.handle,
+    objInsertIdx: dd.storage.insert.handle,
+    objGrowIdx: dd.storage.grow.handle,
     findOwn: pack.functions.findOwn.handle,
     defineData: owner.dependencies.descriptors.defineData.handle,
     defineAccessor: owner.dependencies.descriptors.defineAccessor.handle,
@@ -884,6 +896,7 @@ function operands(
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
+    ...(owner.dependencies.functionHeirs && { functionHeirs: true as const }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(
         pack.objects[generatorFunctionPrototypeIndex(requirementObjects)]!.global,
@@ -927,21 +940,45 @@ const heldGlobalNames = (requirements: NativeBuiltinFunctionRequirements): reado
   globalObjectProperties(requirements).flatMap(({ key, writable }) =>
     writable && typeof key === "string" && !requirements.globalKeys!.live.includes(key) ? [key] : [],
   );
+/** The global object's key table; `scripts`: whether it lists the keys the program's Scripts declare. */
+function globalKeysInit(
+  tx: PhysicalModuleReservations,
+  requests: NativeBuiltinFunctionRequests,
+  text: (name: string) => NeutralInstr[],
+  scripts: boolean,
+): NeutralInstr[] {
+  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
+  const globalKeys = requests.requirements.globalKeys!;
+  const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
+  const realm = globalKeys.realm?.filter((name) => !stored.has(name));
+  const declared = scripts ? globalKeys.declared : [];
+  return globalKeyTable(layout, { ...globalKeys, declared, realm }, heldGlobalNames(requests.requirements), text);
+}
 function fillGlobalKeys(
   tx: PhysicalModuleReservations,
   { requests }: NativeBuiltinFunctionReservations,
   { state, table }: NonNullable<NativeBuiltinFunctionReservations["globalKeys"]>,
   d: BuiltinFunctionPrototypeOperands,
 ): void {
-  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, requests).arguments;
-  const { globalKeys } = requests.requirements;
-  const stored = new Set(globalObjectProperties(requests.requirements).map(({ key }) => key));
-  const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  tx.fillProgramGlobal(
-    table,
-    globalKeyTable(layout, { ...globalKeys!, realm }, heldGlobalNames(requests.requirements), d.text),
-  );
+  tx.fillProgramGlobal(table, globalKeysInit(tx, requests, d.text, true));
   tx.fillFunction(state, buildGlobalKeyStateDefinition(d));
+}
+/**
+ * (#8781) The key table of a copy of the realm (`program/realm-copies.ts`), with the global holding the realm's own:
+ * the Scripts run in the program's realm, so no copy's global object has a key they declare.
+ */
+export function nativeRealmCopyGlobalKeys(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+): { readonly global: number; readonly init: NeutralInstr[] } | undefined {
+  current(tx, pack);
+  if (!pack.globalKeys) return undefined;
+  const { strings } = nativeBuiltinFunctionRequestDependencies(tx, pack.requests);
+  const text = (name: string): NeutralInstr[] => [
+    ...nativeStringLiteralInstrs(tx, strings, name),
+    { op: "value.from_object" },
+  ];
+  return { global: tx.physicalIndex(pack.globalKeys.table), init: globalKeysInit(tx, pack.requests, text, false) };
 }
 export function fillNativeBuiltinFunctionResources(
   tx: PhysicalModuleReservations,

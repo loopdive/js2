@@ -1,7 +1,9 @@
 ---
 id: 8515
 title: "Prepared IR path: reading a Number out of a dynamic value is a function small enough to inline"
-status: in-review
+status: done
+completed: 2026-12-22
+pr: 8516
 assignee: ttraenkler/claude-lead
 created: 2026-12-22
 updated: 2026-12-22

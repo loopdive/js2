@@ -177,6 +177,7 @@ import type { BlockType, FuncTypeDef, Instr, LocalDef, ValType, WasmFunction, Wa
 import { tunedFlagEnabled, tunedFlagExplicit } from "../perf-flags.js";
 import { IR_NUMBER_TO_FIXED_FN } from "../ir/string-runtime.js";
 import { EXEC_CENSUS_PREFIX } from "./exec-census.js";
+import { atPosition, SOURCE_POS } from "../wasm/model/instructions.js";
 import type { CodegenContext } from "./context/types.js";
 import { isNativeMapCarrierAdapter } from "./ir-native-map.js";
 import { readEnv } from "../env.js";
@@ -650,7 +651,7 @@ function relocate(body: Instr[], base: number, depth: number): Instr[] {
         out.push({ ...instr, index: instr.index + base });
         break;
       case "return":
-        out.push({ op: "br", depth, ...(instr.sourcePos ? { sourcePos: instr.sourcePos } : {}) });
+        out.push(atPosition<Instr>({ op: "br", depth }, instr[SOURCE_POS]));
         break;
       case "block":
       case "loop":

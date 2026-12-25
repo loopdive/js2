@@ -2,7 +2,8 @@
 /**
  * `vec.*`: length, element read and write, `set_length`, and fixed-size literals of a lowered array.
  */
-import type { IrInstr } from "../nodes.js";
+import { asVal, type IrInstr, type IrType } from "../nodes.js";
+import type { IrVecLowering } from "../backend/handles.js";
 import { type IrBodyLoweringContext, unhandledInstruction } from "./body-context.js";
 import { lowerIrTypeToValType } from "./value-types.js";
 
@@ -29,6 +30,7 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
       emitter.emitElemGet(vec, out, instr.inBounds);
+      if (isFloat32Number(vec, instr.resultType)) emitter.emitNumericConversion("f64.promote_f32", out);
       return;
     }
     case "vec.set": {
@@ -38,7 +40,13 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
       emitter.emitVecDataPtr(vec, out);
       emitValue(instr.index, out);
       emitValue(instr.newValue, out);
-      emitter.emitElemSet(vec, ensureVecElementScratch(vec.elementValType), out, instr.inBounds);
+      if (isFloat32Number(vec, typeOf(instr.newValue))) emitter.emitNumericConversion("f32.demote_f64", out);
+      emitter.emitElemSet(
+        vec,
+        ensureVecElementScratch(asVal(typeOf(instr.newValue)) ?? vec.elementValType),
+        out,
+        instr.inBounds,
+      );
       return;
     }
     case "vec.set_length": {
@@ -70,4 +78,9 @@ export function emitVecInstr<S>(instr: VecInstr, ctx: IrBodyLoweringContext<S>, 
     default:
       unhandledInstruction(instr, "emitVecInstr");
   }
+}
+
+/** (#9091) The element of a Float32Array is a JavaScript number outside of it. */
+function isFloat32Number({ elementValType }: IrVecLowering, value: IrType | null): boolean {
+  return elementValType.kind === "f32" && value !== null && asVal(value)?.kind === "f64";
 }

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type {
   NativeDeclaredValType,
@@ -182,11 +183,13 @@ export function requireNativePrimitiveWrapperStorageReservations(
 ): NativePrimitiveWrapperStorageReservations {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied owner");
-  if (owner.sourcePlan !== expectedPlan || preparedIrDataMismatch(expectedPlan, owner.plan))
-    fail("substituted or changed declaration plan");
+  if (owner.sourcePlan !== expectedPlan) fail("substituted declaration plan");
   if (owner.sourceDependencies !== expectedDependencies) fail("substituted dependency identity");
   for (const role of dependencyKeys)
     if (ownValue(expectedDependencies, role) !== owner.dependencies[role]) fail("changed dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return pack;
+  if (preparedIrDataMismatch(expectedPlan, owner.plan)) fail("changed declaration plan");
   prerequisites(tx, owner.dependencies);
   const functions = PRIMITIVE_WRAPPER_KINDS.flatMap((kind) => roles.map((role) => pack[role][kind]));
   owner.functions.forEach((token, index) => {
@@ -244,7 +247,7 @@ export function fillNativePrimitiveWrapperStorageResources(
   owner.filled = true;
 }
 
-/** Revalidates all ten live bodies and their exact type prerequisites; no broader provider grant. */
+/** All ten functions are filled; the self-checks compare the stateful bodies again. No broader provider grant. */
 export function requireCompletedNativePrimitiveWrapperStorage(
   tx: PhysicalModuleReservations,
   pack: NativePrimitiveWrapperStorageReservations,
@@ -255,7 +258,7 @@ export function requireCompletedNativePrimitiveWrapperStorage(
   const owner = owners.get(pack)!;
   if (!owner.filled) fail("missing canonical fill");
   owner.functions.forEach((token) => tx.assertCompletedReservation(token));
-  if (owner.dependencies.layoutDependencies.realmState) {
+  if (preparedValidationEnabled() && owner.dependencies.layoutDependencies.realmState) {
     const canonical = definitions(tx, owner);
     owner.functions.forEach((token, index) => {
       const expected = canonical[index]!;

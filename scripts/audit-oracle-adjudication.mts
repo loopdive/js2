@@ -19,6 +19,7 @@
  * Usage:
  *   npx tsx scripts/audit-oracle-adjudication.mts [--json <out.json>]
  */
+import "./lib/direct-path.mjs";
 import { writeFileSync } from "node:fs";
 
 const { compile } = await import("../src/index.js");

@@ -16,6 +16,7 @@
  * oracle-agreement per backend ⇒ cross-backend agreement transitively, and the
  * WasmGC lane is the one the generated numeric subset reliably compiles.
  */
+import "../../scripts/lib/direct-path.mjs";
 import { compile } from "../../src/index.js";
 import { buildImports } from "../../src/runtime.js";
 import type { GeneratedProgram } from "./generator.js";

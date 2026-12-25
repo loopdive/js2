@@ -89,7 +89,6 @@ describe("#5385 worker compile branches", () => {
     // (1de31aa63c, #6776) the branches now spread `WORKER_SELF_VALIDATES`, and
     // (f1ad427b98) the fixture-graph arm checks `isFixtureFileRecord`.
     const doCompile = new Function(
-      "restoreBuiltins",
       "isFixtureFileRecord",
       "compileMultipleSources",
       "compileSingleSource",
@@ -98,7 +97,6 @@ describe("#5385 worker compile branches", () => {
       "HARNESS_INSPECTION",
       `${worker.slice(start, end)}; return doCompile;`,
     )(
-      () => ({ recycle: false }),
       (files: unknown) => !!files && typeof files === "object" && !Array.isArray(files),
       multi,
       single,

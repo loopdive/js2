@@ -248,9 +248,11 @@ const withDeclarations = (setup: Setup, declarations: readonly Declaration[]): S
   ({ ...setup, resources: { ...setup.resources, declarations } }) as Setup;
 
 const ROWS: readonly (readonly [string, string])[] = [
-  ...(["new", "get", "set", "fin", "trap", "radix-body", "radix-thunk", "finalize", "to-string"] as const).map(
+  ...(["new", "get", "set", "fin", "radix-body", "radix-thunk", "finalize", "to-string", "index-text"] as const).map(
     (role) => ["number-format", role] as const,
   ),
+  ["number-format", "index-texts-type"],
+  ["number-format", "index-texts"],
   ["number-format", "native-to-string"],
   ...(["mul-shift", "table-type", "inverse", "powers", "digits", "to-buffer"] as const).map(
     (role) => ["number-ryu", role] as const,
@@ -339,7 +341,7 @@ describe("#7354 Str2-c — the census refuses a forged formatter setup", () => {
   it.each([
     ["new", "get"],
     ["set", "fin"],
-    ["fin", "trap"],
+    ["get", "fin"],
     ["radix-body", "new"],
     ["radix-body", "radix-thunk"],
     ["native-to-string", "to-string"],
@@ -454,6 +456,8 @@ const SPACES: Readonly<Record<string, Declaration["space"]>> = {
   "table-type": "type",
   inverse: "global",
   powers: "global",
+  "index-texts-type": "type",
+  "index-texts": "global",
 };
 const spaceOf = (row: readonly string[]) => SPACES[row[1]!] ?? "function";
 /** A declaration without its identity: a function's signature, a global's type and mutability, a type's layout. */
@@ -627,7 +631,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
   it.each([
     ["role", kernel("new"), kernel("get")],
     ["role", kernel("set"), kernel("fin")],
-    ["role", kernel("get"), kernel("trap")],
+    ["role", kernel("get"), kernel("fin")],
     ["reference", kernel("new"), kernel("get")],
     ["reference", ["number-ryu", "inverse"], ["number-ryu", "powers"]],
   ] as const)("refuses the %s swapped between %j and %j", async (field, left, right) => {
@@ -638,7 +642,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
     await refused(RUNTIME_DEMAND);
   });
   it.each([
-    ["role", kernel("trap"), kernel("new")],
+    ["role", kernel("fin"), kernel("new")],
     ["reference", kernel("radix-body"), kernel("new")],
   ] as const)("refuses the %s of %j set to that of %j", async (field, row, from) => {
     arrangeField(field, [[row, from]]);
@@ -653,7 +657,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
 
   // One forgery per field category through compile(): refused by name, never an exception.
   it.each(FIELDS)("refuses a forged %s through compile()", async (field) => {
-    arrangeField(field, [[kernel("trap"), field === "receipt" || field === "slot" ? kernel("new") : undefined]]);
+    arrangeField(field, [[kernel("fin"), field === "receipt" || field === "slot" ? kernel("new") : undefined]]);
     await refusedOnCompile(RUNTIME_DEMAND);
   });
 });
@@ -661,7 +665,7 @@ describe("#7354 Str2 — every field of every formatter row is joined by identit
 // (#7354 Str2 review 2) The census reads no field of the formatter setup past: every leaf of the captured setup's
 // object graph, forged alone to another value of its type, refuses. The walk replaces hand-enumerated field lists.
 type Path = readonly string[];
-const LEAF_COUNT = 533;
+const LEAF_COUNT = 588;
 /** Every leaf (a primitive) of a plain-data graph, by path. An empty array or object has none. */
 function leavesOf(value: unknown, path: Path = []): Path[] {
   if (value === null || typeof value !== "object") return [path];

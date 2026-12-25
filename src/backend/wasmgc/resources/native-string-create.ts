@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { PhysicalModuleReservations, FunctionReservation } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import {
@@ -169,6 +170,8 @@ function current(tx: PhysicalModuleReservations, pack: NativeStringCreateReserva
   if (!owner || owner.tx !== tx) fail("unissued, copied or foreign owner");
   const fields = capture(owner.sourceDependencies);
   if (dependencyKeys.some((key) => fields[key] !== owner.dependencies[key])) fail("substituted dependency");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   const p = prerequisites(tx, owner.dependencies);
   const plan = declareNativeStringCreateResources(
     owner.key,
@@ -286,9 +289,9 @@ export function requireCompletedNativeStringCreate(
   if (!owner.filled) fail("missing canonical fill");
   completed(tx, owner.dependencies);
   tx.assertCompletedReservation(pack.create);
+  if (!preparedValidationEnabled() || !owner.dependencies.layoutDependencies.realmState) return pack;
   const { locals, body } = definition(tx, owner);
   if (
-    owner.dependencies.layoutDependencies.realmState &&
     preparedIrDataMismatch(
       { locals: pack.create.object.locals, body: pack.create.object.body },
       { locals, body: tx.storedBody(body) },

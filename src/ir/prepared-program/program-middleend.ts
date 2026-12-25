@@ -35,6 +35,7 @@ export function resolveIrPreparationControlsFromEnv(): IrPreparationControls {
     escape: readEnv("JS2WASM_IR_ESCAPE") === "1" || readEnv("JS2WASM_IR_ESCAPE") === "true",
     verifyIntermediateAllocations: readEnv("IR_VERIFY_ALLOC") === "1" || readEnv("IR_VERIFY_ALLOC") === "true",
     verifyDominanceNaive: readEnv("JS2WASM_IR_VERIFY_DOMINANCE_NAIVE") === "1",
+    ...(readEnv("JS2WASM_IR_CHECK_PROOFS") === "1" ? { checkProofs: true } : {}),
   });
 }
 

@@ -7,17 +7,31 @@ import { ts as api } from "../../../ts-api.js";
 import { suspends } from "../loop-counter.js";
 import { isInside } from "../loop-shape.js";
 import type { FunctionNode } from "./source-index.js";
+import { runsApart, statementAtTop, type Turn, turnOf } from "./start-up.js";
 
 /** One call, and what the code inside the function means in it. */
 export interface Context {
   readonly fn: FunctionNode;
+  /** The one that the function was made in. */
+  readonly outer?: Context;
   readonly copies: Map<object, object>;
-  readonly call: ts.CallExpression;
+  readonly call: Call;
+  /** The statement at the top of the file that makes the call. */
+  readonly statement?: ts.Node;
+  /** Which of the statement's calls it is, in the order in which they run. */
+  readonly turn: Turn;
 }
+
+/** A call, or a `new` that makes a prototype. */
+type Call = ts.CallExpression | ts.NewExpression;
 
 export class Contexts {
   #current?: Context;
-  readonly #ofFunction = new Map<ts.Node, Map<ts.Node, Context>>();
+  readonly #ofFunction = new Map<ts.Node, Context[]>();
+
+  get current(): Context | undefined {
+    return this.#current;
+  }
 
   within<T>(context: Context | undefined, run: () => T): T {
     const outer = this.#current;
@@ -29,8 +43,7 @@ export class Contexts {
 
   /** The context that code at `node` belongs to; the function itself belongs to what is around it. */
   at(node: ts.Node): Context | undefined {
-    const context = this.#current;
-    return context && node !== context.fn && isInside(node, context.fn) ? context : undefined;
+    return outward(this.#current).find(({ fn }) => node !== fn && isInside(node, fn));
   }
 
   /** Stands for `item` in this context, where `node`, which it comes from, belongs to one. */
@@ -44,32 +57,51 @@ export class Contexts {
   }
 
   /** The context for a call of `fn` that `at` makes, where it gets one of its own. */
-  ofCall(fn: FunctionNode, at: ts.Node): Context | undefined {
-    if (suspends(fn) || !api.isCallExpression(at) || !runsOnce(at) || isInside(fn, at)) return undefined;
-    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, new Map());
+  ofCall(fn: FunctionNode, at: ts.Node, outer?: Context): Context | undefined {
+    const isCall = api.isCallExpression(at) || api.isNewExpression(at);
+    if (suspends(fn) || !isCall || !runsOnce(at) || isInside(fn, at)) return undefined;
+    if (!this.#ofFunction.has(fn)) this.#ofFunction.set(fn, []);
     const contexts = this.#ofFunction.get(fn)!;
-    if (!contexts.has(at)) contexts.set(at, { fn, copies: new Map(), call: at });
-    return contexts.get(at);
+    const known = contexts.find((context) => context.call === at && context.outer === outer);
+    if (known) return known;
+    const statement = statementAtTop(at);
+    const context = { fn, outer, copies: new Map(), call: at, statement, turn: turnOf(at, statement ?? at) };
+    contexts.push(context);
+    return context;
   }
 
-  /** Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again. */
-  isOnlyOne(node: ts.Node): boolean {
+  /** The contexts of the calls that `statement`, at the top of the file, makes itself. */
+  startedBy(statement: ts.Node): Context[] {
+    return [...this.#ofFunction.values()].flat().filter((context) => context.statement === statement);
+  }
+
+  /**
+   * Whether what `node` creates here is one object: it stands in no loop, and in no function that can run again.
+   * `isRunOnce` tells whether the call of a context runs its function once.
+   */
+  isOnlyOne(node: ts.Node, isRunOnce: (context: Context) => boolean): boolean {
     const context = this.at(node);
     for (let at = node.parent; at; at = at.parent) {
-      if (at === context?.fn) return this.within(undefined, () => this.isOnlyOne(context.call));
+      if (at === context?.fn)
+        return isRunOnce(context) && this.within(undefined, () => this.isOnlyOne(context.call, isRunOnce));
       if (api.isIterationStatement(at, false) || runsApart(at)) return false;
     }
     return true;
   }
 
-  /** What `get` gives for `node` in each context it can run in. */
+  /** What `get` gives for `node` in each context it can run in: within one that has it, only there. */
   each<T>(node: ts.Node, get: () => T): T[] {
+    if (this.at(node) || (this.#current && this.#current.fn === node)) return [get()];
     const contexts: (Context | undefined)[] = [undefined];
     if (this.#ofFunction.size > 0)
-      for (let outer = node; outer; outer = outer.parent)
-        contexts.push(...(this.#ofFunction.get(outer)?.values() ?? []));
+      for (let outer = node; outer; outer = outer.parent) contexts.push(...(this.#ofFunction.get(outer) ?? []));
     return contexts.map((context) => this.within(context, get));
   }
+}
+
+/** The context and those around it. */
+function outward(context: Context | undefined): Context[] {
+  return context ? [context, ...outward(context.outer)] : [];
 }
 
 function copyIn(context: Context | undefined, item: object): object {
@@ -77,10 +109,6 @@ function copyIn(context: Context | undefined, item: object): object {
   if (!context.copies.has(item)) context.copies.set(item, {});
   return context.copies.get(item)!;
 }
-
-/** Code that runs at another time than what is around it: a function, or the fields and static blocks of a class. */
-export const runsApart = (node: ts.Node): boolean =>
-  api.isFunctionLike(node) || api.isPropertyDeclaration(node) || api.isClassStaticBlockDeclaration(node);
 
 /** Start-up code: at the top of the file or in a function that is called where it is written, and in no loop. */
 function runsOnce(node: ts.Node): boolean {

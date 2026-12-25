@@ -91,7 +91,11 @@ export function htmlCommentsAsLineComments(text: string, startsLine: boolean): s
  * SyntaxError: a parse failure or an early error of the shared check.
  */
 export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boolean {
-  return hasParseDiagnostics(sourceFile) || staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined;
+  return (
+    hasParseDiagnostics(sourceFile) ||
+    hasUnfinishedVarList(sourceFile) ||
+    staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) !== undefined
+  );
 }
 
 /**
@@ -150,6 +154,9 @@ function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
 /** The literals only sloppy code has: `010`, `"\010"`, `"\8"` and `08`. */
 const OCTAL_CODES: ReadonlySet<number> = new Set([1121, 1487, 1488, 1489]);
 
+/** (#9279) A `#!` after the start of the file, where no token starts with it: the text is invalid whatever follows. */
+const MISPLACED_HASHBANG = 18026;
+
 /**
  * (#8134, #9378) The parse errors that TypeScript reports in valid JavaScript too, by its tables and by the literals and
  * forms only a sloppy or later JavaScript has. Any other one is a SyntaxError of the text: test262 holds every form of
@@ -206,7 +213,11 @@ function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal):
   if (!parsesAsScript(sourceFile)) return false;
   const diagnostics = parseDiagnostics(sourceFile);
   const beyondOctals = diagnostics.filter(({ code }) => !OCTAL_CODES.has(code));
-  if (beyondOctals.length > 0) return beyondOctals.every((diagnostic) => isSyntaxError(sourceFile, diagnostic));
+  if (beyondOctals.length > 0)
+    return (
+      beyondOctals[0]!.code === MISPLACED_HASHBANG ||
+      beyondOctals.every((diagnostic) => isSyntaxError(sourceFile, diagnostic))
+    );
   // A legacy octal literal in strict code (§12.9.3.1); the rules find one in a strict function of a sloppy text.
   if (diagnostics.length > 0 && goal.strict) return true;
   return staticEarlyError(sourceFile, goal) !== undefined || breaksScriptRules(sourceFile);
@@ -217,10 +228,16 @@ const DEPENDS_ON_CALLER = /\bsuper\b|\bnew\s*\.|#|\bimport\s*\./;
 
 /** (#9378) An early error of the text as a sloppy Script. */
 const breaksScriptRules = (sourceFile: ts.SourceFile): boolean =>
-  !DEPENDS_ON_CALLER.test(sourceFile.text) &&
-  detectEarlyErrors(sourceFile, { scriptGoal: true, scriptTopLevel: true }).some(
-    ({ severity }) => severity !== "warning",
-  );
+  hasUnfinishedVarList(sourceFile) ||
+  (!DEPENDS_ON_CALLER.test(sourceFile.text) &&
+    detectEarlyErrors(sourceFile, { scriptGoal: true, scriptTopLevel: true }).some(
+      ({ severity }) => severity !== "warning",
+    ));
+
+/** `var` or `var a,`: TypeScript recovers a missing declarator without a parse diagnostic. */
+const hasUnfinishedVarList = (node: ts.Node): boolean =>
+  (ts.isVariableDeclarationList(node) && (node.declarations.length === 0 || !!node.declarations.hasTrailingComma)) ||
+  ts.forEachChild(node, hasUnfinishedVarList) === true;
 
 /** (#9378) The text of a sloppy global Script certainly has no SyntaxError: not the negation, some texts prove neither. */
 export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean =>

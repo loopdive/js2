@@ -1,79 +1,143 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#9018) The functions a host calls, whose types are the interface of the module: `f(x: number): boolean` takes an f64
- * and answers an i32. Inside the module such a type is a hint like any other. So a function of numbers and Booleans gets
- * an entry for the host: `function f$host(x: number): boolean { return !!f(+x); }`, which the module exports as `f`.
+ * (#9018, #9270) The functions a host calls. Their types are hints like any other, so a function is compiled as its
+ * JavaScript. But a host can pass only numbers to a Wasm function: `f(x: number): boolean` takes an f64 and answers an
+ * i32. So a function of numbers and Booleans gets an entry with those types, which the module exports in its place:
+ * `function host$0(host$p0: number): boolean { return !!f(+host$p0); } export { host$0 as f };`.
  */
+import { exportedValues } from "../shared/aliased-symbol.js";
+import { namesValue } from "../shared/module-requests.js";
 import { ts } from "../ts-api.js";
 import { adoptNode, parsedStatement, replaceNodes } from "./js-variable-split.js";
 import type { SourceEdits } from "./source-edits.js";
 
-/** An entry for the host, and the function it stands before. */
-interface HostEntry {
-  readonly fn: ts.FunctionDeclaration;
+/** An entry for the host. */
+export interface HostEntry {
   readonly text: string;
+  /** Where the entry module exports the function. */
+  readonly at: ts.Node;
+  /** The nodes there that the entry stands in for. */
+  readonly replaced: readonly ts.Node[];
+  /** The name the function gets, if it has none. */
+  readonly named?: string;
 }
 
-export interface HostFunctions {
-  /** The functions that keep their types. */
-  readonly typed: readonly ts.Node[];
-  readonly entries: readonly HostEntry[];
+/** Where the entry module has a function from that it exports. */
+interface Origin extends Omit<HostEntry, "text"> {
+  /** The name of the function in the entry module. */
+  readonly local: string;
+  /** The statement that imports it under that name. */
+  readonly imported?: string;
 }
 
-/** The functions `entry` exports, also those it has from another module. */
-export function hostFunctions(checker: ts.TypeChecker, entry: ts.SourceFile): HostFunctions {
-  const module = checker.getSymbolAtLocation(entry);
-  const typed: ts.Node[] = [];
-  const entries: HostEntry[] = [];
-  for (const exported of module ? checker.getExportsOfModule(module) : []) {
-    const isAlias = (exported.flags & ts.SymbolFlags.Alias) !== 0;
-    const fn = (isAlias ? checker.getAliasedSymbol(exported) : exported).valueDeclaration;
-    if (!fn || !ts.isFunctionDeclaration(fn)) continue;
-    const text = fn.getSourceFile() === entry ? hostEntry(checker, fn, exported.name) : undefined;
-    if (text) entries.push({ fn, text });
-    else typed.push(fn);
-  }
-  return { typed, entries };
+/** The entries for the functions `entry` exports, also for those it has from another module. */
+export function hostEntries(checker: ts.TypeChecker, entry: ts.SourceFile): readonly HostEntry[] {
+  // No name in the file begins with this one.
+  let prefix = "host$";
+  while (entry.text.includes(prefix)) prefix += "$";
+  return exportedValues(checker, checker.getSymbolAtLocation(entry)).flatMap(([exported, fn], index) => {
+    if (!ts.isFunctionDeclaration(fn) || !namesValue(checker, exported)) return [];
+    const types = hostTypes(checker, fn);
+    const origin = types && originOf(checker, entry, exported, `${prefix}f${index}`);
+    if (!origin) return [];
+    const { local, imported = "", ...place } = origin;
+    const host = `${prefix}${index}`;
+    const exports = `export { ${host} as ${JSON.stringify(exported.name)} };`;
+    return { ...place, text: `${imported} ${hostFunction(host, local, types, prefix)} ${exports}` };
+  });
 }
 
 /** Takes the exports away that the entries replace. */
-export function dropReplacedExports(entry: ts.SourceFile, { entries }: HostFunctions, edits: SourceEdits): void {
-  const names = new Set(entries.map(({ fn }) => fn.name!.text));
-  for (const { fn } of entries) for (const modifier of fn.modifiers ?? []) edits.add(modifier, { kind: "drop" });
-  for (const statement of entry.statements) {
-    if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) continue;
-    if (!ts.isNamedExports(statement.exportClause)) continue;
-    for (const element of statement.exportClause.elements)
-      if (names.has((element.propertyName ?? element.name).text)) edits.add(element, { kind: "drop" });
-  }
+export function dropReplacedExports(entries: readonly HostEntry[], edits: SourceEdits): void {
+  for (const node of new Set(entries.flatMap(({ replaced }) => replaced))) edits.add(node, { kind: "drop" });
 }
 
-export function appendHostEntries(file: ts.SourceFile, { entries }: HostFunctions): void {
-  const added = entries.flatMap(({ fn, text }) => {
-    const { statements } = parsedStatement(`{ ${text} }`, false) as ts.Block;
-    return statements.map((statement) => adoptNode(statement, fn.name!, file));
+export function appendHostEntries(file: ts.SourceFile, entries: readonly HostEntry[]): void {
+  const added = entries.flatMap(({ at, text, named }, index) => {
+    if (named) nameDefaultFunction(file, named);
+    const { statements } = parsedStatement(text, false).getSourceFile();
+    // The IR knows a function by its place, and one `export *` can export many.
+    const start = at.getStart();
+    const place = { getStart: () => start, end: start + 1 + index };
+    return statements.map((statement) => adoptNode(statement, place, file));
   });
   replaceNodes(file, "statements", [...file.statements, ...added]);
+}
+
+function nameDefaultFunction(file: ts.SourceFile, name: string): void {
+  const isUnnamed = (node: ts.Statement): boolean => ts.isFunctionDeclaration(node) && !node.name;
+  const fn = file.statements.find(isUnnamed) as { name?: ts.Identifier } & ts.FunctionDeclaration;
+  const named = parsedStatement(`function ${name}() {}`, false) as ts.FunctionDeclaration;
+  fn.name = adoptNode(named.name!, fn, fn);
+}
+
+/** `unused` is a name for a function that has none in the entry module. */
+function originOf(
+  checker: ts.TypeChecker,
+  entry: ts.SourceFile,
+  exported: ts.Symbol,
+  unused: string,
+): Origin | undefined {
+  const at = exported.declarations?.find((node) => node.getSourceFile() === entry);
+  if (!at) {
+    const star = starExport(checker, entry, exported);
+    return star && { at: star, replaced: [], ...importOf(star, exported.name, unused) };
+  }
+  if (ts.isFunctionDeclaration(at)) {
+    const replaced = [...(at.modifiers ?? [])];
+    if (at.name) return { at: at.name, replaced, local: at.name.text };
+    return { at: replaced.at(-1)!, replaced, local: unused, named: unused };
+  }
+  if (ts.isExportAssignment(at) && ts.isIdentifier(at.expression))
+    return { at, replaced: [at], local: at.expression.text };
+  if (!ts.isExportSpecifier(at)) return undefined;
+  const local = (at.propertyName ?? at.name).text;
+  const declaration = at.parent.parent;
+  return { at, replaced: [at], ...(declaration.moduleSpecifier ? importOf(declaration, local, unused) : { local }) };
+}
+
+/** The `export *` that `exported` comes through. */
+function starExport(
+  checker: ts.TypeChecker,
+  entry: ts.SourceFile,
+  exported: ts.Symbol,
+): ts.ExportDeclaration | undefined {
+  return entry.statements.filter(ts.isExportDeclaration).find(({ isTypeOnly, exportClause, moduleSpecifier }) => {
+    const module = !isTypeOnly && !exportClause && moduleSpecifier && checker.getSymbolAtLocation(moduleSpecifier);
+    return module && checker.getExportsOfModule(module).includes(exported);
+  });
+}
+
+/** An import of `name` from the module that `from` requests already, so the order of the modules stays. */
+function importOf(from: ts.ExportDeclaration, name: string, local: string): Pick<Origin, "local" | "imported"> {
+  const module = JSON.stringify((from.moduleSpecifier as ts.StringLiteral).text);
+  return { local, imported: `import { ${JSON.stringify(name)} as ${local} } from ${module};` };
 }
 
 /** What an entry makes of a value of the type, by its text. */
 const CONVERSIONS: Readonly<Record<string, string>> = { number: "+", boolean: "!!", void: "" };
 
-/** The entry for `fn` that the module exports as `name`, or `undefined` where its types have none. */
-function hostEntry(checker: ts.TypeChecker, fn: ts.FunctionDeclaration, name: string): string | undefined {
+interface HostTypes {
+  readonly parameters: readonly string[];
+  readonly result: string;
+}
+
+/** The types of the entry for `fn`, or `undefined` where a host cannot pass such values. */
+function hostTypes(checker: ts.TypeChecker, fn: ts.FunctionDeclaration): HostTypes | undefined {
   const signature = checker.getSignatureFromDeclaration(fn);
-  if (!signature || !fn.name || !fn.body || fn.asteriskToken || fn.typeParameters) return undefined;
+  if (!signature || !fn.body || fn.asteriskToken) return undefined;
+  const isPlain = ({ name, type, initializer, questionToken, dotDotDotToken }: ts.ParameterDeclaration): boolean =>
+    ts.isIdentifier(name) && name.text !== "this" && !!type && !initializer && !questionToken && !dotDotDotToken;
+  if (!fn.parameters.every(isPlain)) return undefined;
+  const parameters = fn.parameters.map((parameter) => checker.typeToString(checker.getTypeAtLocation(parameter)));
   const result = checker.typeToString(checker.getReturnTypeOfSignature(signature));
-  const parameters = fn.parameters.map((parameter) => {
-    const { name: binding, type, initializer, questionToken, dotDotDotToken } = parameter;
-    if (!ts.isIdentifier(binding) || !type || initializer || questionToken || dotDotDotToken) return undefined;
-    return { name: binding.text, type: checker.typeToString(checker.getTypeAtLocation(parameter)) };
-  });
-  if (![result, ...parameters.map((parameter) => parameter?.type)].every((type) => type && type in CONVERSIONS))
-    return undefined;
-  const taken = parameters.map((parameter) => `${parameter!.name}: ${parameter!.type}`).join(", ");
-  const passed = parameters.map((parameter) => `${CONVERSIONS[parameter!.type]}${parameter!.name}`).join(", ");
-  const host = `${fn.name.text}$host`;
-  const call = `${CONVERSIONS[result]}${fn.name.text}(${passed});`;
-  return `function ${host}(${taken}): ${result} { ${result === "void" ? "" : "return "}${call} } export { ${host} as ${name} };`;
+  return [result, ...parameters].every((type) => type in CONVERSIONS) ? { parameters, result } : undefined;
+}
+
+/** The function `host` for the function `inner`. No name in the file begins with `prefix`. */
+function hostFunction(host: string, inner: string, { parameters, result }: HostTypes, prefix: string): string {
+  const taken = parameters.map((type, index) => `${prefix}p${index}: ${type}`).join(", ");
+  const passed = parameters.map((type, index) => `${CONVERSIONS[type]}${prefix}p${index}`).join(", ");
+  const call = `${result === "void" ? "" : "return "}${CONVERSIONS[result]}${inner}(${passed});`;
+  return `function ${host}(${taken}): ${result} { ${call} }`;
 }

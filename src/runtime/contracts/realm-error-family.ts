@@ -48,6 +48,11 @@ export const ERROR_STACK_SETTER_ID = `%set Error.prototype.${ERROR_STACK}%`;
  */
 export const ERROR_CAPTURE_STACK_TRACE = "captureStackTrace";
 export const ERROR_STACK_TRACE_LIMIT = "stackTraceLimit";
+/**
+ * (#9105) What a program sets on the Error constructor to form the `stack` of each error itself. V8's Error lacks it (Node
+ * adds a function of its own), so a program that set none reads undefined.
+ */
+export const ERROR_PREPARE_STACK_TRACE = "prepareStackTrace";
 export const ERROR_CAPTURE_STACK_TRACE_ID = `%Error.${ERROR_CAPTURE_STACK_TRACE}%`;
 /**
  * (#8686) The accessor functions whose algorithms only the program can run, by half: a [[Get]] or [[Set]] of the realm

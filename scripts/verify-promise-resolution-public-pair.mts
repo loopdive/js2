@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Standalone public-source preservation only. Not a prepared-consumer witness.
 // No WAT positional type classification, source instrumentation, or host fallback.
+import "./lib/direct-path.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

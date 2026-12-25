@@ -68,7 +68,6 @@ it("runs statically compiled RegExp programs through ledger-owned WasmGC search"
     element: { kind: "i16" },
     mutable: true,
   });
-  const vm = reserveNativeStaticRegExpVm(tx, "regexp", stringData);
   const sourceType = tx.reserveType("regex-source", {
     kind: "struct",
     name: "regex-source",
@@ -84,6 +83,7 @@ it("runs statically compiled RegExp programs through ledger-owned WasmGC search"
   if (plan.kind !== "compiled") throw new Error(plan.detail);
   expect(plan.selectors).toEqual([0, 1, 2, 3, 4, 5, 5]);
   const programs = plan.rows.map((row) => row.program);
+  const vm = reserveNativeStaticRegExpVm(tx, "regexp", stringData, undefined, programs);
   const literals = reserveNativeRegExpLiteralResources(tx, "regexp-literals", vm.words, sourceType, programs);
   const probes = cases.map((_, index) =>
     tx.reserveFunction("p" + index, "p" + index, {

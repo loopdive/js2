@@ -6,6 +6,7 @@
  * across compilations. First compilation is cold (~normal speed), subsequent ones
  * skip lib re-parsing for a significant speedup.
  */
+import "./lib/direct-path.mjs";
 import { parentPort } from "node:worker_threads";
 import { compile, createIncrementalCompiler } from "./compiler-bundle.mjs";
 

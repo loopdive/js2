@@ -8,6 +8,7 @@
 // number-format ABI in this first production slice; unsupported runtime
 // families remain in the consumer until their provider ABI is specified.
 
+import "./lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

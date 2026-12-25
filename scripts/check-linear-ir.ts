@@ -7,6 +7,7 @@
  * early validation return, missing report, or stale last-write-wins value can
  * never be counted as an empty success.
  */
+import "./lib/direct-path.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";

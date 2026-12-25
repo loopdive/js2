@@ -31,6 +31,21 @@ export function whereModuleBinding(entryTypeIdx: TypeHandle, entry: number, then
   ];
 }
 
+/** `then` where the object and the key of the first two parameters name an exported binding, its entry in `entry`. */
+const whereOwnModuleBinding = (
+  d: { readonly entryTypeIdx: TypeHandle; readonly findOwn: FuncHandle },
+  entry: number,
+  then: NeutralInstr[],
+): NeutralInstr[] => [
+  get(0),
+  get(1),
+  { op: "call", funcIdx: d.findOwn },
+  { op: "local.tee", index: entry },
+  { op: "object.is_null" },
+  { op: "i32.eqz" },
+  when(whereModuleBinding(d.entryTypeIdx, entry, then)),
+];
+
 /** `js.object.bind-export(object, key, getter)`: the entry of one export on a namespace object being made. */
 export function bindExportDefinition(d: {
   readonly entryTypeIdx: TypeHandle;
@@ -58,6 +73,15 @@ export function bindExportDefinition(d: {
       { op: "i32.or" },
       { op: "record.set", type: d.entryTypeIdx, field: field.flags },
     ],
+  };
+}
+
+/** `js.object.is-export(object, key)`: whether the own property `key` is an exported binding. */
+export function isExportDefinition(entryTypeIdx: TypeHandle, findOwn: FuncHandle): SourceObjectDefinition {
+  const entry = 2;
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: entryTypeIdx } }],
+    body: [...whereOwnModuleBinding({ entryTypeIdx, findOwn }, entry, [n(1), { op: "return" }]), n(0)],
   };
 }
 
@@ -90,27 +114,17 @@ function adjustModuleBindingWord(
   read: NeutralInstr[],
   adjust: NeutralInstr[],
 ): NeutralInstr[] {
-  return [
-    get(0),
-    get(1),
-    { op: "call", funcIdx: d.findOwn },
-    { op: "local.tee", index: local.entry },
-    { op: "object.is_null" },
-    { op: "i32.eqz" },
-    when(
-      whereModuleBinding(d.entryTypeIdx, local.entry, [
-        ...read,
-        { op: "local.set", index: local.current },
-        get(local.word),
-        { op: "i32.trunc_f64_s" },
-        { op: "local.set", index: local.bits },
-        ...adjust,
-        get(local.bits),
-        { op: "f64.convert_i32_u" },
-        { op: "local.set", index: local.word },
-      ]),
-    ),
-  ];
+  return whereOwnModuleBinding(d, local.entry, [
+    ...read,
+    { op: "local.set", index: local.current },
+    get(local.word),
+    { op: "i32.trunc_f64_s" },
+    { op: "local.set", index: local.bits },
+    ...adjust,
+    get(local.bits),
+    { op: "f64.convert_i32_u" },
+    { op: "local.set", index: local.word },
+  ]);
 }
 
 /**

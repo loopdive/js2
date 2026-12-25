@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The comparisons in front of a call of `eval` or `Function` with a text the source does not settle. */
 
-import { THROWN_SYNTAX_ERROR } from "./guarded-eval-call.js";
-
 /** Each text that runs joins the program, once for every site that expects it. */
 const MAX_TEXTS = 64;
 
@@ -13,14 +11,20 @@ export interface ExpectedTexts<T> {
   readonly run: (text: T) => string | undefined;
   /** The call throws a SyntaxError for it. */
   readonly isRejected: (text: T) => boolean;
+  /** What throws that error; undefined where the program has no way to. */
+  readonly throws: () => string | undefined;
 }
 
 /** `value === "a" ? … : value === "b" ? … : `, the start of a conditional expression that ends with any other text. */
-export function whereExpected<T>(guesses: readonly T[], { is, run, isRejected }: ExpectedTexts<T>): string {
-  const rejected = guesses.filter(isRejected);
-  const valid = guesses.filter((text) => !rejected.includes(text)).slice(0, MAX_TEXTS);
-  const throws = rejected.length > 0 ? `${rejected.map(is).join(" || ")} ? ${THROWN_SYNTAX_ERROR} : ` : "";
-  return throws + valid.map((text) => whereItRuns(is(text), run(text))).join("");
+export function whereExpected<T>(guesses: readonly T[], { is, run, isRejected, throws }: ExpectedTexts<T>): string {
+  const distinct = [...new Map(guesses.map((text) => [is(text), text])).entries()];
+  const rejected = distinct.filter(([, text]) => isRejected(text));
+  const valid = distinct.filter((guess) => !rejected.includes(guess)).slice(0, MAX_TEXTS);
+  const thrown = rejected.length > 0 ? throws() : undefined;
+  return [
+    whereItRuns(rejected.map(([condition]) => condition).join(" || "), thrown),
+    ...valid.map(([condition, text]) => whereItRuns(condition, run(text))),
+  ].join("");
 }
 
 const whereItRuns = (condition: string, code: string | undefined): string =>

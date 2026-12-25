@@ -13,12 +13,17 @@ import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { callMadeAtScriptStart, type EvalRewrite } from "./eval-rewrite.js";
 import type { EvalTextSite } from "./literal-eval-site.js";
+import { storedByScript } from "./script-stores.js";
 
 /** The call; undefined where the script's own `Function` hides the built-in from its start. */
 export function sloppyFunctionCall(script: ts.SourceFile, rewrite: EvalRewrite, body: string): string | undefined {
-  const isHidden = scriptGlobalDeclarations(script).names.includes("Function") || bindsLexically(script, "Function");
-  return isHidden ? undefined : callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(body)})`);
+  if (hidesGlobal(script, "Function")) return undefined;
+  return callMadeAtScriptStart(rewrite, `Function(${JSON.stringify(storedByScript(script, rewrite.atScript, body))})`);
 }
+
+/** Whether a declaration of `script` stands for the built-in global `name` from the script's start. */
+export const hidesGlobal = (script: ts.SourceFile, name: string): boolean =>
+  scriptGlobalDeclarations(script).names.includes(name) || bindsLexically(script, name);
 
 /**
  * `this.arguments = v` for each `arguments = v` of the text that means the global. Undefined where it uses that global

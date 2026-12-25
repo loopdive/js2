@@ -60,7 +60,7 @@ const MAY_THROW =
  * a module that exports one string function grows by a few hundred bytes instead of the object runtime.
  */
 function scalarPrelude(targets: readonly BridgedExport[], prelude: PreludeTarget): string {
-  let text = textHelpers(prelude, "string");
+  let text = textHelpers(prelude.helper, "string");
   for (const target of targets) {
     const { params, result } = target.scalars!;
     const letters = params.map((param, index) => (index < target.required ? param[0]! : param[0]!.toUpperCase()));

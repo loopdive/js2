@@ -4,8 +4,8 @@ import { assignedValue, isAssignmentOperator, isCommaExpression, stripParens } f
 import { sourceWritesMemberNamed } from "../../shared/intrinsic-prototype-writes.js";
 import { constantTexts, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { callOfFunction } from "./function-at-script-start.js";
 import { ts } from "../../ts-api.js";
+import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 
 const isEvalName = (expression: ts.Expression): boolean => {
   const node = stripParens(expression);
@@ -47,8 +47,11 @@ export function namesHoldingEval(file: ts.SourceFile): ReadonlySet<string> {
 export function mayCallHeldEval(call: ts.CallExpression, holders: ReadonlySet<string>): boolean {
   if (call.questionDotToken) return false;
   const callee = stripParens(call.expression);
-  // A `with` may give the callee a receiver.
-  if (ts.isIdentifier(callee)) return holders.has(callee.text) && !isInWithBody(call, true);
+  // The object of a `with` may hold another `eval`, or give a function of another name a receiver.
+  if (ts.isIdentifier(callee))
+    return isInWithBody(call, true)
+      ? isEvalName(callee) && !resolvesToSourceBinding(callee) && !sourceWritesMemberNamed(call.getSourceFile(), "eval")
+      : holders.has(callee.text);
   return ts.isBinaryExpression(callee) && isCommaExpression(callee) && isEvalName(callee.right);
 }
 
@@ -65,7 +68,7 @@ export function isBuiltInFunction(expression: ts.Expression, isBuiltin: (name: t
 export function functionThroughCall(
   call: ts.CallExpression,
   isBuiltin: (name: ts.Identifier) => boolean,
-  make: (texts: readonly string[]) => string | undefined,
+  make: (texts: readonly string[]) => string,
 ): string | undefined {
   const method = call.questionDotToken ? undefined : stripParens(call.expression);
   if (!method || !ts.isPropertyAccessExpression(method) || method.questionDotToken || method.name.text !== "call")
@@ -77,5 +80,5 @@ export function functionThroughCall(
   const readsOnly = ts.isIdentifier(receiver) || receiver.kind === ts.SyntaxKind.ThisKeyword;
   if (!readsOnly && primitiveToStringValue(receiver) === undefined) return undefined;
   if (sourceWritesMemberNamed(call.getSourceFile(), "call")) return undefined;
-  return `(${receiver.getText()}, ${make(texts) ?? callOfFunction(texts)})`;
+  return `(${receiver.getText()}, ${make(texts)})`;
 }

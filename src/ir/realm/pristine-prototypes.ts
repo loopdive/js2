@@ -11,6 +11,10 @@
  * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. Every use
  * of the constructor is one that hands it to no code of the program: a member read off it is a static of the realm that
  * the program does not write, since any other one, called there or as a getter, sees the constructor as its `this`.
+ *
+ * The value bridge does not count (#9216). It reads any key and stores under any key, but its driver names only the own
+ * keys of a value and a few members that lead to no prototype (`length`, `message`), and it stores only in objects it has
+ * just made. So it changes no prototype and hands none out that the program does not.
  */
 import {
   mayReadGlobalBindingWriter,
@@ -27,6 +31,7 @@ import {
   NATIVE_STRING_STATICS,
   OBJECT_STATIC_NAMES,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { isValueBridgeFile } from "../../shared/contracts/value-bridge-abi.js";
 import { ts } from "../../ts-api.js";
 import { keyValues } from "../objects/key-values.js";
 import { memberWrites } from "./realm-member-writes.js";
@@ -44,6 +49,7 @@ export function prototypesArePristine(
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
 ): boolean {
+  const programFiles = sourceFiles.filter((file) => !isValueBridgeFile(file.fileName));
   const readsPrototype = (key: ts.Expression): boolean => {
     const values = keyValues(key);
     return values === undefined
@@ -63,13 +69,13 @@ export function prototypesArePristine(
   const isRealmStatic = (owner: keyof typeof REALM_STATICS, member: string | undefined): boolean =>
     member !== undefined &&
     REALM_STATICS[owner].includes(member) &&
-    !sourceFiles.some((file) => sourceWritesMemberNamed(file, member));
+    !programFiles.some((file) => sourceWritesMemberNamed(file, member));
   const mayPatch = (file: ts.SourceFile, owner: keyof typeof REALM_STATICS): boolean =>
     sourceMayPatchPrototype(file, owner) ||
     [...sourceConstructorMembers(file, owner)].some(
       (member) => member !== "prototype" && !isRealmStatic(owner, member),
     );
-  return sourceFiles.every(
+  return programFiles.every(
     (file) =>
       !mayPatch(file, intrinsic) &&
       !mayPatch(file, "Object") &&

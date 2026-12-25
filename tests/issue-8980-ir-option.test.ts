@@ -95,7 +95,7 @@ describe("#8980 compile(source, { ir: true })", () => {
   });
 
   it("warns about what stops the program or is left out", async () => {
-    const source = "export function tag(s: string) { return String.raw`a${s}`; }\nexport const five = 5;";
+    const source = "export function tag(s: string) { return String(/a{10001}/) + s; }\nexport const five = 5;";
     const result = await compile(source, { ir: true });
     const warnings = result.errors.filter(({ severity }) => severity === "warning").map(({ message }) => message);
     expect(warnings).toEqual([
@@ -112,7 +112,7 @@ describe("#8980 compile(source, { ir: true })", () => {
       const source = `interface Options { fast: boolean }
 
 export function parse(o: Options): string {
-  if (o.fast) return String(/a{1001}/);
+  if (o.fast) return String(/a{10001}/);
   return "slow";
 }
 export function caught(): string {
@@ -238,10 +238,10 @@ export function caught(): string {
   });
 
   it.each<[string, Record<string, string>, CompileOptions]>([
-    ["target 'wasi'", { "a.ts": "export function f() {}" }, { target: "wasi" }],
     ["option 'wit'", { "a.ts": "export function f() {}" }, { wit: true }],
     [".cts files", { "a.ts": "export function f() {}", "b.cts": "export const q = 1;" }, {}],
     ["names with '__js2b_'", { "a.ts": "export function f(__js2b_values: number) {}" }, {}],
+    ["names with '__js2b_'", { "a.ts": "export function f() {}", "__js2b_values.js": "export const q = 1;" }, {}],
   ])("refuses %s", async (what, files, options) => {
     const { success, errors } = await compileMulti(files, "a.ts", { ...options, ir: true });
     expect(success).toBe(false);

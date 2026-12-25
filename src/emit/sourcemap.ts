@@ -3,13 +3,17 @@
  * Source Map v3 generator for Wasm binaries.
  *
  * Wasm source maps use a slightly different convention than JS source maps:
- * - Each "line" in the generated output corresponds to a single wasm byte offset
+ * - The generated output is one line, and a column is a byte offset of the binary
  * - The mappings field uses standard Base64 VLQ encoding
  * - Format follows: https://sourcemaps.info/spec.html
  */
 
 import { emitSourceMappingURLSection, type SourceMapEntry } from "./binary.js";
+import type { SourcePos } from "../wasm/model/instructions.js";
 import { WasmEncoder } from "./encoder.js";
+
+/** The URL a binary names its map with. */
+export const sourceMapUrl = ({ sourceMapUrl = "module.wasm.map" }: { sourceMapUrl?: string }): string => sourceMapUrl;
 
 export function appendSourceMapUrl(binary: Uint8Array, url: string): Uint8Array {
   const section = new WasmEncoder();
@@ -107,84 +111,88 @@ export function decodeMappings(mappings: string): number[][][] {
   return groups;
 }
 
+const samePosition = (left: SourcePos | undefined, right: SourcePos | undefined): boolean =>
+  left?.file === right?.file && left?.line === right?.line && left?.column === right?.column;
+
 /**
  * Generate a source map from wasm binary emission entries.
  *
- * Each entry maps a wasm byte offset to a source file position.
- * The generated source map uses the wasm-specific convention where
- * each mapping segment is on a separate "line" (separated by ;).
+ * The wasm convention has a single "line" whose columns are byte offsets, so a segment is
+ * `[offset, source, line, column]`, or `[offset]` where code begins that comes from no source. All values are
+ * relative to the segment before.
  *
  * @param entries Source map entries from binary emission
  * @param sourcesContent Optional map from file name to source content
  */
-export function generateSourceMap(entries: SourceMapEntry[], sourcesContent?: Map<string, string>): SourceMapV3 {
-  if (entries.length === 0) {
-    return {
-      version: 3,
-      sources: [],
-      sourcesContent: [],
-      names: [],
-      mappings: "",
-    };
-  }
-
-  // Sort entries by wasm byte offset
-  const sorted = [...entries].sort((a, b) => a.wasmOffset - b.wasmOffset);
-
-  // Build sources array (deduplicated, maintaining order)
-  const sourceIndex = new Map<string, number>();
-  const sources: string[] = [];
-  for (const entry of sorted) {
-    if (!sourceIndex.has(entry.sourcePos.file)) {
-      sourceIndex.set(entry.sourcePos.file, sources.length);
-      sources.push(entry.sourcePos.file);
-    }
-  }
-
-  // Build sourcesContent array
-  const contentArray: (string | null)[] = sources.map((s) => sourcesContent?.get(s) ?? null);
-
-  // Generate mappings using Wasm source map convention.
-  // For Wasm, each mapping segment contains:
-  //   [wasmByteOffset, sourceIdx, sourceLine, sourceCol]
-  // All values are relative (delta-encoded from previous values).
-  // Segments are separated by commas, and there's a single "group" (no semicolons needed
-  // since wasm doesn't have line-based structure).
-  let prevWasmOffset = 0;
-  let prevSourceIdx = 0;
-  let prevSourceLine = 0;
-  let prevSourceCol = 0;
-
+export function generateSourceMap(
+  entries: readonly SourceMapEntry[],
+  sourcesContent?: ReadonlyMap<string, string>,
+): SourceMapV3 {
+  const sources = new Map<string, number>();
   const segments: string[] = [];
-
-  for (const entry of sorted) {
-    const srcIdx = sourceIndex.get(entry.sourcePos.file)!;
-
-    const wasmDelta = entry.wasmOffset - prevWasmOffset;
-    const srcIdxDelta = srcIdx - prevSourceIdx;
-    const lineDelta = entry.sourcePos.line - prevSourceLine;
-    const colDelta = entry.sourcePos.column - prevSourceCol;
-
-    // Encode segment: [generatedColumn, sourceIdx, sourceLine, sourceColumn]
-    // In wasm source maps, "generatedColumn" represents the wasm byte offset delta
-    const segment = encodeVLQ(wasmDelta) + encodeVLQ(srcIdxDelta) + encodeVLQ(lineDelta) + encodeVLQ(colDelta);
-
+  const previous = { wasmOffset: 0, source: 0, line: 0, column: 0 };
+  let current: SourcePos | undefined;
+  for (const { wasmOffset, sourcePos } of [...entries].sort((a, b) => a.wasmOffset - b.wasmOffset)) {
+    if (samePosition(sourcePos, current)) continue;
+    current = sourcePos;
+    let segment = encodeVLQ(wasmOffset - previous.wasmOffset);
+    previous.wasmOffset = wasmOffset;
+    if (sourcePos) {
+      const { file, line, column } = sourcePos;
+      const source = sources.get(file) ?? sources.size;
+      sources.set(file, source);
+      segment += encodeVLQ(source - previous.source) + encodeVLQ(line - previous.line);
+      segment += encodeVLQ(column - previous.column);
+      Object.assign(previous, { source, line, column });
+    }
     segments.push(segment);
-
-    prevWasmOffset = entry.wasmOffset;
-    prevSourceIdx = srcIdx;
-    prevSourceLine = entry.sourcePos.line;
-    prevSourceCol = entry.sourcePos.column;
   }
-
-  // Wasm source maps put all mappings in a single line (no semicolons)
-  const mappings = segments.join(",");
-
   return {
     version: 3,
-    sources,
-    sourcesContent: contentArray,
+    sources: [...sources.keys()],
+    sourcesContent: [...sources.keys()].map((source) => sourcesContent?.get(source) ?? null),
     names: [],
-    mappings,
+    mappings: segments.join(","),
   };
+}
+
+/** The entries `map` was generated from. */
+export function sourceMapEntries({ sources, mappings }: SourceMapV3): SourceMapEntry[] {
+  const at = { wasmOffset: 0, source: 0, line: 0, column: 0 };
+  return decodeMappings(mappings)
+    .flat()
+    .map(([offset = 0, source, line = 0, column = 0]) => {
+      at.wasmOffset += offset;
+      if (source === undefined) return { wasmOffset: at.wasmOffset, sourcePos: undefined };
+      at.source += source;
+      at.line += line;
+      at.column += column;
+      return {
+        wasmOffset: at.wasmOffset,
+        sourcePos: { file: sources[at.source]!, line: at.line, column: at.column },
+      };
+    });
+}
+
+/** `map` of code that was made from other sources: `locate` answers the place there, or none for code without one. */
+export function relocateSourceMap(
+  map: SourceMapV3,
+  locate: (position: SourcePos) => SourcePos | undefined,
+  sourcesContent: ReadonlyMap<string, string>,
+): SourceMapV3 {
+  const entries = sourceMapEntries(map).map(({ wasmOffset, sourcePos }) => ({
+    wasmOffset,
+    sourcePos: sourcePos && locate(sourcePos),
+  }));
+  return generateSourceMap(entries, sourcesContent);
+}
+
+/** The texts `map` holds, by source. */
+export const sourceContents = ({ sources, sourcesContent }: SourceMapV3): ReadonlyMap<string, string> =>
+  new Map(sources.flatMap((source, index) => (sourcesContent[index] == null ? [] : [[source, sourcesContent[index]]])));
+
+/** `map` of a binary that got `bytes` more in front of its code. */
+export function shiftSourceMap(map: SourceMapV3, bytes: number): SourceMapV3 {
+  const entries = sourceMapEntries(map).map((entry) => ({ ...entry, wasmOffset: entry.wasmOffset + bytes }));
+  return generateSourceMap(entries, sourceContents(map));
 }

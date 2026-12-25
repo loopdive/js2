@@ -4,46 +4,111 @@ import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { textMark } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
-import { functionLeavingItsScope, hasFunctionText, parsedFunction } from "./function-site-texts.js";
+import {
+  certainDeclaration,
+  declarationOfTexts,
+  functionLeavingItsScope,
+  type FunctionKeyword,
+  hasFunctionText,
+  sourceTextOfTexts,
+} from "./function-site-texts.js";
+import { leavesOwnScope, propertiesBeside } from "./function-text-scope.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
+import { sloppyFunctionCall } from "./sloppy-function-call.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
+/** The function that `Function(…texts)` makes. */
+export const functionOfTexts = (texts: readonly string[], rewrite: EvalRewrite): string =>
+  placedFunction(texts, rewrite) ?? callOfFunction(texts);
+
+/** The same for texts that are a guess: undefined where the program has no such function, and cannot refuse them. */
+export const functionOfGuess = (texts: readonly string[], rewrite: EvalRewrite): string | undefined =>
+  placedFunction(texts, rewrite) ??
+  (hasFunctionText(texts, propertiesBeside(rewrite.file)) ? callOfFunction(texts) : uncallableFunction(texts));
+
 /**
- * The function that `texts` make. One that may not run as a script of its own stands at the script's start. Undefined
- * where the program has no place for it.
+ * A function that may not run as a script of its own stands at the script's start. Strict code cannot hold it, so there
+ * it stays a script of its own, with its evals written. Undefined for any other function, and where neither is possible.
  */
-export function functionOfTexts(
-  texts: readonly string[],
-  file: ts.SourceFile,
-  rewrite: EvalRewrite,
-): string | undefined {
-  const { isOnlyScript, mayReplaceEval } = rewrite.facts;
-  const canStandThere = isOnlyScript && !hasUseStrictPrologue(file.statements);
-  const declaration = !canStandThere ? undefined : functionLeavingItsScope(texts);
-  const code = declaration && withOwnEvals(declaration.getText(), mayReplaceEval, true);
-  if (code === undefined || hasDirectEval(code)) return hasFunctionText(texts) ? callOfFunction(texts) : undefined;
-  const expression = code.replace("function anonymous", `function ${textMark(declaration!.getText())}`);
-  return runAtScriptStart(rewrite, `({ anonymous: ${expression} }).anonymous`);
+function placedFunction(texts: readonly string[], rewrite: EvalRewrite): string | undefined {
+  const declaration = rewrite.facts.isOnlyScript ? functionLeavingItsScope(texts) : undefined;
+  if (!declaration) return undefined;
+  if (hasUseStrictPrologue(rewrite.file.statements)) {
+    const written = textsWithOwnEvals(declaration, texts, rewrite);
+    return written && callOfFunction(written);
+  }
+  const expression = functionExpression(declaration, texts, "function", rewrite);
+  return expression === undefined ? undefined : runAtScriptStart(rewrite, expression);
 }
+
+/** The call of `Function` with constant arguments, whose function is a script of its own. */
+const callOfFunction = (texts: readonly string[]): string =>
+  `Function(${texts.map((text) => JSON.stringify(text)).join(", ")})`;
 
 /**
  * A function with the length and the text of the one that `texts` make, which has no place in the program: it exists,
  * and a call of it aborts, as one of dynamic code without a source does. Undefined where the texts may make none.
  */
-export function uncallableFunction(texts: readonly string[]): string | undefined {
-  const declaration = parsedFunction(texts);
+function uncallableFunction(texts: readonly string[]): string | undefined {
+  const declaration = certainDeclaration(texts);
   if (!declaration) return undefined;
   const { parameters } = declaration;
   const optional = parameters.findIndex(({ initializer, dotDotDotToken }) => initializer ?? dotDotDotToken);
   const names = parameters.slice(0, optional < 0 ? undefined : optional).map((_, at) => `${WRITTEN_NAME_PREFIX}${at}`);
-  return `({ anonymous: function ${textMark(declaration.getText())}(${names.join(", ")}) { ${ABORT}; } }).anonymous`;
+  const mark = textMark(sourceTextOfTexts(texts, "function"));
+  return `({ anonymous: function ${mark}(${names.join(", ")}) { ${ABORT}; } }).anonymous`;
 }
 
-/** The call of `Function` with constant arguments, whose function is a script of its own. */
-export const callOfFunction = (texts: readonly string[]): string =>
-  `Function(${texts.map((text) => JSON.stringify(text)).join(", ")})`;
+/**
+ * The function that another constructor makes of `texts`, whose functions start with `keyword`; "error" where it
+ * throws a SyntaxError, and undefined where the function is not known. Strict code gets the sloppy function from a text
+ * of the built-in `Function`.
+ */
+export function functionOfKeyword(
+  keyword: FunctionKeyword,
+  texts: readonly string[],
+  rewrite: EvalRewrite,
+): string | "error" | undefined {
+  const declaration = declarationOfTexts(texts, keyword);
+  if (typeof declaration !== "object") return declaration;
+  const expression = functionExpression(declaration, texts, keyword, rewrite);
+  if (expression === undefined || !rewrite.facts.isValidScript(expression)) return undefined;
+  const { file } = rewrite;
+  if (!hasUseStrictPrologue(file.statements)) return runAtScriptStart(rewrite, expression);
+  return leavesOwnScope(parsedText(expression), propertiesBeside(file))
+    ? undefined
+    : sloppyFunctionCall(file, rewrite, `return ${expression}`);
+}
 
-const hasDirectEval = (text: string): boolean =>
-  hasOtherMeaningInCaller(ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
+/** The declaration as an expression, which does not bind its name; undefined where a direct eval of it has no lowering. */
+function functionExpression(
+  declaration: ts.FunctionDeclaration,
+  texts: readonly string[],
+  keyword: FunctionKeyword,
+  rewrite: EvalRewrite,
+): string | undefined {
+  const code = withOwnEvals(declaration.getText(), rewrite, true);
+  if (hasDirectEval(code)) return undefined;
+  const mark = textMark(sourceTextOfTexts(texts, keyword));
+  return `({ anonymous: ${code.replace(`${keyword} anonymous`, () => `${keyword} ${mark}`)} }).anonymous`;
+}
+
+/** `texts` whose body has its evals written; undefined where one has no lowering or the parameters hold one. */
+function textsWithOwnEvals(
+  declaration: ts.FunctionDeclaration,
+  texts: readonly string[],
+  rewrite: EvalRewrite,
+): readonly string[] | undefined {
+  const text = declaration.getText();
+  const code = withOwnEvals(text, rewrite, true);
+  const head = text.slice(0, declaration.body!.getStart() - declaration.getStart() + "{\n".length);
+  if (code === text || !code.startsWith(head) || hasDirectEval(code)) return undefined;
+  return [...texts.slice(0, -1), textMark(sourceTextOfTexts(texts, "function")) + code.slice(head.length, -2)];
+}
+
+const hasDirectEval = (text: string): boolean => hasOtherMeaningInCaller(parsedText(text));
+
+const parsedText = (text: string): ts.SourceFile =>
+  ts.createSourceFile("text.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);

@@ -23,7 +23,7 @@ import {
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { ts } from "../src/ts-api.js";
 
-const literalEvalFileName = (index: number) => literalDynamicCodeFileName("eval", index);
+const literalEvalFileName = (index: number) => literalDynamicCodeFileName("eval", index, "");
 const literalEvalTexts = (file: string, text: string) => literalDynamicCodeTexts(file, text).map((row) => row.text);
 
 const options = {
@@ -124,7 +124,7 @@ describe("#7363 A2 — an excluded site adds no source, and its caller runs the 
     ["a text that declares a function", 'eval("function g() {}");', LOWERS],
     ["a text that declares a let", 'eval("let x = 1");', LOWERS],
     ["a text with a var in a nested function", 'eval("(function () { var x; })");', LOWERS],
-    ["a text with a nested eval", "eval(\"eval('1')\");", NO_PROVIDER],
+    ["a text with a nested eval", "eval(\"eval('1')\");", LOWERS],
     ["a static SyntaxError text", 'eval("break;");', NO_PROVIDER],
     ["a parse failure", 'eval("1 +");', NO_PROVIDER],
     // language/eval-code/direct/parse-failure-5.js
@@ -149,7 +149,6 @@ describe("#7363 A2 — an excluded site adds no source, and its caller runs the 
     ["inside a block with a class", '{ class K {} eval("1"); }'],
     ["inside a for-in with a let head", 'for (let k in {}) eval("1");'],
     ["in a module", 'export {};\neval("1");'],
-    ["an optional call", 'eval?.("1");'],
     ["a computed source", 'var s = "1";\neval(s);'],
     ["a text that declares a class", 'eval("class K {}");'],
     ["a text that declares a block function", 'eval("{ function g() {} }");'],
@@ -158,6 +157,12 @@ describe("#7363 A2 — an excluded site adds no source, and its caller runs the 
   ])("%s", async (_label, source) => {
     expect(literalEvalTexts("test.js", source)).toEqual([]);
     expect((await gaps(source)).some((message) => message.startsWith(EVAL_LITERAL))).toBe(false);
+  });
+
+  // (#9276) An indirect eval.
+  it("takes an optional call", async () => {
+    expect(literalEvalTexts("test.js", 'eval?.("1");')).toEqual(["1"]);
+    expect(await gaps('eval?.("1");')).toEqual([]);
   });
 
   it("keeps the text of a return inside a function of the text", () => {

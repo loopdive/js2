@@ -1,3 +1,4 @@
+import "./lib/direct-path.mjs";
 import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
 /**
  * Compiler fork worker — runs as a child process (not worker thread).

@@ -17,7 +17,7 @@ describe("#8546 root suite runner use", () => {
     expect(ci).toContain("root_suite_seeded: ${{ steps.root_suite.outputs.seeded }}");
     expect(ci).toMatch(/id: root_suite\n\s+run: if \[ -f scripts\/issue-tests-baseline\.json \]/);
     expect(caller).toMatch(
-      /github\.event_name != 'merge_group' \|\|\s+\(needs\.changes\.outputs\.root_suite_seeded == 'true'/,
+      /\(github\.event_name != 'merge_group' && !inputs\.queue_check\) \|\|\s+\(needs\.changes\.outputs\.root_suite_seeded == 'true'/,
     );
   });
 

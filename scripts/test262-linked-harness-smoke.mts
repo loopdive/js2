@@ -23,6 +23,7 @@
 //   node --import tsx scripts/test262-linked-harness-smoke.mts test262/test/built-ins/Array/prototype/map 12
 //   JS2WASM_LINKED_SMOKE_CACHE=.tmp/linked-smoke   # provider project dir (default)
 
+import "./lib/direct-path.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CompileResult } from "../src/index.js";

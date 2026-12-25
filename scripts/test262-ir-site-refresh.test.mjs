@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   decide,
+  LINEAR_TITLE,
   MEASUREMENT_WORKFLOW,
   PRODUCER_JOB,
   REFRESH_INTERVAL_MS,
@@ -29,6 +30,7 @@ const deploy = { created_at: "2026-12-22T11:10:05Z", conclusion: null };
 /** The step `sinceStart` milliseconds after START. */
 const step = (sinceStart, runs, deploys = [deploy]) =>
   decide({
+    intervalMs: REFRESH_INTERVAL_MS,
     tip: TIP,
     now: Date.parse(START) + sinceStart,
     runs,
@@ -90,36 +92,45 @@ function fakeGh({ runs, jobs = {}, deploys = [] }) {
 }
 const repo = { full_name: "loopdive/js2" };
 
-test("refresh dispatches an IR-only, unpromoted, throttled full measurement of main", () => {
+const steps = (gh) => refresh({ repository: "loopdive/js2", gh, log: () => {} });
+const command = (workflow, ...inputs) => [
+  "workflow",
+  "run",
+  workflow,
+  "--repo",
+  "loopdive/js2",
+  "--ref",
+  "main",
+  ...inputs,
+];
+const MEASURE = command(MEASUREMENT_WORKFLOW, "-f", "compiler_path_measurement=true");
+const MEASURE_LINEAR = [...MEASURE, "-f", "measurement_target=linear"];
+
+test("refresh dispatches an IR-only, unpromoted full measurement of main for each lane", () => {
   const { gh, dispatched } = fakeGh({ runs: [] });
-  assert.equal(refresh({ repository: "loopdive/js2", gh, log: () => {} }).action, "measure");
-  assert.deepEqual(dispatched, [
-    [
-      "workflow",
-      "run",
-      MEASUREMENT_WORKFLOW,
-      "--repo",
-      "loopdive/js2",
-      "--ref",
-      "main",
-      "-f",
-      "compiler_path_measurement=true",
-    ],
-  ]);
+  assert.deepEqual(steps(gh), { wasmgc: "measure", linear: "measure" });
+  assert.deepEqual(dispatched, [MEASURE, MEASURE_LINEAR]);
+});
+
+test("a linear measurement in flight holds up only its own lane (#9211)", () => {
+  const linear = { ...run({ status: "in_progress", display_title: LINEAR_TITLE }), head_repository: repo };
+  const { gh, dispatched } = fakeGh({ runs: [linear] });
+  assert.deepEqual(steps(gh), { wasmgc: "measure", linear: "wait" });
+  assert.deepEqual(dispatched, [MEASURE]);
 });
 
 test("refresh reads the producer job of completed runs and deploys after a success", () => {
   const runs = [{ ...run({ id: 7 }), head_repository: repo }];
   const jobs = { 7: [{ name: PRODUCER_JOB, conclusion: "success" }] };
   const { gh, dispatched } = fakeGh({ runs, jobs });
-  assert.equal(refresh({ repository: "loopdive/js2", gh, log: () => {} }).action, "deploy");
-  assert.deepEqual(dispatched, [["workflow", "run", "deploy-pages.yml", "--repo", "loopdive/js2", "--ref", "main"]]);
+  assert.equal(steps(gh).wasmgc, "deploy");
+  assert.deepEqual(dispatched, [MEASURE_LINEAR, command("deploy-pages.yml")]);
   // A skipped producer job is no attempt: measure.
   const skipped = fakeGh({ runs, jobs: { 7: [{ name: PRODUCER_JOB, conclusion: "skipped" }] } });
-  assert.equal(refresh({ repository: "loopdive/js2", gh: skipped.gh, log: () => {} }).action, "measure");
+  assert.equal(steps(skipped.gh).wasmgc, "measure");
   // A fork's run never counts.
   const fork = fakeGh({ runs: [{ ...runs[0], head_repository: { full_name: "someone/js2" } }], jobs });
-  assert.equal(refresh({ repository: "loopdive/js2", gh: fork.gh, log: () => {} }).action, "measure");
+  assert.equal(steps(fork.gh).wasmgc, "measure");
 });
 
 test("refresh reads no jobs of runs older than the newest measured one (#9060)", () => {
@@ -138,7 +149,7 @@ test("refresh reads no jobs of runs older than the newest measured one (#9060)",
     if (id) read.add(id);
     return gh(args);
   };
-  refresh({ repository: "loopdive/js2", gh: counting, log: () => {} });
+  steps(counting);
   assert.deepEqual([...read], ["3", "2"]);
 });
 
@@ -146,4 +157,6 @@ test("the producer job name and the dispatch input exist in the measurement work
   const workflow = fs.readFileSync(join(root, ".github/workflows", MEASUREMENT_WORKFLOW), "utf8");
   assert.match(workflow, new RegExp(`name: ${PRODUCER_JOB}\\n`));
   assert.match(workflow, /\n {6}compiler_path_measurement:\n/);
+  assert.match(workflow, /options: \[standalone, linear\]/);
+  assert.ok(workflow.includes(`run-name: \${{ inputs.measurement_target == 'linear' && '${LINEAR_TITLE}' || '' }}`));
 });
