@@ -138,7 +138,11 @@ export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENT
   printsAs(node, await instance({ ...others, [entry]: text }, entry), ends);
 }
 
-function printsAs(node: SpawnSyncReturns<string>, { exports, run }: ReturnType<typeof instanceOf>, ends: boolean) {
+function printsAs(
+  node: Pick<SpawnSyncReturns<string>, "stdout">,
+  { exports, run }: ReturnType<typeof instanceOf>,
+  ends: boolean,
+) {
   expect(run()).toBe(ends);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));
@@ -166,9 +170,18 @@ export async function scriptPrintsAsNode(entry: string, modules: Readonly<Record
   const script = "entry.cjs";
   const node = runInNode({ ...modules, [script]: entry }, script);
   expect(node.status, node.stderr).toBe(0);
-  const importableModules = supplied(modules);
-  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName: "entry.js", importableModules });
-  printsAs(node, instanceOf(result), true);
+  await scriptPrints(entry, supplied(modules), node.stdout);
+}
+
+/** (#9203) As {@link scriptPrintsAsNode}, where Node cannot say what: the Script `fileName` prints `stdout`. */
+export async function scriptPrints(
+  entry: string,
+  importableModules: Record<string, string>,
+  stdout: string,
+  fileName = "entry.js",
+): Promise<void> {
+  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName, importableModules });
+  printsAs({ stdout }, instanceOf(result), true);
 }
 
 /** The program's `out` equals Node's, and a program asserting a wrong `out` throws. */
