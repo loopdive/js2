@@ -134,8 +134,8 @@ const HELD_BY_LOADER: ReadonlySet<string> = new Set(["internal/bootstrap/realm",
 export type Mentions = (name: string) => boolean;
 
 /**
- * By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. A `word` says
- * that they do so only in a program that has it in its text.
+ * By a stand-in or a module that {@link SETTLED} changes: the modules whose program holds Node's own file instead, because
+ * they ask more of it. A `word` says that they do so only in a program that has it in its text.
  */
 const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonly word?: string }[]> = new Map([
   ["internal/process/task_queues", [{ asker: "timers" }]],
@@ -149,14 +149,17 @@ const NOT_BESIDE: ReadonlyMap<string, readonly { readonly asker: string; readonl
       { asker: "internal/worker" },
     ],
   ],
+  ["internal/repl/history", [{ asker: "repl" }, { asker: "internal/readline/interface", word: "onHistoryFileLoaded" }]],
 ]);
 
-/** By module, an expression with a `require` and what that always is in a js2 program. */
+/** By module, an expression with a `require` and what that is in a js2 program. */
 const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
   // No other process started it.
   ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
   // js2 has one platform (`runtime/process.js`), and `win32` has 900 lines.
   ["path", ["module.exports = isWindows ? win32 : posix", "module.exports = posix"]],
+  // Its lines are in memory, and only a REPL keeps them in a file.
+  ["internal/repl/history", ["require('fs')", "{}"]],
   // `process.argv0` is "node" (`runtime/process.js`).
   ["internal/process/warning", ["require('path').basename(process.argv0 || 'node', '.exe')", "'node'"]],
 ]);
@@ -185,7 +188,7 @@ export abstract class LibraryFiles {
     const key = `${id}:${nodesOwn}`;
     if (!this.files.has(key)) {
       const standIn = nodesOwn ? undefined : this.text(id, true);
-      const settled = SETTLED.get(id);
+      const settled = nodesOwn ? undefined : SETTLED.get(id);
       const nodes = standIn === undefined ? this.text(id, false) : undefined;
       const text = standIn ?? (settled ? nodes?.replace(...settled) : nodes);
       this.files.set(key, text === undefined ? undefined : libraryFacts(id, text, standIn !== undefined));

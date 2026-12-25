@@ -68,7 +68,7 @@ async function handle(name, ms) {
 log(await Promise.all([user.run("ann", handle, "a", 5), user.run("bob", handle, "b", 200)]));
 user.run("eve", () => AsyncLocalStorage.snapshot())(() => seen("snapshot"));
 user.run("fay", () => AsyncResource.bind(() => seen("bound")))();
-user.run("ida", () => process.nextTick(() => seen("tick")));
+await new Promise((resolve) => user.run("ida", () => process.nextTick(() => { seen("tick"); resolve(); })));
 user.enterWith("gil");
 await null;
 seen("entered");
