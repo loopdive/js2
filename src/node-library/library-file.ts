@@ -129,7 +129,12 @@ export function libraryFacts(id: string, text: string, standIn = false): Library
 /** By a stand-in: the modules whose program holds Node's own file instead, because they ask more of it. */
 const NOT_BESIDE: ReadonlyMap<string, readonly string[]> = new Map([
   ["internal/process/task_queues", ["timers"]],
-  ["internal/url", ["url", "internal/blob", "internal/fs/utils", "internal/worker"]],
+  ["internal/url", ["url", "internal/blob", "internal/fs/utils", "internal/socketaddress", "internal/worker"]],
+]);
+
+/** By module, a specifier that it computes and what that always is: no other process started a js2 program. */
+const SETTLED: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["cluster", ["`internal/cluster/${childOrPrimary}`", "'internal/cluster/primary'"]],
 ]);
 
 /** Node's `lib/` and js2's part of Node, each file read once. */
@@ -156,7 +161,9 @@ export abstract class LibraryFiles {
     const key = `${id}:${nodesOwn}`;
     if (!this.files.has(key)) {
       const standIn = nodesOwn ? undefined : this.text(id, true);
-      const text = standIn ?? this.text(id, false);
+      const settled = SETTLED.get(id);
+      const nodes = standIn === undefined ? this.text(id, false) : undefined;
+      const text = standIn ?? (settled ? nodes?.replace(...settled) : nodes);
       this.files.set(key, text === undefined ? undefined : libraryFacts(id, text, standIn !== undefined));
     }
     return this.files.get(key);
