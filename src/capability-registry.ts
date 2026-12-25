@@ -122,7 +122,6 @@ const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
     DOM_CAPABILITY_HEADERS[id].version,
   );
 
-/** A capability that is one function of the embedder. */
 interface EmbedderFunction {
   readonly providerId: CapabilityProviderId;
   readonly module: string;
@@ -136,6 +135,7 @@ const f64Provider = (
 ): CapabilityProviderDefinition =>
   provider(providerId, ["none", "unknown"], module, [{ name, kind: "func", params, results }], true);
 
+/** A capability that is one function of the embedder. */
 const f64Service = (
   service: EmbedderFunction & { readonly capabilityId: string },
   permissions: readonly string[],
@@ -501,9 +501,7 @@ export function validatePlatformCapabilityRequirements(
 
 /** The capabilities that only an import made by the compiler asks for. */
 const EMBEDDER_SERVICES: ReadonlySet<string> = new Set(
-  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE, EMBEDDER_RANDOM].map(
-    ({ capabilityId }) => capabilityId,
-  ),
+  [EMBEDDER_CLOCK, EMBEDDER_MONOTONIC_CLOCK, EMBEDDER_WAKE, EMBEDDER_PAGE].map(({ capabilityId }) => capabilityId),
 );
 
 /** Build the explicit platform-capability requirement set for one module. */

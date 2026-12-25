@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The flat-string access every native string body shares: its string parameters flattened in place before the scan, and
- * the scan's reads of a flat field cast to the flat type, the locals holding `$AnyString`.
+ * The flat-string access every native string body shares: its string parameters flattened before the scan, into locals
+ * of the flat type or in place. In place, the locals hold `$AnyString` and every read of a flat field needs a cast.
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ifEmpty, localGet, localSet, objectAs, objectIs } from "./emit-idioms.js";
 
 /** Each string local of `indices` flattened in place (an already flat string skips the call). */
 export function flattenLocals(flatType: number, flattenHandle: number, indices: readonly number[]): NeutralInstr[] {
@@ -31,10 +32,10 @@ interface Frame<P extends string, L extends string> {
 }
 
 /**
- * The leading string parameters `names` of a body that reads them flat: the locals it reads them from, the index of
- * each slot `frame` names (`slots`), every local the body declares, and the preamble that flattens the strings. The
- * carrier ABI passes externrefs (of `carrierStringType`), which are first cast into typed scratch locals after
- * `frame`'s own, so no local of the frame can overlap them.
+ * The leading string parameters `names` of a body that reads them flat: the locals it reads them from, typed as flat
+ * strings, the index of each slot `frame` names (`slots`), every local the body declares, and the preamble that
+ * flattens the strings. The carrier ABI passes externrefs (of `carrierStringType`). The locals of the strings come
+ * after `frame`'s own, so none of the frame can overlap them.
  */
 export function flatStringParams<const P extends string, const L extends string>(
   flatType: number,
@@ -51,26 +52,34 @@ export function flatStringParams<const P extends string, const L extends string>
   const slots = Object.fromEntries(
     [...frame.params, ...frame.locals.map((local) => local.name)].map((name, index) => [name, index]),
   ) as Record<P | L, number>;
-  if (carrierStringType === undefined) {
-    const sources = names.map((_, index) => index);
-    return { sources, slots, locals: [...frame.locals], preamble: flattenLocals(flatType, flattenHandle, sources) };
-  }
-  const scratch = frame.params.length + frame.locals.length;
-  const sources = names.map((_, index) => scratch + index);
-  const casts = sources.flatMap<NeutralInstr>((local, index) => [
-    { op: "local.get", index },
-    { op: "value.to_object" },
-    { op: "object.as", type: carrierStringType },
-    { op: "local.set", index: local },
-  ]);
+  const first = frame.params.length + frame.locals.length;
+  const sources = names.map((_, index) => first + index);
+  const carried = carrierStringType !== undefined;
+  const preamble = sources.flatMap<NeutralInstr>((source, param) => {
+    const given: NeutralInstr[] = [localGet(param), ...(carried ? [{ op: "value.to_object" } as const] : [])];
+    return [
+      ...given,
+      objectIs(flatType),
+      ifEmpty<NeutralInstr>(
+        [...given, objectAs(flatType), localSet(source)],
+        [
+          ...given,
+          ...(carried ? [objectAs(carrierStringType)] : []),
+          { op: "call", funcIdx: flattenHandle },
+          objectAs(flatType),
+          localSet(source),
+        ],
+      ),
+    ];
+  });
   return {
     sources,
     slots,
     locals: [
       ...frame.locals,
-      ...names.map((name): LocalDef => ({ name, type: { kind: "ref", typeIdx: carrierStringType } })),
+      ...names.map((name): LocalDef => ({ name: `flat-${name}`, type: { kind: "ref", typeIdx: flatType } })),
     ],
-    preamble: [...casts, ...flattenLocals(flatType, flattenHandle, sources)],
+    preamble,
   };
 }
 

@@ -4,8 +4,14 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { setPreparedValidation } from "../../src/shared/contracts/prepared-validation.js";
-import { compileLibrary } from "./program-on-library.js";
+import { compileRealmLibrary } from "../../src/test262/compile-realm-library.js";
 
 const [input, output] = process.argv.slice(2);
 setPreparedValidation(false);
-writeFileSync(output!, await compileLibrary(readFileSync(input!, "utf8"), { scriptGoal: !input!.endsWith(".mjs") }));
+writeFileSync(
+  output!,
+  await compileRealmLibrary(readFileSync(input!, "utf8"), {
+    fileName: "test.js",
+    scriptGoal: !input!.endsWith(".mjs"),
+  }),
+);

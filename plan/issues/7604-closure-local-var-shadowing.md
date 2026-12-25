@@ -1,7 +1,9 @@
 ---
 id: 7604
 title: "Resolve closure captures by their lexical declaration"
-status: in-review
+status: done
+completed: 2026-12-07
+pr: 7936
 created: 2026-11-27
 updated: 2026-12-03
 priority: high

@@ -47,8 +47,13 @@ jobs:
       github.repository == 'loopdive/js2' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.name == 'Test262 Sharded')
     runs-on: ubuntu-latest
+    # (#9385) One deploy runs at a time, so a hung one blocks all later ones for
+    # up to GitHub's default of six hours. Longest of the last 100: 17 minutes.
+    timeout-minutes: 40
     steps:
       - name: Checkout
+        # The step that hung; it takes about 90 seconds.
+        timeout-minutes: 10
         uses: actions/checkout@v5
         with:
           # (#3788) On a `workflow_run` event `github.sha` is the head SHA of
@@ -232,6 +237,7 @@ jobs:
     if: github.repository == 'loopdive/js2'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

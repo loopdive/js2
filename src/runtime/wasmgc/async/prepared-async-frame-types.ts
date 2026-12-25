@@ -22,6 +22,8 @@ export interface PreparedFrameAllocator {
 export interface PreparedFrameEmission {
   readonly body: NeutralInstr[];
   local(value: number): number;
+  /** Pop a value's carrier into its local and, where the plan keeps the value, its frame field. */
+  define(value: number): void;
   call(target: PreparedFrameFunction): NeutralInstr;
   convert(from: ValType, to: ValType): void;
   undefinedValue(): void;
@@ -86,6 +88,8 @@ export interface PreparedFramePlan<S extends PreparedFrameSuspendEdge = Prepared
   readonly owner: IrUnitId;
   readonly states: readonly PreparedFrameState<S>[];
   readonly handlers: readonly never[];
+  /** The values that stand in the frame from their definition on, where a catch entry restores them. */
+  readonly kept: ReadonlySet<number>;
   readonly values: readonly {
     readonly id: number;
     readonly type: ValType;

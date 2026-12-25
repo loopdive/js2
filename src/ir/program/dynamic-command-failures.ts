@@ -11,11 +11,11 @@
 import { HOST_EXIT, STREAM } from "../../shared/contracts/host-io.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { HEAD, agentHead, holdsRejections, setElement } from "./dynamic-agent-head.js";
+import { HEAD, agentHead, holdsRejections } from "./dynamic-agent-head.js";
 import { printLine } from "./dynamic-console-line.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, argumentOf, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentCount, argumentOf, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanOf, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const REJECTION = Object.freeze({ before: 0, promise: 1 } as const);

@@ -41,13 +41,14 @@ export const createIteratorObject = (
 
 /**
  * Where the next value of an iterator over `object` is: the next `position` at or after `index`, if one is `found`,
- * and (#8129) the index past its value where that spans more than the one position (a String's code point).
+ * and the index past its value, with what computes it at a position found, where that is not the next position (#8129: a
+ * String's code point may span two; #9486: a collection's entries may move).
  */
 export interface Seek {
   readonly instrs: IrInstr[];
   readonly position: IrValueId;
   readonly found: IrValueId;
-  readonly end?: IrValueId;
+  readonly past?: { readonly index: IrValueId; readonly instrs: IrInstr[] };
 }
 
 type Read = (b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, position: IrValueId, end: IrValueId) => Arm;
@@ -98,6 +99,24 @@ function byKind(b: ObjectStaticBuilders, kind: IrValueId, arm: (kind: IterationK
   );
 }
 
+/** The index in `ITERATION_KINDS` of the kind of the iterator object `iterator`, an i32 into `result`. */
+export const iteratorKind = (iterator: IrValueId, result: IrValueId): IrInstr =>
+  realmCall("js.object.iterator-kind", [iterator], result);
+
+/** (#9096) A new iterator object of `family` that goes on where `iterator` is, an exhausted one included. */
+export const copyIterator =
+  (b: ObjectStaticBuilders, family: IteratorObjectKind, iterator: IrValueId): Arm =>
+  (result) => {
+    const [object, index, kind] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.iterator-object", [iterator], object),
+      realmCall("js.object.iterator-index", [iterator], index),
+      iteratorKind(iterator, kind),
+      ...byKind(b, kind, (each) => (r) => createIteratorObject(b, family, object, each, r))(result),
+      advanceIterator(result, object, index),
+    ];
+  };
+
 /** A step's value at `position`: the value of a source without a key, else its kind's result. */
 function stepValue(
   b: ObjectStaticBuilders,
@@ -112,10 +131,7 @@ function stepValue(
   if (key === undefined) return read(value);
   return (r) => {
     const kind = b.fresh();
-    return [
-      realmCall("js.object.iterator-kind", [receiver], kind),
-      ...byKind(b, kind, (each) => kindResult(b, each, read(key), read(value)))(r),
-    ];
+    return [iteratorKind(receiver, kind), ...byKind(b, kind, (each) => kindResult(b, each, read(key), read(value)))(r)];
   };
 }
 
@@ -152,12 +168,11 @@ export function iteratorObjectNext(
       const [index, following, value, done] = Array.from({ length: 4 }, b.fresh);
       const next = source.seek(b, instr, object, index);
       const yielded: Arm = (s) => {
-        const [end, past] =
-          next.end === undefined ? [following, successor(b, next.position, following)] : [next.end, []];
+        const { position, past = { index: following, instrs: successor(b, position, following) } } = next;
         return [
-          ...past,
-          advanceIterator(receiver, object, end),
-          ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
+          ...past.instrs,
+          advanceIterator(receiver, object, past.index),
+          ...stepValue(b, source, instr, receiver, object, position, past.index)(value),
           booleanConst(false, done),
           ...iterResult(b, instr, value, done, s),
         ];

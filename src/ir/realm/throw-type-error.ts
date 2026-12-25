@@ -2,8 +2,9 @@
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { when } from "../arrays/place-loops.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
-import type { RealmTypeErrorContract } from "../program/dynamic-realm-calls.js";
+import { REALM_RANGE_ERROR, type RealmTypeErrorContract } from "../program/dynamic-realm-calls.js";
 
 /** ToObject's TypeError (§7.1.18) for `undefined` / `null`. */
 export const NOT_COERCIBLE = "Cannot convert undefined or null to object";
@@ -14,13 +15,17 @@ export const NOT_COERCIBLE = "Cannot convert undefined or null to object";
  */
 export type TypeErrorMaker = "__new_TypeError" | RealmTypeErrorContract;
 
-/** `throw new TypeError(message)` through `maker`. */
-function emitThrowTypeError(builder: IrFunctionBuilder, message: string, maker: TypeErrorMaker): void {
+/** `throw new TypeError(message)` through `maker`, or a RangeError. */
+function emitThrowError(
+  builder: IrFunctionBuilder,
+  message: string,
+  maker: TypeErrorMaker | typeof REALM_RANGE_ERROR,
+): void {
   if (maker !== "__new_TypeError") {
     const text = builder.emitCoerceToExternref(builder.emitStringConst(message));
     const error = builder.emitCall(irIntrinsicFuncRef(maker), [text], irDynamic());
     // invariant (producer-promise): the realm contract has a result — #4502.
-    if (error === null) throw new Error("ir/throw-type-error: realm TypeError contract returned no value");
+    if (error === null) throw new Error("ir/throw-type-error: realm error contract returned no value");
     builder.emitThrow(builder.emitCoerceToExternref(error));
     return;
   }
@@ -38,11 +43,12 @@ export function emitThrowTypeErrorIf(
   message: string,
   maker: TypeErrorMaker = "__new_TypeError",
 ): void {
-  builder.emitIfStmt({
-    cond,
-    then: builder.collectBodyInstrs(() => emitThrowTypeError(builder, message, maker)),
-    else: [],
-  });
+  when(builder, cond, () => emitThrowError(builder, message, maker));
+}
+
+/** (#9091) `if (cond) throw new RangeError(message)`, the realm's. */
+export function emitThrowRangeErrorIf(builder: IrFunctionBuilder, cond: IrValueId, message: string): void {
+  when(builder, cond, () => emitThrowError(builder, message, REALM_RANGE_ERROR));
 }
 
 /**
@@ -62,7 +68,7 @@ export function emitThrowTypeErrorAlways(
 /** `if (Type(value) is not Object) throw new TypeError(message)`, for a `dynamic` value: neither an object nor a function. */
 export function emitThrowTypeErrorUnlessObject(builder: IrFunctionBuilder, value: IrValueId, message: string): void {
   const unlessFunction = builder.collectBodyInstrs(() => {
-    const neither = builder.collectBodyInstrs(() => emitThrowTypeError(builder, message, "__new_TypeError"));
+    const neither = builder.collectBodyInstrs(() => emitThrowError(builder, message, "__new_TypeError"));
     builder.emitIfStmt({ cond: builder.emitTagTest(value, JS_TAG_IDS.Function), then: [], else: neither });
   });
   builder.emitIfStmt({ cond: builder.emitTagTest(value, JS_TAG_IDS.Object), then: [], else: unlessFunction });

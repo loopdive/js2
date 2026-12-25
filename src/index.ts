@@ -336,6 +336,8 @@ export interface CompileResult {
   capabilityProviderDiagnostics?: readonly import("./capability-registry.js").CapabilityProviderDiagnostic[];
   /** Stable provider/capability/value-boundary explanation derived from the frozen compile plan (#4382/#4398). */
   explanation?: import("./compile-explain.js").CompileExplanationV1;
+  /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
+  performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** C header file content (only present when abi: "c") */
   cHeader?: string;
   /** WIT interface definition (only present when wit option is enabled) */
@@ -344,6 +346,8 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  startedWhileCompiling?: boolean;
   /**
    * Per-export boundary classifications (#1700/#4399). Surfaced so
    * {@link wrapExports} can marshal typed arrays and native strings across the
@@ -529,6 +533,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
+  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
+  performanceReport?: boolean;
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -541,11 +547,18 @@ export interface CompileOptions extends PreparedProfileOptions {
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
-   * the IR path lacks, such as source maps or the page's `document`, is an error that names it. With `true` only an
+   * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
    * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
    * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */
   ir?: boolean;
+  /**
+   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
+   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
+   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
+   * it. With `ir: false` the option does nothing.
+   */
+  jsStringBuiltins?: boolean;
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
@@ -921,13 +934,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  packageName/worldName options. */
   wit?: boolean | { packageName?: string; worldName?: string };
   /** Run Binaryen wasm-opt post-processing on the output binary (default: false).
-   *  Requires either the 'binaryen' npm package or wasm-opt on PATH.
+   *  Needs a `wasm-opt`: the native one npm installs with js2, one on PATH, or the 'binaryen' npm package.
    *  Set to true for -O3 defaults, or pass a number (1-4) for a specific level. */
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**
    * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
-   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
-   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, without loops that run four iterations at
+   * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
   /**

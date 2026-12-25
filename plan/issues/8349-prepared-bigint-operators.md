@@ -1,7 +1,9 @@
 ---
 id: 8349
 title: "Prepared IR path: exact BigInt +, -, *, unary - and comparisons (BigInt on the Prepared path, part 4)"
-status: in-review
+status: done
+completed: 2026-12-23
+pr: 8408
 assignee: ttraenkler/claude-es2026-temporal
 created: 2026-12-21
 updated: 2026-12-21

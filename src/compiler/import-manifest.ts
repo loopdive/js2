@@ -8,8 +8,10 @@ import type { CompileError, ImportDescriptor, ImportIntent } from "../index.js";
 import type { WasmModule } from "../ir/types.js";
 import { hasExportModifier } from "./validation.js";
 
-/** The services of an embedder that only an import made by the compiler asks for. */
-const EMBEDDER_INTENTS: ReadonlyMap<string, ImportIntent> = new Map([
+/** The imports that one name says everything about: the clocks, the timer, the page and the random bits. */
+const HOST_SERVICES: ReadonlyMap<string, ImportIntent> = new Map([
+  ["Date_new", { type: "date_new" }],
+  ["__date_now", { type: "date_now" }],
   [EMBEDDER_MONOTONIC_CLOCK.name, { type: "monotonic_now" }],
   [EMBEDDER_WAKE.name, { type: "wake_after" }],
   [EMBEDDER_PAGE.name, { type: "page_exchange" }],
@@ -49,10 +51,8 @@ function classifyImport(name: string, mod: WasmModule): ImportIntent {
   if (name === "number_toPrecision") return { type: "builtin", name };
   if (name === "number_toExponential") return { type: "builtin", name };
 
-  // Date
-  if (name === "Date_new") return { type: "date_new" };
-  if (name === "__date_now") return { type: "date_now" };
-  const service = EMBEDDER_INTENTS.get(name);
+  // Date and the services of the host
+  const service = HOST_SERVICES.get(name);
   if (service) return service;
   if (name.startsWith("Date_")) return { type: "date_method", method: name.slice(5) };
 

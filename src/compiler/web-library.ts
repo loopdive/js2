@@ -18,10 +18,10 @@ import {
   WEB_UTF8,
   WEB_VALUES,
 } from "../stdlib/generated/web-library.js";
-import { librarySupply, type RealmLibrarySupply } from "./realm-library-supply.js";
+import { librarySupply, type SourceSupply } from "./realm-library-supply.js";
 import { MICROTASK_LIBRARY, PERFORMANCE_LIBRARY, TIMER_LIBRARY } from "./timer-libraries.js";
 
-const part = (name: string, text: string, globals: readonly string[], uses: readonly RealmLibrarySupply[]) =>
+const part = (name: string, text: string, globals: readonly string[], uses: readonly SourceSupply[]) =>
   librarySupply(`web-${name}`, text, globals, { uses });
 
 const VALUES = part("values", WEB_VALUES, [], []);
@@ -50,7 +50,7 @@ const MESSAGES = part("messages", WEB_MESSAGES, ["Request", "Response"], [URLS, 
 const CRYPTO = part("crypto", WEB_CRYPTO, ["crypto", "Crypto", "CryptoKey", "SubtleCrypto"], [EXCEPTION]);
 
 /** A part after those it uses. */
-export const WEB_LIBRARY_PARTS: readonly RealmLibrarySupply[] = [
+export const WEB_LIBRARY_PARTS: readonly SourceSupply[] = [
   VALUES,
   UTF8,
   URLS,
@@ -67,7 +67,7 @@ export const WEB_LIBRARY_PARTS: readonly RealmLibrarySupply[] = [
 ];
 
 /** `supplies` with the parts of the web library among them joined to one, whose parts share their functions. */
-export function joinWebLibrary(supplies: readonly RealmLibrarySupply[]): readonly RealmLibrarySupply[] {
+export function joinWebLibrary(supplies: readonly SourceSupply[]): readonly SourceSupply[] {
   const parts = supplies.filter((supply) => WEB_LIBRARY_PARTS.includes(supply));
   if (parts.length === 0) return supplies;
   const globals = parts.flatMap(({ library }) => library.globals);

@@ -1,7 +1,9 @@
 ---
 id: 7130
 title: "IR: plan closure literals passed as arguments to a top-level function value (census step 2)"
-status: in-review
+status: done
+completed: 2026-10-30
+pr: 6865
 sprint: current
 created: 2026-10-22
 updated: 2026-10-22

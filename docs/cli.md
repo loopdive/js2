@@ -80,6 +80,15 @@ Binaryen's `wasm-opt` over the compiled binary. If `wasm-opt` is not available
 in your environment, the compiler emits a one-line warning and ships the
 unoptimized binary — it never fails.
 
+The compiler takes the first of these:
+
+1. a `wasm-opt` that you put on PATH yourself;
+2. the native build from the optional package `@wasm-opt/<platform>`, which npm
+   installs with js2 on Node.js 24.14 or newer, on Linux and Windows (x64 and
+   arm64) and on macOS (arm64). It uses all cores;
+3. the `binaryen` package, if you installed it. It writes the same bytes on one
+   core and takes 4 to 10 times as long.
+
 > The default flip applies to the **CLI only**. The programmatic `compile()`
 > API still defaults to no optimization (pass `{ optimize: 3 }` to opt in), so
 > embedding js2wasm has no surprise behaviour change.
@@ -115,7 +124,7 @@ js2wasm add.ts -O2
 A higher level is not always faster: on 20 test programs `-O4` made modules about 40%
 larger than `-O3`, and on average they ran slower. To trade size for speed, use `--prefer`.
 
-### `--prefer <fast|compact>`
+### `--prefer <fast|compact|quick-build>`
 
 What to prefer where speed costs size; `--prefer=<p>` also works. Without it the
 build keeps a balance.
@@ -124,6 +133,7 @@ build keeps a balance.
 |-------|-------------|
 | `fast` | Copies more small functions into their callers. Larger and usually faster. |
 | `compact` | Runs `wasm-opt -Oz` in place of the `-O` level. Smaller and slower. |
+| `quick-build` | Leaves the optimizers out. Builds faster, for a program that runs once. |
 
 The choice never changes what the program computes. With the `compile()` API it is
 `{ prefer: "fast" }`, which also turns `optimize` on unless that is `false`.
@@ -180,13 +190,12 @@ Where a request needs something the IR path does not support yet, it stops with 
 error that names it, the place in the source and `--no-ir`. That holds for:
 
 - the options in the list below;
-- a program that uses the web page (`document`, `window`), or `process` without `--target
-  wasi`, unless a `typeof` test guards the use;
+- a program that uses `process` without `--target wasi`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
-  part of the program;
+  part of the program. Of Node's modules `path`, `path/posix` and `path/win32` work:
+  they come from Node's own library, which takes about 80 seconds to compile;
 - an exported function that takes or returns something other than data, such as a
-  callback;
-- a generator function at the top of a module.
+  callback.
 
 With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
 that code throws when it is reached, and that export is left out. An option the IR path
@@ -222,13 +231,12 @@ What it does not do yet:
   throws an `Error` when it is reached, which `catch` sees: `Not supported by
   js2: RegExp literal has no provider (main.ts:3:10)`. Some operations, such as
   `JSON.stringify` of a `Date`, throw without a warning because it depends on the
-  value. A few gaps in the built-in functions still stop the program. The column
-  can be off in a line with `export default` or a `--define`d name.
+  value. A few gaps in the built-in functions still stop the program.
 - An error that leaves a function which takes and returns only numbers, or the
   top level of the module, reaches JavaScript as a `WebAssembly.Exception`
   without a message.
-- It lacks source maps, `--wit`, `--link`, `--utf8-storage` and
-  `.cts` files. `--target linear` has no input or output.
+- It lacks `--wit`, `--link`, `--utf8-storage` and `.cts` files. `--target linear`
+  has no input or output.
 - It also lacks `--allocator` other than `bump`, `--package-linking`
   other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
   `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
@@ -261,6 +269,52 @@ catches, also one in a timer or in a rejected promise, is printed there and ends
 command with status 1. An exported function that a host calls first runs the modules and
 `main` before it. A top-level `await` that nothing can end gives status 13, as in
 Node.
+
+### `--js-string-builtins`
+
+On the IR path with `--target standalone`: a string that JavaScript passes to an export
+or gets from one is copied in one call, by the engine's own `wasm:js-string`
+functions. From JavaScript: `compile(source, { jsStringBuiltins: true })`;
+with `ir: false` the option does nothing. Off by default, because the module then has two
+imports and runs only in an engine that has these functions, such as Chrome 130 or
+Node 22.24. The third argument is needed (`instantiateWasm` passes it itself):
+
+```js
+await WebAssembly.instantiate(bytes, imports, { builtins: ["js-string"] });
+```
+
+It pays for long strings: 16,384 characters take about 17 µs instead of 177 µs in
+Chrome, 64 characters 1.2 µs instead of 1.7 µs. Inside the program strings stay as
+they are. `--target linear` refuses the option: strings are always copied through its
+memory there, which needs no import.
+
+### `--native`
+
+Writes a program for the machine you are on, `<name>` without an extension, in place of the WebAssembly files:
+
+```bash
+js2wasm app.js --native
+./app
+```
+
+It compiles on the IR path for linear memory and gives LLVM's text form of the result to clang. Building needs clang 15
+or newer (`apt install clang`, or `xcode-select --install` on macOS); set `CC` for a certain one. The program needs
+nothing: arguments, environment, standard input, files and timers work as in a WASI command
+([list](standalone-io.md#process-and-nodefs)), but with the files that you may open yourself, not only granted
+directories.
+
+- Linux and macOS. It is tested on Linux x86-64.
+- The program uses all instructions of the processor it is built on, among them wide vectors (AVX2, AVX-512), which clang
+  uses for loops over typed arrays. For other machines name the oldest processor it has to run on:
+  `--native-cpu x86-64-v2` fits every x86-64 one from about 2009 on. On a processor that lacks an instruction the program
+  stops with an error that says so.
+- Everything the IR path lacks is missing here too, such as other modules of Node. Import packages as one file, made with a
+  bundler.
+- An endless recursion stops the program with `call stack exhausted` and exit code 134, instead of a `RangeError` that
+  `catch` sees. Output that was not written yet is lost.
+- It cannot be combined with `--target`, `--standalone`, `--no-ir`, `--wat`, `--wit`, `--link`, `--host-bridge` or
+  `--package-linking`.
+- A program that prints objects has about 1.7 MB and takes about a minute to build.
 
 ### `--utf8-storage`
 
@@ -301,6 +355,17 @@ By default the cache goes to the nearest ancestor's
 to the OS user cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux,
 `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows) under
 `js2wasm/npm-modules`. It is never written next to your source files.
+
+With `--ir` the directory also keeps the optimized functions of a build, and
+later builds link them instead of making them again. The output is the same.
+
+With `--ir -O0`, a build for development, a program that prints objects is
+linked to a console library that is compiled once. The first such build takes
+about a minute longer, and later ones about half the time of a build without
+the cache. The module has about 2 MB, or 3 MB where the program picks
+built-ins by names made at run time (`Math[name]()`), and there is no `.wat`.
+A program that does not fit on the library is compiled as without the cache,
+and a warning says why.
 
 ### `--host-bridge <auto|always|off>`
 
@@ -444,10 +509,35 @@ js2wasm src/main.ts --ts7
 Print the compiler-owned provider/capability report for the input and write no
 artifacts. The `explain` subcommand is the same thing.
 
+The performance report follows: the functions of the program that decide at run
+time what the compiler could not prove, with the line, the work, the reason and,
+where one is known, a fix. The order is an estimate from the source. In a large
+program it often misses where the time goes; `--cpu-profile` orders by time.
+
 ### `--explain-json`
 
 Print that report as stable, schema-versioned JSON. `js2wasm explain <input.ts>
---json` is equivalent.
+--json` is equivalent. The performance report is in its field `performance`,
+which has a `schemaVersion` of its own.
+
+### `--no-performance-report`
+
+Leave out the performance report. By default every compile writes it to
+`<name>.performance.json`; the module is the same with and without it.
+
+### `--cpu-profile <file>`
+
+Order the performance report by the time of a real run:
+
+```bash
+js2wasm app.ts --no-optimize -o out          # keeps the names of the functions
+node --cpu-prof --cpu-prof-name=app.cpuprofile run.mjs   # loads out/app.wasm
+js2wasm explain app.ts --cpu-profile app.cpuprofile
+```
+
+The time of a compiler helper counts for the function that called it. V8 counts
+a function that it inlines for the one around it; to see each by itself, add
+`--wasm-inlining-budget=0 --wasm-inlining-max-size=0` to `node`.
 
 ### `-v, --verbose`
 

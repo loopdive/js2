@@ -6,6 +6,7 @@ export {
   IR_HOLEY_ARRAY_ELEM_SET,
   irVectorRuntimeElementKind,
   irVecElemSetSymbol,
+  irTypedArrayNewSymbol,
   irVecNewSizedSymbol,
   irVecOperationSymbol,
   parseIrVectorRuntimeElement,

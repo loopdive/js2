@@ -147,6 +147,22 @@ importers:
       webpack:
         specifier: 5.109.2
         version: 5.109.2(esbuild@0.25.12)(postcss@8.5.25)
+    optionalDependencies:
+      '@wasm-opt/darwin-arm64':
+        specifier: 2.0.1
+        version: 2.0.1
+      '@wasm-opt/linux-arm64':
+        specifier: 2.0.1
+        version: 2.0.1
+      '@wasm-opt/linux-x64':
+        specifier: 2.0.1
+        version: 2.0.1
+      '@wasm-opt/win32-arm64':
+        specifier: 2.0.1
+        version: 2.0.1
+      '@wasm-opt/win32-x64':
+        specifier: 2.0.1
+        version: 2.0.1
 
 packages:
 
@@ -1998,6 +2014,36 @@ packages:
 
   '@vue/shared@3.5.29':
     resolution: {integrity: sha512-w7SR0A5zyRByL9XUkCfdLs7t9XOHUyJ67qPGQjOou3p6GvBeBW+AVjUUmlxtZ4PIYaRvE+1LmK44O4uajlZwcg==}
+
+  '@wasm-opt/darwin-arm64@2.0.1':
+    resolution: {integrity: sha512-l9z6tvWXimVwiQZ4SMjwLa8ifKUcC6WfTcSthenrldMjP2goNKr+sZbzslFG5TZQ832DtKAn3DYXqSvUm7i2ZA==}
+    engines: {node: '>=24.14.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@wasm-opt/linux-arm64@2.0.1':
+    resolution: {integrity: sha512-ry8YuQYIBB1dFscSa4/pqZLT/uPOqTx9J34O9eI80BudlV0gDLvZJrS860KtL+NK8GGC1DYHTaboFsDqdiaSzQ==}
+    engines: {node: '>=24.14.0'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@wasm-opt/linux-x64@2.0.1':
+    resolution: {integrity: sha512-vnIZ9/bUwqvfOcletNrLNmej6/rpLsb5GwuLjbb+2hU+laU4B+KS02YNonqfpQ5t7TJfO287gcgGMxAyk9nZng==}
+    engines: {node: '>=24.14.0'}
+    cpu: [x64]
+    os: [linux]
+
+  '@wasm-opt/win32-arm64@2.0.1':
+    resolution: {integrity: sha512-nchqI3LWfUyTEeoZrsLncnviW5ZJhaN/BilRoyRH725kzjYEn9U6n5cfWxEC5zhZ7BfUCJIhOcRaLTLcw0MHBg==}
+    engines: {node: '>=24.14.0'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@wasm-opt/win32-x64@2.0.1':
+    resolution: {integrity: sha512-s7kt+W7WUah8fGEF7rXEWy9cszgT8gTs1wHvorf73vcq4w4IKCeH0LKnFnY2+6hN5YQMdLCp0SYAJKcMQb9jIQ==}
+    engines: {node: '>=24.14.0'}
+    cpu: [x64]
+    os: [win32]
 
   '@webassemblyjs/ast@1.14.1':
     resolution: {integrity: sha512-nuBEDgQfm1ccRp/8bCQrx1frohyufl4JlbMMZ4P1wpeOfDhF6FQkxZJ1b/e+PLwr6X1Nhw6OLme5usuBWYBvuQ==}
@@ -6104,6 +6150,21 @@ snapshots:
       typescript: 5.9.3
 
   '@vue/shared@3.5.29': {}
+
+  '@wasm-opt/darwin-arm64@2.0.1':
+    optional: true
+
+  '@wasm-opt/linux-arm64@2.0.1':
+    optional: true
+
+  '@wasm-opt/linux-x64@2.0.1':
+    optional: true
+
+  '@wasm-opt/win32-arm64@2.0.1':
+    optional: true
+
+  '@wasm-opt/win32-x64@2.0.1':
+    optional: true
 
   '@webassemblyjs/ast@1.14.1':
     dependencies:

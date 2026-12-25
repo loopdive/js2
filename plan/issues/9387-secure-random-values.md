@@ -35,8 +35,8 @@ way of the clocks (#9195, #8920), so there is no new mechanism:
 - `runtime/platform/wasi/host-random.ts`: `random_get`; an error of the host traps.
 - `src/stdlib/web/crypto.ts`: `getRandomValues` and `randomUUID` in JavaScript.
 
-Quality: `import-manifest.ts` classifies the embedder's services by a table instead of one `if` each; the capability
-registry builds their providers by one function. The runner of the web classes' tests is shared.
+Quality: `src/index.ts` names the import intents without fields in one row; the capability registry builds the providers of
+one number function by one helper. The runner of the web classes' tests is shared.
 
 Acceptance criteria: UUIDs of version 4, errors as in Node, the array is filled in place, both hosts
 (`tests/issue-9387-secure-random.test.ts`); a program without `crypto` imports nothing.

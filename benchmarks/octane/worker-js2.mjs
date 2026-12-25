@@ -36,28 +36,21 @@ import {
   parseWorkerArgs,
   stackTop,
 } from "./common.mjs";
-import { buildDriver } from "./driver.mjs";
+import { buildDriver, COMMON_OPTIONS, PREPARED_OPTIONS } from "./driver.mjs";
 import { MANIFEST, REPO_ROOT } from "./fetch.mjs";
 
-// Octane sources are classic Scripts (sloppy mode): `inferModuleStrictArguments:
-// false` keeps the compiler from treating the driver as a strict module (#6937).
 // Standalone links no runtime-eval provider by default, so `runtimeEvalProvider:
 // false` makes eval/Function refuse in-module instead of importing the
 // interpreter. A bench whose manifest entry sets `runtimeEval: true` (zlib,
 // code-load, typescript, mandreel — eval is part of the workload) keeps the
 // provider imports and gets the pure-Wasm provider linked at instantiation.
-const SCRIPT_GOAL = { inferModuleStrictArguments: false };
 const LANE_OPTIONS = {
-  gc: { ...SCRIPT_GOAL },
-  standalone: { target: "standalone", runtimeEvalProvider: false, ...SCRIPT_GOAL },
-  linear: { target: "linear", ...SCRIPT_GOAL },
+  gc: {},
+  standalone: { target: "standalone", runtimeEvalProvider: false },
+  linear: { target: "linear" },
   // IR-only: the Prepared whole-program path (the test262 `TEST262_COMPILER_PATH=ir` front door).
   // It cannot take runtimeEvalProvider:false (a strict compile refuses to disable a demanded provider).
-  ir: {
-    target: "standalone",
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-    ...SCRIPT_GOAL,
-  },
+  ir: PREPARED_OPTIONS,
 };
 
 const args = parseWorkerArgs();
@@ -87,9 +80,7 @@ const t0 = now();
 try {
   result = await compile(src, {
     fileName: typed ? "octane.ts" : "octane.js",
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    validate: false,
+    ...COMMON_OPTIONS,
     ...laneOptions,
   });
 } catch (e) {
