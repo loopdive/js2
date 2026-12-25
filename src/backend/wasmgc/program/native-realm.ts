@@ -806,7 +806,7 @@ function reserveKernelResources(
     population = owner.population;
   if (!number || !valuePlan || !population) fail("missing actual values or joined closure population");
   const { key } = pack.requirements.description,
-    held = heldFamilies(pack),
+    held = heldFamilies(pack, heldCatalogRows(pack.requirements.description)),
     { features } = held,
     inputs = { number, valuePlan, population };
   const values = reserveKernelValues(tx, pack, inputs);

@@ -12,13 +12,15 @@ import { ITERATOR_PROTOTYPE_IDS } from "../resources/native-realm-iterators.js";
 import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
 import { usesProxies } from "../resources/native-realm-proxies.js";
 import { usesPromises } from "../resources/native-realm-promises.js";
-import { heldCatalogRows } from "../../../ir/program/native-realm-requirements.js";
+import type { heldCatalogRows } from "../../../ir/program/native-realm-requirements.js";
 import { heldWrapperKinds } from "../resources/native-realm-wrappers.js";
 
 /** What the realm holds and the features it uses, which decide the resources the kernel reserves. */
-export function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
+export function heldFamilies(
+  { requirements: { description }, strings }: NativeRealmReservations,
+  heldRows: ReturnType<typeof heldCatalogRows>,
+) {
   const { features } = description,
-    heldRows = heldCatalogRows(description),
     heldIds: ReadonlySet<string> = new Set(heldRows.map(({ id }) => id));
   const holds = (...ids: readonly string[]) => ids.some((id) => heldIds.has(id));
   const wrapperKinds = heldWrapperKinds(heldRows, features.includes("js.object.create-wrapper"));
