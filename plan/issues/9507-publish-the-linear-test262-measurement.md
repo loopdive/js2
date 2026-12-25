@@ -41,4 +41,4 @@ Acceptance: a run with the linear title is published; the WasmGC files stay as t
 With the real API answers, the publisher selects run 51724643980 (its download was replaced by a stand-in). The schedule
 stays at one linear measurement a day.
 
-Tests: `scripts/test262-ir-pages-artifacts.test.mjs`; its test of the linear lane fails with the old check.
+Tests: `scripts/test262-ir-pages-artifacts.test.mjs`; its test of the linear lane fails with the old check. `tests/issue-9212.test.ts` covers the page that shows the files.
