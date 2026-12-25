@@ -39,8 +39,16 @@ import {
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { DATA, LENGTH, matcherFrame, OFFSET, START, STICKY, type DirectMatcherOperands } from "./matcher-frame.js";
 import { stepCode } from "./matcher-steps.js";
-import { enteredSteps, firstUnits, matchesOnlyAtStart, type PatternStep } from "./program-flow.js";
-import { inSet } from "./unit-set.js";
+import {
+  enteredSteps,
+  firstUnits,
+  leadingLoop,
+  matchesOnlyAtStart,
+  type PatternStep,
+  type SearchWindow,
+  searchWindow,
+} from "./program-flow.js";
+import { inSet, type UnitSet } from "./unit-set.js";
 
 /** `(data, offset, length, start, sticky, captures) -> i32`: whether the pattern matches, its captures in the array. */
 export function buildDirectMatcherBody(
@@ -52,7 +60,9 @@ export function buildDirectMatcherBody(
   const frame = matcherFrame(operands, slots);
   const { locals, from, at, end, unit, state, top, work, budget, frames, slotLocals, reloadStack } = frame;
   const entered = enteredSteps(steps);
-  const code = stepCode(steps, entered, words, frame);
+  const split = leadingLoop(steps);
+  const leading = split === undefined ? undefined : { split, end: locals.add("run-end") };
+  const code = stepCode(steps, entered, leading, words, frame);
 
   /** Back to the last way kept, or to the next first position where none is left. */
   const backtrack: X = [
@@ -80,15 +90,31 @@ export function buildDirectMatcherBody(
   });
 
   const first = firstUnits(steps, 0);
+  const unitAt = (place: X): X => [...get(DATA), ...place, { op: "sequence.get_unsigned", type: units }];
   const lastTry = matchesOnlyAtStart(steps) ? c(1) : get(STICKY);
+  const window = searchWindow(steps);
+  const none = ret(c(0));
+  const accepts = (accepted: UnitSet, place: X): X => [...set(unit, unitAt(place)), ...inSet(accepted, unit)];
+  /** On by one unit, or answer that there is none. Inside a window that may hold a match, `at` is its last unit. */
+  const onByOne: X = [
+    ...if_(lastTry, none),
+    ...inc(from),
+    ...(window ? if_(ge(get(at), get(from)), br("units")) : []),
+    ...br("seek"),
+  ];
+  const nextUnit = (accepted: UnitSet): X => [
+    ...if_(ge(get(from), get(end)), none),
+    ...if_(eqz(accepts(accepted, get(from))), onByOne),
+  ];
+  const skipWindows = ({ size, units: accepted }: SearchWindow): X => [
+    ...set(at, add(get(from), c(size - 1))),
+    ...if_(ge(get(at), get(end)), none),
+    ...if_(eqz(accepts(accepted, get(at))), [...if_(lastTry, none), ...inc(from, size), ...br("seek")]),
+  ];
   /** Go to the next position where a match can begin, or answer that there is none. */
   const seek: X = first
-    ? loop("seek", [
-        ...if_(ge(get(from), get(end)), ret(c(0))),
-        ...set(unit, [...get(DATA), ...get(from), { op: "sequence.get_unsigned", type: units }]),
-        ...if_(eqz(inSet(first, unit)), [...if_(lastTry, ret(c(0))), ...inc(from), ...br("seek")]),
-      ])
-    : if_(gt(get(from), get(end)), ret(c(0)));
+    ? loop("seek", window ? [...skipWindows(window), ...loop("units", nextUnit(first))] : nextUnit(first))
+    : if_(gt(get(from), get(end)), none);
 
   const longest = c(REGEX_STEP_CAP_LEN_SATURATION);
   const body: X = [
@@ -116,6 +142,7 @@ export function buildDirectMatcherBody(
       ...block("attempt", loop("run", [...block("fail", run), ...backtrack])),
       ...if_(lastTry, ret(c(0))),
       ...inc(from),
+      ...(leading ? if_(gt(get(leading.end), get(from)), set(from, get(leading.end))) : []),
       ...br("positions"),
     ]),
     { op: "unreachable" },

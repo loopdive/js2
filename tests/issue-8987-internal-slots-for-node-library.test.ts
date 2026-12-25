@@ -57,6 +57,23 @@ var out = [__js2wasm_slot(heir, "proxyTarget"), __js2wasm_slot(heir, "proxyHandl
   SLOW,
 );
 
+it(
+  "copies a Map or Set iterator where it is, and tells its kind (#9096)",
+  async () =>
+    answers(
+      `var map = new Map([[1, "a"], [2, "b"], [3, "c"]]);
+var it = map.entries(); it.next(); map.delete(2); map.set(4, "d");
+var set = new Set([5, 6]).values(); set.next();
+var rest = function (v) { return [...__js2wasm_slot(v, "iteratorCopy")].join("/"); };
+var kind = function (v) { return String(__js2wasm_slot(v, "iteratorKind")); };
+var out = [rest(it), rest(it), [...it].join("/"), rest(it), rest(set), [...set].join("/"),
+  kind(map.keys()), kind(map.values()), kind(it), kind(set), kind([].values()), kind({}), kind(1),
+  __js2wasm_slot(map, "iteratorCopy") === undefined].join(";");`,
+      "3,c/4,d;3,c/4,d;3,c/4,d;;6;6;0;1;2;1;undefined;undefined;undefined;true",
+    ),
+  SLOW,
+);
+
 it("answers without the families: a program that holds no promise and no proxy", async () =>
   answers(
     `var v = { a: 1 }; var out = [__js2wasm_has_slot(v, "promise"), __js2wasm_has_slot(v, \`proxy\`)].join();`,
@@ -73,3 +90,22 @@ it.each([
 
 it("leaves the names to a program that binds them", async () =>
   answers(`function __js2wasm_has_slot(v, s) { return s + v; } var out = __js2wasm_has_slot(1, "x");`, "x1"));
+
+it(
+  "runs the queued jobs at once, also those that they queue, and nothing in a program without promises (#9098)",
+  async () => {
+    await answers(
+      `var seen = [];
+Promise.resolve().then(function () {
+  seen.push("a");
+  Promise.resolve().then(function () { seen.push("c"); __js2wasm_run_jobs(); seen.push("d"); });
+});
+Promise.resolve().then(function () { seen.push("b"); });
+seen.push(typeof __js2wasm_run_jobs());
+var out = seen.join();`,
+      "a,b,c,d,undefined",
+    );
+    await answers("var out = String(__js2wasm_run_jobs());", "undefined");
+  },
+  SLOW,
+);

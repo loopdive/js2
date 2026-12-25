@@ -30,11 +30,18 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((source, known) => {
   structs.names = functions!.map(({ layout }) => layout.name).sort();
   structs.literals = literals!.map(({ layout }) => layout.declaration.getText()).sort();
   if (structs.claims === "no-calls") {
-    const constructions = new Map(
-      [...real.constructions].map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }]),
+    const [ofClasses, ofFunctions] = [true, false].map((isClass) =>
+      [...real.constructions].filter(([, { maker }]) => ts.isClassLike(maker.layout.declaration) === isClass),
     );
-    // `+` on a struct has no other way than its direct call.
-    const needed = new Set([...real.addends.values()].flat().map(({ callable }) => callable));
+    const constructions = new Map([
+      ...ofClasses!,
+      ...ofFunctions!.map(([node, each]) => [node, { ...each, callable: undefined, isSteady: false }] as const),
+    ]);
+    // `+` on a struct and `new` of a class have no other way than their direct calls.
+    const needed = new Set([
+      ...[...real.addends.values()].flat().map(({ callable }) => callable),
+      ...ofClasses!.map(([, { callable }]) => callable!),
+    ]);
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
   }

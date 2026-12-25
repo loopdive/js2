@@ -15861,7 +15861,7 @@ function liftSealedBody(
   return builder.finish();
 }
 
-/** (#9410) The unit of a declaration that direct calls reach is an entry too: its body, a function of its own, runs. */
+/** (#9410) The unit of a declaration or a class member that direct calls reach is an entry too: its own body runs. */
 function lowerSealedDeclaration(
   fn: SealedFunction,
   { identity, signature }: SealedBody,

@@ -16,7 +16,8 @@ import { steadyObject } from "../analysis/object-flow/steady.js";
 import { type ConstantRead, constantReads } from "./constant-reads.js";
 import { generalUses, spelledKey } from "./general-uses.js";
 import { hasDirectText } from "./sealed-addends.js";
-import { type SealedCallable, sealedCallables } from "./sealed-callables.js";
+import { hasPlainBody, type SealedCallable, sealedCallables } from "./sealed-callables.js";
+import { constructorCode } from "./sealed-classes.js";
 import { isOnly, type SealedConstructor, SealedConstructors } from "./sealed-constructors.js";
 import { type SealedCall, sealedInvocations, type SealedTarget } from "./sealed-invocations.js";
 import { type Access, type Places, placesIn } from "./sealed-places.js";
@@ -94,14 +95,21 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
   const layouts = sealedLayouts(known, arrays);
   const places = placesIn(source);
 
-  /** What `node` makes, where it is always an instance of the one function that it calls. */
+  const makerOf = (instance: AbstractObject): AbstractObject => flow.madeWith(instance, "function")!;
+  const isClass = (fn: AbstractObject): boolean => fn.code?.isClass === true;
+  /** Whether a direct call can run the constructor: it is there, and the arguments are listed. */
+  const runsDirectly = (node: ts.NewExpression): boolean =>
+    !node.arguments?.some(api.isSpreadElement) && known.expression(node.expression).types.size === 1;
+  /**
+   * What `node` makes, where it is always an instance of the one function that it calls. (#9425) A class runs in no
+   * other way than a direct call: its function object throws where `new` does not call it itself.
+   */
   const instanceAt = (node: ts.NewExpression): AbstractObject | undefined => {
     const made = known.expression(node);
     const [instance] = objectsOf(made);
-    const isDirect =
-      instance &&
-      isOnly(made, instance) &&
-      isOnly(known.expression(node.expression), flow.madeWith(instance, "function"));
+    if (!instance || !isOnly(made, instance)) return undefined;
+    const maker = makerOf(instance);
+    const isDirect = isOnly(known.expression(node.expression), maker) && (!isClass(maker) || runsDirectly(node));
     return isDirect ? instance : undefined;
   };
   /** The object that `node` makes, where it is the same one of the analysis in all its runs. */
@@ -125,6 +133,7 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     (instance) =>
       !madeOtherwise.has(instance) &&
       !uses.has(instance) &&
+      !(isClass(makerOf(instance)) && !hasPlainBody(makerOf(instance), known, receivesObject)) &&
       !(uses.isAddend(instance) && !hasDirectText(instance, known, layouts, receivesObject)) &&
       !places.newTargets.has(instance.origin.at as ts.Node),
   );
@@ -171,11 +180,12 @@ export function sealedFacts(source: ts.SourceFile, known: KnownTypes): SealedFac
     const instance = instanceAt(node);
     const maker = instance && constructors.of(instance);
     if (!maker) return undefined;
-    const fn = flow.madeWith(instance, "function")!;
+    const fn = makerOf(instance);
     const { context, at } = fn.origin;
-    const isListed = !node.arguments?.some(api.isSpreadElement);
-    const callable = isListed && known.expression(node.expression).types.size === 1 ? callableOf(fn) : undefined;
-    const result = contexts.within(context, () => known.declared(at as SealedCallable["fn"]));
+    const callable = runsDirectly(node) ? callableOf(fn) : undefined;
+    const result = contexts.within(context, () =>
+      known.declared(constructorCode(at as ts.Node) as SealedCallable["fn"]),
+    );
     return {
       maker,
       callable,

@@ -29,6 +29,7 @@ import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import type { SealedCallable } from "./sealed-callables.js";
 import { type SealedBody, sealedBodies, unreachedBody } from "./sealed-calls.js";
+import { constructorCode } from "./sealed-classes.js";
 import type { SealedConstructor } from "./sealed-constructors.js";
 import { type SealedFacts, sealedFacts, type SealedView } from "./sealed-facts.js";
 import { sealedSites, type SealedSites } from "./sealed-instances.js";
@@ -121,7 +122,7 @@ export function prepareSealedProgram(
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
   /** The unit of the constructor, or the one around the literal. */
   const unitOf = ({ layout: { declaration } }: SealedConstructor): IrUnitId => {
-    const unit = api.findAncestor(declaration, (node) => identity.unitIdByDeclaration.has(node));
+    const unit = api.findAncestor(constructorCode(declaration), (node) => identity.unitIdByDeclaration.has(node));
     return unit
       ? identity.unitIdByDeclaration.get(unit)!
       : identity.moduleInitUnitIdBySourceFile.get(declaration.getSourceFile())!;
@@ -186,14 +187,15 @@ const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: 
 
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
- * (#9410) The unit of a declaration is the code of its function object, so its body is a derived one too.
+ * (#9410) The unit of a declaration, and (#9425) of a class member, is the code of its function object, so its body is a
+ * derived one too.
  */
 function bodyIdentities(
   { bodies }: SealedFacts,
   { unitIdByDeclaration, unitByUnitId }: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
   const others = new Map<ts.Node, SealedCallable[]>();
-  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || api.isFunctionDeclaration(fn);
+  const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || !api.isFunctionExpression(fn);
   for (const callable of bodies.keys())
     if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {

@@ -51,7 +51,7 @@ export interface SealedLayouts {
   readonly ofInstance: ReadonlyMap<AbstractObject, SealedLayout | Refusal>;
   /** The one function of the file that a call runs. */
   target(call: ts.CallExpression): ts.Node | undefined;
-  /** The one function of the file that `value` is. */
+  /** The one function of the file that a call of `value` runs: no class, which only throws. */
   functionOf(value: Known): AbstractObject | undefined;
   typeOf(expression: ts.Expression): FieldType;
   typeOfValue(value: Known): FieldType;
@@ -141,7 +141,7 @@ export function sealedLayouts(known: KnownTypes, arrays?: Pick<ProvenArrays, "ki
   const functionOf = (callee: Known): AbstractObject | undefined => {
     const fn = callee.open || callee.types.size !== 1 ? undefined : objectsOf(callee)[0];
     // The iterator of a generator function comes from there too, with methods of its own.
-    const isDeclared = fn !== undefined && !fn.isBuiltIn && flow.madeWith(fn, "function") === fn;
+    const isDeclared = fn && !fn.isBuiltIn && !fn.code?.isClass && flow.madeWith(fn, "function") === fn;
     return isDeclared ? fn : undefined;
   };
   return {

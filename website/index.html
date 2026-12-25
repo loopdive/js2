@@ -425,88 +425,6 @@
         padding-top: 72px;
       }
 
-      .bench-test-group {
-        grid-column: 1 / -1;
-        margin: 0 0 40px;
-        padding: 24px;
-        border: 1px solid var(--fg-faintest, rgba(255, 255, 255, 0.08));
-        border-radius: 8px;
-      }
-      .bench-test-group .conformance-diagrams {
-        margin-top: 20px;
-      }
-      .bench-test-title {
-        font-family: var(--mono);
-        font-size: 13px;
-        font-weight: 600;
-        margin: 0 0 8px;
-        color: var(--fg);
-      }
-      .bench-test-desc {
-        margin: 0 0 12px;
-        color: var(--fg-faint);
-        font-size: 14px;
-        line-height: 1.5;
-      }
-      .bench-test-source {
-        margin: 0 0 8px;
-        font-size: 13px;
-      }
-      .bench-test-source summary {
-        cursor: pointer;
-        color: var(--fg-faint);
-        font-family: var(--mono);
-        font-size: 11px;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        padding: 4px 0;
-      }
-      .bench-test-source summary:hover {
-        color: var(--fg);
-      }
-      .bench-test-source pre.how-code {
-        margin: 8px 0 0;
-        font-size: 13px;
-        line-height: 1.7;
-      }
-      .host-bench-section-title {
-        grid-column: 1 / -1;
-        font-family: var(--mono, ui-monospace, monospace);
-        font-size: 13px;
-        font-weight: 600;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--fg, rgba(255, 255, 255, 0.92));
-        margin: 32px 0 16px;
-        padding-bottom: 8px;
-        border-bottom: 1px solid var(--fg-faintest, rgba(255, 255, 255, 0.08));
-      }
-      .host-bench-section-title:first-of-type {
-        margin-top: 8px;
-      }
-      .section-title-note {
-        text-transform: none;
-        font-weight: 400;
-        font-size: 12px;
-        color: var(--fg-faint, rgba(255, 255, 255, 0.55));
-        letter-spacing: 0.04em;
-        margin-left: 6px;
-      }
-      .bench-metric-row {
-        grid-column: 1 / -1;
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 48px;
-        margin: 0 0 16px;
-        align-items: start;
-      }
-      .host-bench-section-desc {
-        max-width: 780px;
-        margin: -8px 0 28px;
-        font-size: 17px;
-        line-height: 1.72;
-        color: var(--fg-faint);
-      }
       #conformance-provenance {
         margin: 12px 0 0;
         font-size: 13px;
@@ -549,49 +467,42 @@
         --t262-trend-text-muted: var(--fg-faint);
       }
 
-      .host-bench-copy {
-        max-width: 860px;
-        margin-top: 18px;
-        font-size: 16px;
-        line-height: 1.75;
-        color: var(--fg-faint);
+      .speed-groups {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 56px 48px;
+        margin-top: 48px;
       }
-
-      .host-bench-group {
-        margin-top: 42px;
+      .speed-groups article:has(> benchmark-speeds[hidden]) {
+        display: none;
       }
-
-      .host-bench-group:first-of-type {
-        margin-top: 32px;
+      .speed-groups article {
+        min-width: 0;
       }
-
-      .host-bench-title {
+      .speed-groups h3 {
+        margin: 0 0 10px;
         font-size: 22px;
         line-height: 1.18;
         font-weight: 650;
-        color: var(--fg);
-        margin: 0 0 14px;
       }
-
-      .host-bench-subcopy {
-        max-width: 780px;
-        margin: 0 0 34px;
-        font-size: 17px;
-        line-height: 1.72;
+      .speed-groups p {
+        max-width: 60ch;
+        margin: 0 0 16px;
+        line-height: 1.6;
         color: var(--fg-faint);
       }
-      .host-bench-subcopy a {
+      .speed-groups a {
+        display: inline-block;
+        margin-top: 14px;
+        font-size: 14px;
         color: var(--fg-soft);
-        text-decoration: underline;
-        text-decoration-color: rgba(255, 255, 255, 0.28);
-        text-underline-offset: 3px;
+      }
+      .bench-fullpage-link {
+        margin-top: 48px;
+        text-align: center;
       }
 
       /* Donut and edition bar styles are now in <t262-donut> / <t262-edition-bars> shadow DOM */
-      /* Benchmark performance chart is now in <perf-benchmark-chart> shadow DOM */
-
-      /* Size/coldstart charts reuse <perf-benchmark-chart> with mode="module-size"|"coldstart" */
-
       .edition-chart {
         grid-column: span 1;
       }
@@ -602,6 +513,9 @@
         }
         .edition-chart {
           grid-column: span 1;
+        }
+        .speed-groups {
+          grid-template-columns: 1fr;
         }
       }
 
@@ -1764,10 +1678,6 @@
         <div class="conformance-diagrams">
           <div class="diagram-panel">
             <div id="conformance-donut-slot"></div>
-            <!-- #106 — Slider lets readers expand the pass-rate to include
-                 ~5k TC39 proposal tests on top of the ~43k current-standard
-                 baseline. Off by default so the headline number reflects
-                 shipped ECMAScript only. -->
             <div class="feat-filter conformance-scope-toggle">
               <label class="feat-toggle">
                 <input type="checkbox" id="strict-only-toggle" />
@@ -3578,339 +3488,54 @@ match (value) {
 
       <section class="section-pad" id="benchmarks">
         <div class="intro">
-          <h2>Tiny modules that load and run fast.</h2>
+          <h2>How fast compiled code runs.</h2>
           <p>
-            When running outside of a JS engine like those found in browsers or Node.js, compatibility today typically
-            means embedding a JS interpreter inside the WebAssembly module. This increases module size and slows
-            execution.
+            Every figure compares a compiled program with the same program as JavaScript in V8, the engine of Node.js
+            and Chrome: 1× is as fast as V8, 0.5× takes twice as long.
           </p>
-          <p class="bench-disclaimer">
-            These are microbenchmarks — small single-kernel programs (tight numeric loops, string hashing, array and
-            object operations) that each isolate one class of operation. They indicate where ahead-of-time compilation
-            helps or hurts at the kernel level; they are not full-application workloads, so the ratios shouldn't be read
-            as a general speedup. Each figure is the median of multiple measured rounds taken after warm-up.
+          <p>
+            <strong>Warm</strong>
+            is the speed once the program has run often enough for V8 to optimize it.
+            <strong>Cold</strong>
+            is the first run: load the program, start it and get the first result.
           </p>
         </div>
 
-        <div class="host-bench-group" id="wasmtime-bench-group">
-          <h3 class="host-bench-title">In Wasmtime, without a JavaScript engine</h3>
-          <p class="host-bench-subcopy">
-            Per-request cost of running the same JavaScript programs (source shown inline below) across four execution
-            models on edge:
-            <strong>AOT</strong>
-            — Cranelift-compiled
-            <code>.cwasm</code>
-            , no runtime codegen;
-            <strong>JS in V8</strong>
-            — the implicit 1.0× baseline;
-            <strong>Interpreter</strong>
-            — a tiny per-function module delegating to a preloaded embedded-interpreter plugin; and
-            <strong>Engine</strong>
-            — a full JS engine bundled inside Wasm with AOT pre-init. Each chart shows every execution-model lane for
-            two scenarios: a fresh context or instance per request (cold) and a reused one (warm).
-          </p>
-          <div class="conformance-diagrams">
-            <h4 class="host-bench-section-title">
-              Speed
-              <span class="section-title-note">(higher is better)</span>
-            </h4>
-            <p class="host-bench-section-desc">
-              These lanes contrast two production edge-runtime architectures — an AOT-compiled Wasm edge runtime against
-              a V8-isolate edge runtime — rather than any named commercial platform.
-              <strong>Cold speed</strong>
-              shows warm-engine per-request setup plus the first call: a Rust Wasmtime host compiles each Wasm module or
-              component once, then creates a fresh store and instance per request; JS creates a fresh V8 context,
-              compiles the program into it, and runs once.
-              <strong>Warm speed</strong>
-              shows steady-state per-call cost on a hot workload after warmup, with bars as speedup over the warm
-              JS-in-V8 baseline.
+        <div class="speed-groups">
+          <article>
+            <h3>Octane</h3>
+            <p>
+              V8's own former benchmark suite: whole programs such as a ray tracer and an operating system simulation.
+              Listed are those that reach at least a third of V8's speed, warm.
             </p>
-            <div class="bench-test-group" data-test="fib">
-              <h4 class="bench-test-title">Fibonacci loop</h4>
-              <p class="bench-test-desc">
-                Tight numeric loop with bit-ops and integer addition. Exercises hot-loop arithmetic throughput — the
-                kind of inner kernel where AOT is typically strongest.
-              </p>
-              <details class="bench-test-source">
-                <summary>Show source</summary>
-                <pre class="how-code js">
-export const benchmark = {
-  id: "fib",
-  label: "Fibonacci loop",
-  coldArg: 5000,
-  runtimeArg: 20000000,
-  coldRuns: 7,
-  runtimeRuns: 5,
-};
-
-/** @param {number} n @returns {number} */
-export function run(n) {
-  let a = 0;
-  let b = 1;
-  for (let i = 0; i &lt; n; i++) {
-    const next = (a + b) | 0;
-    a = b;
-    b = next;
-  }
-  return a | 0;
-}</pre
-                >
-              </details>
-              <div class="conformance-diagrams">
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="fib"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="fib"
-                    src-filter="cold"
-                    mode="perf"
-                    title="cold speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="fib"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="fib"
-                    src-filter="warm"
-                    mode="perf"
-                    title="warm speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-              </div>
-            </div>
-            <div class="bench-test-group" data-test="fib-recursive">
-              <h4 class="bench-test-title">Fibonacci recursion</h4>
-              <p class="bench-test-desc">
-                Exponential recursive calls (no memoization). Exercises function-call overhead, call-stack depth, and
-                small-function dispatch.
-              </p>
-              <details class="bench-test-source">
-                <summary>Show source</summary>
-                <pre class="how-code js">
-export const benchmark = {
-  id: "fib-recursive",
-  label: "Fibonacci recursion",
-  coldArg: 10,
-  runtimeArg: 30,
-  coldRuns: 7,
-  runtimeRuns: 5,
-};
-
-function fib(n) {
-  if (n &lt;= 1) return n;
-  return fib(n - 1) + fib(n - 2);
-}
-
-/** @param {number} n @returns {number} */
-export function run(n) {
-  return fib(n);
-}</pre
-                >
-              </details>
-              <div class="conformance-diagrams">
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="fib-recursive"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="fib-recursive"
-                    src-filter="cold"
-                    mode="perf"
-                    title="cold speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="fib-recursive"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="fib-recursive"
-                    src-filter="warm"
-                    mode="perf"
-                    title="warm speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-              </div>
-            </div>
-            <div class="bench-test-group" data-test="array-sum">
-              <h4 class="bench-test-title">Array fill + sum</h4>
-              <p class="bench-test-desc">
-                Fill an array with hashed integers then sum it. Exercises array allocation, indexed write+read, and a
-                second tight scalar loop.
-              </p>
-              <details class="bench-test-source">
-                <summary>Show source</summary>
-                <pre class="how-code js">
-export const benchmark = {
-  id: "array-sum",
-  label: "Array fill + sum",
-  coldArg: 2000,
-  runtimeArg: 1000000,
-  coldRuns: 7,
-  runtimeRuns: 5,
-};
-
-/** @param {number} n @returns {number} */
-export function run(n) {
-  const values = [];
-  for (let i = 0; i &lt; n; i++) {
-    values[i] = ((i * 17) ^ (i &gt;&gt;&gt; 3)) &amp; 1023;
-  }
-
-  let sum = 0;
-  for (let i = 0; i &lt; values.length; i++) {
-    sum = (sum + values[i]) | 0;
-  }
-  return sum | 0;
-}</pre
-                >
-              </details>
-              <div class="conformance-diagrams">
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="array-sum"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="array-sum"
-                    src-filter="cold"
-                    mode="perf"
-                    title="cold speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="array-sum"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="array-sum"
-                    src-filter="warm"
-                    mode="perf"
-                    title="warm speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-              </div>
-            </div>
-            <div class="bench-test-group" data-test="string-hash">
-              <h4 class="bench-test-title">String build + hash</h4>
-              <p class="bench-test-desc">
-                Build a string via concatenation then compute a rolling hash. Exercises string allocation,
-                charAt/charCodeAt, and a per-character hot loop — currently the worst case for AOT (see issue #1580).
-              </p>
-              <details class="bench-test-source">
-                <summary>Show source</summary>
-                <pre class="how-code js">
-export const benchmark = {
-  id: "string-hash",
-  label: "String build + hash",
-  coldArg: 100,
-  runtimeArg: 20000,
-  coldRuns: 7,
-  runtimeRuns: 5,
-};
-
-/** @param {number} n @returns {number} */
-export function run(n) {
-  const alphabet = "abcdefghijklmnopqrstuvwxyz012345";
-  let text = "";
-  for (let i = 0; i &lt; n; i++) {
-    const a = (i * 13) &amp; 31;
-    const b = (a + 7) &amp; 31;
-    text += alphabet.charAt(a);
-    text += alphabet.charAt(b);
-    text += ";";
-  }
-
-  let hash = 0;
-  for (let i = 0; i &lt; text.length; i++) {
-    hash = (hash * 31 + text.charCodeAt(i)) | 0;
-  }
-  return hash | 0;
-}</pre
-                >
-              </details>
-              <div class="conformance-diagrams">
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="string-hash"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="string-hash"
-                    src-filter="cold"
-                    mode="perf"
-                    title="cold speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-                <div
-                  class="diagram-panel"
-                  data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                  data-row-filter="string-hash"
-                >
-                  <perf-benchmark-chart
-                    src="./benchmarks/results/wasm-host-wasmtime-hot-runtime.json"
-                    benchmark="string-hash"
-                    src-filter="warm"
-                    mode="perf"
-                    title="warm speed"
-                    baseline-label="JS"
-                  ></perf-benchmark-chart>
-                </div>
-              </div>
-            </div>
-            <h4 class="host-bench-section-title">
-              Module size
-              <span class="section-title-note">(smaller is better)</span>
-            </h4>
-            <p class="host-bench-section-desc">
-              Raw .wasm bytes you upload, version-control, or push to a registry per function. AOT is the user's source
-              compiled to Wasm directly; Interpreter is a small per-function bytecode that delegates to a preloaded
-              plugin (shared runtime cost not included in this bar); Engine bundles a full JS engine into the artifact.
-              JS source baseline is the minified .js file.
+            <benchmark-speeds series="octane" view="near-v8"></benchmark-speeds>
+            <a href="./benchmarks/performance.html#octane">All Octane results →</a>
+          </article>
+          <article>
+            <h3>npm packages</h3>
+            <p>Unchanged packages from npm. Listed are those that reach at least a third of V8's speed, warm.</p>
+            <benchmark-speeds series="npm" view="near-v8"></benchmark-speeds>
+            <a href="./benchmarks/performance.html#octane">All Octane and npm results →</a>
+          </article>
+          <article>
+            <h3>Micro benchmarks</h3>
+            <p>Small programs that each test one thing, such as sorting an array or splitting a text.</p>
+            <benchmark-speeds series="small" view="median"></benchmark-speeds>
+            <a href="./benchmarks/performance.html#small-programs">All micro benchmarks →</a>
+          </article>
+          <article>
+            <h3>In Wasmtime, without a JavaScript engine</h3>
+            <p>
+              Four small programs as an edge server runs them. A cold run here starts a fresh instance of a module that
+              is already compiled.
             </p>
-            <div class="conformance-diagrams bench-metric-row">
-              <div
-                class="diagram-panel"
-                data-benchmark-src="./benchmarks/results/wasm-host-wasmtime-module-size-per-test.json"
-              >
-                <perf-benchmark-chart
-                  src="./benchmarks/results/wasm-host-wasmtime-module-size-per-test.json"
-                  benchmark="fib"
-                  mode="absolute-lower-better"
-                  title="Fibonacci loop"
-                  baseline-label="JS"
-                  show-delta
-                  delta-kind="factor"
-                ></perf-benchmark-chart>
-              </div>
-            </div>
-          </div>
+            <benchmark-speeds series="wasmtime" view="median"></benchmark-speeds>
+            <a href="./benchmarks/performance.html#wasmtime">All Wasmtime results →</a>
+          </article>
         </div>
 
-        <div class="bench-fullpage-link" style="margin-top: 2rem; text-align: center">
-          <a class="btn-outline" href="./benchmarks/performance.html">Full performance benchmarks &amp; trends →</a>
+        <div class="bench-fullpage-link">
+          <a class="btn-outline" href="./benchmarks/performance.html">All benchmarks and trends →</a>
         </div>
       </section>
 
@@ -4217,7 +3842,7 @@ export function run() {
 
     <script type="module" src="./components/site-nav.js"></script>
     <script type="module" src="./components/t262-charts.js"></script>
-    <script type="module" src="./components/perf-benchmark-chart.js"></script>
+    <script type="module" src="./components/benchmark-speeds.js"></script>
     <script src="./components/trend-chart.js"></script>
     <script type="module" src="./components/t262-conformance-trend.js"></script>
 
@@ -4877,7 +4502,7 @@ export function run() {
 
         const overall = normalizeSummary(report.summary);
         const strict = normalizeSummary(report.strict_summary);
-        const withProposals = normalizeSummary(report.full_summary);
+        const allTests = normalizeSummary(report.full_summary);
         // The run measures strict mode for the whole corpus only; an edition's
         // strict figure is scaled by the ratio of the two.
         const strictShare = (summary) => {
@@ -4890,11 +4515,11 @@ export function run() {
           return { ...scaled, total: scaled.pass + scaled.fail + scaled.ce + scaled.skip };
         };
 
-        const summaryAt = ({ scope, scopeMap }) => {
+        const summaryAt = ({ scope, scopeMap, captionMain }) => {
           if (scope === "overall") return [strictToggle.checked ? strict : overall, "ECMAScript"];
           const [summary, caption] =
             scope === "overall+proposal"
-              ? [withProposals, "ECMAScript + proposals"]
+              ? [allTests, captionMain]
               : [normalizeSummary(scopeMap.get(scope).summary), scopeMap.get(scope).captionMain];
           return [strictToggle.checked ? strictShare(summary) : summary, caption];
         };
@@ -4922,7 +4547,7 @@ export function run() {
           const known = incomingEdition === "overall+proposal" || detail.scopeMap?.has(incomingEdition);
           if (known && incomingEdition !== detail.scope) editionTimeline.value = incomingEdition;
         });
-        editionTimeline.toggleAttribute("show-proposals", withProposals.total !== overall.total);
+        editionTimeline.toggleAttribute("show-all-stop", allTests.total !== overall.total);
         if (report.timestamp) editionTimeline.setAttribute("reference-timestamp", report.timestamp);
         loadTimeline();
       })();

@@ -16,6 +16,10 @@ sprint: current
 parent: 8837
 related: [8977, 9115, 9151, 9313, 9412]
 assignee: "ttraenkler/claude-octane"
+loc-budget-allow:
+  # 2026-12-25: the mark is a field of `if` and `if.stmt` and goes through their two emitters; both live in these files.
+  - src/ir/builder.ts
+  - src/ir/core/nodes.ts
 ---
 
 # Rare arms branch on a null

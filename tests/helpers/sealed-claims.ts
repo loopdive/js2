@@ -11,6 +11,7 @@ import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
 import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
+import { constructorCode } from "../../src/ir/classes/sealed-classes.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
 import { isInside } from "../../src/ir/analysis/loop-shape.ts";
@@ -63,8 +64,13 @@ const isStoreOnly = (node: ts.Node): boolean =>
   node.parent.left === node &&
   node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
-const isConstructor = (node: ts.Node): node is ts.FunctionDeclaration | ts.FunctionExpression =>
-  (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.body !== undefined;
+type CheckedCode = ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration | ts.ConstructorDeclaration;
+/** (#9425) A method of an object literal can run `super`, and its text alone is no code, so only a class's are checked. */
+const isChecked = (node: ts.Node): node is CheckedCode =>
+  (ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ((ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) && ts.isClassLike(node.parent))) &&
+  node.body !== undefined;
 
 const keyOf = (node: ts.AccessExpression): string =>
   ts.isPropertyAccessExpression(node) ? node.name.text : (node.argumentExpression as ts.StringLiteral).text;
@@ -79,7 +85,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const { contexts, functions } = known.flow;
   const isReached = (fn: ts.Node): boolean => contexts.each(fn, () => functions.isReached(fn)).some(Boolean);
   const constructorAt = (node: ts.Node, context: Context | undefined): SealedConstructor | undefined =>
-    facts.constructors.find((each) => each.layout.declaration === node && each.context === context);
+    facts.constructors.find((each) => constructorCode(each.layout.declaration) === node && each.context === context);
   const constructorOf = new Map(facts.constructors.map((each) => [each.layout, each]));
   const wrong = new Set<string>();
   const made = new Map<object, SealedConstructor>();
@@ -208,7 +214,10 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       const maker = constructorAt(node, context);
       // Behind `super(…)` it runs on the object of a class, and an object that is made to be a prototype has no struct.
       const isHeir = running.length > 0 && !facts.constructions.has(running.at(-1)!);
-      if (target && maker && !isHeir && !/^class\b/.test(String(target))) {
+      const isOwn = ts.isConstructorDeclaration(node)
+        ? String(target).includes(`__check.entered(${index},`)
+        : !/^class\b/.test(String(target));
+      if (target && maker && !isHeir && isOwn) {
         made.set(self, maker);
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
@@ -292,7 +301,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       mark(node, node, "literal");
     else if (ts.isCallExpression(node) && (hasContext.has(node) || views.some(({ calls }) => calls.has(node))))
       mark(node, node, "returned", callingAt(node));
-    else if (isConstructor(node)) {
+    else if (isChecked(node)) {
       const directives = node.body!.statements.filter(
         (each) => ts.isExpressionStatement(each) && ts.isStringLiteral(each.expression),
       );
@@ -311,7 +320,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
   const hasContext = new Set<ts.Node>();
   const callingAt = (node: ts.Node): string => (hasContext.has(node) ? `__check.calling(${nodes.length}),` : "");
   const findContexts = (node: ts.Node): void => {
-    if (isConstructor(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
+    if (isChecked(node)) for (const { call } of contextsOf(node)) hasContext.add(call);
     ts.forEachChild(node, findContexts);
   };
   findContexts(entryFile);
