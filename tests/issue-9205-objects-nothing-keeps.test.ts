@@ -177,6 +177,13 @@ describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
       "var m = new Map(); function make() { m.set(1, new D(1, 2)); } function test() { make(); other(); other(); return sum(m.get(1)); }",
     ],
     [
+      "the `super` of a computed key in an arrow function",
+      `var B = { s() { return this.a; } };
+       D.prototype = { __proto__: B, later() { return () => { var o = { [super.s()]() {} }; return +Object.keys(o)[0]; }; } };
+       function make() { var d = new D(1, 2); var f = d.later(); return f; }
+       function test() { var f = make(); other(); other(); return f(); }`,
+    ],
+    [
       "a prototype",
       "function make() { return Object.create(new D(1, 2)); } function test() { var o = make(); other(); other(); return sum(o); }",
     ],
@@ -232,6 +239,10 @@ describe("#9205 instances that nothing keeps", { timeout: 120_000 }, () => {
     [
       "an argument",
       "function* steps() { yield sum(new D(1, 2), yield 1); } function test() { return steps().next().value; }",
+    ],
+    [
+      "an argument in a computed key",
+      "function* steps() { yield { [sum(new D(1, 2), yield 1)]() {} }; } function test() { return steps().next().value; }",
     ],
     ["a value", "function* steps() { yield new D(1, 2); } function test() { return sum(steps().next().value); }"],
     [

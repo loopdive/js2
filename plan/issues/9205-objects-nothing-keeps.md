@@ -1,7 +1,8 @@
 ---
 id: 9205
 title: "Reuse the memory of objects that nothing keeps, proven ahead of time"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-25
 updated: 2026-12-25
 priority: high
@@ -68,6 +69,8 @@ An agent with fresh context found, all fixed:
 - A wrong answer. In sloppy code `arguments` shows what a parameter holds, so `d = new D()` on a parameter outlives the
   function where its `arguments` do. The proof looked only at the values that calls pass. Three tests.
 - A wrong proof that nothing could reach yet: `super.x` in an arrow function keeps `this` without spelling it.
+- The same `super` in a computed key: the key of a method runs with the code around the method. Three helpers had that
+  wrong and share `codeAround` now.
 - Each `return` had the whole code that gives memory back: 181 instead of 43 kB for 120 instances and 120 returns. Now
   all of them lead to one place.
 

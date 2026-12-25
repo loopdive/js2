@@ -12,7 +12,7 @@ import type { KnownTypes } from "./known-types.js";
 import { join, type Known, objectsOf } from "./known.js";
 import type { AbstractObject } from "./objects.js";
 import { type Binding, isBinding, isFunction } from "./source-index.js";
-import { runsApart } from "./start-up.js";
+import { codeAround } from "./start-up.js";
 
 const { SyntaxKind } = api;
 
@@ -74,7 +74,8 @@ export function temporaries(known: KnownTypes, instances: Iterable<AbstractObjec
 
 /** What `this` is at `node`, over all calls. The fields of a class get theirs from the class. */
 function selfAt(node: ts.Node, { flow }: KnownTypes): Known {
-  const code = api.findAncestor(node, (at) => runsApart(at) && !api.isArrowFunction(at))!;
+  let code = codeAround(node)!;
+  while (api.isArrowFunction(code)) code = codeAround(code)!;
   const owner = api.isFunctionLike(code) ? code : code.parent;
   return join(...flow.contexts.each(owner, () => flow.functions.activation(owner).self));
 }
@@ -174,9 +175,6 @@ class Uses {
     return isConfined;
   }
 }
-
-/** The function, or the initializer in a class, that `node` runs in. */
-const codeAround = (node: ts.Node): ts.Node | undefined => api.findAncestor(node.parent, runsApart);
 
 const mentionsArguments = (code: ts.Node): boolean => mentions(code, ({ text }) => text === "arguments");
 
