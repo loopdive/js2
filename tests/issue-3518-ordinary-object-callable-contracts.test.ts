@@ -36,7 +36,7 @@ const CONTRACTS = [
   // Error.prototype.toString; a built-in function object by its selector
   ["js.object.has-brand", [REF, { kind: "val", val: { kind: "i32" } }], [BOOL]],
   ["js.object.create-error", [REF, { kind: "val", val: { kind: "i32" } }], [REF]],
-  ["js.object.error-to-string", [REF], [REF]],
+  ["js.object.error-to-string", [REF, REF], [REF]],
   ["js.object.intrinsic", [{ kind: "val", val: { kind: "i32" } }], [REF]],
   // (#7354 C2) OrdinaryHasInstance's prototype-chain walk
   ["js.object.inherits", [REF, REF], [BOOL]],
