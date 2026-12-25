@@ -8,6 +8,8 @@
  *   insertion ends its statement (§12.10.1, §14.5). TypeScript parses a declaration that goes on after the break.
  * - An `in` inside the brackets of an array or a pattern in the head of a `for` (`for ([x = "a" in o] of y)`): an element
  *   is an AssignmentExpression[+In] (§13.2.4, §14.3.3). TypeScript keeps the head's own ban on `in` there.
+ * - (#9251) A constructed `import.meta` (`new import.meta(…)`, `new import.meta.C(…)`), a MemberExpression (§13.3).
+ *   TypeScript expects another expression after the `new`.
  */
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
@@ -38,9 +40,39 @@ const inOperator = (start: number): StandIn => ({
     Object.assign(node, { kind: ts.SyntaxKind.InKeyword }) !== undefined,
 });
 
+/** Its restored node makes the file the Module that the stand-in hides. */
+const importMeta = (start: number, text: string): StandIn => ({
+  start,
+  text: "$".repeat(text.length),
+  restore: (node) => {
+    if (!ts.isIdentifier(node)) return false;
+    const { pos, flags, parent } = node;
+    const meta = Object.assign(importMetaNode(start, text), { pos, flags, parent });
+    const [slot] = Object.entries(parent).find(([, value]) => value === node)!;
+    Object.assign(parent, { [slot]: meta });
+    const source = node.getSourceFile() as ts.SourceFile & { readonly externalModuleIndicator?: unknown };
+    Object.assign(source, {
+      externalModuleIndicator: source.externalModuleIndicator ?? meta,
+      flags: source.flags | IMPORT_META_FLAG,
+    });
+    return true;
+  },
+});
+
+/** The node of the `import.meta` that `text` spells at `start`. */
+function importMetaNode(start: number, text: string): ts.Expression {
+  const file = ts.createSourceFile("m.js", " ".repeat(start) + text, ts.ScriptTarget.Latest, true);
+  return (file.statements[0] as ts.ExpressionStatement).expression;
+}
+
 const LET_BEFORE_BREAK = /\blet[^\S\r\n]*(?:[\r\n\u2028\u2029]|\/[/*])/;
 /** TypeScript's "',' expected", its answer to an `in` it does not read. */
 const EXPECTED = 1005;
+/** TypeScript's "Expression expected". */
+const EXPRESSION_EXPECTED = 1109;
+/** `NodeFlags.PossiblyContainsImportMeta`, which `ts` does not declare: the checker asks it for a file that holds one. */
+const IMPORT_META_FLAG = 1 << 23;
+const IMPORT_META = /^import\s*\.\s*meta\b/;
 
 /** `parseNewerLetters`, with the misread places as the language reads them. */
 export function parseMisreadSyntax(...args: Parameters<typeof ts.createSourceFile>): ts.SourceFile {
@@ -69,19 +101,32 @@ function restoreNodes(source: ts.SourceFile, standIns: ReadonlyMap<number, Stand
 function misread(source: ts.SourceFile): StandIn | undefined {
   const operator = misreadIn(source);
   if (operator !== undefined) return inOperator(operator);
+  const meta = misreadImportMeta(source);
+  if (meta) return meta;
   const name = LET_BEFORE_BREAK.test(source.text) ? misreadLet(source, source) : undefined;
   return name === undefined ? undefined : letName(name);
 }
 
+const parseDiagnosticsOf = (source: ts.SourceFile): readonly ts.Diagnostic[] =>
+  (source as { readonly parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+
 /** Where the first misread `in` starts. */
 function misreadIn(source: ts.SourceFile): number | undefined {
-  const { parseDiagnostics } = source as { readonly parseDiagnostics?: readonly ts.Diagnostic[] };
-  return parseDiagnostics?.find(
+  return parseDiagnosticsOf(source).find(
     ({ code, start }) =>
       code === EXPECTED &&
       /^in\b/.test(source.text.slice(start, start! + 3)) &&
       inBrackets(source, start!, source.text),
   )?.start;
+}
+
+/** The first `import.meta` that TypeScript does not read as an expression. */
+function misreadImportMeta(source: ts.SourceFile): StandIn | undefined {
+  for (const { code, start } of parseDiagnosticsOf(source)) {
+    const [text] = (code === EXPRESSION_EXPECTED && IMPORT_META.exec(source.text.slice(start))) || [];
+    if (text) return importMeta(start!, text);
+  }
+  return undefined;
 }
 
 /** Whether an array or a pattern below `node` holds `position`, or ends right before it without its closing bracket. */

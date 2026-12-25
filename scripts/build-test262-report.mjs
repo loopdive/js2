@@ -1029,6 +1029,8 @@ async function main() {
     ["standard", createCounts()],
     ["annex_b", createCounts()],
     ["proposal", createCounts()],
+    ["staging", createCounts()],
+    ["intl", createCounts()],
   ]);
   const rootCauseRecords = [];
   // #2096: capture the oracle_version stamped on the result rows so the
@@ -1212,8 +1214,8 @@ async function main() {
 
   // #106 — split totals by ECMAScript-current-standard vs proposals.
   // The headline `summary` already tracks current-standard tests only
-  // (~43k = standard + annex_b); proposals (~5k) are excluded and
-  // surfaced separately via `full_summary` and `scope_summaries.proposal`.
+  // (standard + annex_b); proposals, staging and ECMA-402 are surfaced
+  // separately via `full_summary` and their `scope_summaries` entries.
   // Add a `summary.by_category` map so clients (statusline, landing-page
   // toggle) can read both numbers from a single field without reaching
   // into multiple top-level objects.
@@ -1258,8 +1260,10 @@ async function main() {
         standard: { ...standardSummary, label: "ECMAScript current standard" },
         annex_b: { ...annexBSummary, label: "Annex B (legacy web compat)" },
         proposal: { ...proposalSummary, label: "TC39 proposals" },
+        staging: { ...buildSummary(scopeCounts.get("staging"), target), label: "test262 staging" },
+        intl: { ...buildSummary(scopeCounts.get("intl"), target), label: "ECMA-402 (Intl)" },
         official: { ...officialSummaryBuilt, label: "standard + annex_b (default)" },
-        full: { ...fullSummaryBuilt, label: "standard + annex_b + proposals" },
+        full: { ...fullSummaryBuilt, label: "all of test262" },
       },
     },
     official_summary: officialSummaryBuilt,

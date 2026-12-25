@@ -44,7 +44,7 @@
   {
     "name": "AOT compiled",
     "path": "array-sum",
-    "value": 354,
+    "value": 380,
     "label": "0.4 kB",
     "jsUs": 143
   },
@@ -65,7 +65,7 @@
   {
     "name": "AOT compiled",
     "path": "string-hash",
-    "value": 519,
+    "value": 532,
     "label": "0.5 kB",
     "jsUs": 238
   },

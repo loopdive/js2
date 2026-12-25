@@ -315,6 +315,7 @@ export function fillNativeStringOutputResources(
     strDataTypeIdx: l.nativeStrDataTypeIdx,
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
+    hashedStrTypeIdx: l.hashedStrTypeIdx,
   };
   const literal = (): NeutralInstr[] => {
     const binding = requireNativeStringLiteral(tx, strings, "undefined");
