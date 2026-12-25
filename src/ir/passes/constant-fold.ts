@@ -29,6 +29,8 @@
 // `raw.wasm` is opaque — CF never rewrites it and never reads through it.
 
 import {
+  forEachInstrDeep,
+  directUses,
   type IrBinop,
   type IrBlock,
   type IrConst,
@@ -48,7 +50,9 @@ import {
   mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
+import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { isWordOperator } from "../analysis/operator-ranges.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
@@ -84,6 +88,25 @@ export function constantFold(
   // The result of each `if` that is gone → the value of the arm it takes.
   const taken = new Map<IrValueId, IrValueId>();
 
+  let useCounts: ReadonlyMap<IrValueId, number> | undefined;
+  /**
+   * Whether nothing behind a branch reads what `arm` defines, where the branch itself reads `result`. Code that only
+   * `arm` leads to may do that, as long as the other arm leaves (#9053).
+   */
+  const isClosed = (arm: readonly IrInstr[], result: IrValueId | undefined): boolean => {
+    useCounts ??= useCountsOf(fn);
+    const defined: IrValueId[] = [];
+    const inside = new Map<IrValueId, number>();
+    const count = (value: IrValueId): unknown => inside.set(value, (inside.get(value) ?? 0) + 1);
+    if (result !== undefined) count(result);
+    for (const root of arm)
+      forEachInstrDeep(root, (instr) => {
+        if (instr.result !== null) defined.push(instr.result);
+        directUses(instr).forEach(count);
+      });
+    return defined.every((value) => (inside.get(value) ?? 0) >= (useCounts!.get(value) ?? 0));
+  };
+
   // Fold one instr, recording the constant it is or becomes, and recursively folding inside its nested buffers (#1925).
   const foldInstr = (instr: IrInstr): IrInstr | readonly IrInstr[] => {
     const folded = tryFoldInstr(instr, constDefs, stringDefs);
@@ -91,7 +114,7 @@ export function constantFold(
     record(folded);
     const isBranch = decidedBranches === "take-arm" && (folded.kind === "if" || folded.kind === "if.stmt");
     const branch = isBranch ? decidedBranch(folded, constDefs) : undefined;
-    if (!branch) return mapNestedBuffers(folded, foldBuffer);
+    if (!branch || !isClosed(branch.dropped, branch.droppedValue)) return mapNestedBuffers(folded, foldBuffer);
     for (const dropped of branch.dropped) retireAllocsIn(dropped, registry);
     const arm = flatMapArray(branch.arm, foldInstr);
     if (branch.value !== undefined) taken.set(folded.result!, taken.get(branch.value) ?? branch.value);
@@ -137,26 +160,35 @@ function tryFoldInstr(
   constDefs: ReadonlyMap<IrValueId, IrConst>,
   stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
 ): IrInstr {
-  if (instr.kind === "binary") return tryFoldBinary(instr, constDefs);
-  if (instr.kind === "unary") return tryFoldUnary(instr, constDefs);
+  if (instr.kind === "binary" || instr.kind === "unary") {
+    const value = foldOperator(instr, (operand) => constDefs.get(operand));
+    return value
+      ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site }
+      : instr;
+  }
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
   return instr;
 }
 
-function tryFoldBinary(instr: IrInstrBinary, constDefs: ReadonlyMap<IrValueId, IrConst>): IrInstr {
-  const l = constDefs.get(instr.lhs);
-  const r = constDefs.get(instr.rhs);
-  if (!l || !r) return instr;
-  const folded = foldBinary(instr.op, l, r, instr.resultType);
-  if (!folded) return instr;
-  return {
-    kind: "const",
-    value: folded,
-    result: instr.result,
-    resultType: instr.resultType,
-    site: instr.site,
-  };
+/** What `operator` answers, where its constant operands decide it. */
+export function foldOperator(
+  operator: IrInstrBinary | IrInstrUnary,
+  constantOf: (operand: IrValueId) => IrConst | undefined,
+): IrConst | null {
+  if (operator.kind === "unary") {
+    const operand = constantOf(operator.rand);
+    return operand ? foldUnary(operator.op, operand) : null;
+  }
+  const { op, lhs, rhs, resultType } = operator;
+  const [left, right] = [constantOf(lhs), constantOf(rhs)];
+  // With NaN, arithmetic and comparisons of f64 answer the same whatever the other operand is.
+  const nan = isWordOperator(op) ? undefined : [left, right].find(isNaNConstant);
+  const [l, r] = [left ?? nan, right ?? nan];
+  return l && r ? foldBinary(op, l, r, resultType) : null;
 }
+
+const isNaNConstant = (constant: IrConst | undefined): boolean =>
+  constant?.kind === "f64" && Number.isNaN(constant.value);
 
 function tryFoldStringConcat(
   instr: IrInstrStringConcat,
@@ -178,20 +210,6 @@ function tryFoldStringConcat(
   };
 }
 
-function tryFoldUnary(instr: IrInstrUnary, constDefs: ReadonlyMap<IrValueId, IrConst>): IrInstr {
-  const o = constDefs.get(instr.rand);
-  if (!o) return instr;
-  const folded = foldUnary(instr.op, o);
-  if (!folded) return instr;
-  return {
-    kind: "const",
-    value: folded,
-    result: instr.result,
-    resultType: instr.resultType,
-    site: instr.site,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Branch and terminator folding
 // ---------------------------------------------------------------------------
@@ -205,8 +223,9 @@ function decidedBranch(branch: IrInstrIf | IrInstrIfStmt, constDefs: ReadonlyMap
   if (truthy === null) return undefined;
   const [arm, dropped] = truthy ? [branch.then, branch.else] : [branch.else, branch.then];
   if (arm.length > 0 && JUMPS.has(arm.at(-1)!.kind)) return undefined;
-  const value = branch.kind === "if" ? (truthy ? branch.thenValue : branch.elseValue) : undefined;
-  return { arm, dropped, value };
+  if (branch.kind === "if.stmt") return { arm, dropped };
+  const [value, droppedValue] = truthy ? [branch.thenValue, branch.elseValue] : [branch.elseValue, branch.thenValue];
+  return { arm, dropped, value, droppedValue };
 }
 
 function tryFoldTerminator(t: IrTerminator, constDefs: ReadonlyMap<IrValueId, IrConst>): IrTerminator {

@@ -65,9 +65,11 @@ const varargsMethods = [];`,
   "lib/events.js": "exports.once = async (emitter) => { emitter.once(); };",
   "lib/timers.js": "exports.later = () => queueMicrotask(() => internalBinding('timers'));",
   "lib/cluster.js": "module.exports = require(`internal/cluster/${process.env.NODE_UNIQUE_ID}`);",
-  "lib/punycode.js": "process.emitWarning('deprecated');",
+  "lib/punycode.js": "process.binding('deprecated');",
   "lib/wasi.js": "if (process.version !== undefined) exports.WASI = class {};",
   "lib/util.js": "exports.inspector = () => process.features.inspector;",
+  "lib/internal/util/comparisons.js": "",
+  "lib/internal/process/warning.js": "",
 };
 
 const observed = { missingModules: [], conditionalModules: [], unverified: [] };

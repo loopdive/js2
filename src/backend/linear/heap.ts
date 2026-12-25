@@ -7,7 +7,6 @@
 // that kind takes its block from. The list goes through the count of the header, which nothing reads in a record.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import type { FreeRecords } from "./free-records.js";
@@ -111,9 +110,10 @@ export class Heap {
 
   /** `[length] -> [address]`: every element is its type's default. */
   sequence(type: number): number {
-    if (!this.#types.isValue(this.#types.defaultElement(type))) return this.zeroed(type);
+    const element = this.#types.defaultElement(type);
+    if (!this.#types.isValue(element) || this.#types.encoding.nil === 0n) return this.zeroed(type);
     return this.#sink.helper(`__new_nulls_${type}`, [I32], [I32], [], () => [
-      i64(JS_NULL),
+      i64(this.#types.encoding.nil),
       get(0),
       call(this.filled(type)),
     ]);
@@ -134,7 +134,7 @@ export class Heap {
     ]);
   }
 
-  /** `[length] -> [address]`: every element is zero, which a `JSValue` never is. */
+  /** `[length] -> [address]`: every element is zero. */
   zeroed(type: number): number {
     const [length, address] = [0, 1];
     return this.#sink.helper(`__new_${type}`, [I32], [I32], [I32], () => {

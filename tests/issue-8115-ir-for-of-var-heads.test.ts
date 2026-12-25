@@ -5,8 +5,8 @@
 // undefined environment is a PutValue): a closure made in the body sees the last value, code after the loop reads it,
 // and a `var` that shares a parameter's name writes the parameter. Each compile takes seconds, so sub-checks are
 // batched.
-import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -81,12 +81,8 @@ var out = r.join("|");`),
 );
 
 it(
-  "a var head over a typed iterable, whose loop binds a slot of its own, is refused by name",
-  async () => {
-    expect(await refusal(`var n = 1; for (var s of n) {} var out = s;`, runnerOptions())).toContain(
-      "for-of over f64 with a var head",
-    );
-  },
+  "a var head over a Number is a TypeError",
+  async () => agrees(`var out; function f(n) { try { for (var s of n) {} } catch (e) { return e.name; } } out = f(1);`),
   SLOW,
 );
 

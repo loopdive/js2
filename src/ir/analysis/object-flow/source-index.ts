@@ -138,10 +138,11 @@ export function isStoredByTopStatement(variable: ts.VariableDeclaration): boolea
   );
 }
 
-function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean) {
+function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: boolean, isAudit = false) {
   const { ambiguous, ...index } = collect(source, checker, isScript);
   /** Code can reach a name, or run a function, that the file does not spell out there. */
-  const isDynamic = hasDynamicScope(source) || (isScript && sourceRunsDynamicCode(source)) || index.readsCaller;
+  const isDynamic =
+    hasDynamicScope(source) || (isScript && !isAudit && sourceRunsDynamicCode(source)) || index.readsCaller;
 
   /** Why code that does not spell the name may read or write it, if it may. */
   const hiddenName = (declaration: ts.Declaration): string | undefined => {
@@ -175,15 +176,16 @@ function indexSource(source: ts.SourceFile, checker: ts.TypeChecker, isScript: b
   return { ...index, isAtTop, isGlobalProperty, isDynamic, hiddenName, startsUndefined };
 }
 
-/** (#9165) The same for all files of a program. */
+/** (#9165) The same for all files of a program. With `isAudit`, code that a text gives is reported by itself, and does not count. */
 export function indexSources(
   entry: ts.SourceFile,
   checker: ts.TypeChecker,
   isScript: boolean,
   modules: ProgramModules,
+  isAudit = false,
 ) {
   const { sources, isEntryLast } = modules;
-  const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript)]));
+  const bySource = new Map([...sources].map((source) => [source, indexSource(source, checker, isScript, isAudit)]));
   const all = [...bySource.values()];
   const indexOf = (node: ts.Node) => bySource.get(node.getSourceFile())!;
   const isOfEntry = (declaration: ts.Declaration): boolean => declaration.getSourceFile() === entry;

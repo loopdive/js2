@@ -32,11 +32,11 @@ lost at its first method call.
 
 | Module | Change |
 |---|---|
-| `sloppy-receiver-prologue.ts` | new: gives both steps of the sloppy prologue one function, `__sloppy_receiver`. Every recognizer then sees the three instructions of strict code, and only `bindsReceiver` knows that there are two functions |
+| `sloppy-receiver-prologue.ts` | new: gives both steps of the sloppy prologue one function, `__sloppy_receiver`. Every recognizer then sees the three instructions of strict code, and only `receiverPrologue` knows that there are two functions |
 | `record-site-access.ts` | new: a named read or write first tries the slots that the constructors of the module give the key (one key comparison), then the cache of the site, then the original call |
 | `record-site-cache.ts` | new: what a site remembers. For a record: its shape, and the slot of an own key or the live cell of an inherited one, with the identity and insertion count of each prototype passed on the way (at most two). For an object in a module variable (`Direction.FORWARD`, `Strength.weaker`, a script variable): the object and its own cell |
 | `global-locals.ts` | new: which locals hold a global, proved by dominance or as a hint |
-| `compact-record-sites.ts` | the prologue check folds into `savedReceiver`. In a module with site caches any constructor of at most `RECORD_WIDTH` fixed fields qualifies, also with fewer than three, and one that is no module variable |
+| `compact-record-sites.ts` | the prologue check folds into `receiverPrologue`. In a module with site caches any constructor of at most `RECORD_WIDTH` fixed fields qualifies, also with fewer than three, and one that is no module variable |
 | `record-shadowing.ts` | new: an assignment that shadows an inherited data property appends to the record (`node.left = x` with `Node.prototype.left = null`) instead of leaving it |
 | `compact-records.ts` | a grouped copy (`this.a = this.b`) leaves a record as it is |
 | `src/ir/program/dynamic-member-access.ts` | a named read of a value that is an object or a function (`this` of sloppy code) is one Get. It was the same Get twice, behind a test of the kind |

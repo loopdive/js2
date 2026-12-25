@@ -1,9 +1,10 @@
 ---
 id: 9150
 title: "Instances of classes are structs with typed fields, and their methods direct calls"
-status: in-progress
+status: done
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -66,3 +67,10 @@ the engine, but for two whose text conversion of an ordinary object traps on the
 A review with fresh context (75 written programs, 28 random ones) found one wrong answer, `this` inside the arguments of
 `super(…)`, fixed with a test, and points on structure: two copies of "gives no value", two of "can take a direct call",
 and a class question outside the two modules. All are applied.
+
+## After the merge with main (2026-12-25)
+
+The Octane modules (richards, deltablue, raytrace) are identical to the byte with and without this change: they have no
+`class`. `tests/issue-9025-class-instance-records.test.ts` checks the general path for classes, which its program no
+longer took; it now spells `caller`, of which the analysis says nothing. `tests/issue-8839-type-view.test.ts` expected
+the types from before 9099.

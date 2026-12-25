@@ -50,6 +50,8 @@ unchanged; WasmGC output byte-identical; memory and time measured before and aft
 
 ## Result
 
+- The same on 2026-12-25 with `claude/initialized-names` at 0b813c2ff7 merged: 6,361,632 to 6,059,840 bytes (4.7 % less),
+  median time 34.3 and 34.2 ms.
 - Acorn parsing its own 230 kB, linear memory, one call: 6,919,400 to 6,619,048 bytes (4.3 % less). Time: 77.0 and
   78.5 ms (median of 100 interleaved runs, minimum 74.2 and 74.5), which is no difference. 23 of 23 syntax trees exact.
 - As ordinary objects the `DestructuringErrors` took 0.51 MB, 8 %. As records they take 0.30 MB, and all of

@@ -3,12 +3,21 @@
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import type { WasmModule } from "../src/ir/types.js";
+import { internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
+import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
+import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
+import { specializeNumberRegions } from "../src/backend/wasmgc/program/number-regions.js";
+import { type ValType, type WasmModule } from "../src/ir/types.js";
+import { buildBoxNumberBody, buildBoxNumberLocals } from "../src/runtime/wasmgc/values/number-bodies.js";
+import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
-// Only this version reads a property on several primitive receiver types.
+// (#9025) Every read off an unknown value shares its base selector. Only this version runs its primitive arms.
 const receivers = `
 function read(v) { return v.marker; }
 Number.prototype.marker = 1; String.prototype.marker = 2;
@@ -84,7 +93,7 @@ function instrument(captured: WasmModule) {
   return new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
 }
 
-it("preserves numeric results, coercion order and throws with and without property-read normalization", async () => {
+it("preserves numeric results, coercion order and throws with and without reads off primitives", async () => {
   const names = cases.map((_, i) => "row" + i);
   const driver =
     `import { ${names.join(", ")} } from "./scanner.mjs";\n` +
@@ -114,7 +123,7 @@ it("preserves numeric results, coercion order and throws with and without proper
       expect(WebAssembly.Module.imports(binary)).toEqual([]);
       const captured = spy.mock.calls.at(-1)?.[0];
       if (!captured) throw new Error("Missing Prepared emission");
-      expect(captured.functions.some((fn) => fn.name === "__property_read_base")).toBe(withReads);
+      expect(captured.functions.some((fn) => fn.name === "__property_read_base")).toBe(true);
       const counted = instrument(captured);
       for (const [i, expression] of cases.entries()) {
         const expected: unknown = runInNewContext('"use strict";\n' + source + "\n(function() {" + bodies[i] + "})();");
@@ -134,3 +143,182 @@ it("preserves numeric results, coercion order and throws with and without proper
     spy.mockRestore();
   }
 }, 180_000);
+
+function numberBoxFixture() {
+  const base = neutralModule();
+  const i32: ValType = { kind: "i32" };
+  const f64: ValType = { kind: "f64" };
+  const ext: ValType = { kind: "externref" };
+  base.types.push(
+    { kind: "struct", fields: [{ name: "value", type: f64, mutable: false }] },
+    { kind: "func", params: [f64], results: [ext] },
+    { kind: "func", params: [ext], results: [f64] },
+    { kind: "func", params: [ext], results: [i32] },
+    { kind: "func", params: [i32], results: [f64] },
+  );
+  const input = { op: "local.get", index: 0 } as const;
+  const isSmall = [input, { op: "value.to_object" }, { op: "object.is", type: SMALL_INTEGER }] as const;
+  base.functions.push(
+    {
+      name: "box",
+      typeIdx: 1,
+      exported: false,
+      locals: buildBoxNumberLocals(),
+      body: buildBoxNumberBody(0),
+    },
+    {
+      name: "unbox",
+      typeIdx: 2,
+      exported: false,
+      locals: [],
+      body: [
+        ...isSmall,
+        {
+          op: "if",
+          blockType: { kind: "val", type: f64 },
+          then: [
+            input,
+            { op: "value.to_object" },
+            { op: "object.as", type: SMALL_INTEGER },
+            { op: "integer.unbox" },
+            { op: "f64.convert_i32_s" },
+          ],
+          else: [
+            input,
+            { op: "value.to_object" },
+            { op: "object.as", type: 0 },
+            { op: "record.get", type: 0, field: 0 },
+          ],
+        },
+      ],
+    },
+    {
+      name: "isNumber",
+      typeIdx: 3,
+      exported: false,
+      locals: [],
+      body: [...isSmall, input, { op: "value.to_object" }, { op: "object.is", type: 0 }, { op: "i32.or" }],
+    },
+  );
+  registerNumberSlots(base.types, { boxedNumber: 0, boxNumber: 0, unboxNumber: 1, isNumber: 2, primitiveTests: [] });
+  return { base, input, i32, f64 };
+}
+
+it("shares signed i32 boxing without changing unsigned conversion or Number values at the i31 bounds", () => {
+  const { base, input, i32 } = numberBoxFixture();
+  for (const [name, op] of [
+    ["first", "f64.convert_i32_s"],
+    ["second", "f64.convert_i32_s"],
+    ["unsigned", "f64.convert_i32_u"],
+  ] as const) {
+    base.exports.push({ name, desc: { kind: "func", index: base.functions.length } });
+    base.functions.push({
+      name,
+      typeIdx: 4,
+      exported: true,
+      locals: [],
+      body: [input, { op }, { op: "call", funcIdx: 0 }, { op: "call", funcIdx: 1 }],
+    });
+  }
+  const closed = internalGcCarriers(base);
+  const mod = projectClosedEqref(specializeNumberRegions(base, closed));
+  const helpers = mod.functions.filter(({ name }) => name === "__box_signed_i32");
+  expect(helpers).toHaveLength(1);
+  const helper = helpers[0]!;
+  const index = mod.functions.indexOf(helper);
+  const signature = indexPhysicalTypes(mod.types).entries[helper.typeIdx]?.definition;
+  expect(signature).toMatchObject({ kind: "func", params: [i32], results: [{ kind: "eqref" }] });
+  for (const f of mod.functions.slice(3, 5))
+    expect(f.body).toEqual([input, { op: "call", funcIdx: index }, { op: "call", funcIdx: 1 }]);
+  expect(mod.functions[5]?.body).toEqual(base.functions[5]?.body);
+  const arm = helper.body.find((op) => op.op === "if");
+  if (!arm) throw new Error("Missing i31 range guard");
+  arm.then.unshift(...counter(mod, "signedI31"));
+  arm.else!.unshift(...counter(mod, "signedDouble"));
+  const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
+  const { exports } = new WebAssembly.Instance(binary);
+  const first = exports.first as (x: number) => number;
+  const second = exports.second as (x: number) => number;
+  const unsigned = exports.unsigned as (x: number) => number;
+  const i31 = exports.signedI31 as WebAssembly.Global;
+  const double = exports.signedDouble as WebAssembly.Global;
+  for (const x of [-2147483648, -1073741825, -1073741824, -1, 0, 1073741823, 1073741824, 2147483647]) {
+    const expectedArm = x >= -1073741824 && x < 1073741824 ? i31 : double;
+    const before = Number(expectedArm.value);
+    expect(first(x)).toBe(x);
+    expect(second(x)).toBe(x);
+    expect(unsigned(x)).toBe(x >>> 0);
+    expect(Number(expectedArm.value)).toBe(before + 2);
+  }
+});
+
+it("uses the current local's dominating i32 range only where every possible value fits i31", () => {
+  const { base, input, f64 } = numberBoxFixture();
+  const num = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const empty = { kind: "empty" } as const;
+  const box = (unsigned = false): NeutralInstr[] => [
+    input,
+    { op: unsigned ? "f64.convert_i32_u" : "f64.convert_i32_s" },
+    { op: "call", funcIdx: 0 },
+    { op: "call", funcIdx: 1 },
+  ];
+  const branch = (test: NeutralInstr[], then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
+    ...test,
+    { op: "if", blockType: { kind: "val", type: f64 }, then, else: otherwise },
+  ];
+  const aboveAscii: NeutralInstr[] = [input, num(128), { op: "i32.ge_u" }];
+  const select = (small: NeutralInstr[]): NeutralInstr[] => branch(aboveAscii, box(), small);
+  const replace: NeutralInstr[] = [num(2147483647), { op: "local.set", index: 0 }];
+  const testArm = (ops: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body: ops });
+  const loop = (body: NeutralInstr[]): NeutralInstr => ({ op: "loop", blockType: empty, body });
+  const shared = box();
+  const subjects: Record<string, { body: NeutralInstr[]; direct: number }> = {
+    scanner: { body: select([testArm([num(0), { op: "br_if", depth: 0 }]), ...box()]), direct: 1 },
+    reversedNegated: {
+      body: branch([num(128), input, { op: "i32.gt_u" }, { op: "i32.eqz" }], box(), box()),
+      direct: 1,
+    },
+    signedJoin: {
+      body: branch(
+        [input, num(-1073741824), { op: "i32.ge_s" }],
+        branch([input, num(1073741823), { op: "i32.le_s" }], box(), box()),
+        box(),
+      ),
+      direct: 1,
+    },
+    equality: { body: branch([input, num(7), { op: "i32.ne" }], box(), box()), direct: 1 },
+    zero: { body: branch([input, { op: "i32.eqz" }], box(), box()), direct: 1 },
+    signBoundary: { body: branch([input, num(-2147483584), { op: "i32.lt_u" }], box(), box()), direct: 0 },
+    oneSignedBound: { body: branch([input, num(128), { op: "i32.lt_s" }], box(), box()), direct: 0 },
+    unsignedConversion: { body: select(box(true)), direct: 0 },
+    replacement: { body: select([...replace, ...box()]), direct: 0 },
+    joinWrite: { body: select([num(1), { op: "if", blockType: empty, then: replace }, ...box()]), direct: 0 },
+    branchBarrier: {
+      body: select([{ op: "f64.const", value: -99 }, num(0), { op: "br_if", depth: 0 }, { op: "drop" }, ...box()]),
+      direct: 0,
+    },
+    loopEntry: { body: select([loop([...box(), { op: "drop" }]), ...box()]), direct: 0 },
+    repeatedChild: { body: branch(aboveAscii, shared, shared), direct: 0 },
+  };
+  const start = base.functions.length;
+  for (const [name, { body }] of Object.entries(subjects)) {
+    base.exports.push({ name, desc: { kind: "func", index: base.functions.length } });
+    base.functions.push({ name, typeIdx: 4, exported: true, locals: [], body });
+  }
+  const closed = internalGcCarriers(base);
+  const optimized = projectClosedEqref(specializeNumberRegions(base, closed));
+  const baseline = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(base)))).exports;
+  const chosen = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(optimized)))).exports;
+  for (const [index, [name, { direct }]] of Object.entries(subjects).entries()) {
+    let count = 0;
+    walkInstructions(optimized.functions[start + index]!.body, (op) => {
+      if (op.op === "integer.box") count++;
+    });
+    expect(count, name).toBe(direct);
+    for (const x of [-2147483648, -1073741825, -1073741824, -1, 0, 7, 127, 128, 1073741823, 1073741824, 2147483647]) {
+      expect((chosen[name] as (x: number) => number)(x), name + " " + x).toBe(
+        (baseline[name] as (x: number) => number)(x),
+      );
+    }
+  }
+});

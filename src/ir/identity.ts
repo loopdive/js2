@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { strongComponents } from "../shared/contracts/strong-components.js";
 import type {
   IrSourceId,
   IrUnitId,
@@ -26,7 +27,13 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { isErasedField, isStaticElement, runsInitializer, type ClassPlacement } from "../shared/class-syntax.js";
+import {
+  isClassConstructor,
+  isErasedField,
+  isStaticElement,
+  runsInitializer,
+  type ClassPlacement,
+} from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
   canonicalIrIdentityNumber as canonicalNumber,
@@ -56,7 +63,7 @@ import {
 import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
 import type { RequestsModule } from "./modules/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
-import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
 import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
@@ -167,6 +174,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** (#8373) Sources that run before all others, besides what each of those depends on. */
+  readonly startupSources?: readonly ts.SourceFile[];
   /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`) by these requests, not by name. */
   readonly requestsModule?: RequestsModule;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
@@ -185,6 +194,11 @@ export interface BuildIrUnitInventoryOptions {
   readonly evaluatedClass?: (sourceFile: ts.SourceFile) => ts.ClassDeclaration | undefined;
   /** (#8894) The modules an `import()` may load: each has a module initializer, for its namespace object at least. */
   readonly importable?: ReadonlySet<ts.SourceFile>;
+  /**
+   * (#8710) The directory the source keys are under. It keeps the identities of a separately compiled library apart
+   * from those of a program with a file of the same name.
+   */
+  readonly sourceKeyRoot?: string;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -290,19 +304,9 @@ function pathParts(fileName: string): string[] {
 }
 
 function commonDirectoryLength(fileNames: readonly string[]): number {
-  if (fileNames.length === 0) return 0;
-  const directories = fileNames.map((name) => pathParts(name).slice(0, -1));
-  let length = directories[0]!.length;
-  for (const directory of directories.slice(1)) {
-    length = Math.min(length, directory.length);
-    for (let i = 0; i < length; i++) {
-      if (directories[0]![i] !== directory[i]) {
-        length = i;
-        break;
-      }
-    }
-  }
-  return length;
+  const [first = [], ...rest] = fileNames.map((name) => pathParts(name).slice(0, -1));
+  const differs = first.findIndex((part, index) => rest.some((directory) => directory[index] !== part));
+  return differs < 0 ? first.length : differs;
 }
 
 function minimalUniquePathSuffix(fileName: string, peers: readonly string[]): string {
@@ -336,7 +340,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
 
 function sourceKeys(
   sourceFiles: readonly ts.SourceFile[],
-  entry: ts.SourceFile | string | undefined,
+  { entrySource: entry, sourceKeyRoot }: BuildIrUnitInventoryOptions,
 ): { sourceFile: ts.SourceFile; kind: IrSourceKind; sourceKey: string }[] {
   const classified = sourceFiles.map((sourceFile) => ({ sourceFile, kind: sourceKind(sourceFile, entry) }));
   const projectNames = classified
@@ -352,7 +356,7 @@ function sourceKeys(
         : isSyntheticFileName(sourceFile.fileName)
           ? normalizePathKey(sourceFile.fileName)
           : parts.slice(commonLength).join("/") || parts.at(-1) || normalizePathKey(sourceFile.fileName);
-    return { sourceFile, kind, sourceKey };
+    return { sourceFile, kind, sourceKey: sourceKeyRoot ? `${sourceKeyRoot}/${sourceKey}` : sourceKey };
   });
   const byKey = new Map<string, string>();
   for (const { sourceFile, sourceKey } of keyed) {
@@ -461,44 +465,13 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const lexical = [...keyed].sort(compareSource);
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
-  const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
+  const first = (options.startupSources ?? []).map((file) => bySourceFile.get(file)!);
+  const before = (source: T) => (first.includes(source) ? [] : first);
+  const requested = (source: T) => [...before(source), ...sourceDependencies(source, byKey, bySourceFile, options)];
   if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
-  const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
-  const indices = new Map<T, number>();
-  const lowLinks = new Map<T, number>();
-  const stack: T[] = [];
-  const onStack = new Set<T>();
-  const components: T[][] = [];
-  let nextIndex = 0;
-
-  const connect = (source: T): void => {
-    const index = nextIndex++;
-    indices.set(source, index);
-    lowLinks.set(source, index);
-    stack.push(source);
-    onStack.add(source);
-
-    for (const dependency of edges.get(source) ?? []) {
-      if (!indices.has(dependency)) {
-        connect(dependency);
-        lowLinks.set(source, Math.min(lowLinks.get(source)!, lowLinks.get(dependency)!));
-      } else if (onStack.has(dependency)) {
-        lowLinks.set(source, Math.min(lowLinks.get(source)!, indices.get(dependency)!));
-      }
-    }
-
-    if (lowLinks.get(source) !== indices.get(source)) return;
-    const component: T[] = [];
-    for (;;) {
-      const member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-      if (member === source) break;
-    }
-    components.push(component.sort(compareSource));
-  };
-  for (const source of lexical) if (!indices.has(source)) connect(source);
-  return components.flat();
+  return strongComponents(lexical, (source) => [...requested(source)].sort(compareSource)).flatMap((circle) =>
+    circle.sort(compareSource),
+  );
 }
 
 /** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
@@ -742,14 +715,7 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isClassDeclaration(statement)) {
-        const result = this.processClass(
-          statement,
-          null,
-          null,
-          true,
-          this.compilerOrigin(statement),
-          startup !== undefined,
-        );
+        const result = this.processClass(statement, null, null, true, this.compilerOrigin(statement));
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
@@ -1010,7 +976,6 @@ class SourceInventoryBuilder {
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
     compilerOrigin?: CompilerSourceOrigin,
-    hasStartup = false,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1068,12 +1033,12 @@ class SourceInventoryBuilder {
       else scan(inheritedTerminalOwnerId);
     };
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
+    // Where classes are values, the code around the class evaluates them, so it owns the functions they make.
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) {
-        if (classValues && (hasStartup || terminalOwnerId !== null) && directFunctionKey(expression)) {
-          if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
-          else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
-        } else this.scanNode(expression, classRecord.id, terminalOwnerId);
+        if (!classValues) this.scanNode(expression, classRecord.id, terminalOwnerId);
+        else if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
+        else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
       }
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);
@@ -1137,17 +1102,11 @@ class SourceInventoryBuilder {
         | ts.GetAccessorDeclaration
         | ts.SetAccessorDeclaration;
       if (!functionalMember.body) continue;
-      // (#5195 r3-4, r3 review F2) `static constructor(){}` parses as a
-      // ConstructorDeclaration but is an ordinary static METHOD whose PropName
-      // is "constructor" (§15.7), NOT the class's [[Construct]] body. Codegen
-      // (`ast-modifiers.ts::findConstructorImplementation`) does not select it
-      // and never compiles its body, so the inventory must not record it as a
-      // constructor either — doing so left the class with no
-      // `class-implicit-constructor` unit while codegen still emitted
-      // `<Class>_init`, and the ABI planner rejected the mismatch outright
-      // ("no consistent exact class-implicit-constructor inventory owner").
-      const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
-      if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
+      // (#5195 r3-4, r3 review F2) `static constructor(){}` is a static method, not the class's [[Construct]] body:
+      // recording it as the constructor left the class without its `class-implicit-constructor` unit while codegen
+      // still emitted `<Class>_init`, and the ABI planner rejected the mismatch.
+      const classConstructor = isClassConstructor(functionalMember);
+      if (classConstructor) hasExecutableConstructor = true;
       const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
 
       const unit =
@@ -1174,7 +1133,7 @@ class SourceInventoryBuilder {
               legacyName,
               memberSyntheticRole,
             );
-      if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) {
+      if (classConstructor) {
         explicitConstructor = unit;
         explicitConstructorDeclaration = functionalMember;
       }
@@ -1381,7 +1340,7 @@ export function buildIrUnitInventory(
   sourceFiles: readonly ts.SourceFile[],
   options: BuildIrUnitInventoryOptions = {},
 ): IrUnitInventory {
-  const keyed = orderSourceKeys(sourceKeys(sourceFiles, options.entrySource), options);
+  const keyed = orderSourceKeys(sourceKeys(sourceFiles, options), options);
   const sources: IrSourceRecord[] = keyed.map(({ sourceFile, kind, sourceKey }, order) =>
     Object.freeze({
       id: createIrSourceId({ kind, order, sourceKey }),

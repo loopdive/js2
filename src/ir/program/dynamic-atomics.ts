@@ -21,6 +21,7 @@ import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import {
   addWaiter,
   asyncResult,
+  letAgentsRun,
   mayHoldWaiters,
   notifyWaiters,
   passTime,
@@ -117,6 +118,15 @@ function revalidate(b: ObjectStaticBuilders, { typedArray, index }: AtomicElemen
   ];
 }
 
+/**
+ * The arguments of the function `name` on an element, after (#4365) the host's other agents ran ({@link letAgentsRun}):
+ * an atomic operation is where they may.
+ */
+function elementArguments(b: ObjectStaticBuilders, instr: IrInstr, name: AtomicsMethod, args: readonly IrValueId[]) {
+  const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+  return { instrs: [...letAgentsRun(b, instr), ...padded.instrs], values: padded.values };
+}
+
 /** The function `name`: `steps` over the element its first two arguments name and the arguments after them. */
 const onElement =
   (
@@ -130,7 +140,7 @@ const onElement =
     elements: readonly ElementConstructor[] = INTEGER_ELEMENTS,
   ): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, ...operands] = padded.values as [IrValueId, IrValueId, ...IrValueId[]];
     return [
       ...padded.instrs,
@@ -303,7 +313,7 @@ function toTimeout(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
 const doWait =
   (name: "wait" | "waitAsync", { answer, suspend }: WaitMode): Algorithm =>
   (b, { instr, args }, result) => {
-    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const padded = elementArguments(b, instr, name, args);
     const [typedArray, requested, value, limit] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
     const onIndex =
       (type: IrValueId, index: IrValueId) =>

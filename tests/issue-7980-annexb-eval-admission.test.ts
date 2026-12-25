@@ -5,6 +5,7 @@
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
+import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 const agrees = async (source: string) => {
@@ -73,23 +74,37 @@ describe("#7980 literal dynamic-code admission", () => {
     ]),
   ])("runs %s as node does", (_label, source) => agrees(source), 30000);
 
+  // A site after code that may replace `Function` asks the global object when it runs.
+  const SITE =
+    'var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put(glob, "x", 1); if (x !== 1) throw 1;';
   it.each([
-    ...[
-      "function f(){} f.prototype = globalThis; f.prototype.Function = function(){};",
-      "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = function(){};",
-      "function f(){} var f = globalThis; f.Function = function(){};",
-      "function f(){} f[change()] = 1; function change(){return 'key';}",
-      "var x = { [change()]: 1 }; function change(){return 'key';}",
-    ].map((setup) => [
-      setup,
-      setup + ' var glob = Function("return this;"); function put(o,k,v){o[k]=v;} put({}, "x", 1);',
-      "the global Function is not pristine",
-    ]),
+    ["a store by a computed key", "function f(){} f[change()] = 1; function change(){return 'key';} "],
+    ["an object with a computed key", "var y = { [change()]: 1 }; function change(){return 'key';} "],
+    ["a call", "function change(){} var n = change(); "],
+  ])("runs a Function site after %s as node does", (_label, setup) => agrees(setup + SITE), 30000);
+
+  it("runs a Function site after a write of Function through a var as node does", async () => {
+    const write = "function f(){} var f = globalThis; f.Function = function(){}; ";
+    await agrees(`${write}if (Function("return this;") !== undefined) throw 1;`);
+  }, 30000);
+
+  it.each([
+    ["a function's `prototype`", "function f(){} f.prototype = globalThis; f.prototype.Function = function(){}; "],
     [
-      "a Function site after a call",
-      'function change(){} var n = change(); var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put(glob, "x", 1);',
-      "the global Function is not pristine",
+      "a setter on a function's prototype",
+      "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = String; ",
     ],
+  ])(
+    "stops at a write of Function through %s",
+    async (_label, setup) => {
+      await abortsAtRunTime(setup + 'Function("return this;");', runnerOptions(), undefined, (source) =>
+        runInNewContext(source, constants.DONT_CONTEXTIFY),
+      );
+    },
+    30000,
+  );
+
+  it.each([
     [
       "a store to the published binding",
       'eval("{ function f() { return 1; } } f = 7;"); if (f !== 7) throw 2;',

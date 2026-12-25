@@ -147,6 +147,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i64.clz" }
   | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
@@ -181,6 +182,7 @@ type InstrBase =
   | { op: "if"; blockType: BlockType; then: Instr[]; else?: Instr[] }
   | { op: "br"; depth: number }
   | { op: "br_if"; depth: number }
+  | { op: "br_on_non_null"; depth: number }
   // #2952 slice 4 — full payload (was a stub the encoder rejected, #1939):
   // pops an i32 selector; branches to targets[selector], or defaultDepth
   // when the selector is out of range. Field names match the depth-bump
@@ -189,7 +191,13 @@ type InstrBase =
   // (#8731) `properTail`: a call before this return gives up the function's frame (§15.10).
   | { op: "return"; properTail?: true }
   | { op: "end" }
-  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
+  | {
+      op: "call";
+      funcIdx: FuncHandle;
+      prototypeMethod?: string;
+      truthProfile?: { unitId: string; value: number };
+      callTargetProfile?: { unitId: string; value: number };
+    }
   | { op: "return_call"; funcIdx: FuncHandle }
   | { op: "call_indirect" | "return_call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
@@ -202,6 +210,8 @@ type InstrBase =
   | { op: "array.new"; typeIdx: TypeHandle }
   | { op: "array.new_fixed"; typeIdx: TypeHandle; length: number }
   | { op: "array.new_default"; typeIdx: TypeHandle }
+  /** Elements from a passive data segment. Stack: [src_offset:i32, len:i32] -> [array] */
+  | { op: "array.new_data"; typeIdx: TypeHandle; dataIdx: number }
   | { op: "array.get"; typeIdx: TypeHandle }
   | { op: "array.get_s"; typeIdx: TypeHandle }
   | { op: "array.get_u"; typeIdx: TypeHandle }
@@ -218,6 +228,7 @@ type InstrBase =
   | { op: "ref.cast"; typeIdx: TypeHandle }
   | { op: "ref.cast_null"; typeIdx: TypeHandle }
   | { op: "ref.test"; typeIdx: TypeHandle }
+  | { op: "ref.test_null.eq" }
   | { op: "ref.eq" }
   | { op: "ref.func"; funcIdx: FuncHandle }
   | { op: "call_ref"; typeIdx: TypeHandle }
