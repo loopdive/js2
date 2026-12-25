@@ -5,10 +5,9 @@ import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import type { JavaScriptProgram } from "./javascript-program.js";
-import { type MemberKind, PAGE_EXCHANGE_SOURCE, PAGE_NAMES, pageLibrary } from "./page-library.js";
+import { type MemberKind, PAGE_NAMES, pageLibrary } from "./page-library.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
-const EXCHANGE = `${VALUE_BRIDGE_PREFIX}page_exchange.ts`;
 
 export interface PageUse {
   /** The files that read `document`. */
@@ -89,8 +88,7 @@ export function joinPage({ files, nameOf }: JavaScriptProgram, use: PageUse): vo
     // Behind the program's own text, whose lines stay where they are.
     files[nameOf(name)] += `\nimport { ${PAGE_NAMES.document} as document } from "${LIBRARY}";\n`;
   }
-  files[LIBRARY] = pageLibrary(use.members, EXCHANGE);
-  files[EXCHANGE] = PAGE_EXCHANGE_SOURCE;
+  files[LIBRARY] = pageLibrary(use.members);
 }
 
 /** The typed export through which the page calls a function of the program. */
