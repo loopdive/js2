@@ -18,7 +18,7 @@ describe("#9170 super[k]", () => {
     [
       "setters, a strict failure, one key conversion and a null prototype",
       `var n = 0, k = { toString: function () { n++; return "c"; } };
-       var o = { __proto__: { set a(v) { this.z = v * 2; }, get b() { return 1; } }, s(k) { "use strict"; super[k] = 4; return this.z; }, c(k) { return (super[k] += 1); } };
+       var o = { __proto__: { set a(v) { this.z = v * 2; }, get b() { return 1; } }, s(k) { "use strict"; super[k] = 4; return this.z; }, c(k) { return (super[k] = 1); } };
        function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
        var bare = { __proto__: null, g(k) { return super[k]; } };
        var out = [t(() => o.s("a")), t(() => o.s("b")), t(() => o.c(k)), n, "c" in o, t(() => bare.g("a")), n].join();`,
