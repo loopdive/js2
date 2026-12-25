@@ -5,6 +5,7 @@
  */
 import type { RealmLibrarySupply } from "../compiler/realm-library-supply.js";
 import type { CompileResult } from "../index.js";
+import type { BuildPreference } from "../shared/contracts/build-preference.js";
 import { printedText, thrownKinds, thrownText } from "../shared/contracts/native-output.js";
 import {
   compile,
@@ -22,6 +23,9 @@ export interface RunRequest {
   readonly module: boolean;
   /** Globals written in JavaScript that a program gets when it names them, such as `Temporal`. */
   readonly libraries: readonly RealmLibrarySupply[];
+  readonly prefer?: BuildPreference;
+  /** (#9354) Ends with a line on stderr that says how long compiling and running took. */
+  readonly times?: boolean;
 }
 
 export interface RunOutput {
@@ -37,7 +41,7 @@ const UNSUPPORTED = "js2: not supported yet: ";
 /** Compiles the program. Every later compile in this process starts with what this one read and built. */
 export function compileProgram(
   files: ProgramFiles,
-  { module, libraries }: Omit<RunRequest, "file">,
+  { module, libraries, prefer }: Omit<RunRequest, "file">,
 ): Promise<CompileResult> {
   const options: Test262CompileOptions = {
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -54,6 +58,7 @@ export function compileProgram(
     scriptGoal: !module,
     importableModules: files.importable,
     realmLibraries: libraries,
+    prefer,
   };
   return files.linksModules
     ? compileMulti(files.linked, files.entry, options)
@@ -97,13 +102,16 @@ function uncaught(error: unknown, result: CompileResult, exports: Exports): stri
 
 /** Runs the program and answers the exit code. */
 export async function runProgram(request: RunRequest, { out, err }: RunOutput): Promise<number> {
+  const start = performance.now();
   const result = await compileProgram(readProgramFiles(request.file), request);
   const failure = compileFailure(result);
   if (failure !== undefined) {
     err(`${failure}\n`);
     return 1;
   }
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+  const module = new WebAssembly.Module(result.binary as BufferSource);
+  const compiled = performance.now();
+  const { exports } = new WebAssembly.Instance(module, {});
   let exitCode = 0;
   const step = (name: string): void => {
     try {
@@ -116,5 +124,9 @@ export async function runProgram(request: RunRequest, { out, err }: RunOutput): 
   step("__module_init");
   step("__drain_microtasks");
   out(printedText(exports));
+  if (request.times) {
+    const [compiling, running] = [compiled - start, performance.now() - compiled].map((ms) => ms.toFixed(1));
+    err(`js2: compiled in ${compiling} ms, ran in ${running} ms\n`);
+  }
   return exitCode;
 }

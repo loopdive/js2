@@ -4,7 +4,7 @@ import * as nodeModule from "node:module";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
-import type { BuildPreference } from "./shared/contracts/build-preference.js";
+import { BUILD_PREFERENCES, type BuildPreference, isBuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -119,9 +119,11 @@ Options:
                     is ON by default; this restores the pre-#1950 behaviour.
                     (No-op when binaryen/wasm-opt is unavailable — that path
                     already degrades to a one-line note, never a failure.)
-  --prefer <p>      What to prefer where speed costs size: 'fast' copies more
+  --prefer <p>      What to prefer where they conflict: 'fast' copies more
                     small functions into their callers, 'compact' runs wasm-opt
-                    -Oz in place of the -O level. Default: a balance.
+                    -Oz in place of the -O level, 'quick-build' leaves the
+                    optimizers out, for a program that runs once.
+                    Default: a balance.
   --link <ns>       Leave the external namespace <ns> as link-time
                     imports (repeatable) instead of inline-lowering it. Satisfied
                     at instantiation by a preloaded provider module (e.g.
@@ -272,8 +274,8 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
     const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
-    if (value !== "fast" && value !== "compact") {
-      console.error(`Unknown preference: ${value} (expected fast or compact)`);
+    if (!isBuildPreference(value)) {
+      console.error(`Unknown preference: ${value} (expected ${BUILD_PREFERENCES.join(" or ")})`);
       process.exit(1);
     }
     prefer = value;

@@ -90,7 +90,15 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
-  const { jamsLoops } = buildLimits(controls.prefer);
+  const { jamsLoops, optimizes } = buildLimits(controls.prefer);
+  // New lists: the caller froze its own ones, but not yet what they hold.
+  if (!optimizes)
+    return finishOptimization(
+      { ...input, derivedUnits: [...input.derivedUnits] },
+      withCheckedUnions({ ...input.ir, functions: [...input.ir.functions] }),
+      allocations,
+      controls,
+    );
   const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
     runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
@@ -151,20 +159,14 @@ export function optimizePreparedIrProgramIr(
     cloneOwners.set(unitId, owner);
     derivedUnits.push({ ...record, sourceId: owner.location.sourceId, terminalOwnerId: owner.unitId });
   }
-  const tagged = runTaggedUnions({ ...inlined, ...mono.module });
-  if (tagged.errors.length)
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
-    );
+  const tagged = withCheckedUnions({ ...inlined, ...mono.module });
   const batch = input.policy.stringConcatMany?.batch ?? "off";
   const planned = standalone
-    ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
-    : tagged.module.functions;
+    ? specializePreparedKindTests(tagged.functions, input.policy.booleanBoundary?.unbox === "native")
+    : tagged.functions;
   const reentryOf = reentryIn(planned);
   const ir = {
-    ...inlined,
-    ...tagged.module,
+    ...tagged,
     functions: narrowIntegers(planned.map(foldIntoArms)).map((fn) => {
       const unrolled = hygiene(jamsLoops ? unrollAndJam(hygiene(fn)) : hygiene(fn));
       const optimized = hygiene(staticArrays(unrolled, reentryOf(fn), allocations));
@@ -176,7 +178,28 @@ export function optimizePreparedIrProgramIr(
       return validate(branchOnOperands(nativeNumbers ? sinkBoxedNumbers(hoisted) : hoisted));
     }),
   };
-  assertPreparedIrProgramPopulation({ inventory: input.inventory, ir, derivedUnits });
+  return finishOptimization({ ...input, derivedUnits }, ir, allocations, controls);
+}
+
+/** `ir`, unless it unites types that no backend can hold in one value. */
+function withCheckedUnions(ir: IrModule): IrModule {
+  const { module, errors } = runTaggedUnions(ir);
+  if (errors.length)
+    throw new PreparedIrProgramInvariantError(
+      "invalid-prepared-data",
+      errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
+    );
+  return { ...ir, ...module };
+}
+
+/** What the backends read about the functions as they are now. */
+function finishOptimization(
+  { inventory, derivedUnits }: Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">,
+  ir: IrModule,
+  allocations: AllocSiteRegistry,
+  controls: IrPreparationControls,
+): IrProgramOptimizationResult {
+  assertPreparedIrProgramPopulation({ inventory, ir, derivedUnits });
   for (const fn of ir.functions) {
     analyzeEncoding(fn, allocations);
     if (controls.ownership || controls.escape) {
