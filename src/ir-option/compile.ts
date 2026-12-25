@@ -18,6 +18,7 @@ import { handleBridge, takesOnlyNumbers } from "../value-bridge-handles.js";
 import { applyDefineSubstitutions } from "../compiler/define-substitution.js";
 import { isTypeScriptName, javaScriptProgram, type JavaScriptProgram } from "./javascript-program.js";
 import { failResult, generateDts } from "../compiler/output.js";
+import { otherResults } from "./result-types.js";
 
 export interface IrPathProgram {
   readonly files: Readonly<Record<string, string>>;
@@ -26,7 +27,7 @@ export interface IrPathProgram {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator"] as const;
+const FORWARDED = ["target", "platform", "skipSemanticDiagnostics", "allocator", "prefer"] as const;
 const REFUSED = ["sourceMap", "wit", "link", "utf8Storage"] as const;
 
 function entryRow(file: string, message: string, severity: "error" | "warning"): CompileError {
@@ -62,10 +63,14 @@ function typeErrors(ast: MultiTypedAST): CompileError[] {
 }
 
 /** The program's callable exports, under names of their own; without the bridge only those that take numbers. */
-function programExports({ entryFile, checker }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
-  return callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName))
-    .map((target, index) => ({ ...target, localName: `${VALUE_BRIDGE_PREFIX}e${index}` }))
-    .filter((target) => options.hostBridge !== "off" || takesOnlyNumbers(target));
+function programExports({ entryFile, checker, sourceFiles }: MultiTypedAST, options: CompileOptions): BridgedExport[] {
+  const targets = callableExports(entryFile, checker, !isTypeScriptName(entryFile.fileName)).map((target, index) => ({
+    ...target,
+    localName: `${VALUE_BRIDGE_PREFIX}e${index}`,
+  }));
+  if (options.hostBridge === "off") return targets.filter(takesOnlyNumbers);
+  const mayAnswerOther = otherResults(checker, sourceFiles);
+  return targets.map((target) => ({ ...target, mayAnswerOther: mayAnswerOther(target) }));
 }
 
 function lostExports({ entryFile, checker }: MultiTypedAST, kept: readonly BridgedExport[]): CompileError[] {

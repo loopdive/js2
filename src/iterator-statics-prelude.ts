@@ -12,7 +12,7 @@
  * TypeScript, prepended as a source prelude, and `Iterator.zip` (etc.)
  * references are REWRITTEN to the prelude functions. The prelude flows through
  * the normal pipeline (closures, objects, try/catch all already work
- * standalone), with a {@link PositionMap} so diagnostics still report the
+ * standalone), with a position map so diagnostics still report the
  * user's original line/column.
  *
  * The prelude drives EVERY source iterable through the native iterator
@@ -43,7 +43,8 @@
  * otherwise. The prelude is inserted AFTER any leading directive prologue so
  * a test's `"use strict"` stays a directive.
  */
-import { PositionMap, type CompilerSourceOriginSpan } from "./position-map.js";
+import type { CompilerSourceOriginSpan } from "./position-map.js";
+import { type PreludeResult, withPrelude, withoutPrelude } from "./source-prelude.js";
 import { ts } from "./ts-api.js";
 
 const { forEachChild } = ts;
@@ -78,15 +79,6 @@ function iteratorPreludeOrigins(prelude: string): CompilerSourceOriginSpan[] {
     });
   }
   return origins;
-}
-
-export interface IteratorStaticsPreludeResult {
-  /** Transformed source (prelude inserted + accesses rewritten), or the input unchanged. */
-  source: string;
-  /** Output→input position map (identity when nothing was injected). */
-  positionMap: PositionMap;
-  /** True when the prelude was injected. */
-  injected: boolean;
 }
 
 /**
@@ -137,32 +129,15 @@ function findIteratorHelperAccesses(sf: ts.SourceFile): { start: number; end: nu
 }
 
 /**
- * Offset just past the leading directive prologue (`"use strict";` and
- * friends) so the prelude insertion never demotes a directive to a plain
- * string expression.
- */
-function directivePrologueEnd(sf: ts.SourceFile): number {
-  let end = 0;
-  for (const stmt of sf.statements) {
-    if (ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) {
-      end = stmt.end;
-      continue;
-    }
-    break;
-  }
-  return end;
-}
-
-/**
  * #3146 — inject the standalone Iterator-statics prelude when the program
  * references `Iterator.zip|zipKeyed|concat|from`. Byte-neutral (identity map,
  * unchanged source) otherwise. The caller decides target gating; this
  * function injects whenever a helper access is present.
  */
-export function injectIteratorStaticsPrelude(source: string): IteratorStaticsPreludeResult {
+export function injectIteratorStaticsPrelude(source: string): PreludeResult {
   // Cheap pre-check before paying for a parse.
   if (!source.includes("Iterator")) {
-    return { source, positionMap: PositionMap.identity(), injected: false };
+    return withoutPrelude(source);
   }
   let mentionsHelper = false;
   for (const h of HELPERS) {
@@ -172,45 +147,18 @@ export function injectIteratorStaticsPrelude(source: string): IteratorStaticsPre
     }
   }
   if (!mentionsHelper) {
-    return { source, positionMap: PositionMap.identity(), injected: false };
+    return withoutPrelude(source);
   }
 
   const sf = ts.createSourceFile("__iter_statics_scan__.ts", source, ts.ScriptTarget.Latest, /*setParentNodes*/ true);
   const accesses = findIteratorHelperAccesses(sf);
   if (accesses.length === 0) {
-    return { source, positionMap: PositionMap.identity(), injected: false };
+    return withoutPrelude(source);
   }
 
   const prelude = ITERATOR_STATICS_PRELUDE;
-  const insertAt = directivePrologueEnd(sf);
-
-  // Edits in INPUT coordinates: the prelude insertion plus each
-  // `Iterator.<helper>` → `__js2wasm_Iterator_<helper>` replacement.
-  const edits = [
-    {
-      origStart: insertAt,
-      origEnd: insertAt,
-      newLength: prelude.length,
-      compilerOrigins: iteratorPreludeOrigins(prelude),
-    },
-    ...accesses.map((a) => ({
-      origStart: a.start,
-      origEnd: a.end,
-      newLength: `__js2wasm_Iterator_${a.name}`.length,
-    })),
-  ];
-  const positionMap = new PositionMap(edits);
-
-  // Apply replacements last-first so earlier offsets stay valid, then insert
-  // the prelude at the directive-prologue boundary.
-  let body = source;
-  const sorted = [...accesses].sort((a, b) => b.start - a.start);
-  for (const a of sorted) {
-    body = body.substring(0, a.start) + `__js2wasm_Iterator_${a.name}` + body.substring(a.end);
-  }
-  body = body.substring(0, insertAt) + prelude + body.substring(insertAt);
-
-  return { source: body, positionMap, injected: true };
+  const replacements = accesses.map(({ start, end, name }) => ({ start, end, text: `__js2wasm_Iterator_${name}` }));
+  return withPrelude(source, sf, prelude, iteratorPreludeOrigins(prelude), replacements);
 }
 
 /**

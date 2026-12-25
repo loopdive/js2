@@ -129,10 +129,19 @@ export function caught(): string {
     60_000,
   );
 
+  // A real gap would do until somebody closes it. So the export traps here as code does that reaches one.
   it("(#9057) names the IR path where a gap in its runtime still stops the program", async () => {
-    const source =
-      "export function gap(): string { const p: any = new Proxy({ a: 1 }, {}); return p.a + JSON.stringify(p); }";
-    const api = await load(await compile(source, { ir: true }));
+    // prettier-ignore
+    const trapping = new Uint8Array([
+      0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 7, 5, 1, 1, 0x66, 0, 0, 10, 5, 1, 3, 0, 0, 0x0b,
+    ]);
+    const { f: trap } = new WebAssembly.Instance(new WebAssembly.Module(trapping)).exports;
+    const result = await compile("export function gap(): string { return 'a'; }", { ir: true });
+    const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+    const exports = Object.fromEntries(
+      Object.entries(instance.exports).map(([name, value]) => [name, name.endsWith("_gap") ? trap! : value]),
+    );
+    const api = wrapCompiledExports(result, exports as WebAssembly.Exports) as Api;
     expect(() => api.gap!()).toThrow("the IR path cannot compile yet");
   });
 
@@ -158,6 +167,24 @@ export function caught(): string {
     const names = WebAssembly.Module.exports(new WebAssembly.Module(result.binary as BufferSource));
     expect(names.filter(({ name }) => name.endsWith("_f")).length).toBe(exports.length);
     if (exports.length > 0) expect((await load(result)).f!("is ")).toBe("ison");
+  });
+
+  it("(#9027) hands a preference to the passes, not only to the optimizer", async () => {
+    const source = `export function run() {
+      const N = 12, a = [], b = [], c = [];
+      for (let i = 0; i < 144; i++) { a.push(i % 7 + 0.5); b.push(i % 11 - 3); c.push(0); }
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+        let s = 0;
+        for (let k = 0; k < N; k++) s += a[i * N + k] * b[k * N + j];
+        c[i * N + j] = s;
+      }
+      return c[17];
+    }`;
+    const build = (options: CompileOptions) =>
+      compile(source, { ...options, ir: true, optimize: false, fileName: "m.js" });
+    const [balanced, compact] = [await build({}), await build({ prefer: "compact" })];
+    expect(compact.binary.length).toBeLessThan(balanced.binary.length);
+    expect((await load(compact)).run!()).toBe((await load(balanced)).run!());
   });
 
   it("exports functions of every form, also from files that hold nothing else", async () => {

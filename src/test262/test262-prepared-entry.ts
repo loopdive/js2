@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { consoleLibrary } from "../compiler/console-library.js";
+import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -628,11 +629,9 @@ function present(
       presentAnalyzed(request, graph, ast, added, onSourcesLowered),
     );
   };
-  const demanded =
-    singleSource && options.realmLibraries
-      ? demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text))
-      : [];
-  // The library is JavaScript, as every library.
+  // The libraries are JavaScript.
+  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
   if (!options.allowJs) return compileWith(demanded);
   try {
     return compileWith(demanded, (sites) => {
