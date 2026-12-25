@@ -30,6 +30,8 @@ fails for that reason (CI run of main 3c14229844, 2026-12-25). `push`, `unshift`
   conversion; an assignment `o[i] = v` uses it as `memberAccess.typedArrayWrite`. The methods ask the same.
 - `dynamic-array-like.ts`: `setGivenOrThrow` for a value the program gives, beside `setOrThrow` for one that is an element
   of the object already; both share the throw where the [[Set]] answers false.
+- `convertingSet` (`dynamic-index-operations.ts`) is the one choice between the two writes; `putValue` and `ordinarySet` had
+  a copy each.
 - `fill` and `setArguments` (push, unshift, splice) use it.
 
 Acceptance criteria: the test262 file passes and none is lost; no second conversion of elements; a program without typed

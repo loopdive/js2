@@ -25,7 +25,7 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
-import { createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
+import { convertingSet, createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { unlessStringObject } from "./own-property-guards.js";
@@ -414,7 +414,8 @@ const settingOrThrow = (b: ObjectStaticBuilders, method: string, set: Arm): IrIn
   return [...set(ok), requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`)];
 };
 
-/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>, of a value that was an element of `object`. */
+/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>, of a value read from `object`, which a TypedArray holds as it is
+ * (a proxy's own [[Set]] converts). */
 export const setOrThrow = (
   b: ObjectStaticBuilders,
   method: string,
@@ -432,13 +433,8 @@ export const setGivenOrThrow = (
   index: IrValueId,
   value: IrValueId,
 ): IrInstr[] => {
-  const { typedArrayWrite } = b.memberAccess;
   const ordinary: Arm = (ok) => setIndex(b, object, index, value, ok);
-  return settingOrThrow(
-    b,
-    method,
-    typedArrayWrite ? (ok) => typedArrayWrite(instr, object, { index }, value, ordinary, ok) : ordinary,
-  );
+  return settingOrThrow(b, method, convertingSet(b.memberAccess, instr, object, { index }, value, ordinary));
 };
 
 /** DeletePropertyOrThrow(`object`, `index`) by Array.prototype.<method>. */

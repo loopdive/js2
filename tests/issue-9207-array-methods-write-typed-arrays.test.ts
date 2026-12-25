@@ -49,6 +49,17 @@ it("arrays, proxies and array-likes keep the values as they are", async () => {
     array.fill.call(proxy, "q"); out.push(proxy[0], proxy[1]);
     var like = { length: 1 };
     array.push.call(like, value); out.push(like[1] === value, like.length);
-    failure(function () { array.push.call(new Uint8Array(1), "3"); });
+  `);
+}, 600_000);
+
+it("push, unshift and splice convert too, then fail to set the length", async () => {
+  await agrees(`
+    function change(method, items) {
+      var bytes = new Uint8Array([1, 2]);
+      failure(function () { array[method].apply(bytes, items); }); out.push(bytes.join());
+    }
+    change("push", ["7"]); change("splice", [0, 1, "7"]); change("splice", [1, 1, { valueOf: function () { return 8; } }]);
+    change("unshift", ["7"]);
+    failure(function () { array.fill.call(new Proxy(new Uint8Array(2), {}), "4"); });
   `);
 }, 600_000);

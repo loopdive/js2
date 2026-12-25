@@ -4,8 +4,8 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   lengthOfArrayLike,
-  setLength,
   setGivenOrThrow,
+  setLength,
   stringMutation,
   wherePositive,
 } from "./dynamic-array-like.js";
