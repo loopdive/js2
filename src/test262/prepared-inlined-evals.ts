@@ -4,6 +4,7 @@ import { sourceEarlyErrors } from "../compiler/prepared-pipeline-boundary.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { isStoredInto } from "../shared/binding-writes.js";
+import { autoAccessorEdits } from "../ir/classes/auto-accessor-text.js";
 import { nameBoundBelow } from "../ir/analysis/ast-scope.js";
 import type { InlineEvalFacts } from "../ir/eval/eval-rewrite.js";
 import { inlinedEvalEdits } from "../ir/eval/inline-eval-text.js";
@@ -107,7 +108,7 @@ function written(
     const name = Object.keys(files).find(
       (key) => normalizeMultiFileName(key) === normalizeMultiFileName(source.fileName),
     );
-    const edits = name ? inlinedEvalEdits(source, facts) : [];
+    const edits = name ? [...inlinedEvalEdits(source, facts), ...autoAccessorEdits(source)] : [];
     if (edits.length === 0) continue;
     inlined[name!] = applyEdits(source.text, edits);
     writtenOver.set(source.fileName, { source: source.text, edits });

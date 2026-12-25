@@ -15078,6 +15078,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies. See the src/ir/objects/key-values.ts entry for this file's #7628 import debt."
     },
     {
+      "path": "src/ir/classes/auto-accessor-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9341",
+      "nextBoundary": "Move the rewrite of auto-accessors to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/classes/class-binding-reads.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
