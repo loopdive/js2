@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #9407: an `if` with a rare arm branches on a null, and does what it does without the mark. */
 import { describe, expect, it } from "vitest";
+import { lowerToLinearMemory } from "../src/backend/linear/module-lowering.js";
+import { emitBinary } from "../src/emit/binary.js";
 import { inspectWasmCode } from "../src/emit/branch-hints.js";
 import { OP } from "../src/emit/opcodes.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
@@ -10,7 +12,7 @@ import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { checkArrays } from "./helpers/array-claims.js";
 import { binaryOf, check } from "./helpers/sealed-programs.js";
-import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
+import { type Backend, emitGc, instantiate, neutralModule } from "./helpers/neutral-programs.js";
 
 const I32: BlockType = { kind: "val", type: { kind: "i32" } };
 const EMPTY: BlockType = { kind: "empty" };
@@ -27,34 +29,27 @@ function randomBody(random: (below: number) => number) {
   let step = 0;
   const note = (): NeutralInstr[] => [get(LOG), n(31), { op: "i32.mul" }, n(++step), { op: "i32.add" }, set(LOG)];
   const bit = (): NeutralInstr[] => [get(INPUT), n(random(6)), { op: "i32.shr_u" }, n(1), { op: "i32.and" }];
-  // Each branch spends fuel, so a loop ends.
+  /** Each branch spends fuel, so a loop ends. */
+  const hasFuel: readonly NeutralInstr[] = [
+    get(FUEL),
+    n(1),
+    { op: "i32.sub" },
+    { op: "local.tee", index: FUEL },
+    n(0),
+    { op: "i32.gt_s" },
+  ];
   const leave = (labels: readonly BlockType[]): NeutralInstr[] => {
     const depth = random(labels.length);
+    if (labels[depth]!.kind === "empty" && random(2)) return [...hasFuel, { op: "br_if", depth }];
     const value = labels[depth]!.kind === "val" ? [n(random(9))] : [];
     const away: NeutralInstr = { op: "br", depth: depth + 1 };
-    const guard: NeutralInstr[] = [
-      get(FUEL),
-      n(1),
-      { op: "i32.sub" },
-      { op: "local.tee", index: FUEL },
-      n(0),
-      { op: "i32.gt_s" },
-    ];
-    return [...guard, { op: "if", blockType: EMPTY, then: [...value, away] }];
+    return [...hasFuel, { op: "if", blockType: EMPTY, then: [...value, away] }];
   };
   const table = (labels: readonly BlockType[]): NeutralInstr[] => {
     const open = labels.flatMap((label, depth) => (label.kind === "empty" ? [depth + 1] : []));
     if (open.length < 2) return note();
     const jump: NeutralInstr = { op: "br_table", targets: open.slice(1), defaultDepth: open[0]! };
-    const guard: NeutralInstr[] = [
-      get(FUEL),
-      n(1),
-      { op: "i32.sub" },
-      { op: "local.tee", index: FUEL },
-      n(0),
-      { op: "i32.gt_s" },
-    ];
-    return [...guard, { op: "if", blockType: EMPTY, then: [get(FUEL), jump] }];
+    return [...hasFuel, { op: "if", blockType: EMPTY, then: [get(FUEL), jump] }];
   };
   const statements = (labels: readonly BlockType[], size: number): NeutralInstr[] =>
     Array.from({ length: 1 + random(3) }, () => statement(labels, size - 1)).flat();
@@ -99,7 +94,7 @@ function randomBody(random: (below: number) => number) {
 }
 
 /** What the module gives for every input. */
-function answers(body: NeutralInstr[]): readonly number[] {
+function answers(body: NeutralInstr[], backend: Backend = "wasmgc"): readonly number[] {
   const mod = neutralModule();
   const i32 = { kind: "i32" } as const;
   mod.types.push({ kind: "func", params: [i32], results: [i32] });
@@ -109,7 +104,8 @@ function answers(body: NeutralInstr[]): readonly number[] {
   ];
   mod.functions.push({ name: "run", typeIdx: 0, exported: true, locals, body: [n(9), set(FUEL), ...body] });
   mod.exports.push({ name: "run", desc: { kind: "func", index: 0 } });
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod) as BufferSource), {});
+  const binary = backend === "linear" ? emitBinary(lowerToLinearMemory(mod)) : emitGc(mod);
+  const exports = instantiate(binary);
   return Array.from({ length: 64 }, (_, input) => (exports.run as (input: number) => number)(input));
 }
 
@@ -155,7 +151,9 @@ describe("#9407 the form of a rare arm", () => {
     for (let seed = 1; seed <= 400; seed++) {
       const body = randomBody(randomOf(seed))();
       marked += nullBranches(body);
-      expect(answers(body), `seed ${seed}`).toEqual(answers(unmarked(body)));
+      const expected = answers(unmarked(body));
+      expect(answers(body), `seed ${seed}`).toEqual(expected);
+      expect(answers(body, "linear"), `seed ${seed} in linear memory`).toEqual(expected);
     }
     expect(marked).toBeGreaterThan(1000);
   });
@@ -214,6 +212,19 @@ describe("#9407 arrays of numbers whose rare paths stand apart", { timeout: 1_20
     "v = new V(5); v.a = null; try { out.push(v.sum(0, 1, 1)); } catch (e) { out.push(e instanceof TypeError); }",
     "v = new V(5); var f = function (g, n) { return g(n); }; out.push(f(function (n) { v.a[n] = n; return v.a[n + 1] + v.a[n]; }, 2));",
   ])("keeps %s", (body) => same(body));
+
+  it("leaves arms by every kind of jump, and through a generator", () =>
+    same(`
+      function find(a, from) { outer: for (var i = from; i < 12; i++) { for (var j = 0; j < 3; j++) { if (a[i + j] === undefined) continue outer; if (a[i * j] > 4) break outer; if (a[j] + a[i] > 9) return i * 100 + j; } } return i; }
+      function thrower(a, i) { for (;;) { try { if (a[i] === undefined) throw a[i - 1]; a[i] = a[i] * 2; i++; } catch (e) { a[i] = 5; return e; } finally { a[0] += 1; if (i > 8) break; } } return "end"; }
+      function nested(a, i) { return a[a[a[i] | 0] | 0] = a[a[i + 1] = a[i + 20] | 0]; }
+      function* give(a) { var s = 0; try { for (var i = -1; i < 9; i++) { s += yield a[i]; a[i] = s; if (a[i + 2] === undefined) a[i + 2] = yield "hole"; } } catch (e) { a[12] = 3; yield a[12]; } finally { a[1] = yield a[0]; } return a[1]; }
+      for (var i = -2; i < 12; i++) { v = new V(10); out.push(find(v.a, i), show(thrower(v.a, i)), show(nested(v.a, i)), v.all()); }
+      for (var how = 0; how < 3; how++) {
+        v = new V(6); w = give(v.a);
+        for (var k = 0, r = {}; k < 30 && !r.done; k++) { r = k === 7 && how === 1 ? w.throw(1) : k === 7 && how === 2 ? w.return(4) : w.next(k); out.push(show(r.value) + r.done); }
+        out.push(v.all());
+      }`));
 
   it("answers random programs as the engine does", async () => {
     for (let seed = 1; seed <= SEEDS; seed++) {

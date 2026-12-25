@@ -81,3 +81,9 @@ Hand-edited modules, on top of the two issues:
 - **The digits as f64, about 12 %:** 8253 to 7255 without the test that a digit is an int32. No fact says yet that an array holds
   only int32 values.
 - The carry as an i64 instead of an f64 changed nothing (7035 to 7104).
+
+## Review (2026-12-25, fresh context)
+
+No wrong result found: 103 million numbers agree with node, among them random bit patterns, integers and halves over the whole 32-bit range, the
+neighbours of 2^31 to 2^85 and of the bias itself, both zeros, NaN, the infinities and subnormals. The first test cannot answer wrongly: it gives
+the low word only where that, converted back, equals the number. The comment on `emitWasmInt32Coercion` says so now.

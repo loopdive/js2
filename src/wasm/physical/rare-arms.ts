@@ -17,33 +17,12 @@
  *
  * Each arm keeps a block around it, for the branches that end the arm.
  */
+import { oneBlockDeeper } from "../model/branch-targets.js";
 import type { BlockType, Instr } from "../model/instructions.js";
-import { rewriteChildren } from "../model/instruction-walk.js";
 
 const REFERENCE: BlockType = { kind: "val", type: { kind: "eqref" } };
 const PRESENT: Instr[] = [{ op: "i32.const", value: 0 }, { op: "ref.i31" }];
 const ABSENT: Instr[] = [{ op: "ref.null.eq" }];
-
-/** `body`, which stands in one block more than before. `own` counts the blocks between that one and `body`. */
-function oneDeeper(body: readonly Instr[], own = 0): Instr[] {
-  const target = (label: number): number => (label < own ? label : label + 1);
-  return body.map((outer) => {
-    const instr = rewriteChildren(outer, (children) => oneDeeper(children, own + 1));
-    switch (instr.op) {
-      case "br":
-      case "br_if":
-      case "br_on_non_null":
-      case "rethrow":
-        return { ...instr, depth: target(instr.depth) };
-      case "br_table":
-        return { ...instr, targets: instr.targets.map(target), defaultDepth: target(instr.defaultDepth) };
-      case "try_table":
-        return { ...instr, catches: instr.catches.map((clause) => ({ ...clause, depth: target(clause.depth) })) };
-      default:
-        return instr;
-    }
-  });
-}
 
 /** What a block holds instead of `condition` and an `if` that gives the block's result. */
 export function rareArmApart(
@@ -56,7 +35,7 @@ export function rareArmApart(
   const reference: Instr = { op: "if", blockType: REFERENCE, then: whenTrue, else: whenFalse };
   const leave: Instr = { op: "br_on_non_null", depth: 0 };
   const block = (body: Instr[], type = blockType): Instr => ({ op: "block", blockType: type, body });
-  const rarely = [block(oneDeeper(seldom, 1)), { op: "br", depth: 1 } as const];
-  const body = [...oneDeeper(condition), reference, leave, ...rarely];
+  const rarely = [block(oneBlockDeeper(seldom, 1)), { op: "br", depth: 1 } as const];
+  const body = [...oneBlockDeeper(condition), reference, leave, ...rarely];
   return [block(body, REFERENCE), { op: "drop" }, ...(frequent.length === 0 ? [] : [block(frequent)])];
 }
