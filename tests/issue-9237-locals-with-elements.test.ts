@@ -15,6 +15,7 @@ describeVectorPrograms(
     "an element changed and stored back": `${FILL} ${EACH} { const t = a[i]; a[i] = t + 1; } ${SUM}`,
     "a chain of such locals": `${FILL} ${EACH} { const t = a[i]; const u = t * 2; let v = u - 1; v += t; a[i] = v; } ${SUM}`,
     "two arrays that fill each other": `${FILL} const b = [0, 0, 0, 0, 0, 0, 0, 0, 0]; for (let i = 0; i < 9; i++) { const t = a[i]; b[i] = t + 1; const u = b[i]; a[i] = u * 2; } ${SUM}`,
+    "a local that starts at the length": `${FILL} for (let i = a.length - 1; i > 0; i--) a[i] = a[i - 1] + i; ${SUM}`,
     "a local that takes one of two elements": `${FILL} for (let i = 1; i < a.length; i++) { const t = a[i] > a[i - 1] ? a[i] : a[i - 1]; a[i] = t; } ${SUM}`,
     "a value whose type depends on itself": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 30; i++) { const next = a[i - 1] + a[i - 2]; a.push(next); } ${SUM}`,
   },
