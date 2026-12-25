@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
+import { isInside } from "../analysis/loop-shape.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isNonReferenceName, isLexicalBindingWrite } from "../../shared/binding-writes.js";
@@ -39,10 +40,10 @@ function namesForHeadTdz(id: ts.Identifier, cx: Resolution): boolean {
   return false;
 }
 
-/** Whether `id` names a binding of a function or block inside `rhs`, which hides the name around it. */
+/** Whether `id` names a binding of a scope inside `rhs`, which hides the name around it. */
 function isDeclaredIn(rhs: ts.Expression, id: ts.Identifier, cx: Resolution): boolean {
   const declaration = declarationOf(id, cx);
-  return declaration !== undefined && ts.findAncestor(declaration, (node) => node === rhs) !== undefined;
+  return declaration !== undefined && isInside(declaration, rhs);
 }
 
 function refuseHeadName(funcName: string): never {
