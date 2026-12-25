@@ -12,12 +12,6 @@ export type MemberKind = "method" | "property";
 /** The names the library exports. */
 export const PAGE_NAMES = { document: `${B}document`, callBack: `${B}call_back` } as const;
 
-/** A module that turns the marked function into the runtime's; only a typed function takes and returns plain numbers. */
-export const PAGE_EXCHANGE_SOURCE = `
-function ${EXCHANGE_CALL}(unit: number): number { return unit; }
-export function ${B}exchange(unit: number): number { return ${EXCHANGE_CALL}(unit); }
-`;
-
 function accessor(name: string, kind: MemberKind): string {
   const key = JSON.stringify(name);
   if (kind === "method") return `  ${name}(...args) { return call(this, ${key}, args); }`;
@@ -25,10 +19,8 @@ function accessor(name: string, kind: MemberKind): string {
   set ${name}(value) { ask("set", this.${B}id, ${key}, toPage(value)); }`;
 }
 
-/** `members` are the names the program uses on the page's objects; `exchange` is where the exchange function is. */
-export const pageLibrary = (members: ReadonlyMap<string, MemberKind>, exchange: string): string => `
-import { ${B}exchange as exchange } from ${JSON.stringify(exchange)};
-
+/** `members` are the names the program uses on the page's objects. */
+export const pageLibrary = (members: ReadonlyMap<string, MemberKind>): string => `
 class PageObject {
   constructor(id) { this.${B}id = id; }
 ${[...members].map(([name, kind]) => accessor(name, kind)).join("\n")}
@@ -80,14 +72,17 @@ function fromPage(value) {
 /** How many requests of the program are being answered. */
 let waiting = 0;
 
+/** The compiler puts the import in place of a call of this. */
+function ${EXCHANGE_CALL}(unit) { return unit; }
+
 function ask(...request) {
   const text = JSON.stringify(request);
-  for (let index = 0; index < text.length; index++) exchange(Number(text.charCodeAt(index)));
+  for (let index = 0; index < text.length; index++) ${EXCHANGE_CALL}(+text.charCodeAt(index));
   waiting++;
-  const length = exchange(${SEND});
+  const length = ${EXCHANGE_CALL}(${SEND});
   waiting--;
   let answer = "";
-  for (let index = 0; index < length; index++) answer += String.fromCharCode(exchange(${unitAt(0)} - index));
+  for (let index = 0; index < length; index++) answer += String.fromCharCode(${EXCHANGE_CALL}(${unitAt(0)} - index));
   const { value, error } = JSON.parse(answer);
   if (error === undefined) return fromPage(value);
   const thrown = new (error.name === "TypeError" ? TypeError : Error)(String(error.message));

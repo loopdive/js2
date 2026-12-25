@@ -381,8 +381,10 @@ function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]
   return operand !== undefined && stringTyped?.(operand) === true;
 }
 
+const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
+
 /**
- * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
+ * (#8588) An Annex B HTML method name or one of {@link PLAIN_KEY_METHODS} is common as a plain key: the member `name` names, written
  * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
  */
 function namesOwnKey(
@@ -391,7 +393,7 @@ function namesOwnKey(
 ): boolean {
   const access = name.parent;
   return (
-    (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
+    (isStringHtmlMethod(name.text) || PLAIN_KEY_METHODS.includes(name.text)) &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isStoreOnlyTarget(access) || declaresMember?.(name) === true)
@@ -637,7 +639,7 @@ function reserveObjectFamilies(
 ): void {
   // (#8213) A global function's value may be reached through an alias of the global object.
   if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
-    realmFamilies.add("function");
+    realmFamilies.add("function").add("globalFunction");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   for (const [family, ...implied] of IMPLIED_FAMILIES)
@@ -656,6 +658,13 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
   ts.isPropertyAccessExpression(node) &&
   NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
   !namesOwnKey(node.name, declaresMember);
+
+/** What the `identifiers` and `families` of a program say about how its agent runs. */
+const agentFacts = (identifiers: ReadonlySet<string>, families: ReadonlySet<RealmFamily>, yieldsToHost: boolean) =>
+  whereTrue({
+    schedulesAgents: identifiers.has(AGENT_ENTRIES.scheduler),
+    yieldsToHost: yieldsToHost && (identifiers.has("queueMicrotask") || holdsWaiters(families)),
+  });
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -698,8 +707,7 @@ export function programObjects(
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let resizableBuffers = false;
-  let schedulesAgents = false;
-  let queuesMicrotasks = false;
+  const identifiers = new Set<string>();
   let globalObject = false;
   let argumentsObjects = false;
   let deletes = false;
@@ -756,8 +764,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
     resizableBuffers ||= namesLengthOption(node);
-    schedulesAgents ||= ts.isIdentifier(node) && node.text === AGENT_ENTRIES.scheduler;
-    queuesMicrotasks ||= ts.isIdentifier(node) && node.text === "queueMicrotask";
+    if (ts.isIdentifier(node)) identifiers.add(node.text);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && lane.codeStrictness?.(node) !== undefined,
@@ -802,7 +809,9 @@ export function programObjects(
     }
     const written = writtenFamily(node, globals);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsHeldGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
+    // A written "function" is a global function read as a value.
+    if (written === "function" || readsHeldGlobalFunction(node, globals.isPristineGlobal))
+      realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
@@ -951,8 +960,8 @@ export function programObjects(
   return {
     ...whereTrue({ argumentsObjects, argumentLists, listsOwnKeys, iteratorKey, delegatesYield, ...iterators }),
     ...whereTrue({ resizableBuffers, derivedClasses, readsDescriptors, globalNames: globalNames === "all" }),
-    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, schedulesAgents, isCommand }),
-    ...whereTrue({ yieldsToHost: yieldsToHost && (queuesMicrotasks || holdsWaiters(realmFamilies)) }),
+    ...whereTrue({ queriesOwnKeys: listsOwnKeys || copiesProperties, isCommand }),
+    ...agentFacts(identifiers, realmFamilies, yieldsToHost),
     ...whereTrue({ rawJson: methodNames.rawJson(), recompilesRegExp: methodNames.recompilesRegExp() }),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(symbolKeys.size > 0 ? { symbolKeys } : {}),

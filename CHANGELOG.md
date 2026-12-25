@@ -39,6 +39,14 @@
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
 
+### Changed
+
+- The command line refuses a program that needs a Node module js2 does not have, such as
+  `node:crypto`, and names the module. It wrote a module that could not start.
+  `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
+- For other imports that something has to provide, the command line lists them.
+- The folder of `-o` is created if it does not exist.
+
 ### Fixed: wrong results
 
 - On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
