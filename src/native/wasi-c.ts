@@ -28,7 +28,8 @@ export const WASI_RUNTIME_C = String.raw`
 extern char **environ;
 enum { WASI_OK = 0, WASI_BADF = 8, WASI_INVAL = 28, WASI_IO = 29, WASI_NOENT = 44, WASI_NAMETOOLONG = 37 };
 /* The number that WASI gives an error of the system. */
-#define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EBUSY, 10) E(ECONNRESET, 15) E(EEXIST, 20) E(EFBIG, 22)      \
+#define ERRORS(E) E(EACCES, 2) E(EAGAIN, 6) E(EBADF, WASI_BADF) E(EBUSY, 10) E(ECONNABORTED, 13) E(ECONNRESET, 15)      \
+  E(EEXIST, 20) E(EFBIG, 22) E(EHOSTUNREACH, 23) E(ENOBUFS, 42) E(ENOTCONN, 53) E(ETIMEDOUT, 73)           \
   E(EINTR, 27) E(EINVAL, WASI_INVAL) E(EISDIR, 31) E(ELOOP, 32) E(EMFILE, 33) E(EMLINK, 34)                 \
   E(ENAMETOOLONG, WASI_NAMETOOLONG) E(ENFILE, 41) E(ENOENT, WASI_NOENT) E(ENOMEM, 48) E(ENOSPC, 51)         \
   E(ENOTDIR, 54) E(ENOTEMPTY, 55) E(ENOTSUP, 58) E(EPERM, 63) E(EPIPE, 64) E(EROFS, 69) E(ESPIPE, 70) E(EXDEV, 75)
@@ -125,16 +126,8 @@ COLD u32 wasi_path(const memory *m, u32 fd, u32 at, u32 length, path *to) {
   to->directory = fd == ROOT || fd == CURRENT ? AT_FDCWD : (int)fd;
   return WASI_OK;
 }
-u32 js2_path_open(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 create, u64 rights, u64 inherited, u32 flags, u32 result) {
-  path file;
-  (void)inherited;
-  u32 error = wasi_path(m, fd, at, length, &file);
-  if (error) return error;
-  int mode = !(rights & 64) ? O_RDONLY : rights & 2 ? O_RDWR : O_WRONLY;
-  mode |= O_CLOEXEC | (follow & 1 ? 0 : O_NOFOLLOW);
-  mode |= (create & 1 ? O_CREAT : 0) | (create & 2 ? O_DIRECTORY : 0) | (create & 4 ? O_EXCL : 0) | (create & 8 ? O_TRUNC : 0);
-  mode |= (flags & 1 ? O_APPEND : 0) | (flags & 4 ? O_NONBLOCK : 0) | (flags & (2 | 8 | 16) ? O_SYNC : 0);
-  int opened = openat(file.directory, file.text, mode, 0666);
+/* Answers a new descriptor, above the numbers of the granted directories. */
+COLD u32 wasi_opened(const memory *m, int opened, u32 result) {
   if (opened < 0) return wasi_error();
   if (opened <= CURRENT) {
     int above = fcntl(opened, F_DUPFD_CLOEXEC, CURRENT + 1);
@@ -145,6 +138,17 @@ u32 js2_path_open(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 c
   }
   store_u32(wasi_at(m, result, 4), (u32)opened);
   return WASI_OK;
+}
+u32 js2_path_open(const memory *m, u32 fd, u32 follow, u32 at, u32 length, u32 create, u64 rights, u64 inherited, u32 flags, u32 result) {
+  path file;
+  (void)inherited;
+  u32 error = wasi_path(m, fd, at, length, &file);
+  if (error) return error;
+  int mode = !(rights & 64) ? O_RDONLY : rights & 2 ? O_RDWR : O_WRONLY;
+  mode |= O_CLOEXEC | (follow & 1 ? 0 : O_NOFOLLOW);
+  mode |= (create & 1 ? O_CREAT : 0) | (create & 2 ? O_DIRECTORY : 0) | (create & 4 ? O_EXCL : 0) | (create & 8 ? O_TRUNC : 0);
+  mode |= (flags & 1 ? O_APPEND : 0) | (flags & 4 ? O_NONBLOCK : 0) | (flags & (2 | 8 | 16) ? O_SYNC : 0);
+  return wasi_opened(m, openat(file.directory, file.text, mode, 0666), result);
 }
 COLD u8 wasi_type(mode_t mode) {
   return S_ISBLK(mode) ? 1 : S_ISCHR(mode) ? 2 : S_ISDIR(mode) ? 3 : S_ISREG(mode) ? 4 : S_ISSOCK(mode) ? 6 : S_ISLNK(mode) ? 7 : 0;
@@ -184,16 +188,17 @@ u32 js2_fd_fdstat_get(const memory *m, u32 fd, u32 result) {
   struct stat found;
   u8 *to = wasi_at(m, result, 24);
   memset(to, 0, 24);
-  if (fd != ROOT && fd != CURRENT && fstat((int)fd, &found)) return wasi_error();
-  store_u8(to, fd == ROOT || fd == CURRENT ? wasi_type(S_IFDIR) : wasi_type(found.st_mode));
+  int is_open = !fstat((int)fd, &found);
+  /* A socket may have the number of a granted directory: no call takes both. */
+  if ((fd == ROOT || fd == CURRENT) && !(is_open && S_ISSOCK(found.st_mode))) store_u8(to, wasi_type(S_IFDIR));
+  else if (is_open) store_u8(to, wasi_type(found.st_mode));
+  else return wasi_error();
   return WASI_OK;
 }
 u32 js2_sock_accept(const memory *m, u32 fd, u32 flags, u32 result) {
   int socket = accept((int)fd, NULL, NULL);
-  if (socket < 0) return wasi_error();
-  if (flags & 4) fcntl(socket, F_SETFL, O_NONBLOCK);
-  store_u32(wasi_at(m, result, 4), (u32)socket);
-  return WASI_OK;
+  if (socket >= 0 && flags & 4) fcntl(socket, F_SETFL, O_NONBLOCK);
+  return wasi_opened(m, socket, result);
 }
 u32 js2_sock_shutdown(const memory *m, u32 fd, u32 how) {
   (void)m;

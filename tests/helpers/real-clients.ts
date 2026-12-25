@@ -10,13 +10,18 @@ import { CLIENTS, type ClientStep } from "./scripted-sockets.ts";
 const scripts: ClientStep[][] = JSON.parse(process.env[CLIENTS]!);
 const outputs = scripts.map(() => "");
 
-function run(steps: ClientStep[], index: number, port: number): void {
+function run(steps: ClientStep[], index: number, port: number, stays = false): void {
+  const [first] = steps;
+  if (typeof first === "object" && "after" in first) {
+    setTimeout(() => run(steps.slice(1), index, port, first.stays), first.after);
+    return;
+  }
   const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
   const advance = (): void => {
     for (let step = steps[0]; step !== undefined; step = steps[0]) {
       if (step === "end") socket.end();
       else if ("send" in step) socket.write(step.send, "latin1");
-      else if (!outputs[index]!.includes(step.until)) return;
+      else if ("until" in step && !outputs[index]!.includes(step.until)) return;
       steps.shift();
     }
   };
@@ -27,7 +32,8 @@ function run(steps: ClientStep[], index: number, port: number): void {
   });
   socket.on("end", () => {
     outputs[index] += "(closed)";
-    socket.end();
+    if (stays) socket.unref();
+    else socket.end();
   });
 }
 

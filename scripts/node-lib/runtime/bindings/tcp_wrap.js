@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-// TCP between the sockets of the program: js2 reaches no other machine.
+// TCP between the sockets of the program, and for the clients that its host lets in (`net/outside.js`): js2 reaches no
+// other machine.
 const { library } = requireBuiltin;
 const { canonical, describe, isAny, isIPv4, isLocal, unmapped, MAPPED } = library.internalBinding("net/addresses");
 const { Ports } = library.internalBinding("net/ports");

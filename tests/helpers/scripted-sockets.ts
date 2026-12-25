@@ -4,8 +4,16 @@
  * socket, and a real client could not run while the command waits.
  */
 
-/** What a client does one after the other: it sends a text, waits until all it got holds one, or sends nothing more. */
-export type ClientStep = { readonly send: string } | { readonly until: string } | "end";
+/**
+ * What a client does one after the other: it sends a text, waits until all it got holds one, or sends nothing more. One
+ * that begins with `after` comes only so many milliseconds after the program listens; one that also `stays` does
+ * not end when the program does, but keeps its side open.
+ */
+export type ClientStep =
+  | { readonly send: string }
+  | { readonly until: string }
+  | { readonly after: number; readonly stays?: true }
+  | "end";
 
 /** The variable of the environment with the scripts of the clients. */
 export const CLIENTS = "JS2_TEST_CLIENTS";
@@ -23,22 +31,36 @@ class Client {
   output = "";
   #input = "";
   #isEnded = false;
-  /** Whether the program sends nothing more; the client then does not either. */
+  readonly #stays: boolean;
+  /** Whether the client has seen the end. One that stays shows whether the program lets go of the socket too. */
   isClosed = false;
 
   private readonly steps: ClientStep[];
+  /** When it comes, by the clock of this process. */
+  readonly arrival: number;
+  /** Whether the host has no room for what the program writes: after each write, once. */
+  isFull = false;
 
   constructor(steps: ClientStep[]) {
     this.steps = steps;
+    const [first] = steps;
+    const isLate = typeof first === "object" && "after" in first;
+    this.arrival = isLate ? performance.now() + first.after : 0;
+    if (isLate) steps.shift();
+    this.#stays = isLate && first.stays === true;
     this.advance();
   }
   advance(): void {
     for (let step = this.steps[0]; step !== undefined; step = this.steps[0]) {
       if (step === "end") this.#isEnded = true;
       else if ("send" in step) this.#input += step.send;
-      else if (!this.output.includes(step.until)) return;
+      else if ("until" in step && !this.output.includes(step.until)) return;
       this.steps.shift();
     }
+  }
+  /** The program sends nothing more. */
+  hangUp(): void {
+    this.isClosed = !this.#stays;
   }
   get isReadable(): boolean {
     return this.#input !== "" || this.#isEnded || this.isClosed;
@@ -51,6 +73,10 @@ class Client {
     return bytes;
   }
 }
+
+const sleep = (milliseconds: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+};
 
 /** Puts a listening socket at `descriptor` of the calls `system`, to which `scripts` come, and a client's answer in its place. */
 export function withClients(
@@ -66,8 +92,9 @@ export function withClients(
   const vectorAt = (at: number): [number, number] => [view().getUint32(at, true), view().getUint32(at + 4, true)];
   const clientAt = (socket: number): Client | undefined =>
     socket >= FIRST_CONNECTION ? clients[socket - FIRST_CONNECTION] : undefined;
+  const nextArrival = (): number => clients[accepted]?.arrival ?? Infinity;
   const isReady = (socket: number, kind: number): boolean => {
-    if (socket === descriptor) return accepted < clients.length;
+    if (socket === descriptor) return nextArrival() <= performance.now();
     return kind !== READ || clientAt(socket)!.isReadable;
   };
   const imports: Imports = {
@@ -79,12 +106,12 @@ export function withClients(
     },
     sock_accept(asked, _flags, out) {
       if (asked !== descriptor) return BAD_DESCRIPTOR;
-      if (accepted === clients.length) return AGAIN;
+      if (!isReady(descriptor, READ)) return AGAIN;
       view().setUint32(out, FIRST_CONNECTION + accepted++, true);
       return 0;
     },
     sock_shutdown(socket) {
-      clientAt(socket)!.isClosed = true;
+      clientAt(socket)!.hangUp();
       return 0;
     },
     fd_close(socket) {
@@ -106,6 +133,8 @@ export function withClients(
     fd_write(socket, vector, count, size) {
       const client = clientAt(socket);
       if (client === undefined) return system.fd_write!(socket, vector, count, size);
+      client.isFull = !client.isFull;
+      if (!client.isFull) return AGAIN;
       const [at, length] = vectorAt(vector);
       const written = Math.min(length, MOST_WRITTEN);
       client.output += Buffer.from(bytes().slice(at, at + written)).toString("latin1");
@@ -118,10 +147,17 @@ export function withClients(
         const at = subscriptions + 48 * index;
         return { at, kind: view().getUint8(at + 8), socket: view().getUint32(at + 16, true) };
       });
-      const ready = asked.filter(({ kind, socket }) => kind !== CLOCK && isReady(socket, kind));
+      const areReady = () => asked.filter(({ kind, socket }) => kind !== CLOCK && isReady(socket, kind));
       const clock = asked.find(({ kind }) => kind === CLOCK);
-      if (ready.length === 0 && clock === undefined) return NO_SYSTEM;
-      if (ready.length === 0) return system.poll_oneoff!(clock!.at, events, 1, size);
+      if (clock === undefined) return NO_SYSTEM;
+      let ready = areReady();
+      const rest = Number(view().getBigUint64(clock.at + 24, true)) / 1e6;
+      const untilArrival = nextArrival() - performance.now();
+      if (ready.length === 0 && untilArrival < rest) {
+        sleep(untilArrival + 1);
+        ready = areReady();
+      }
+      if (ready.length === 0) return system.poll_oneoff!(clock.at, events, 1, size);
       ready.forEach(({ at, kind }, index) => {
         const event = events + 32 * index;
         bytes().fill(0, event, event + 32);

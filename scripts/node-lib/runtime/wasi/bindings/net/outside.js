@@ -5,17 +5,19 @@
  * sockets, which go to the servers of the program in the order in which they listen.
  */
 const { library } = requireBuiltin;
-const { StreamHandle } = library.internalBinding("net/connection");
 const { watch } = library.internalBinding("net/readiness");
-const { calls, ERROR, check, WORDS, BYTES, BYTES_SIZE, load, loadBytes, loadWord, storeBytes, storeNumber } =
+const { calls, ERROR, WORDS, BYTES, BYTES_SIZE, load, loadBytes, loadWord, storeBytes, storeNumber } =
   library.internalBinding("wasi");
 const uv = library.internalBinding("uv");
-const { streamBaseState, kReadBytesOrError } = library.internalBinding("stream_wrap");
+// Spelled like this js2 sees which of its libraries the program needs.
+const setTimeout = globalThis.setTimeout;
 
 const FIRST_DESCRIPTOR = 3;
 const SOCKET_STREAM = 6;
 const NONBLOCKING = 4;
 const WRITE_END = 2;
+/** Milliseconds until the next try to accept a connection. */
+const RETRY = 100;
 /** Where a call leaves its answer, and the one buffer of a call. */
 const [RESULT, VECTOR] = [WORDS + 8, WORDS + 16];
 
@@ -24,119 +26,83 @@ function* givenSockets() {
     if (load(WORDS + 24) === SOCKET_STREAM) yield descriptor;
 }
 
-/** `call` with a vector of `length` bytes: how many it moved, or undefined where the socket is not ready. */
+const [NOT_READY, FAILED] = [-1, -2];
+/** The call `name` with a vector of `length` bytes: how many it moved, or one of these. */
 function move(name, descriptor, length) {
   storeNumber(VECTOR, BYTES);
   storeNumber(VECTOR + 4, length);
   const error = calls[name](descriptor, VECTOR, 1, RESULT);
-  if (error === ERROR.again) return undefined;
-  check(error, name);
+  if (error !== 0) return error === ERROR.again ? NOT_READY : FAILED;
   return loadWord(RESULT);
 }
 
-/** The outer end of a connection: what the program writes goes to the socket `descriptor`, what comes there to it. */
-class Relay {
+/** The other end of a connection from outside: the socket `descriptor`, for `end`, which the program has. */
+class HostSocket {
   #descriptor;
-  #end = new StreamHandle();
+  #end;
   #watch;
-  /** What the socket has not taken yet. */
-  #output = [];
+  /** Whether the client sends nothing more, and whether the host takes nothing at the moment. */
   #hasReadAll = false;
-  #isWrittenOut = false;
-  /** Whether the program has closed its end. */
-  #isLeft = false;
+  #isFull = false;
 
-  constructor(descriptor, socket) {
+  constructor(descriptor, end) {
     this.#descriptor = descriptor;
-    this.#end.onread = (buffer) => this.#take(streamBaseState[kReadBytesOrError], buffer);
-    this.#end.onleft = () => {
-      this.#isLeft = true;
-      if (this.#isWrittenOut) this.#close();
-    };
-    this.#end.join(socket);
-    // The program goes on for its own end of the connection, not for this one.
-    this.#end.unref();
-    this.#end.readStart();
+    this.#end = end;
     this.#watch = watch(
       descriptor,
       () => this.#read(),
-      () => this.#write(),
+      () => {
+        this.#isFull = false;
+        end.flush();
+        this.flush();
+      },
     );
-    this.#update();
+    end.join(this);
+    this.flush();
   }
 
-  #update() {
-    if (this.#isWrittenOut && (this.#hasReadAll || this.#isLeft)) this.#close();
-    else this.#watch.wait(!this.#hasReadAll && this.#end.writeQueueSize === 0, this.#output.length > 0);
-  }
-  #close() {
-    // Once: the host gives the number to the next connection.
-    if (!this.#watch.end()) return;
-    this.#end.close();
-    calls.fd_close(this.#descriptor);
-  }
-  /** Runs `part`; an error of the system ends the connection for both sides. */
-  #attempt(part) {
-    try {
-      part();
-      this.#update();
-    } catch (error) {
-      if (error.syscall === undefined) throw error;
-      this.#end.reset();
-      this.#close();
+  // What the program's end calls (`net/connection.js`).
+  isClosing = false;
+  /** Hands on at once what the host takes, as Node does: the program may end right after it. */
+  receive(bytes) {
+    let taken = 0;
+    while (taken < bytes.length && !this.#isFull) {
+      const length = Math.min(bytes.length - taken, BYTES_SIZE);
+      storeBytes(BYTES, bytes, taken, length);
+      const size = move("fd_write", this.#descriptor, length);
+      if (size === FAILED) return uv.UV_EPIPE;
+      if (size === NOT_READY) this.#isFull = true;
+      else taken += size;
     }
+    this.flush();
+    return taken;
+  }
+  finish() {
+    calls.sock_shutdown(this.#descriptor, WRITE_END);
+  }
+  /** Waits for what the program's end has room for, and for the host where it is full. */
+  flush() {
+    this.#watch.wait(!this.#hasReadAll && this.#end.hasRoom, this.#isFull);
+  }
+  /** The program has closed its end. */
+  fail() {
+    this.isClosing = true;
+    this.#watch.end();
+    calls.fd_close(this.#descriptor);
   }
 
   #read() {
-    this.#attempt(() => {
-      const size = move("fd_read", this.#descriptor, BYTES_SIZE);
-      if (size === undefined) return;
-      if (size > 0) {
-        // Where the program reads slowly, the rest waits in the socket until this is written.
-        const request = this.#end.writeBuffer(undefined, loadBytes(BYTES, size));
-        if (typeof request === "object") request.oncomplete = () => this.#update();
-        return;
-      }
+    const size = move("fd_read", this.#descriptor, BYTES_SIZE);
+    if (size > 0) this.#end.receive(loadBytes(BYTES, size));
+    else if (size !== NOT_READY) {
       this.#hasReadAll = true;
-      this.#end.shutdown({});
-    });
-  }
-
-  /** What the program wrote, or a negative `count` when it writes no more. */
-  #take(count, buffer) {
-    if (count === uv.UV_EOF) this.#output.push(undefined);
-    else if (count < 0) {
-      this.#close();
-      return;
-    } else this.#output.push(new Uint8Array(buffer, 0, count));
-    this.#end.readStop();
-    this.#write();
-  }
-  #write() {
-    this.#attempt(() => {
-      while (this.#output.length > 0) {
-        const [bytes] = this.#output;
-        if (bytes === undefined) {
-          calls.sock_shutdown(this.#descriptor, WRITE_END);
-          this.#isWrittenOut = true;
-        } else {
-          const length = Math.min(bytes.length, BYTES_SIZE);
-          storeBytes(BYTES, bytes, 0, length);
-          const size = move("fd_write", this.#descriptor, length);
-          if (size === undefined) return;
-          if (size < bytes.length) {
-            this.#output[0] = bytes.subarray(size);
-            continue;
-          }
-        }
-        this.#output.shift();
-      }
-      if (!this.#isWrittenOut) this.#end.readStart();
-    });
+      this.#end.finish(size === 0 ? uv.UV_EOF : uv.UV_ECONNRESET);
+    }
+    this.flush();
   }
 }
 
-/** The listening sockets of the host, each with the server that has it. */
+/** A listening socket of the host, for one server after the other. */
 class GivenSocket {
   #descriptor;
   #server;
@@ -156,11 +122,17 @@ class GivenSocket {
     this.#watch.wait(true, false);
   }
   #accept() {
-    if (this.isFree) this.#watch.wait(false, false);
-    else if (calls.sock_accept(this.#descriptor, NONBLOCKING, RESULT) === 0) {
+    if (this.isFree) return this.#watch.wait(false, false);
+    const error = calls.sock_accept(this.#descriptor, NONBLOCKING, RESULT);
+    if (error === 0) {
+      const descriptor = loadWord(RESULT);
       const socket = this.#makeSocket();
-      new Relay(loadWord(RESULT), socket);
-      this.#server.report("onconnection", 0, socket);
+      new HostSocket(descriptor, socket);
+      this.#server.accept(socket);
+    } else if (error !== ERROR.again) {
+      // Too many open files, for one: the client waits until a descriptor may be free again.
+      this.#watch.wait(false, false);
+      setTimeout(() => this.#watch.wait(true, false), RETRY).unref();
     }
   }
 }

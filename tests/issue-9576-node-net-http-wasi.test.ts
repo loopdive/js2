@@ -26,16 +26,45 @@ describe("#9576 what a program holds", () => {
   });
 });
 
-const PROGRAM = `import http from "node:http";
+/** Without `http`, whose timers would keep the program going by themselves. */
+const NET = `import { createServer } from "node:net";
+const log = (...parts) => console.log(parts.map(String).join(" "));
+// Goes on only while the server does.
+let ticks = 0;
+const ticking = setInterval(() => { if (++ticks === 3) { clearInterval(ticking); log("ticked"); } }, 20);
+ticking.unref();
+let count = 0;
+const server = createServer((socket) => {
+  const id = ++count;
+  socket.on("close", (hadError) => {
+    log("close", id, hadError);
+    if (id === 4) server.close(() => log("closed"));
+  });
+  socket.once("data", (bytes) => {
+    log(id, bytes, socket.localPort > 0);
+    if (id === 3) return socket.destroy();
+    socket.write("x".repeat(5000) + "\\n");
+    if (id === 2) socket.destroySoon();
+    else socket.end("bye", () => log("written", id));
+  });
+});
+server.listen(0, "127.0.0.1");
+server.unref();
+server.ref();
+`;
+
+const HTTP = `import http from "node:http";
 import { connect, createServer } from "node:net";
 const log = (...parts) => console.log(parts.map(String).join(" "));
 
 let count = 0;
-const paused = [];
 const server = http.createServer((request, response) => {
   let body = "";
+  response.on("close", () => {
+    // Not before: Node closes a connection whose last answer is still on its way.
+    if (++count === 6) server.close(() => { log("closed"); inside(); });
+  });
   request.on("data", (part) => (body += part));
-  request.on("aborted", () => log("aborted", request.url));
   request.on("end", () => {
     log(request.method, request.url, body.length, request.headers.host);
     response.sendDate = false;
@@ -43,7 +72,6 @@ const server = http.createServer((request, response) => {
     if (request.url === "/late") setTimeout(() => response.end("late"), 20);
     else if (request.url === "/parts") { response.write("one"); setImmediate(() => response.end("two!")); }
     else response.end(request.url + " " + body.slice(0, 5) + "x".repeat(request.url === "/long" ? 100_000 : 3) + "!");
-    if (++count === 6) server.close(() => { log("closed"); inside(); });
   });
 });
 server.on("clientError", (error, socket) => { log(error.code); socket.end("HTTP/1.1 400 Bad Request\\r\\n\\r\\n"); });
@@ -82,7 +110,7 @@ function ask() {
 const request = (line: string, ...rest: string[]): ClientStep => ({
   send: `${[`${line} HTTP/1.1`, "Host: x", ...rest].join("\r\n")}\r\n\r\n`,
 });
-const CLIENTS: ClientStep[][] = [
+const HTTP_CLIENTS: ClientStep[][] = [
   // Two requests on one connection, the second in parts.
   [
     request("GET /a"),
@@ -98,8 +126,19 @@ const CLIENTS: ClientStep[][] = [
   [request("GET /last", "Connection: close"), "end"],
 ];
 
-it("#9576 `http` and `net` do in a command what they do in Node", { timeout: 1_800_000 }, async () => {
-  const { wasi, node } = await runOnWasiAndNode(PROGRAM, CLIENTS);
+const NET_CLIENTS: ClientStep[][] = [
+  [{ send: "one" }, { until: "bye" }, "end"],
+  // It sends more after the last that the program reads.
+  [{ after: 50 }, { send: "two" }, { until: "x\n" }, { send: "late" }],
+  [{ after: 100, stays: true }, { send: "three" }],
+  [{ after: 200 }, { send: "four" }],
+];
+
+it.each([
+  ["net", NET, NET_CLIENTS],
+  ["http", HTTP, HTTP_CLIENTS],
+])("#9576 `%s` does in a command what it does in Node", { timeout: 1_800_000 }, async (_name, program, clients) => {
+  const { wasi, node } = await runOnWasiAndNode(program, clients);
   // Which of the clients comes first is up to the system.
   expect(wasi.lines.toSorted()).toEqual(node.lines.toSorted());
 });
