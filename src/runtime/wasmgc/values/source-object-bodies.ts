@@ -655,7 +655,8 @@ function isOneOf(local: number, constants: readonly number[]): NeutralInstr[] {
  * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
  * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
  * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`,
- * and `stack`, an accessor), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
+ * and `stack`, an accessor; (#9249) every one where the object may be frozen, which makes them read-only), and a delete
+ * and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's
  * keys of %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype
  * in the realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel
  * cannot follow aborts.
@@ -679,6 +680,10 @@ export function buildSourceObjectUnheldDefinition(
     { op },
   ];
   const abort: NeutralInstr[] = [{ op: "unreachable" }];
+  // The realm cannot tell a frozen object from another one that is not extensible: its left-out keys have no attributes.
+  const orFrozen: NeutralInstr[] = d.nonExtensibleObjects
+    ? [{ op: "local.get", index: cursor }, { op: "call", funcIdx: d.isExtensible }, { op: "i32.eqz" }, { op: "i32.or" }]
+    : [];
   return {
     locals: [
       { name: "cursor", type: { kind: "externref" } },
@@ -721,7 +726,7 @@ export function buildSourceObjectUnheldDefinition(
             ifSameValue(d.sameValue, cursor, object, [
               ...tests(keys.slice(0, blocking)),
               // Every key counts at `object`, or for a read.
-              ...testsWhere([{ op: "local.get", index: allKeys }], keys.slice(blocking)),
+              ...testsWhere([{ op: "local.get", index: allKeys }, ...orFrozen], keys.slice(blocking)),
             ]),
           ),
           // A delete and `own` stop at `object`.
