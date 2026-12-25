@@ -13,4 +13,8 @@ export const hostRandomBody = (randomGet: number): Instr[] => [
   i32Const(HOST_AREA.word),
   { op: "i32.load", align: 2, offset: 0 },
   { op: "f64.convert_i32_u" },
+  // The host can read the memory; bits that a program has do not stay there.
+  i32Const(HOST_AREA.word),
+  i32Const(0),
+  { op: "i32.store", align: 2, offset: 0 },
 ];

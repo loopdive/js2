@@ -3,7 +3,7 @@
 // (#9351) The classes of the web platform on the IR path. Each program also runs in Node, whose answers are the
 // reference; none of them asks for a message, which Node changes between versions.
 import { describe, expect, it, vi } from "vitest";
-import { answerOf } from "./helpers/web-program-answer.js";
+import { answerOf } from "./helpers/child-compile.js";
 
 // A program with Request and Response takes about a minute and a half to compile.
 vi.setConfig({ testTimeout: 400_000 });

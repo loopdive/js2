@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#9195, #9168, #9314) What whoever embeds a compiled program answers for it: the clocks, the page, random
- * bits, the copies of strings, and (#9257) when to enter it again. A program that asks for one imports it; any other program stays closed.
+ * bits, the copies of strings, and (#9257) when to enter it again. A program that asks for one imports it; any other
+ * program stays closed.
  */
 import {
   AGENT_NOW,
