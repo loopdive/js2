@@ -396,14 +396,19 @@ function namesOwnKey(
   );
 }
 
-/** (#8600) Whether `access` may read a conversion method of Object.prototype, also after `delete` of an own one. */
-function readsConversion(
+/**
+ * Whose conversion method `access` may read as `name`: (#8600) Object.prototype's, also after `delete` of an own one,
+ * and (#9166) the one of a number or a Boolean, which a value that the checker does not vouch for may be.
+ */
+function conversionRead(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   name: ts.MemberName | ts.StringLiteralLike,
-  mayReadRoot: ProgramLane["mayReadRoot"],
-): boolean {
-  if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access)) return false;
-  return isDeleteOperand(access) || mayReadRoot?.(name) !== false;
+  { mayReadRoot, scalarTyped }: ProgramLane,
+): { readonly root: boolean; readonly scalar: boolean } {
+  if (objectPrototypeConversion(name.text) === undefined || isStoreOnlyTarget(access))
+    return { root: false, scalar: false };
+  const root = isDeleteOperand(access) || mayReadRoot?.(name) !== false;
+  return { root, scalar: root || scalarTyped?.(access.expression) === true };
 }
 
 /** The spelled key by which `node`, an element of an object pattern, takes a member: `{ at }`, `{ ["at"]: f }`. */
@@ -465,6 +470,7 @@ export interface ProgramLane {
   readonly inPlaceFunctions?: (holdsBigInts: boolean) => (fn: ts.Node) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
   readonly globalNames?: "all" | ReadonlySet<string>;
+  readonly scalarTyped?: (receiver: ts.Expression) => boolean;
   readonly mayReadRoot?: (name: ts.MemberName | ts.StringLiteralLike) => boolean;
   readonly moduleNamespaces?: boolean;
   /** (#9021) Code that is not supported throws an Error. */
@@ -664,7 +670,8 @@ const namesStringMethod = (node: ts.Node, declaresMember: ProgramLane["declaresM
  * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.globalNames`:
  * the built-ins a read of the global object may answer as a value: (#8551) `"all"` where the program reads it by a key it
  * does not spell (`globalThis[name]`), (#8679) otherwise those it spells beside the object. `lane.mayReadRoot`:
- * (#8600) whether a member name may be Object.prototype's; without it every one may. `lane.mayReadIteratorMember`:
+ * (#8600) whether a member name may be Object.prototype's; without it every one may. `lane.scalarTyped`: (#9166)
+ * whether the checker types a value as a number or a Boolean. `lane.mayReadIteratorMember`:
  * (#8361) whether one may read an iterator's. `lane.moduleNamespaces`:
  * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key,
  * neither of which the source spells.
@@ -723,6 +730,7 @@ export function programObjects(
   let conversionPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   let readsNumberFormat = false;
+  let convertsScalars = false;
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
@@ -819,8 +827,9 @@ export function programObjects(
     copiesProperties ||= objectStatic === "assign" || copiesDataProperties(node);
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
-    if (deletesRootConversion(node) || takesConversion(node) || namesGlobalConversion(node))
-      realmFamilies.add("object");
+    const conversionTaken = takesConversion(node);
+    if (deletesRootConversion(node) || conversionTaken || namesGlobalConversion(node)) realmFamilies.add("object");
+    convertsScalars ||= conversionTaken;
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     setsPrototypeOf ||= isNameOrText(node) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -850,8 +859,9 @@ export function programObjects(
         lazyIteratorNames.add(member);
       replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
-      if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
-        realmFamilies.add("object");
+      const conversion = isFoldedTagName(memberKey) ? undefined : conversionRead(memberRead, memberKey, lane);
+      if (conversion?.root) realmFamilies.add("object");
+      convertsScalars ||= conversion?.scalar === true;
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
@@ -931,7 +941,8 @@ export function programObjects(
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
+  if (readsNumberFormat || convertsScalars) holdWrapper(wrappers, realmFamilies, "Number");
+  if (convertsScalars) holdWrapper(wrappers, realmFamilies, "Boolean");
   if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   const functionValues = functionsCreated(madeFunctions, lane.inPlaceFunctions?.(realmFamilies.has("bigint")));
   present ||= functionValues.some(mayOwnPrototype);

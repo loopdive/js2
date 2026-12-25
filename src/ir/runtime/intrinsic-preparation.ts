@@ -31,6 +31,7 @@ import { irNumberRemainderCallableDeclaration } from "./number-remainder-callabl
 import { irOrdinaryObjectCallableDeclaration } from "./ordinary-object-callables.js";
 import {
   assertNativeAsyncCallableDemands,
+  NUMBER_FORMAT_ADAPTER,
   assertNativeAsyncRuntimeCallables,
   nativeAsyncCallablePolicyMismatch,
   nativeAsyncProviderMismatch,
@@ -765,6 +766,8 @@ export interface PrepareIrRuntimeManifestInput extends IrRuntimeManifestDemands 
   readonly builtinDemands?: readonly IrNativeAsyncCallableDemand[];
   /** Separate complete vector-callable occurrence census; omission preserves legacy selection. */
   readonly vectorDemands?: readonly IrVectorCallableDemand[];
+  /** (#9166) Whether a function calls the formatter's radix body, which needs the provider of Number::toString too. */
+  readonly numberFormatDemand?: boolean;
 }
 
 /** Preserve the exact semantic owner when a per-function producer rejects. */
@@ -852,13 +855,13 @@ export function prepareIrRuntimeManifest(input: PrepareIrRuntimeManifestInput): 
       throw new IrRuntimeFunctionPreparationError(fn.unitId, error);
     }
   }
-  for (const demand of input.builtinDemands ?? [])
-    for (const use of demand.uses) {
-      const mismatch = nativeAsyncCallablePolicyMismatch(use.feature, input.policy);
-      if (mismatch)
-        throw new RuntimeManifestInvariantError("provider-target-unavailable", mismatch, use.feature, use.feature);
-      runtimeCallFeatures.add(use.feature);
-    }
+  const nativeAsyncFeatures = (input.builtinDemands ?? []).flatMap(({ uses }) => uses.map(({ feature }) => feature));
+  if (input.numberFormatDemand) nativeAsyncFeatures.push(NUMBER_FORMAT_ADAPTER.feature);
+  for (const feature of nativeAsyncFeatures) {
+    const mismatch = nativeAsyncCallablePolicyMismatch(feature, input.policy);
+    if (mismatch) throw new RuntimeManifestInvariantError("provider-target-unavailable", mismatch, feature, feature);
+    runtimeCallFeatures.add(feature);
+  }
   for (const demand of input.vectorDemands ?? [])
     for (const use of demand.uses) {
       const mismatch = vectorCallablePolicyMismatch(use.feature, input.policy);

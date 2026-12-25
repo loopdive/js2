@@ -52,6 +52,14 @@ export const NATIVE_ASYNC_CALLABLE_DECLARATIONS: readonly IrRuntimeCallableDecla
   ]),
 ]);
 
+/**
+ * The native adapter of Number::toString. A program with a formatter always holds it, (#9166) also one that calls only
+ * the radix body.
+ */
+export const NUMBER_FORMAT_ADAPTER = NATIVE_ASYNC_CALLABLE_DECLARATIONS.find(
+  (row) => row.feature === "async.native.number-to-string",
+)!;
+
 const symbolOf = ({ binding }: IrFuncRef): string | undefined => ("symbol" in binding ? binding.symbol : undefined);
 
 const DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDeclaration> = new Map(

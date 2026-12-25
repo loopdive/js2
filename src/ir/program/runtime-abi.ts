@@ -7,8 +7,13 @@ import { preparedIrDataMismatch } from "./data.js";
 import { locatedFailure } from "./owner.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
+import { numberFormatEntries } from "./formatter-support.js";
 import { irRuntimeCallableDeclaration, type IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import { collectNativeAsyncCallableDemands, IrNativeAsyncCallableError } from "../runtime/native-async-callables.js";
+import {
+  collectNativeAsyncCallableDemands,
+  IrNativeAsyncCallableError,
+  NUMBER_FORMAT_ADAPTER,
+} from "../runtime/native-async-callables.js";
 import { collectVectorCallableDemands, IrVectorCallableError } from "../runtime/vector-callables.js";
 
 type RuntimeCallableInput = Pick<PreparedIrProgramProducerInput, "inventory" | "ir" | "derivedUnits">;
@@ -33,6 +38,7 @@ export function prepareIrProgramRuntimeCallables(
   | PreparedIrProgramFailure {
   assertPreparedIrProgramPopulation(input);
   const declarations = new Map<string, IrRuntimeCallableDeclaration>();
+  const numberFormatOf = numberFormatEntries(input.inventory);
   for (const fn of input.ir.functions) {
     try {
       collectNativeAsyncCallableDemands([fn]);
@@ -61,6 +67,8 @@ export function prepareIrProgramRuntimeCallables(
               : instruction.kind === "closure.new"
                 ? instruction.liftedFunc
                 : undefined;
+          if (ref && numberFormatOf(ref))
+            declarations.set(irCallableBindingKey(NUMBER_FORMAT_ADAPTER.ref.binding), NUMBER_FORMAT_ADAPTER);
           if (!ref || (ref.binding.kind !== "runtime" && ref.binding.kind !== "intrinsic")) return;
           const declaration = irRuntimeCallableDeclaration(ref);
           const key = irCallableBindingKey(ref.binding);

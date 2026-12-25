@@ -69,15 +69,3 @@ it(
   () => abortsAtRunTime('var out = "I".toLocaleLowerCase("tr");' + CALLS, runnerOptions()),
   SLOW,
 );
-
-// (#8474) Without a sloppy `this` or a wrapper constructor the program holds no Boolean.prototype: it stops at the read.
-it(
-  "aborts at a Boolean literal's method without Boolean.prototype",
-  () =>
-    abortsAtRunTime(
-      "var out = true.toString();" + CALLS,
-      runnerOptions(),
-      "member read 'toString' of a boolean needs Boolean.prototype's properties",
-    ),
-  SLOW,
-);

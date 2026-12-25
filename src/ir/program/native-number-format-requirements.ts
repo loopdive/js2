@@ -10,7 +10,11 @@ import {
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
-import { nativeAsyncCallablePolicyMismatch, nativeAsyncProviderMismatch } from "../runtime/native-async-callables.js";
+import {
+  NUMBER_FORMAT_ADAPTER,
+  nativeAsyncCallablePolicyMismatch,
+  nativeAsyncProviderMismatch,
+} from "../runtime/native-async-callables.js";
 import { numberFormatEntries } from "./formatter-support.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
@@ -174,9 +178,9 @@ export function deriveNativeNumberFormatRequirements(
   }
   if (typeof integerBeforeScratch !== "boolean") fail("formatter option must be explicitly resolved");
   const manifest = projection.prepared.manifest;
-  const policyMismatch = nativeAsyncCallablePolicyMismatch("async.native.number-to-string", manifest.policy);
+  const policyMismatch = nativeAsyncCallablePolicyMismatch(NUMBER_FORMAT_ADAPTER.feature, manifest.policy);
   if (policyMismatch !== undefined) fail(policyMismatch);
-  const providers = manifest.providers.filter((provider) => provider.feature === "async.native.number-to-string");
+  const providers = manifest.providers.filter((provider) => provider.feature === NUMBER_FORMAT_ADAPTER.feature);
   if (providers.length !== 1) fail("missing or duplicate formatter provider");
   const mismatch = nativeAsyncProviderMismatch(providers[0]!);
   if (mismatch !== undefined) fail(mismatch);

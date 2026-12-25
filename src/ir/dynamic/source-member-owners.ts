@@ -58,11 +58,18 @@ export const mayReadRootOf =
     return !holdsItsType(checker, expression) || !hasOwnMember(checker, expression, name);
   };
 
+/** (#9166) Whether `type` may be a number or a Boolean, or an object of either. */
+const mayBeScalar = (type: ts.Type): boolean =>
+  (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 ||
+  ["Number", "Boolean"].includes(type.getSymbol()?.getName() ?? "") ||
+  (type.isUnion() && type.types.some(mayBeScalar));
+
 /** What `programObjects` asks `checker` of a member name. */
 export const memberOwnersOf = (checker: ts.TypeChecker) => ({
   declaresMember: declaresMemberOf(checker),
   mayReadRoot: mayReadRootOf(checker),
   mayReadIteratorMember: mayReadIteratorMember(checker),
+  scalarTyped: (receiver: ts.Expression): boolean => mayBeScalar(checker.getTypeAtLocation(receiver)),
 });
 
 /** Whether every value of `receiver`'s type has the member `name` names before Object.prototype. */

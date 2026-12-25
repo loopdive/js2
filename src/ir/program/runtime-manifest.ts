@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 /** Source-free runtime preparation and validated replay attachment. Physical helpers remain backend-owned. */
+import { numberFormatEntries } from "./formatter-support.js";
 import {
   assertPreparedIrAsyncRuntimeCurrent,
   preparedIrAsyncFrameCapabilityFailure,
@@ -25,6 +26,7 @@ import { assertPreparedIrProgramPopulation } from "./population.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import {
   collectNativeAsyncCallableDemands,
+  NUMBER_FORMAT_ADAPTER,
   IrNativeAsyncCallableError,
   type IrNativeAsyncCallableDemand,
 } from "../runtime/native-async-callables.js";
@@ -135,6 +137,8 @@ export function prepareWholeProgramRuntimeManifest(
   const builtinDemands: IrNativeAsyncCallableDemand[] = [];
   const vectorDemands: IrVectorCallableDemand[] = [];
   const ownerOf = preparedIrProgramOwners(input);
+  const numberFormatOf = numberFormatEntries(input.inventory);
+  let numberFormatDemand = false;
   for (const fn of input.ir.functions) {
     try {
       builtinDemands.push(collectNativeAsyncCallableDemands([fn])[0]!);
@@ -169,8 +173,13 @@ export function prepareWholeProgramRuntimeManifest(
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id]) note(INTRINSIC_DEFINITIONS[instr.id].feature);
       if (instr.kind === "call" || instr.kind === "closure.new") {
-        const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
+        const target = instr.kind === "call" ? instr.target : instr.liftedFunc;
+        const declaration = irRuntimeCallableDeclaration(target);
         if (declaration) note(declaration.feature);
+        else if (numberFormatOf(target)) {
+          note(NUMBER_FORMAT_ADAPTER.feature);
+          numberFormatDemand = true;
+        }
       }
     });
   }
@@ -188,6 +197,7 @@ export function prepareWholeProgramRuntimeManifest(
       includeEmpty: true,
       builtinDemands: Object.freeze(builtinDemands),
       vectorDemands: Object.freeze(vectorDemands),
+      numberFormatDemand,
       ...mergeDemands([...input.demands.values()]),
     });
     for (const fn of runtime.functions) {
