@@ -145,6 +145,7 @@ function provenanceWith(
   globals: RealmCalls,
   dynamicCarrier: boolean,
   moduleExports: Pick<ModuleExports, "mayBeReadEarly">,
+  entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
