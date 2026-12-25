@@ -46,3 +46,9 @@ Appending 10,000 times, fastest of 40, Node 25.9, wasm-opt level 4, 2026-12-25, 
 The work moves from the first read to the append and gets smaller. Only a text whose characters nobody reads gets slower.
 
 `tests/issue-7354-str2c-formatter-census.test.ts` was red on main, because it still named the formatter's `trap` function, which main dropped.
+
+The merge queue stopped the first attempt at the counter of repaired types (`check:stack-balance`, 1,252 against 1,244): the helper that joins
+several texts is too large to be inlined now, so four calls per example hand it their constants directly. The repair pass cast each of them from
+the flat text to its declared supertype, which needs no cast. Arguments now follow the rule that assignments to locals already followed
+(`isDeclaredRefSubtypeAssignable`), and the counter falls to 300. The walk over the arguments
+loses 34 lines that computed `argOffset += delta` in three branches.
