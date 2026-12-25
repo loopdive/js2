@@ -100,6 +100,7 @@ describe.each([
     const start = wat.indexOf("(func $run ");
     const body = wat.slice(start, wat.indexOf("(func ", start + 6));
     expect(body).toContain("i32.add");
-    expect(body).not.toContain("f64.add");
+    // ToInt32 itself adds once (#9412).
+    expect(body.replaceAll(/f64\.const 6755399441055744\s+f64\.add/g, "")).not.toContain("f64.add");
   });
 });

@@ -176,7 +176,10 @@ const same = async (body: string): Promise<void> => {
   await check(source, ["V"]);
 };
 
-describe("#9407 arrays of numbers whose rare paths stand apart", { timeout: 240_000 }, () => {
+/** More of them for a longer comparison by hand. */
+const SEEDS = Number(process.env.RARE_ARM_SEEDS ?? 5);
+
+describe("#9407 arrays of numbers whose rare paths stand apart", { timeout: 1_200_000 }, () => {
   it("branches on a null in front of them", async () => {
     const binary = await binaryOf(`${V} function test() { return new V(4).sum(0, 4, 2); }`, "real");
     const methods = inspectWasmCode(binary, true).functions.filter(({ name }) => /closure_\d+$/.test(name));
@@ -213,7 +216,7 @@ describe("#9407 arrays of numbers whose rare paths stand apart", { timeout: 240_
   ])("keeps %s", (body) => same(body));
 
   it("answers random programs as the engine does", async () => {
-    for (let seed = 1; seed <= +(process.env.RARE_ARM_SEEDS ?? 5); seed++) {
+    for (let seed = 1; seed <= SEEDS; seed++) {
       const random = randomOf(seed * 7919);
       const pick = (values: readonly string[]) => values[random(values.length)]!;
       const key = () =>

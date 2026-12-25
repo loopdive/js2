@@ -30,17 +30,12 @@ import type {
   IrValueId,
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
+import { INTEGER_BIAS } from "../../shared/contracts/integer-bias.js";
 import { FreshValues, rewriteBlocks } from "./rewriting.js";
 
 const I32 = irVal({ kind: "i32" });
 const I64 = irVal({ kind: "i64" });
 const F64 = irVal({ kind: "f64" });
-
-/**
- * Added to an integer below 2^51, it gives an f64 whose low 32 bits are the ones of the integer. Any other number gives
- * some low 32 bits, so converting them back tells whether they are the number.
- */
-const INTEGER_BIAS = 2 ** 52 + 2 ** 51;
 
 /** Less than any integer that steps from an int32 come to. */
 const NO_INDEX = -(1n << 62n);
