@@ -36,6 +36,7 @@ import {
   dynamicAsyncIteratorOrArrayLike,
   dynamicIterationArrayLike,
   dynamicIteratorLacksMethod,
+  dynamicSyncIteratorValue,
   dynamicSyncIteratorCall,
 } from "./dynamic-async-iterator-record.js";
 import {
@@ -46,6 +47,7 @@ import {
   IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE,
   IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
+  IR_DYN_SYNC_ITERATOR_VALUE,
   IR_DYN_SYNC_ITERATOR_CALL,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
@@ -355,6 +357,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_ITERATOR_ANSWER, dynamicAsyncIteratorAnswer],
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
+  [IR_DYN_SYNC_ITERATOR_VALUE, dynamicSyncIteratorValue],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
   [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
   [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
@@ -470,17 +473,17 @@ const carrierEntry =
     }
   };
 
-/** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
-const needsDynamicLegalization = (fn: IrFunction): boolean =>
-  mentionsDynamicDialect(fn) ||
-  fn.blocks.some(({ instrs }) =>
-    instrs.some(
-      (instr) =>
-        instr.kind === "call" &&
-        instr.target.binding.kind === "runtime" &&
-        HELPER_ALGORITHMS.has(instr.target.binding.symbol),
-    ),
-  );
+/** (#8635, #9181) A function may drain the job queue without a dynamic value of its own, also inside a `try`. */
+function callsHelper(fn: IrFunction): boolean {
+  let calls = false;
+  for (const { instrs } of fn.blocks)
+    for (const root of instrs)
+      forEachInstrDeep(root, (instr) => {
+        const callee = instr.kind === "call" ? instr.target.binding : undefined;
+        calls ||= callee?.kind === "runtime" && HELPER_ALGORITHMS.has(callee.symbol);
+      });
+  return calls;
+}
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
@@ -493,7 +496,7 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!needsDynamicLegalization(fn)) return fn;
+  if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);

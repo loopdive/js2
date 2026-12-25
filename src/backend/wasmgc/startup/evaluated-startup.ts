@@ -55,7 +55,7 @@ function withObjects<M extends PhysicalModuleStorage>(module: M, heap: StartedHe
     startFuncIdx: undefined,
     functions: heap.functions.map((fn) => ({ ...fn, body: moved(fn.body) })),
     globals: constants.globals,
-    exports: module.exports.map(({ name, desc }) => ({
+    exports: heap.exports.map(({ name, desc }) => ({
       name,
       desc: desc.kind === "global" ? { ...desc, index: positions.get(desc.index)! } : desc,
     })),

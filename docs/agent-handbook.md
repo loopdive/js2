@@ -392,7 +392,6 @@ passes (#6486 P3e, run 35178155322).
   - `_FIXTURE.js` helper files
   - `HANGING_TESTS` (an explicit per-path set — compiler hangs)
   - `language/import/import-defer/` (proposal, no harness)
-  - the 18-file `eval-script-code-host-resolves-module-code` family (#1696)
   - anything `classifyTestScope` calls a **proposal**, unless `TEST262_INCLUDE_PROPOSALS=1`
   - one **feature** skip only: `IsHTMLDDA`. (`top-level-await` was listed here
     until 2026-08-15 but is NOT skipped — `shouldSkip` has no such branch;

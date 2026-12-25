@@ -5,7 +5,7 @@
 // not recognize a runtime function, so these tests look at the steps' results, not only at the program's answer.
 import { runInNewContext } from "node:vm";
 import { beforeEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const applied = vi.hoisted(() => ({ reads: 0, context: 0 }));
 vi.mock("../src/backend/wasmgc/program/fused-property-read.js", async (original) => {
@@ -77,13 +77,11 @@ __js2wasm_detach_array_buffer(b); out += "|" + read(t, "3") + t[3] + t.length;`,
 );
 
 it(
-  "a TypedArray as prototype still stops at the named abort, before any read",
-  async () => {
-    await abortsAtRunTime(
-      `${READS}\nvar child = Object.create(new Uint8Array([4])); read(child, "0");`,
-      runnerOptions(),
-    );
-  },
+  "a TypedArray as prototype answers a read of its element",
+  () =>
+    agreesWithSteps(
+      `${READS}\nvar child = Object.create(new Uint8Array([4])); out += read(child, "0") + read(child, "1");`,
+    ),
   SLOW,
 );
 

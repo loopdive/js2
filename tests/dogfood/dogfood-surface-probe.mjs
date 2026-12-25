@@ -16,6 +16,7 @@
 // USAGE (not a user-facing tool; the gate spawns it)
 //   node --import tsx dogfood-surface-probe.mjs --package <name> --modules a.js,b.js
 
+import "../../scripts/lib/direct-path.mjs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
