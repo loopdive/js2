@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#9574) Object.defineProperties on Object.prototype, against node.
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  OBJECT_FAMILY_ROOT_KEYS,
+  OBJECT_PROTOTYPE_KEYS,
+  nativeObjectPrototypeMethod,
+} from "../src/ir/program/builtin-prototype-keys.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -16,6 +21,13 @@ afterEach(yieldToRpc);
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
 describe("#9574 Object.defineProperties on Object.prototype", { timeout: 300_000 }, () => {
+  it("finds every key of the root held by a realm that is asked for it, as the guards assume", () =>
+    expect(
+      [...OBJECT_PROTOTYPE_KEYS].filter(
+        (key) => nativeObjectPrototypeMethod(key) === undefined && !OBJECT_FAMILY_ROOT_KEYS.has(key),
+      ),
+    ).toEqual([]));
+
   it("defines keys the prototype holds and new ones", () =>
     agrees(`
 var out = "";

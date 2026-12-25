@@ -36,8 +36,8 @@ be short: a program that lists nothing else gets three of the twelve names.
   of them. The root is tested for the first alone, Function.prototype for both.
 - `builtin-prototype-keys.ts`: `OBJECT_PROTOTYPE_UNHELD_KEYS` goes, and with it the root's test in each query of one key.
 
-- `native-realm-requirements.ts`: the define of a whole map counts as an operation with computed keys. Without that a map
-  with a key the source does not spell made a new property in place of the built-in's, on any prototype.
+- `native-realm-requirements.ts`: a program that defines a whole map holds all methods of the root. Without that a map
+  with a key the source does not spell made a new property in place of the root's.
 
 Acceptance: the program above agrees with node.
 
@@ -46,6 +46,8 @@ Acceptance: the program above agrees with node.
 `tests/issue-9574-define-properties-on-a-prototype.test.ts` agrees with node. The eleven files of `intl402` pass.
 `Object.defineProperties(Function.prototype, …)` still aborts: its realm lacks `constructor`, `caller` and `arguments`.
 
-Cost: a program that calls `Object.defineProperties` holds the methods a computed key may name. A program of one such call
-grows from 56,950 to 63,422 bytes (main 4ecd464732, 2026-12-25); a program with any other computed define holds them
-already. A first version that checked each key of the map before the define cost 11.6 KB and was dropped.
+Cost: a program that calls `Object.defineProperties` holds the root's methods. A program of one such call grows from
+56,950 to 63,422 bytes (main 4ecd464732, 2026-12-25); one with any computed define holds them already. A first version that checked each key of the map before the define cost 11.6 KB and was dropped.
+
+Open: `for (k in {})` after making keys of the root enumerable lists them in another order than node, with
+`Object.defineProperty` as well.
