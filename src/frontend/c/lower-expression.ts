@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Translates the expressions of C. */
 import type { IrInstr, IrValueId } from "../../ir/core/nodes.js";
+import { irTypeOf } from "../addressed-module.js";
 import { NOTHING } from "./builtins.js";
-import { type Code, type CValue, irTypeOf } from "./code.js";
+import { type Code, type CValue } from "./code.js";
 import { refuse } from "./diagnostics.js";
 import { lowerCall } from "./lower-call.js";
 import type { FunctionBody } from "./lower-function.js";

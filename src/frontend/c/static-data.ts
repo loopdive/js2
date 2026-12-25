@@ -1,19 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The part of the memory that a program starts with: its strings and its variables outside of functions. */
+import { type DataSegment, STACK_SIZE } from "../addressed-module.js";
 import { constantOf, convertedConstant } from "./constants.js";
 import { refuse } from "./diagnostics.js";
 import { type InitializerPart, initializerOf } from "./initializers.js";
 import { type PlacedVariable, staticAddress, type StaticPlaces } from "./static-addresses.js";
 import type { Variable } from "./syntax.js";
 import { alignedTo, alignmentOf, describe, isArithmetic, sizeOf } from "./types.js";
-
-/** The stack lies below the variables and grows down, so that one that is too deep leaves the memory. */
-export const STACK_SIZE = 1 << 20;
-
-export interface DataSegment {
-  readonly offset: number;
-  readonly bytes: Uint8Array;
-}
 
 export class StaticData {
   private readonly segments: DataSegment[] = [];

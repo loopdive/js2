@@ -3,7 +3,7 @@
 import type { IrFunctionBuilder } from "../../ir/builder.js";
 import type { NumberKind } from "../../ir/core/machine-operators.js";
 import type { IrBinop, IrInstr, IrUnop, IrValueId } from "../../ir/core/nodes.js";
-import { irVal } from "../../ir/core/types.js";
+import { irTypeOf } from "../addressed-module.js";
 import { refuse } from "./diagnostics.js";
 import type { ArithmeticOperator, ComparisonOperator, Node } from "./syntax.js";
 import {
@@ -27,7 +27,6 @@ export interface CValue<T extends CType = CType> {
   readonly id: IrValueId;
 }
 
-export const irTypeOf = (kind: NumberKind) => irVal({ kind });
 const I32 = irTypeOf("i32");
 
 const CALCULATIONS: Readonly<Record<ArithmeticOperator, readonly [signed: string, unsigned: string]>> = {
