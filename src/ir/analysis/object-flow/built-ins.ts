@@ -56,7 +56,7 @@ const MAKES_ANOTHER =
   /^Array\.(from|of)$|^Array\.prototype\.(concat|filter|flat|flatMap|map|slice|splice)$|^Promise\.(?!prototype\.catch)/;
 
 /** What nearly every value has: an unknown key is taken to mean none of these properties. */
-const NOTHING_OF_ITS_OWN = /^(Object|Number|Boolean|BigInt|Symbol)\.prototype$/;
+const NOTHING_OF_ITS_OWN = /^Object\.prototype$/;
 
 const RUNS_TEXT: ReadonlySet<string> = new Set(["Function", "eval"]);
 
@@ -105,8 +105,8 @@ export class BuiltIns {
     if (name === GLOBAL_OBJECT) return this.globalObject(this.source);
     // Not every host has it.
     if (HOST_NAMES.has(name)) return join(this.globalObject(this.source), UNDEFINED);
-    const kind = engineProperty("", name) ?? engineProperty("Object.prototype", name);
-    return kind === undefined ? undefined : this.#value(name, kind);
+    const kind = engineProperty("", name);
+    return kind === undefined ? this.#property("Object.prototype", name) : this.#value(name, kind);
   }
 
   globalObject(at: ts.Node): Known {
