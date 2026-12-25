@@ -27,20 +27,14 @@ import {
 import * as wsh from "./runtime/wasm-struct-host-semantics.js";
 import { STRING_CONSTANTS16_NS } from "./string-surrogate.js";
 import {
-  _GeneratorState,
-  _AsyncGeneratorState,
-  _getGeneratorInstancePrototype,
-  _getAsyncGeneratorInstancePrototype,
   _installIteratorHelperPolyfills,
   _resetIteratorRuntimeIntrinsicsForRealmIsolation,
 } from "./runtime/iterator-polyfills.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import { marshalExports, resolveInitExportImport, type MarshalExportSource } from "./runtime/init-marshal-registry.js"; // (#5193, #5202)
 import { createLinkedProviderMirrorOwnership } from "./runtime/linked-provider-mirror-ownership.js";
-import { createCrossModuleStructOwners } from "./runtime/cross-module-struct-owners.js";
 import { linkedClosureDispatch } from "./runtime/linked-closure-dispatch.js";
 import { rawExportsStructDecodeError } from "./runtime/raw-exports-struct-authority.js"; // (#6438)
-import { wasmDateHostView } from "./runtime/date-host-method.js";
 import { getWasmVecPrototypeMember as vecProtoGet, WASM_VEC_PROTOTYPE_MISS } from "./runtime/wasm-vec-prototype.js";
 export { buildStringConstants, buildStringConstants16 };
 export { _installIteratorHelperPolyfills, _resetIteratorRuntimeIntrinsicsForRealmIsolation };
@@ -60,15 +54,9 @@ import { ASYNC_CALLBACK_EXCEPTION_POLICY } from "./ir/async-runtime-providers.js
 import { vecForMirror, recordVecMirrorElements, vecMirrorElementsChanged } from "./runtime/vec-mirror-writeback.js"; // (#3603 S1) vec-mirror write-back; (#4531) mirror→vec mutation routing
 import {
   arrayIndexForPropertyKey as _asArrayIndex,
-  getOrCreateWasmStructSidecar,
-  readWasmStructSidecar,
   wasmVecOwnKeys,
   wasmVecSidecarDescriptor,
-  writeWasmStructSidecar,
-  type WasmStructSidecarState,
 } from "./runtime/wasm-struct-sidecar.js";
-// (#5370) typed-array brand identity at the host boundary (inbound + `.constructor`)
-import { COMPILED_TYPED_ARRAY_CTORS as _COMPILED_TYPED_ARRAY_CTORS } from "./runtime/typed-array-host-brand.js";
 import * as dynamicCodePolicy from "./runtime/dynamic-code-policy.js"; // (#6779)
 import type { RuntimeEvalNamespace } from "./shared/contracts/runtime-eval-abi.js";
 import { createBoundaryObjectAdapter } from "./runtime/boundary-object-adapter.js";
@@ -98,7 +86,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import { pageBinding, type PageOptions } from "./runtime/page-host.js";
+import type { PageOptions } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -127,8 +115,6 @@ import {
   _PRIM_ABSENT,
   _SC_ACCESSOR,
   _SC_CONFIGURABLE,
-  _SC_DEFINED,
-  _SC_ELEM_DEFAULT,
   _SC_ENUMERABLE,
   _SC_WRITABLE,
   _canBeWeakKey,
@@ -170,6 +156,7 @@ import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } fro
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
 import { hostError, readThrownValue } from "./runtime/thrown-value.js";
+import { embedderHostImport } from "./runtime/embedder-hosts.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
@@ -4167,14 +4154,12 @@ export function buildImports(
       }
     }
     const importIndex = hostImportCallState.registerImport(imp.name);
-    let fn: Function;
-
     const domBinding = domCapabilityRuntime?.bindImport(imp);
     const clockBinding = imp.intent.type === "date_now" ? options?.[CLOCK_CAPABILITY_AUTHORITY] : undefined;
-    fn =
+    let fn: Function =
       domBinding ??
       clockBinding ??
-      pageBinding(imp.intent, options, callbackState.getExports) ??
+      embedderHostImport(imp.intent, options, callbackState.getExports, moduleExceptionToHost) ??
       resolveImport(
         imp.intent,
         deps,
@@ -4196,14 +4181,9 @@ export function buildImports(
       }
     }
 
-    const wrappedImport = hostImportCallState.wrap(imp, fn, importIndex);
-    fn = wrappedImport.fn;
-    if (wrappedImport.fastLeaf) {
-      env[imp.name] = fn;
-      continue;
-    }
-    domCapabilityRuntime?.recordWrappedImport(imp, domBinding, fn);
-    env[imp.name] = fn;
+    const { fn: wrapped, fastLeaf } = hostImportCallState.wrap(imp, fn, importIndex);
+    if (!fastLeaf) domCapabilityRuntime?.recordWrappedImport(imp, domBinding, wrapped);
+    env[imp.name] = wrapped;
   }
 
   domCapabilityRuntime?.finalizeImports(env);

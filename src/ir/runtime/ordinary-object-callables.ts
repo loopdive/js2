@@ -3,6 +3,7 @@
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { perSystemContract } from "../../shared/contracts/system-calls.js";
 import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -405,6 +406,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
   // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
   "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
+  // (#9317) The same link where the heritage's `prototype` is %Function.prototype%, which is no ordinary object.
+  "js.object.link-function-prototype": declaration("js.object.link-function-prototype", [EXTERNAL], []),
   // (#8167) The same step's link of the derived class's constructor to its heritage, and (#9020, #9189) of any source
   // closure or bound function to a new [[Prototype]]: a function, an ordinary object or `null`.
   "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),
@@ -666,12 +669,25 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.clock-now": declaration("js.object.clock-now", [], [FLAGS]),
   "js.object.agent-now": declaration("js.object.agent-now", [FLAGS], [FLAGS]),
   "js.object.agent-wait": declaration("js.object.agent-wait", [FLAGS, FLAGS], [FLAGS]),
+  "js.object.agent-rest": declaration("js.object.agent-rest", [FLAGS, FLAGS], [FLAGS]),
   // (#9168) What a program exchanges with its page (`page-abi.ts`).
   "js.object.page-exchange": declaration("js.object.page-exchange", [FLAGS], [FLAGS]),
   // (#9314) A whole string between the module and its embedder (`text-copy-abi.ts`).
   "js.object.text-address": declaration("js.object.text-address", [EXTERNAL], [FLAGS]),
   "js.object.text-from-mailbox": declaration("js.object.text-from-mailbox", [EXTERNAL], []),
   "js.object.text-to-mailbox": declaration("js.object.text-to-mailbox", [EXTERNAL], []),
+  // (#9157) The host's part in what the program prints (`host-io.ts`).
+  "js.object.host-flush": declaration("js.object.host-flush", [FLAGS], [FLAGS]),
+  "js.object.host-exit": declaration("js.object.host-exit", [FLAGS], [FLAGS]),
+  "js.object.host-status": declaration("js.object.host-status", [FLAGS], [FLAGS]),
+  // (#9287) What `process` and `node:fs` of a command ask the system.
+  ...perSystemContract((contract, arity) =>
+    declaration(
+      contract,
+      Array.from({ length: arity }, () => FLAGS),
+      [FLAGS],
+    ),
+  ),
   "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
   "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
   "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),

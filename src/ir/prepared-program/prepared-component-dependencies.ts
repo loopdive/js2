@@ -44,12 +44,7 @@ import {
   type PreparedComponentClosureSupportEvidence,
   type PreparedDynamicInstructionSupportEvidence,
 } from "./prepared-instruction-support.js";
-import {
-  canonicalAbiEntry,
-  type CanonicalAbiEntry,
-  type PreparedComponentAbiEntry,
-  type PreparedComponentAbiLookup,
-} from "../program/abi-lookup.js";
+import { canonicalAbiEntry, type CanonicalAbiEntry, type PreparedComponentAbiLookup } from "../program/abi-lookup.js";
 import { functionValueAccessorOwner } from "../program/function-value-dependency.js";
 export type { PreparedComponentAbiEntry, PreparedComponentAbiLookup } from "../program/abi-lookup.js";
 

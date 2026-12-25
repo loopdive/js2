@@ -109,7 +109,7 @@ export {
 } from "./types.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { IrDomCallbackAuthority } from "./capability-provenance.js";
-import type { IrCallableBinding, IrFuncRef, IrGlobalBinding, IrGlobalRef } from "./value-references.js";
+import type { IrFuncRef, IrGlobalRef } from "./value-references.js";
 export type { IrDomCallbackAuthority } from "./capability-provenance.js";
 export type { IrCallableBinding, IrFuncRef, IrGlobalBinding, IrGlobalRef } from "./value-references.js";
 

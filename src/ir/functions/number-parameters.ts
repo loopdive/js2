@@ -17,13 +17,7 @@
  * takes one too where every use of it applies ToNumber, or asks its truth: then the NaN the call makes of `undefined`
  * answers the same.
  */
-import {
-  type IdentifierWrite,
-  isNumericCompoundAssignment,
-  isStoreTarget,
-  skipOuterExpressions,
-  storedValue,
-} from "../../shared/binding-writes.js";
+import { type IdentifierWrite, isStoreTarget, skipOuterExpressions, storedValue } from "../../shared/binding-writes.js";
 import type { ProvenDeclaration } from "../../shared/proven-types.js";
 import { referencesTo } from "../../shared/callee-name-index.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";

@@ -12,12 +12,8 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isProvidedGlobalName, STANDALONE_ABSENT_GLOBAL_NAMES } from "../../shared/contracts/provided-global-name.js";
-import {
-  isModuleInitVarList,
-  isTopLevelStatementDeclaration,
-  type RepeatedGlobals,
-} from "../../shared/var-declaration-lists.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
+import { isModuleInitVarList, isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -166,9 +162,7 @@ export function scriptVarProperties({
             site.left === target &&
             site.operatorToken.kind === ts.SyntaxKind.EqualsToken
           ) {
-            const sites = receiverWrites.get(key);
-            if (sites) sites.add(site);
-            else receiverWrites.set(key, new Set([site]));
+            receiverWrites.set(key, (receiverWrites.get(key) ?? new Set()).add(site));
           } else if (scriptReceiverWrites) otherMemberUses.add(key);
         }
       } else if (name) {

@@ -34,7 +34,6 @@ import {
   type Code,
   INDEX,
   type Key,
-  type Shape,
   SYMBOL,
 } from "./objects.js";
 import { GLOBAL_OBJECT } from "./audit.js";

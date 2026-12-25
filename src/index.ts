@@ -105,6 +105,8 @@ export type ImportIntent =
   | { type: "date_method"; method: string }
   | { type: "date_now" }
   | { type: "page_exchange" }
+  | { type: "monotonic_now" }
+  | { type: "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -344,6 +346,8 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  startedWhileCompiling?: boolean;
   /**
    * Per-export boundary classifications (#1700/#4399). Surfaced so
    * {@link wrapExports} can marshal typed arrays and native strings across the
@@ -933,8 +937,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**
    * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
-   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
-   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, without loops that run four iterations at
+   * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
   /**
@@ -1230,7 +1234,6 @@ import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
 import { failResult } from "./compiler/output.js";
 import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
-import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
 import { usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";

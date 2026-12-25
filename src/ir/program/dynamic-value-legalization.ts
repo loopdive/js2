@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
+import { moduleHelperOf } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
@@ -219,6 +219,8 @@ import {
   SUPER_CONSTRUCT_LIST_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
+  REALM_DRAIN_LAST_JOBS_HELPER,
+  REALM_RESUME_HELPER,
   builtinOfHelper,
   ARRAY_APPEND_HELPER,
   ARRAY_SPREAD_HELPER,
@@ -230,7 +232,7 @@ import {
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { drainAgentJobs } from "./dynamic-agent-waiters.js";
+import { drainAgentJobs, drainLastJobs, resumeAgent } from "./dynamic-agent-waiters.js";
 import { RUN_JOBS_ENTRY, runJobs } from "./dynamic-promise-jobs.js";
 import {
   IR_DYN_ARRAY_FROM_CREATE,
@@ -246,7 +248,14 @@ import {
   arrayFromMaps,
   arrayFromSetLength,
 } from "./dynamic-array-from-async.js";
-import { asyncFunction, asyncFunctionRejected, asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
+import {
+  asyncFunction,
+  asyncFunctionRejected,
+  asyncFunctionStart,
+  asyncOutcome,
+  settledPromise,
+} from "./dynamic-async-functions.js";
+import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { asyncGeneratorFunction, asyncGeneratorStart } from "./dynamic-async-generator-objects.js";
 import {
   IR_DYN_ASYNC_GENERATOR_FUNCTION,
@@ -254,6 +263,8 @@ import {
   IR_DYN_ASYNC_FUNCTION,
   IR_DYN_ASYNC_REJECTED,
   IR_DYN_ASYNC_OUTCOME,
+  IR_DYN_PROMISE_FULFILL,
+  IR_DYN_PROMISE_REJECT,
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
 import {
@@ -380,6 +391,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainAgentJobs],
   [RUN_JOBS_ENTRY, runJobs],
   [TRACK_REJECTIONS_ENTRY, trackRejections],
+  [REALM_DRAIN_LAST_JOBS_HELPER, drainLastJobs],
+  [REALM_RESUME_HELPER, resumeAgent],
   [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ARRAY_FROM_MAPS, arrayFromMaps],
@@ -391,6 +404,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_GENERATOR_START, asyncGeneratorStart],
   [IR_DYN_ASYNC_GENERATOR_FUNCTION, asyncGeneratorFunction],
   [IR_DYN_ASYNC_OUTCOME, asyncOutcome],
+  [IR_DYN_PROMISE_FULFILL, settledPromise(PROMISE_STATE.fulfilled)],
+  [IR_DYN_PROMISE_REJECT, settledPromise(PROMISE_STATE.rejected)],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
@@ -707,8 +722,8 @@ export function legalizeDynamicValues(
         if (sentence !== undefined)
           return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr, symbol);
-        // (#8894) Its function is made of the program's sources, not written here (`import-call-lowering.ts`).
-        if (symbol !== undefined && dynamicImportHelper(symbol)) return [instr];
+        // (#8894) Its function is made of the program's sources, not written here (`dynamic-import-helper.ts`).
+        if (symbol !== undefined && moduleHelperOf(symbol)) return [instr];
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);

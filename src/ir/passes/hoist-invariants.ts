@@ -15,7 +15,7 @@ import { effectsOf, writesMemory, type IrEffects } from "../analysis/effects.js"
 import { memoryOverlaps } from "../analysis/memory-kinds.js";
 import { isIrLoop, type IrLoop } from "../analysis/slot-ssa.js";
 import { INTEGER_DIVISIONS, neverFails, receiverOf } from "../analysis/speculation.js";
-import { hasNestedBuffers, suspendsFunction } from "../core/node-questions.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import {
   asValueId,
   directUses,

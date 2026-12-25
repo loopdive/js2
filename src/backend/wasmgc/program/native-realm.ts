@@ -53,11 +53,7 @@ import {
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
-import {
-  builtinThrow,
-  builtinUndefined,
-  sourceClosureOrdinal,
-} from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { builtinThrow, sourceClosureOrdinal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
@@ -891,6 +887,7 @@ function reserveKernelResources(
     ...(generators ? { generator: generators.carrier } : {}),
     ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
+    ...(held.features.includes("js.object.link-function-prototype") ? { functionHeirs: true as const } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     ...(proxies ? { proxies } : {}),

@@ -86,6 +86,7 @@ export function functionPasses(choices: FunctionPassChoices, state: StageState) 
     functionStage(`${name} ${JSON.stringify(choices)}`, state, run);
   return {
     hygiene,
+    validate,
     validateStep,
     withoutBoxes,
     beforeInlining: stage("before inlining", (fn) => {

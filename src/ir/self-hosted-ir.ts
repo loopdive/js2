@@ -7,7 +7,7 @@
  */
 import { ProgramRanges } from "./analysis/program-ranges.js";
 import { buildSelfHostedIrBody } from "../frontend/builtins/build-ir.js";
-import type { LibraryWords, SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
+import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 import type { LibrarySignature, LibrarySource, LibraryType } from "../stdlib/library-function.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";

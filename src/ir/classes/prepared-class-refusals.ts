@@ -48,6 +48,7 @@ import {
 } from "../functions/function-declaration-values.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
+import { libraryGlobals } from "../realm-library/program-parts.js";
 
 export interface ClassRefusal {
   readonly code: IrUnsupportedCode;
@@ -136,7 +137,7 @@ function classRefusal(
     return unsupported("is a Script's in a program of more than one source (#7842)");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
-  const heritage = heritageRefusal(program.checker, node);
+  const heritage = heritageRefusal(program, node);
   if (heritage) return unsupported(heritage);
   const inner = innerNameReads(program.checker, node);
   // The class's own name (§15.7.14 step 3) shares the declaration's one home, so a write would show inside too.
@@ -192,8 +193,8 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 }
 
 /**
- * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step),
- * or what {@link initializerRefusal} names.
+ * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor that
+ * `auto-accessor-text.ts` left, or what {@link initializerRefusal} names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
@@ -240,17 +241,20 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make. `undefined`
- * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no
- * `prototype`; where the program gives it one, only `super(…)` is the run-time abort.
+ * (#8441) A heritage the class value does not take: a realm global whose object `super(…)` does not make, unless a
+ * library of the program defines it as a class of JavaScript. `undefined` and any other non-constructor is
+ * ClassDefinitionEvaluation's TypeError at run time, as is `Proxy`, which has no `prototype`; where the program gives it
+ * one, only `super(…)` is the run-time abort.
  */
-function heritageRefusal(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): string | undefined {
+function heritageRefusal({ checker, identity }: ClassValueProgram, node: ts.ClassLikeDeclaration): string | undefined {
   const heritage = classHeritage(node);
   if (!heritage || !ts.isIdentifier(heritage)) return undefined;
   const ctor = realmConstructorId(heritage.text);
   if (ctor && ctor.family !== "function") return undefined;
   const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
-  return declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile)
+  return declarations.length > 0 &&
+    declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile) &&
+    !libraryGlobals([...identity.sourceFileBySourceId.values()]).includes(heritage.text)
     ? `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`
     : undefined;
 }

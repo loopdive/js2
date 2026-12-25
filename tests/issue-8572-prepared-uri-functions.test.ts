@@ -66,7 +66,6 @@ try { new encodeURI("a"); } catch (e) { add(e instanceof TypeError); }
 add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
   }, 240_000);
 
-  // A bare name reads the intrinsic, so a program that changes the global's property must not go on (#8679).
   const mine = 'function (x) { return "mine"; }';
   it.each([
     ["a write in a function", `function patch(o) { o.decodeURI = ${mine}; } patch(globalThis); decodeURI("%41");`],

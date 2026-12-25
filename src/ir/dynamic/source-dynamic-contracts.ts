@@ -34,7 +34,6 @@ import type { NamedFunction } from "../functions/calls-in-sight.js";
 import { arrayTypes } from "./source-number-vectors.js";
 import { destructuredValue, passedOn } from "./value-places.js";
 import { knownClosureSignature } from "../functions/known-closures.js";
-import { forInPlan } from "./for-in-plan.js";
 import { type DynamicImports, importingParts, NO_DYNAMIC_IMPORTS } from "../modules/dynamic-imports.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { countedArguments } from "../functions/counted-arguments.js";
@@ -45,6 +44,7 @@ import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
+import { forInPlanOf } from "./source-for-in-plans.js";
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import type { AbortAnswer } from "../program/dynamic-value-chains.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -587,8 +587,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
     /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
     readonly dynamicDeleteBoxesExternref?: () => boolean;
-    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`forInPlan`). */
-    readonly dynamicForInPlan?: (receiver: ts.Expression) => ReturnType<typeof forInPlan>;
+    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`source-for-in-plans.ts`). */
+    readonly dynamicForInPlan?: ReturnType<typeof forInPlanOf>;
     /** (#7609) The source's top-level `this` binding. */
     readonly topLevelThis?: TopLevelThisPlan;
   };
@@ -655,10 +655,21 @@ export interface DynamicSourceInput {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   /** (#7354 U) What the code that cannot be lowered does (`IrProgramSourceInput.unlowerableBodies`). */
   readonly unlowerableBodies?: Pick<AbortBodies, "throwsErrors">;
+  /** (#9157) The program runs as a command of its host. */
+  readonly isCommand?: boolean;
+  /** (#9257) The program returns to its host instead of waiting for a timer. */
+  readonly yieldsToHost?: boolean;
   readonly inventoryOptions?: {
     readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
   };
 }
+
+/** Whether the program's unsupported code throws errors, and how it ends and waits. */
+const failuresOf = ({ unlowerableBodies, isCommand, yieldsToHost }: DynamicSourceInput) => ({
+  throwsErrors: unlowerableBodies?.throwsErrors,
+  isCommand,
+  yieldsToHost,
+});
 
 /**
  * The units that can own the program's shared functions (`shared-functions.ts`). A re-export-only entry has no
@@ -753,6 +764,7 @@ function declarationReceivers(
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
+  const evaluated = new Set(imports.asyncGraph?.modules);
   const declarationValues = functionObjects
     ? [...callsByName].flatMap(([part, calledByName]) =>
         declarationsReadAsValues(checker, part, {
@@ -763,6 +775,7 @@ function declarationReceivers(
           exportedAsValue,
           globalProperties,
           namespaces: imports.importable,
+          evaluated,
         }),
       )
     : [];
@@ -945,7 +958,7 @@ export function programDynamicContracts(
       inPlaceFunctions: (holdsBigInts) => provenanceOf(holdsBigInts || wholeRuntime).numberVectors.isInPlace,
       ...memberOwnersOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
-      throwsErrors: input.unlowerableBodies?.throwsErrors,
+      ...failuresOf(input),
       onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
     wholeRuntime,
@@ -1052,7 +1065,7 @@ export function programDynamicContracts(
       arrayType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, policy, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
@@ -1101,8 +1114,10 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     iteratesByProtocol: () => iteratesByProtocol(objects),
     heldRealmObject: (name) => heldRealmObject(objects, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
-    dynamicForInPlan: (receiver) =>
-      forInPlan(objects.realmFamilies.has("proxy"), mayBeString(checker.getTypeAtLocation(receiver))),
+    dynamicForInPlan: forInPlanOf(
+      (node) => mayBeString(checker.getTypeAtLocation(node)),
+      objects.realmFamilies.has("proxy"),
+    ),
   }) satisfies ProgramDynamicContracts["resolver"];
 /** The identity `name` has as an object of the realm, if the program holds its family. */
 function heldRealmObject({ realmFamilies }: ProgramObjects, name: string): ReturnType<typeof heldGlobalFunction> {
@@ -1120,6 +1135,7 @@ function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, out
 /** {@link ProgramDynamicContracts.propagatedResult} */
 function propagatedResult(
   checker: ts.TypeChecker,
+  policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
   propagated: IrType | null | undefined,
 ): IrType | null {
@@ -1127,6 +1143,8 @@ function propagatedResult(
   const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  // (#9289) An object of the realm the propagation has no type for (`return Math;`).
+  if ((result.flags & ts.TypeFlags.Object) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",

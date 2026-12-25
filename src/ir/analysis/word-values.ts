@@ -12,7 +12,6 @@
 import { numberComparisonOf } from "../../shared/contracts/number-comparisons.js";
 import {
   type IrBinop,
-  type IrBlock,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,

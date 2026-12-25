@@ -200,16 +200,17 @@ describe("#7685 internal leaf module var exports", () => {
     expect(probe()).toBeNaN();
   });
 
-  it("keeps dynamic public forwarding outside the internal ABI", async () => {
-    const storageRefusal = "module binding TokenType has no exact typed storage: not-direct";
-    for (const [entry, refusal] of [
-      [`export { TokenType as PublicType } from "./leaf.mjs";`, storageRefusal],
-      [`export * from "./leaf.mjs";`, storageRefusal],
-      [`import * as leaf from "./leaf.mjs"; export { leaf };`, storageRefusal],
-    ] as const) {
-      const result = await program(entry, `${leafConstructor} export { TokenType };`);
-      expect(result.errors.map((error) => error.message)).toContain(refusal);
-      expect(requiredPreparedEmission(result)).toBeUndefined();
-    }
+  // (#9243) As a forwarded number: importers read the leaf's binding, and the Wasm module does not export it (#9256).
+  it.each([
+    `export { TokenType as PublicType } from "./leaf.mjs";`,
+    `export * from "./leaf.mjs";`,
+    `import * as leaf from "./leaf.mjs"; export { leaf };`,
+  ])("compiles an entry that forwards a dynamic variable: %s", async (entry) => {
+    const result = await program(entry, `${leafConstructor} export { TokenType };`);
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    const { exports } = instantiatePreparedArtifact(result).instance;
+    expect(Object.keys(exports)).not.toContain("PublicType");
+    expect(Object.keys(exports)).not.toContain("TokenType");
+    expect(Object.keys(exports)).not.toContain("leaf");
   });
 });

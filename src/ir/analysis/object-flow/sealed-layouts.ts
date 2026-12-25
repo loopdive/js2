@@ -4,7 +4,6 @@
 // calls, before anything is lowered. An object qualifies where the file names every use of its properties and no code
 // outside the file gets it, so nothing can tell its fields from the properties of an ordinary object.
 import type ts from "typescript";
-import { ts as api } from "../../../ts-api.js";
 import type { KnownTypes } from "./known-types.js";
 import { isNullish, isNumber, type Known, objectsOf } from "./known.js";
 import { isOnlyInt32 } from "./numbers.js";

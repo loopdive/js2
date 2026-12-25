@@ -16,9 +16,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrBufferGet,
-  type IrInstrBufferSet,
   type IrInstrGlobalGet,
-  type IrInstrGlobalSet,
   type IrType,
   type IrValueId,
 } from "../core/nodes.js";

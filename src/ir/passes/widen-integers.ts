@@ -16,7 +16,6 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
-  type IrInstrUnary,
   type IrValueId,
 } from "../core/nodes.js";
 import { mapDirectUses } from "../core/instruction-fields.js";
