@@ -13,6 +13,7 @@ import {
   type CompileOptions,
 } from "../src/index.js";
 import { wrapCompiledExports } from "../src/runtime.js";
+import { HOST_CLOCK } from "./helpers/prepared-stdout.js";
 
 type Api = Record<string, () => unknown>;
 
@@ -20,7 +21,7 @@ async function load(files: string | Record<string, string>, options: CompileOpti
   const graph = typeof files === "string" ? { "main.js": files } : files;
   const result = await compileMulti(graph, "main.js", { allowJs: true, ...options });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, {});
+  const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, HOST_CLOCK);
   return wrapCompiledExports(result, instance) as Api;
 }
 
