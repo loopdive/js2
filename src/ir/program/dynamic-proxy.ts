@@ -904,7 +904,6 @@ function definedOnTarget(
 const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, attributes, failure]) => {
   const [record, descriptor] = [b.fresh(), b.fresh()];
   b.kinds.learn(record, ["object"]);
-  const converted: Arm = (r) => toPropertyDescriptor(b, attributes, r);
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   const forward =
     (target: IrValueId): Arm =>
@@ -921,7 +920,7 @@ const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, att
     trap: "defineProperty",
     resultType: BOOLEAN,
     before: [
-      ...describedBy(b, instr, attributes, converted)(record),
+      ...describedBy(b, instr, attributes, (fields) => (r) => toPropertyDescriptor(b, fields, r))(record),
       realmCall("js.object.create-default", [], descriptor),
       realmCall("js.object.descriptor-fields", [descriptor, record]),
     ],

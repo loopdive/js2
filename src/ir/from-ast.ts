@@ -10653,10 +10653,9 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
           ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
         });
       const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
-      // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
-      // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
-      // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
-      // previous key). Do not unify them.
+      // Two write positions, on purpose. Nothing outside the loop reads its own slot, and moving this write would change
+      // the ordinary pipeline's bytes. (#7377) A binding is written after `has`, in the live branch: a key deleted
+      // mid-loop must never reach it (node keeps the previous key).
       if (loopSlot) cx.builder.emitSlotWrite(loopSlot.slot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
@@ -10673,14 +10672,15 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
 }
 
-/** Prepared receivers include raw references from compound expressions. */
+/** Prepared receivers include raw references, (#9343) and a string is its String object: the realm walks objects alone. */
 function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(expression, cx, irDynamic());
   const type = cx.builder.typeOf(value);
-  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isRawExternrefReceiver(type, cx))
-    return boxDynamicStoreOperand(value, expression, cx);
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
+  if (prepared && isRawExternrefReceiver(type, cx)) return boxDynamicStoreOperand(value, expression, cx);
   const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
-  if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
+  if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic")
+    return prepared && type.kind === "string" ? objectEnvironments.bindingObjectOf(cx.builder, boxed) : boxed;
   throw new IrUnsupportedError(
     "operand-coercion-unsupported",
     "build",

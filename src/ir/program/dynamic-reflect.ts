@@ -194,10 +194,10 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
   const ordinary = (object: IrValueId): Arm =>
-    describedBy(b, instr, attributes, (r) => {
+    describedBy(b, instr, attributes, (described) => (r) => {
       const fields = b.fresh();
       return [
-        ...toPropertyDescriptor(b, attributes, fields),
+        ...toPropertyDescriptor(b, described, fields),
         ...ordinaryDefine(b, instr, object, property, fields, key)(r),
       ];
     });

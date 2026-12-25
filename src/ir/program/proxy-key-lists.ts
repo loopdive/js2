@@ -104,7 +104,7 @@ export function proxyDescriptors(
     realmCall("js.object.create-null", [], result),
     ...forEachEnumerableOwn(b, instr, proxy, "Object.defineProperties", (attributes, key) => {
       const record = b.fresh();
-      const described = describedBy(b, instr, attributes, (r) => toPropertyDescriptor(b, attributes, r));
+      const described = describedBy(b, instr, attributes, (fields) => (r) => toPropertyDescriptor(b, fields, r));
       return [...described(record), ...createDataProperty(b, result, key, record)];
     }),
   ];

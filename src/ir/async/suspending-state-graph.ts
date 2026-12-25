@@ -264,9 +264,10 @@ class StateGraphBuilder extends TryRegionGraph {
     this.enter(exit);
   }
 
-  /** Walk a loop's condition and branch on it: on into the loop, or to `exit`. */
+  /** Walk a loop's condition and branch on it, on into the loop or to `exit`, where the walk reaches the branch. */
   private test(instr: Extract<IrInstr, { kind: "while.loop" | "for.loop" }>, exit: Join): void {
     this.walk(instr.cond, [instr.condValue]);
+    if (!this.current) return;
     const [body, done] = this.branch(instr.condValue);
     this.moveTo(done);
     this.arrive(exit);

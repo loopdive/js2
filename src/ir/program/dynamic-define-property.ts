@@ -6,7 +6,7 @@
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
-import { descriptorFlag, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
+import { descriptorFlag, ordinaryAttributes, toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import { allowsChange } from "./descriptor-compatibility.js";
 import { constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -14,7 +14,6 @@ import { dataObject, namedKey, realmCall, typeErrorAnswer } from "./dynamic-real
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { unlessStringObject, unlessUnheldOwnKey, type OwnPropertyKey } from "./own-property-guards.js";
-import { byProxy } from "./proxy-dispatch.js";
 import { defineTypedArrayElement, whereTypedArrayElement } from "./typed-array-element-keys.js";
 
 /** The TypeError message of a proxy whose `trap` answers false. */
@@ -83,8 +82,6 @@ export function unlessUnheldKey(
 /**
  * DefinePropertyOrThrow(object, key, ToPropertyDescriptor(attributes)) on an object that is no proxy (the realm's
  * define throws the TypeError where it fails), then `then`. `operand` is the value the key was converted from.
- * (#8166) Attributes that are a proxy are the run-time abort: the realm's ToPropertyDescriptor reads an ordinary
- * object's fields.
  */
 export const definePropertyOrThrow = (
   b: ObjectStaticBuilders,
@@ -96,29 +93,20 @@ export const definePropertyOrThrow = (
   operand: IrValueId = key,
 ): Arm => {
   const property = { key, known: constantArgumentOf(b.definitions, operand) };
-  const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(r)];
-  const defineElement: Arm = (r) => {
-    const [fields, defined] = [b.fresh(), b.fresh()];
-    const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
-    return [
-      ...toPropertyDescriptor(b, attributes, fields),
-      ...defineTypedArrayElement(object, key, fields)(defined),
-      b.branch(defined, then, refused, r, CARRIER),
-    ];
+  const define = (described: IrValueId): Arm => {
+    const realmDefine: Arm = (r) => [realmCall("js.object.descriptor-define", [object, key, described]), ...then(r)];
+    const defineElement: Arm = (r) => {
+      const [fields, defined] = [b.fresh(), b.fresh()];
+      const refused: Arm = (s) => typeErrorAnswer(b, instr, "Cannot redefine an element of a typed array", s);
+      return [
+        ...toPropertyDescriptor(b, described, fields),
+        ...defineTypedArrayElement(object, key, fields)(defined),
+        b.branch(defined, then, refused, r, CARRIER),
+      ];
+    };
+    return whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
   };
-  const define = whereTypedArrayElement(b, object, property, () => defineElement, realmDefine, CARRIER);
-  const proxy: Arm = (r) => b.abort(instr, "ToPropertyDescriptor of a Proxy", r);
-  const described = b.kinds.kindsOf(attributes).includes("proxy")
-    ? byProxy(
-        b,
-        instr,
-        attributes,
-        () => proxy,
-        () => define,
-        CARRIER,
-      )
-    : define;
-  return unlessUnheldKey(b, instr, object, property, described);
+  return unlessUnheldKey(b, instr, object, property, ordinaryAttributes(b, instr, attributes, define));
 };
 
 /** Whether `key` is the string "length", into `result`. */
@@ -221,18 +209,27 @@ const definePossible =
 export const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";
 
 /**
- * (#8166) ToPropertyDescriptor's check of `attributes` before `then`: the TypeError where it is no object (the kind
- * chain's abort where it is a proxy).
+ * (#8166) ToPropertyDescriptor's check of `attributes` before `then`, which gets them as {@link ordinaryAttributes}:
+ * the TypeError where they are no object.
  */
-export const describedBy =
-  (b: ObjectStaticBuilders, instr: IrInstr, attributes: IrValueId, then: Arm): Arm =>
-  (result) =>
-    b.splitKinds(
-      instr,
-      attributes,
-      (kind) => IS_OBJECT[kind],
-      then,
-      () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
-      result,
-      CARRIER,
-    );
+export const describedBy = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  attributes: IrValueId,
+  then: (attributes: IrValueId) => Arm,
+): Arm =>
+  ordinaryAttributes(
+    b,
+    instr,
+    attributes,
+    (described) => (result) =>
+      b.splitKinds(
+        instr,
+        described,
+        (kind) => IS_OBJECT[kind],
+        then(described),
+        () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
+        result,
+        CARRIER,
+      ),
+  );
