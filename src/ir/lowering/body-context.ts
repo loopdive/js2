@@ -45,6 +45,8 @@ export interface IrBodyLoweringContext<S> {
   // --- nested regions -------------------------------------------------------
   /** Emit a nested buffer as statements, storing the values that later code reads from a local. */
   readonly emitBufferAsStatements: (body: readonly IrInstr[], target: S) => void;
+  /** Pop the values on the stack, the last of `values` on top, into the locals of `values`. */
+  readonly storeValues: (values: readonly IrValueId[], out: S) => void;
   /** Enclosing structured-control frames, innermost last; arms push and pop around their bodies. */
   readonly ctrlStack: ControlFrame[];
 

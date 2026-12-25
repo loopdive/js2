@@ -10,52 +10,78 @@ import {
   ASCII_TOKEN_REGION_PUNCTUATION_BITMAP,
   ASCII_TOKEN_REGION_WORD,
   ASCII_TOKEN_REGION_WORD_SHIFT,
-  type AsciiTokenRegionField,
   asciiTokenRegionOperand,
 } from "../../../shared/contracts/ascii-token-region.js";
-import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
-import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
-import { type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
-import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
-import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
-  maskOwnDataEntryFlags,
-  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
-} from "./ordinary-object-descriptor-common.js";
-import type { NativeStringLayout } from "./string-layouts.js";
-import { localGet } from "./emit-idioms.js";
+  ASCII_WORD_ENTRY_BITMAP,
+  ASCII_WORD_ENTRY_FLAG,
+  ASCII_WORD_ENTRY_METHOD_PROOF,
+  ASCII_WORD_ENTRY_OPTIONS,
+  ASCII_WORD_ENTRY_OPTIONS_PROVED,
+  ASCII_WORD_ENTRY_PARAMETERS,
+  ASCII_WORD_ENTRY_VERSION,
+} from "../../../shared/contracts/ascii-word-entry.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
+import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  type NativeStringLayout,
+} from "./string-layouts.js";
+import {
+  localGet,
+  localGet as get,
+  localSet as set,
+  localTee as tee,
+  i32Const as n,
+  objectIs,
+  objectAs,
+  recordGet,
+  recordSet,
+} from "./emit-idioms.js";
 import { buildFlatStringView } from "./string-substring-body.js";
-
+import {
+  call,
+  checkFalsy,
+  checkSourceMethod,
+  checkStringMethod,
+  type CursorChecks,
+  cursorChecks,
+  type CursorOperands,
+  empty,
+  i32,
+  miss,
+  originalStringMethods,
+  originalStringPrototype,
+  verifyStringMethod,
+} from "./ascii-cursor-checks.js";
+import { buildAsciiRadixReduction } from "./ascii-radix-reduction.js";
 import { buildTriviaOptionGuards, buildTriviaStep } from "./scan-proven-trivia.js";
 
-interface CursorOperands {
-  readonly kernel: BuiltinFunctionPrototypeOperands;
-  readonly strings: NativeStringLayout;
-  readonly stringPrototype: number;
-  readonly charCodeAt: FuncHandle;
-  readonly charCodeAtKey: readonly NeutralInstr[];
-  readonly flatten: FuncHandle;
-}
-const get = (index: number): PlainInstr => ({ op: "local.get", index });
-const set = (index: number): PlainInstr => ({ op: "local.set", index });
-const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
-const n = (value: number): PlainInstr => ({ op: "i32.const", value });
-const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
-const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
-const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
-const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
-  op: "record.get",
-  type: typeIdx,
-  field: fieldIdx,
-});
-const miss = (depth = 0): PlainInstr => ({ op: "br_if", depth });
-const empty = { kind: "empty" } as const;
-const i32 = { kind: "i32" } as const;
-type CursorMode =
+export type CursorMode =
+  | { kind: "radix"; undefinedGlobal: number }
   | { kind: "methods"; methodBag: number }
   | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly NeutralInstr[] }
-  | { kind: "dispatch"; methodBag: number; toBoolean: FuncHandle }
+  | {
+      kind: "word-entry";
+      methodBag: number;
+      slice: FuncHandle;
+      sliceKey: readonly NeutralInstr[];
+      falseValue: readonly NeutralInstr[];
+    }
+  | {
+      kind: "dispatch";
+      methodBag: number;
+      toBoolean: FuncHandle;
+      boxedBoolean: number;
+      falseGlobal?: number;
+      undefinedGlobal: number;
+    }
   | { kind: "switch" }
   | { kind: "terminator" }
   | {
@@ -66,33 +92,9 @@ type CursorMode =
       indexOfKey: readonly NeutralInstr[];
     };
 
-function verifyStringMethod(
-  d: CursorOperands,
-  property: number,
-  checkDescriptor: (local: number) => NeutralInstr[],
-  key: readonly NeutralInstr[],
-  getter: FuncHandle,
-): NeutralInstr[] {
-  const { objectTypeIdx: obj, entryTypeIdx: entry } = d.kernel;
-  return [
-    { op: "global.get", index: d.stringPrototype },
-    { op: "value.to_object" },
-    cast(obj),
-    ...structuredClone(key),
-    call(d.kernel.findOrdinary),
-    set(property),
-    ...checkDescriptor(property),
-    get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
-    { op: "value.from_object" },
-    call(getter),
-    call(d.kernel.sameValue),
-    { op: "i32.eqz" },
-    miss(),
-  ];
-}
+type ModeOf<K extends CursorMode["kind"]> = Extract<CursorMode, { kind: K }>;
 
-function matchBitmap(character: number, first: number): NeutralInstr[] {
+export function matchBitmap(character: number, first: number): NeutralInstr[] {
   const bitmapPair = (lower: number, upper: number): NeutralInstr[] => [
     get(character),
     n(32),
@@ -127,21 +129,21 @@ function checkWordInputs(stringType: number, raw: number, start: number): Neutra
     get(7),
     { op: "value.to_object" },
     tee(raw),
-    test(stringType),
+    objectIs(stringType),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(stringType),
-    field(stringType, 0),
+    objectAs(stringType),
+    recordGet(stringType, 0),
     miss(),
     get(8),
     { op: "value.to_object" },
     tee(raw),
-    test(SMALL_INTEGER),
+    objectIs(SMALL_INTEGER),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(SMALL_INTEGER),
+    objectAs(SMALL_INTEGER),
     { op: "integer.unbox" },
     get(start),
     { op: "i32.ne" },
@@ -159,7 +161,9 @@ type ScanKind = keyof typeof ACCEPTED_BITMAP;
 const exitBitmap = (kind: ScanKind): number => ACCEPTED_BITMAP[kind] + 4;
 
 function cursorOperands(kind: CursorMode["kind"]) {
+  if (kind === "radix") return { accepted: 0, firstLocal: 6 };
   if (kind === "dispatch") return { accepted: ASCII_TOKEN_REGION_BITMAP, firstLocal: ASCII_TOKEN_REGION_PARAMETERS };
+  if (kind === "word-entry") return { accepted: ASCII_WORD_ENTRY_BITMAP, firstLocal: ASCII_WORD_ENTRY_PARAMETERS };
   const exits = exitBitmap(kind);
   return { accepted: ACCEPTED_BITMAP[kind], firstLocal: kind === "terminator" ? exits : exits + 4 };
 }
@@ -175,7 +179,7 @@ interface CursorFinish {
 }
 
 function finishCursor(
-  kind: Exclude<CursorMode["kind"], "dispatch">,
+  kind: Exclude<CursorMode["kind"], "dispatch" | "radix">,
   { start, cursor, character, length, consumed, terminator, publish }: CursorFinish,
   wordResult: readonly NeutralInstr[],
 ): NeutralInstr[] {
@@ -192,9 +196,9 @@ function finishCursor(
       ...publish,
       n(1),
     ];
-  const exits = exitBitmap(kind);
+  const exits = kind === "word-entry" ? ASCII_WORD_ENTRY_BITMAP + 4 : exitBitmap(kind);
   const count: NeutralInstr[] = [get(cursor), get(start), { op: "i32.sub" }];
-  if (kind === "word")
+  if (kind === "word" || kind === "word-entry")
     return [
       ...count,
       { op: "i32.eqz" },
@@ -238,8 +242,9 @@ function finishCursor(
 }
 
 /** Allocate the shared cursor frame and the additional locals for its selected operation. */
-function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number, entry: number) {
-  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = strings;
+function cursorLocals(d: CursorOperands, mode: CursorMode) {
+  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
+  const { objectTypeIdx: obj, entryTypeIdx: entry } = d.kernel;
   const first = cursorOperands(mode.kind).firstLocal;
   const [
     raw,
@@ -273,7 +278,14 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
     first + 13,
   ];
   const terminator = input + 1;
+  const radix = input + 1;
+  const digit = input + 2;
+  const last = input + 3;
+  const total = input + 4;
+  const end = input + 5;
+  const fixed = input + 6;
   const context = input + 1;
+  const wordFlag = input + 1;
   const dispatchOptions = input + 2;
   const destination = input + 3;
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
@@ -296,6 +308,20 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
         ]
       : []),
     ...(mode.kind === "terminator" ? [{ name: "terminator", type: i32 }] : []),
+    ...(mode.kind === "radix"
+      ? [
+          ...["radix", "digit", "last"].map((name) => ({ name, type: i32 })),
+          { name: "total", type: { kind: "i64" } as const },
+          { name: "end", type: i32 },
+          { name: "fixed", type: i32 },
+        ]
+      : []),
+    ...(mode.kind === "word-entry"
+      ? [
+          { name: "wordFlag", type: ref(entry) },
+          { name: "options", type: ref(obj) },
+        ]
+      : []),
     ...(mode.kind === "dispatch"
       ? [
           { name: "context", type: ref(obj) },
@@ -304,6 +330,8 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
         ]
       : []),
   ];
+  const originalMethods = d.guardedStringMethods ? first + locals.length : undefined;
+  if (originalMethods !== undefined) locals.push({ name: "originalStringMethods", type: i32 });
   return {
     raw,
     receiver,
@@ -320,12 +348,21 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
     consumed,
     input,
     context,
+    wordFlag,
     dispatchOptions,
     destination,
     terminator,
+    radix,
+    digit,
+    last,
+    total,
+    end,
+    fixed,
+    originalMethods,
     locals,
   };
 }
+type CursorFrame = ReturnType<typeof cursorLocals>;
 
 function readCodeUnit(data: number, offset: number, cursor: number, nativeStrDataTypeIdx: number): NeutralInstr[] {
   return [
@@ -342,11 +379,11 @@ function readTerminator(raw: number, terminator: number): NeutralInstr[] {
     get(3),
     { op: "value.to_object" },
     tee(raw),
-    test(SMALL_INTEGER),
+    objectIs(SMALL_INTEGER),
     { op: "i32.eqz" },
     miss(),
     get(raw),
-    cast(SMALL_INTEGER),
+    objectAs(SMALL_INTEGER),
     { op: "integer.unbox" },
     tee(terminator),
     n(128),
@@ -398,13 +435,14 @@ function punctuationDispatch(
  * replaced method or unproved loop step resumes at the source condition.
  * Nothing writes the user-visible cursor until the exit is certain. */
 function dispatchCursor(
-  frame: ReturnType<typeof cursorLocals>,
+  frame: CursorFrame,
   entry: number,
   read: readonly NeutralInstr[],
   proof: readonly NeutralInstr[],
-  punctuation: NeutralInstr,
+  punctuationProof: readonly NeutralInstr[],
 ): NeutralInstr[] {
   const { position, cursor, start, length, character, destination } = frame;
+  const publishStart = writePosition(entry, destination, cursor);
   const scan: NeutralInstr = {
     op: "loop",
     blockType: empty,
@@ -439,26 +477,24 @@ function dispatchCursor(
         {
           op: "block",
           blockType: empty,
-          body: [
-            ...proof,
-            { op: "block", blockType: empty, body: [scan] },
-            get(cursor),
-            get(start),
-            { op: "i32.ne" },
-            { op: "if", blockType: empty, then: writePosition(entry, position, cursor) },
-            { op: "br", depth: 1 },
-          ],
+          body: [...proof, { op: "block", blockType: empty, body: [scan] }, { op: "br", depth: 1 }],
         },
         { op: "br", depth: 1 },
       ],
       else: [...read, tee(character), n(ASCII_TOKEN_REGION_WORD), { op: "i32.ge_u" }, miss(1)],
     },
-    // The punctuation arm may still select the ordinary dispatch for the same character.
-    get(destination),
-    get(position),
-    field(entry, PROP_ENTRY_FIELD.value),
-    { op: "record.set", type: entry, field: PROP_ENTRY_FIELD.value },
-    punctuation,
+    // Both destinations are still live writable data. No user operation runs
+    // between the skip and the punctuation proof. The hit publishes only the
+    // final cursor; the ordinary dispatch receives the skipped position.
+    punctuationDispatch(character, punctuationProof, [
+      ...publishStart,
+      ...writePosition(entry, position, cursor, [n(1), { op: "i32.add" }]),
+    ]),
+    get(cursor),
+    get(start),
+    { op: "i32.ne" },
+    { op: "if", blockType: empty, then: writePosition(entry, position, cursor) },
+    ...publishStart,
     get(character),
     ...matchBitmap(character, ASCII_TOKEN_REGION_BITMAP),
     n(ASCII_TOKEN_REGION_WORD_SHIFT),
@@ -469,11 +505,9 @@ function dispatchCursor(
 
 function triviaAtCursor(
   d: CursorOperands,
-  mode: Extract<CursorMode, { kind: "trivia" }>,
-  frame: ReturnType<typeof cursorLocals>,
-  find: (base: number, key: number) => NeutralInstr[],
-  checkDescriptor: (local: number) => NeutralInstr[],
-  verifySourceMethod: (methodBag: number, key: number, source: number) => NeutralInstr[],
+  mode: ModeOf<"trivia">,
+  frame: CursorFrame,
+  checks: CursorChecks,
 ): NeutralInstr[] {
   const { input, cursor, length, data, offset, character, receiver, property, raw } = frame;
   return buildTriviaStep(
@@ -500,122 +534,289 @@ function triviaAtCursor(
         objectType: d.kernel.objectTypeIdx,
         entryType: d.kernel.entryTypeIdx,
         boxedBoolean: mode.boxedBoolean,
-        find,
-        checkDescriptor,
+        find: checks.find,
+        checkDescriptor: checks.checkDescriptor,
       }),
-      line: verifySourceMethod(mode.methodBag, 6, 7),
+      line: checkSourceMethod(d.kernel, frame, checks, mode.methodBag, 6, 7),
       block: [
-        ...verifySourceMethod(mode.methodBag, 8, 9),
-        ...verifyStringMethod(d, property, checkDescriptor, mode.indexOfKey, mode.indexOf),
+        ...checkSourceMethod(d.kernel, frame, checks, mode.methodBag, 8, 9),
+        ...checkStringMethod(d, frame, checks, mode.indexOfKey, mode.indexOf),
       ],
     },
   );
 }
 
-/** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
-export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
-  const k = d.kernel;
-  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
-  const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
-  const frame = cursorLocals(mode, d.strings, obj, entry);
-  const {
-    raw,
-    receiver,
-    parent,
-    property,
-    position,
-    flat,
-    data,
-    start,
-    cursor,
-    length,
-    offset,
-    character,
-    consumed,
-    input,
-    context,
-    dispatchOptions,
-    destination,
-    terminator,
-    locals,
-  } = frame;
-  const find = (base: number, key: number): NeutralInstr[] => [
-    get(base),
-    { op: "object.non_null" },
-    get(key),
-    call(k.findOrdinary),
+/** The operands every mode but `dispatch` takes in the same place. */
+const PREFIX_OPERANDS = {
+  receiver: 0,
+  position: 1,
+  input: 2,
+  forward: 3,
+  forwardSource: 4,
+  reader: 5,
+  readerSource: 6,
+} as const;
+const cursorOperand = (kind: CursorMode["kind"], field: keyof typeof PREFIX_OPERANDS): number =>
+  kind === "dispatch" ? asciiTokenRegionOperand(field) : PREFIX_OPERANDS[field];
+
+/** The scanner's two methods that move the cursor and read at it. */
+function checkCursorMethods(
+  k: BuiltinFunctionPrototypeOperands,
+  { kind, methodBag }: ModeOf<"methods" | "word" | "word-entry" | "dispatch">,
+  frame: CursorFrame,
+  checks: CursorChecks,
+  depth = 0,
+): NeutralInstr[] {
+  const check = (method: "forward" | "reader", source: "forwardSource" | "readerSource"): NeutralInstr[] =>
+    checkSourceMethod(k, frame, checks, methodBag, cursorOperand(kind, method), cursorOperand(kind, source), depth);
+  return [...check("forward", "forwardSource"), ...check("reader", "readerSource")];
+}
+
+/** These modes read a flat (including sliced or hashed) string in place: it already owns the immutable length, offset
+ * and data that flatten would return. */
+const readsFlatInput = (kind: CursorMode["kind"]): boolean => kind === "dispatch" || kind === "radix";
+
+/** The position on the stack in `start` and `cursor`. */
+const saveCursor = ({ start, cursor }: CursorFrame): NeutralInstr[] => [
+  objectAs(SMALL_INTEGER),
+  { op: "integer.unbox" },
+  tee(start),
+  tee(cursor),
+];
+/** The string on the stack in `input`, and its length in `length`. */
+const saveInput = ({ input, length }: CursorFrame, anyStr: number): NeutralInstr[] => [
+  objectAs(anyStr),
+  tee(input),
+  recordGet(anyStr, 0),
+  tee(length),
+];
+
+/** The value on the stack is a string. Pushes its length. */
+function checkInput(
+  { anyStrTypeIdx, nativeStrTypeIdx }: NativeStringLayout,
+  kind: CursorMode["kind"],
+  frame: CursorFrame,
+  depth: number,
+): NeutralInstr[] {
+  const { raw, flat, length } = frame;
+  const inPlace = readsFlatInput(kind);
+  const checked: NeutralInstr[] = [
+    inPlace ? get(raw) : tee(raw),
+    objectIs(anyStrTypeIdx),
+    { op: "i32.eqz" },
+    miss(depth + (inPlace ? 1 : 0)),
+    get(raw),
+    ...saveInput(frame, anyStrTypeIdx),
   ];
-  const cursorArgument = (field: AsciiTokenRegionField, existingIndex: number) =>
-    mode.kind === "dispatch" ? asciiTokenRegionOperand(field) : existingIndex;
-  const checkDescriptor = (local: number, writable = false): NeutralInstr[] => [
-    get(local),
-    { op: "object.is_null" },
-    miss(),
-    ...maskOwnDataEntryFlags(entry, local, writable),
-    n(writable ? flags.writable : 0),
-    { op: "i32.ne" },
-    miss(),
+  if (!inPlace) return checked;
+  return [
+    tee(raw),
+    objectIs(nativeStrTypeIdx),
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: [
+        get(raw),
+        objectAs(nativeStrTypeIdx),
+        tee(flat),
+        recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
+        tee(length),
+      ],
+      else: checked,
+    },
   ];
-  const verifySourceMethod = (methodBag: number, key: number, source: number): NeutralInstr[] => [
-    ...find(receiver, key),
-    tee(property),
-    { op: "object.is_null" },
+}
+
+/** The receiver's writable position lies in its input string. */
+function checkCursor(
+  d: CursorOperands,
+  kind: CursorMode["kind"],
+  frame: CursorFrame,
+  { checkedEntry, readData }: CursorChecks,
+  depth = 0,
+): NeutralInstr[] {
+  const { raw, receiver, position, start, length } = frame;
+  return [
+    ...checkedEntry(receiver, cursorOperand(kind, "position"), position, true, depth),
+    get(position),
+    recordGet(d.kernel.entryTypeIdx, PROP_ENTRY_FIELD.value),
+    tee(raw),
+    objectIs(SMALL_INTEGER),
+    { op: "i32.eqz" },
+    miss(depth),
+    get(raw),
+    ...saveCursor(frame),
+    n(0),
+    { op: "i32.lt_s" },
+    miss(depth),
+    ...readData(receiver, cursorOperand(kind, "input"), depth),
+    ...checkInput(d.strings, kind, frame, depth),
+    n(0x3fffffff),
+    { op: "i32.gt_u" },
+    miss(depth),
+    get(start),
+    get(length),
+    { op: "i32.ge_u" },
+    miss(depth),
+  ];
+}
+
+/** A word entry the dispatch proof already covers skips the checks of the cursor and its methods. */
+function enterWord(
+  d: CursorOperands,
+  mode: ModeOf<"word-entry">,
+  frame: CursorFrame,
+  checks: CursorChecks,
+): NeutralInstr[] {
+  const { receiver, position, property } = frame;
+  const value = () => recordGet(d.kernel.entryTypeIdx, PROP_ENTRY_FIELD.value);
+  return [
+    get(ASCII_WORD_ENTRY_METHOD_PROOF),
     {
       op: "if",
       blockType: empty,
       then: [
-        get(parent),
+        // Live lookup still handles an unbound or retired vector. The
+        // dispatch proof certifies these exact own data properties.
+        ...checks.find(receiver, PREFIX_OPERANDS.position),
+        tee(position),
         { op: "object.is_null" },
         miss(1),
-        get(parent),
-        field(obj, OBJECT_FIELD.flags),
+        get(position),
+        value(),
+        ...saveCursor(frame),
+        { op: "drop" },
+        ...checks.find(receiver, PREFIX_OPERANDS.input),
+        tee(property),
+        { op: "object.is_null" },
         miss(1),
-        ...find(parent, key),
-        set(property),
+        get(property),
+        value(),
+        ...saveInput(frame, d.strings.anyStrTypeIdx),
+        { op: "drop" },
+      ],
+      else: [...checkCursor(d, mode.kind, frame, checks, 1), ...checkCursorMethods(d.kernel, mode, frame, checks, 1)],
+    },
+  ];
+}
+
+function checkWordEntry(
+  { receiver, wordFlag, dispatchOptions }: CursorFrame,
+  { checkedEntry, readData, ordinaryOperand }: CursorChecks,
+): NeutralInstr[] {
+  return [
+    ...checkedEntry(receiver, ASCII_WORD_ENTRY_FLAG, wordFlag, true),
+    get(ASCII_WORD_ENTRY_METHOD_PROOF),
+    n(ASCII_WORD_ENTRY_OPTIONS_PROVED),
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        ...readData(receiver, ASCII_WORD_ENTRY_OPTIONS, 1),
+        ...ordinaryOperand(dispatchOptions, 1),
+        ...readData(dispatchOptions, ASCII_WORD_ENTRY_VERSION, 1),
+        objectIs(SMALL_INTEGER),
+        { op: "i32.eqz" },
+        miss(1),
       ],
     },
-    ...checkDescriptor(property),
-    get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
-    tee(raw),
-    test(k.rootTypeIdx),
-    { op: "i32.eqz" },
-    miss(),
-    get(raw),
-    cast(k.rootTypeIdx),
-    field(k.rootTypeIdx, CLOSURE_BAG_FIELD_IDX),
-    { op: "value.to_object" },
-    tee(raw),
-    test(methodBag),
-    { op: "i32.eqz" },
-    miss(),
-    get(raw),
-    cast(methodBag),
-    field(methodBag, k.firstSlot),
-    get(source),
-    call(k.sameValue),
-    { op: "i32.eqz" },
-    miss(),
   ];
-  const triviaStep =
-    mode.kind === "trivia" ? triviaAtCursor(d, mode, frame, find, checkDescriptor, verifySourceMethod) : [];
-  const { accepted } = cursorOperands(mode.kind);
-  const terminatorTest: NeutralInstr[] =
-    mode.kind === "terminator" ? [get(character), get(terminator), { op: "i32.eq" }, miss(1)] : [];
-  const charAtCursor = readCodeUnit(data, offset, cursor, nativeStrDataTypeIdx);
-  const scan: NeutralInstr[] = [
+}
+
+function checkDispatch(
+  k: BuiltinFunctionPrototypeOperands,
+  mode: ModeOf<"dispatch">,
+  frame: CursorFrame,
+  checks: CursorChecks,
+): NeutralInstr[] {
+  const { raw, receiver, destination, dispatchOptions, context } = frame;
+  const { checkedEntry, readData, ordinaryOperand } = checks;
+  const operand = asciiTokenRegionOperand;
+  return [
+    ...checkedEntry(receiver, operand("start"), destination, true),
+    ...readData(receiver, operand("options")),
+    ...ordinaryOperand(dispatchOptions),
+    ...checkFalsy(mode, raw, checks, dispatchOptions, operand("locations")),
+    get(operand("context")),
+    { op: "value.to_object" },
+    ...ordinaryOperand(context),
+    ...checkFalsy(mode, raw, checks, context, operand("override")),
+    ...readData(dispatchOptions, operand("version")),
+    objectIs(SMALL_INTEGER),
+    { op: "i32.eqz" },
+    miss(),
+    ...checkCursorMethods(k, mode, frame, checks),
+    ...checkSourceMethod(k, frame, checks, mode.methodBag, operand("dispatch"), operand("dispatchSource")),
+  ];
+}
+
+/** What a mode proves besides the cursor. Preserve the source's lookup protocol. Checking a live data descriptor never
+ * invokes an accessor. */
+function checkMode(d: CursorOperands, mode: CursorMode, frame: CursorFrame, checks: CursorChecks): NeutralInstr[] {
+  switch (mode.kind) {
+    case "terminator":
+      return readTerminator(frame.raw, frame.terminator);
+    case "word":
+      return [
+        ...checkWordInputs(d.strings.anyStrTypeIdx, frame.raw, frame.start),
+        ...checkCursorMethods(d.kernel, mode, frame, checks),
+      ];
+    case "word-entry":
+      return checkWordEntry(frame, checks);
+    case "dispatch":
+      return checkDispatch(d.kernel, mode, frame, checks);
+    case "methods":
+      return checkCursorMethods(d.kernel, mode, frame, checks);
+    default:
+      return [];
+  }
+}
+
+/** The input's code units and their offset. Non-flat input is materialized at the original point, after the method
+ * checks. The input descriptor was read exactly once. */
+function loadInput(d: CursorOperands, kind: CursorMode["kind"], frame: CursorFrame): NeutralInstr[] {
+  const { input, flat, data, offset } = frame;
+  const { nativeStrTypeIdx } = d.strings;
+  const flatten: NeutralInstr[] = [get(input), { op: "object.non_null" }, call(d.flatten), set(flat)];
+  return [
+    ...(readsFlatInput(kind)
+      ? ([get(flat), { op: "object.is_null" }, { op: "if", blockType: empty, then: flatten }] satisfies NeutralInstr[])
+      : flatten),
+    get(flat),
+    recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_DATA),
+    set(data),
+    get(flat),
+    recordGet(nativeStrTypeIdx, NATIVE_STR_FIELD_OFF),
+    set(offset),
+  ];
+}
+
+/** Advance the cursor over every character the mode accepts. */
+function scanAccepted(
+  d: CursorOperands,
+  mode: CursorMode,
+  frame: CursorFrame,
+  checks: CursorChecks,
+  charAtCursor: readonly NeutralInstr[],
+): NeutralInstr {
+  const { cursor, length, character, terminator } = frame;
+  const step: NeutralInstr[] = [
     get(cursor),
     get(length),
     { op: "i32.ge_u" },
     miss(1),
     ...charAtCursor,
     tee(character),
-    ...triviaStep,
+    ...(mode.kind === "trivia" ? triviaAtCursor(d, mode, frame, checks) : []),
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    ...terminatorTest,
-    ...matchBitmap(character, accepted),
+    ...(mode.kind === "terminator"
+      ? ([get(character), get(terminator), { op: "i32.eq" }, miss(1)] satisfies NeutralInstr[])
+      : []),
+    ...matchBitmap(character, cursorOperands(mode.kind).accepted),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -624,98 +825,67 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     set(cursor),
     { op: "br", depth: 0 },
   ];
-  const publish = writePosition(entry, position, cursor);
-  const ordinaryOperand = (local: number): NeutralInstr[] => [
-    tee(raw),
-    test(obj),
-    { op: "i32.eqz" },
-    miss(),
-    get(raw),
-    cast(obj),
-    tee(local),
-    field(obj, OBJECT_FIELD.flags),
-    miss(),
-  ];
-  const checkedEntry = (base: number, key: number, to: number, writable = false): NeutralInstr[] => [
-    ...find(base, key),
-    set(to),
-    ...checkDescriptor(to, writable),
-  ];
-  const readData = (base: number, key: number): NeutralInstr[] => [
-    ...checkedEntry(base, key, property),
-    get(property),
-    field(entry, PROP_ENTRY_FIELD.value),
-  ];
-  const falsy = (base: number, key: number, toBoolean: FuncHandle): NeutralInstr[] => [
-    ...readData(base, key),
+  return { op: "block", blockType: empty, body: [{ op: "loop", blockType: empty, body: step }] };
+}
+
+/** The scanned word as a string, after its last check. Only now may the scan write to the receiver. */
+function finishWord(
+  d: CursorOperands,
+  mode: ModeOf<"word" | "word-entry">,
+  frame: CursorFrame,
+  checks: CursorChecks,
+  publish: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const { start, cursor, offset, data, wordFlag } = frame;
+  return [
+    ...checkStringMethod(d, frame, checks, mode.sliceKey, mode.slice),
+    ...(mode.kind === "word-entry"
+      ? [get(wordFlag), ...mode.falseValue, recordSet(d.kernel.entryTypeIdx, PROP_ENTRY_FIELD.value)]
+      : []),
+    ...publish,
+    ...buildFlatStringView(d.strings.nativeStrTypeIdx, start, cursor, offset, [localGet(data)]),
     { op: "value.from_object" },
-    call(toBoolean),
-    miss(),
   ];
-  const dispatchGuards: NeutralInstr[] =
-    mode.kind === "dispatch"
-      ? [
-          ...checkedEntry(receiver, asciiTokenRegionOperand("start"), destination, true),
-          ...readData(receiver, asciiTokenRegionOperand("options")),
-          ...ordinaryOperand(dispatchOptions),
-          ...falsy(dispatchOptions, asciiTokenRegionOperand("locations"), mode.toBoolean),
-          get(asciiTokenRegionOperand("context")),
-          { op: "value.to_object" },
-          ...ordinaryOperand(context),
-          ...falsy(context, asciiTokenRegionOperand("override"), mode.toBoolean),
-          ...readData(dispatchOptions, asciiTokenRegionOperand("version")),
-          test(SMALL_INTEGER),
-          { op: "i32.eqz" },
-          miss(),
-        ]
-      : [];
-  const answer: NeutralInstr[] =
-    mode.kind === "dispatch"
-      ? dispatchCursor(
-          frame,
-          entry,
-          charAtCursor,
-          [
-            ...checkDescriptor(position, true),
-            ...falsy(context, asciiTokenRegionOperand("preserve"), mode.toBoolean),
-            ...verifySourceMethod(
-              mode.methodBag,
-              asciiTokenRegionOperand("skip"),
-              asciiTokenRegionOperand("skipSource"),
-            ),
-          ],
-          punctuationDispatch(
-            character,
-            [
-              ...checkDescriptor(position, true),
-              ...verifySourceMethod(
-                mode.methodBag,
-                asciiTokenRegionOperand("other"),
-                asciiTokenRegionOperand("otherSource"),
-              ),
-            ],
-            writePosition(entry, position, cursor, [n(1), { op: "i32.add" }]),
-          ),
-        )
-      : [
-          {
-            op: "block",
-            blockType: empty,
-            body: [{ op: "loop", blockType: empty, body: scan }],
-          },
-          ...finishCursor(
-            mode.kind,
-            { start, cursor, character, length, consumed, terminator, publish },
-            mode.kind === "word"
-              ? [
-                  ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
-                  ...publish,
-                  ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [localGet(data)]),
-                  { op: "value.from_object" } as const,
-                ]
-              : [],
-          ),
-        ];
+}
+
+/** Scan from the proved cursor, publish the new position and leave the mode's answer. */
+function cursorAnswer(d: CursorOperands, mode: CursorMode, frame: CursorFrame, checks: CursorChecks): NeutralInstr[] {
+  const { raw, position, data, cursor, offset, context } = frame;
+  const entry = d.kernel.entryTypeIdx;
+  const charAtCursor = readCodeUnit(data, offset, cursor, d.strings.nativeStrDataTypeIdx);
+  const publish = writePosition(entry, position, cursor);
+  if (mode.kind === "radix") return buildAsciiRadixReduction(frame, charAtCursor, publish, mode.undefinedGlobal);
+  if (mode.kind === "dispatch") {
+    const operand = asciiTokenRegionOperand;
+    const method = (key: number, source: number): NeutralInstr[] =>
+      checkSourceMethod(d.kernel, frame, checks, mode.methodBag, key, source);
+    return dispatchCursor(
+      frame,
+      entry,
+      charAtCursor,
+      [
+        ...checkFalsy(mode, raw, checks, context, operand("preserve")),
+        ...method(operand("skip"), operand("skipSource")),
+      ],
+      method(operand("other"), operand("otherSource")),
+    );
+  }
+  const word = mode.kind === "word" || mode.kind === "word-entry" ? finishWord(d, mode, frame, checks, publish) : [];
+  return [scanAccepted(d, mode, frame, checks, charAtCursor), ...finishCursor(mode.kind, { ...frame, publish }, word)];
+}
+
+/** The answer of a scan that proved nothing and changed nothing. */
+export function asciiCursorMiss(kind: CursorMode["kind"] | "lookahead"): NeutralInstr {
+  if (kind === "word" || kind === "word-entry") return { op: "value.null" };
+  if (kind === "radix") return { op: "f64.const", value: -1 };
+  return n(kind === "dispatch" || kind === "lookahead" ? -1 : 0);
+}
+
+/** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
+export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
+  const frame = cursorLocals(d, mode);
+  const checks = cursorChecks(d, frame);
+  const { receiver, parent, originalMethods, locals } = frame;
   return {
     locals,
     body: [
@@ -723,81 +893,164 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
         op: "block",
         blockType: empty,
         body: [
-          { op: "global.get", index: k.state },
-          n(2),
+          { op: "global.get", index: d.kernel.state },
+          n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss(),
-          get(cursorArgument("receiver", 0)),
+          get(cursorOperand(mode.kind, "receiver")),
           { op: "value.to_object" },
-          ...ordinaryOperand(receiver),
+          ...checks.ordinaryOperand(receiver),
           get(receiver),
-          field(obj, OBJECT_FIELD.proto),
+          recordGet(d.kernel.objectTypeIdx, OBJECT_FIELD.proto),
           set(parent),
-          ...checkedEntry(receiver, cursorArgument("position", 1), position, mode.kind !== "dispatch"),
-          get(position),
-          field(entry, PROP_ENTRY_FIELD.value),
+          ...(mode.kind === "word-entry"
+            ? enterWord(d, mode, frame, checks)
+            : checkCursor(d, mode.kind, frame, checks)),
+          ...checkMode(d, mode, frame, checks),
+          ...(originalMethods === undefined ? [] : originalStringMethods(d, originalMethods)),
+          ...checkStringMethod(d, frame, checks, d.charCodeAtKey, d.charCodeAt),
+          ...loadInput(d, mode.kind, frame),
+          ...cursorAnswer(d, mode, frame, checks),
+          { op: "return" },
+        ],
+      },
+      asciiCursorMiss(mode.kind),
+    ],
+  };
+}
+
+/** Read two UTF-16 code units after a single pure receiver and method proof.
+ * -1 also declines the ambiguous packed pair (both units 0xffff). A bounds
+ * miss leaves NaN production, receiver access and call ordering to JS. */
+export function buildScannerLookaheadDefinition(d: CursorOperands): BuiltinFunctionDefinition {
+  const { objectTypeIdx: object, entryTypeIdx: entry } = d.kernel;
+  const { nativeStrTypeIdx: string, nativeStrDataTypeIdx: dataType } = d.strings;
+  const raw = 5,
+    receiver = 6,
+    property = 7,
+    cursor = 8,
+    flat = 9,
+    data = 10,
+    offset = 11,
+    length = 12;
+  const nullable = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
+  const checkDescriptor = (local: number, depth = 0): NeutralInstr[] => [
+    get(local),
+    { op: "object.is_null" },
+    miss(depth),
+    ...maskOwnDataEntryFlags(entry, local),
+    miss(depth),
+  ];
+  const readField = (key: number): NeutralInstr[] => [
+    get(receiver),
+    { op: "object.non_null" },
+    get(key),
+    call(d.kernel.findOrdinary),
+    set(property),
+    ...checkDescriptor(property),
+    get(property),
+    recordGet(entry, PROP_ENTRY_FIELD.value),
+    tee(raw),
+  ];
+  const originalMethod: NeutralInstr[] = d.guardedStringMethods
+    ? [
+        ...originalStringPrototype(d),
+        { op: "i32.eqz" },
+        {
+          op: "if",
+          blockType: empty,
+          then: verifyStringMethod(d, property, checkDescriptor, d.charCodeAtKey, d.charCodeAt, 1),
+        },
+      ]
+    : verifyStringMethod(d, property, checkDescriptor, d.charCodeAtKey, d.charCodeAt);
+  const index = (delta: number): NeutralInstr[] => [get(cursor), get(delta), { op: "i32.add" }];
+  const valid = (delta: number): NeutralInstr[] => [
+    get(delta),
+    n(8),
+    { op: "i32.gt_u" },
+    miss(),
+    ...index(delta),
+    get(length),
+    { op: "i32.ge_u" },
+    miss(),
+  ];
+  const unit = (delta: number): NeutralInstr[] => [
+    get(data),
+    get(offset),
+    ...index(delta),
+    { op: "i32.add" },
+    { op: "sequence.get_unsigned", type: dataType },
+  ];
+  return {
+    locals: [
+      { name: "raw", type: { kind: "anyref" } },
+      { name: "receiver", type: nullable(object) },
+      { name: "descriptor", type: nullable(entry) },
+      { name: "cursor", type: i32 },
+      { name: "flat", type: nullable(string) },
+      { name: "data", type: nullable(dataType) },
+      { name: "offset", type: i32 },
+      { name: "length", type: i32 },
+    ],
+    body: [
+      {
+        op: "block",
+        blockType: empty,
+        body: [
+          { op: "global.get", index: d.kernel.state },
+          n(BUILTIN_REALM_INITIALIZED),
+          { op: "i32.ne" },
+          miss(),
+          get(0),
+          { op: "value.to_object" },
           tee(raw),
-          test(SMALL_INTEGER),
+          objectIs(object),
           { op: "i32.eqz" },
           miss(),
           get(raw),
-          cast(SMALL_INTEGER),
+          objectAs(object),
+          tee(receiver),
+          recordGet(object, OBJECT_FIELD.flags),
+          miss(),
+          ...readField(2),
+          objectIs(string),
+          { op: "i32.eqz" },
+          miss(),
+          get(raw),
+          objectAs(string),
+          set(flat),
+          ...readField(1),
+          objectIs(SMALL_INTEGER),
+          { op: "i32.eqz" },
+          miss(),
+          get(raw),
+          objectAs(SMALL_INTEGER),
           { op: "integer.unbox" },
-          tee(start),
           tee(cursor),
           n(0),
           { op: "i32.lt_s" },
           miss(),
-          ...readData(receiver, cursorArgument("input", 2)),
-          tee(raw),
-          test(anyStrTypeIdx),
-          { op: "i32.eqz" },
-          miss(),
-          get(raw),
-          cast(anyStrTypeIdx),
-          tee(input),
-          field(anyStrTypeIdx, 0),
-          tee(length),
-          n(0x3fffffff),
-          { op: "i32.gt_u" },
-          miss(),
-          get(start),
-          get(length),
-          { op: "i32.ge_u" },
-          miss(),
-          ...(mode.kind === "terminator" ? readTerminator(raw, terminator) : []),
-          ...(mode.kind === "word" ? checkWordInputs(anyStrTypeIdx, raw, start) : []),
-          // Preserve the source's lookup protocol. Checking a live data descriptor never invokes an accessor.
-          ...dispatchGuards,
-          ...(mode.kind === "methods" || mode.kind === "word" || mode.kind === "dispatch"
-            ? [
-                ...verifySourceMethod(mode.methodBag, cursorArgument("forward", 3), cursorArgument("forwardSource", 4)),
-                ...verifySourceMethod(mode.methodBag, cursorArgument("reader", 5), cursorArgument("readerSource", 6)),
-              ]
-            : []),
-          ...(mode.kind === "dispatch"
-            ? verifySourceMethod(
-                mode.methodBag,
-                asciiTokenRegionOperand("dispatch"),
-                asciiTokenRegionOperand("dispatchSource"),
-              )
-            : []),
-          ...verifyStringMethod(d, property, checkDescriptor, d.charCodeAtKey, d.charCodeAt),
-          get(input),
-          { op: "object.non_null" },
-          call(d.flatten),
-          set(flat),
           get(flat),
-          field(nativeStrTypeIdx, 2),
+          recordGet(string, NATIVE_STR_FIELD_LEN),
+          set(length),
+          ...valid(3),
+          ...valid(4),
+          ...originalMethod,
+          get(flat),
+          recordGet(string, NATIVE_STR_FIELD_DATA),
           set(data),
           get(flat),
-          field(nativeStrTypeIdx, 1),
+          recordGet(string, NATIVE_STR_FIELD_OFF),
           set(offset),
-          ...answer,
+          ...unit(3),
+          ...unit(4),
+          n(16),
+          { op: "i32.shl" },
+          { op: "i32.or" },
           { op: "return" },
         ],
       },
-      mode.kind === "word" ? { op: "value.null" } : n(mode.kind === "dispatch" ? -1 : 0),
+      n(-1),
     ],
   };
 }

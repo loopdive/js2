@@ -2,7 +2,7 @@
 /** #8948: the instances of a sealed constructor are structs with typed fields. */
 import { describe, expect, it } from "vitest";
 import { whileLayoutsArePossible } from "../src/ir/analysis/object-flow/sealed-layouts.js";
-import { check, POINT, REPORT, run } from "./helpers/sealed-programs.js";
+import { binaryOf, check, POINT, REPORT, run } from "./helpers/sealed-programs.js";
 
 const TWIN = `
 function Q(x, y) { this.x = x; this.y = y; }
@@ -222,6 +222,40 @@ function test() {
     const self = `import * as own from "./sealed.ts"; export function K(v) { this.v = v; }
       function test() { return new own.K("s").v + new K(1).v; }`;
     expect(await run(self)).toEqual({ answer: "s1", sealed: [] });
+  });
+
+  it("knows what a store through the global object puts into a var of a script with an export", async () => {
+    const stores = {
+      "by name": `globalThis.g = "q";`,
+      "by the this of a function": `(function () { this.g = "q"; })();`,
+      "by an arrow's this": `arrow();`,
+      "by a computed key": `globalThis[key] = "q";`,
+      "in a helper": `store(globalThis, "q");`,
+      "with defineProperty": `Object.defineProperty(globalThis, "g", { value: "q" });`,
+      "in an instance": `globalThis.held.x = "q"; g = held.x;`,
+    };
+    for (const [how, code] of Object.entries(stores)) {
+      const { answer } = await run(`function P(x) { this.x = x; }
+        var g = 1, key = "g", held = new P(1), arrow = () => { this.g = "q"; };
+        function store(object, value) { object.g = value; }
+        function test() { ${code} return g + new P(g).x; }`);
+      expect(answer, how).toBe("qq");
+    }
+  });
+
+  it("knows that the host can store in an exported variable", async () => {
+    const reader = `function P(x) { this.x = x; } export function read(): number { return J + new P(J).x / 2; }`;
+    for (const code of ["export var J = 4;", "export let J = 4;", "var K = 4; export { K as J };"]) {
+      const source = `${code} ${code.includes("K") ? reader.replaceAll("J", "K") : reader} function test() {}`;
+      const binary = (await binaryOf(source, "real")) as BufferSource;
+      const { J, read } = (await WebAssembly.instantiate(binary, {})).instance.exports as {
+        J: WebAssembly.Global;
+        read(): number;
+      };
+      expect(read()).toBe(6);
+      J.value = 2 ** 40 + 0.5;
+      expect(read()).toBe((2 ** 40 + 0.5) * 1.5);
+    }
   });
 
   it("gives up after a number of rounds that no program needs", () => {

@@ -4,7 +4,7 @@ import {
   primitiveObjectSelector,
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
-import { DISPOSABLE_STACK, DISPOSED_GETTER_ID } from "../../shared/contracts/disposable-stacks.js";
+import { DISPOSABLE_STACKS } from "../../shared/contracts/disposable-stacks.js";
 import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { ITERATOR_ID, ITERATOR_PROTOTYPE_ACCESSOR_IDS } from "../../shared/contracts/iterator-members.js";
@@ -17,10 +17,12 @@ import {
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { SYMBOL_TO_PRIMITIVE_ID } from "../../runtime/contracts/realm-unlisted-members.js";
 import {
   BIGINT_ARRAY_CONSTRUCTORS,
   GLOBAL_NAME_PROPERTIES,
   HELD_GLOBALS,
+  isObjectPrototypeMethod,
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
@@ -137,7 +139,11 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
-import { OWN_KEY_LIST_CONTRACTS, WHOLE_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
+import {
+  ORDINARY_OBJECT_RUNTIME_FEATURES,
+  OWN_KEY_LIST_CONTRACTS,
+  WHOLE_KEY_LIST_CONTRACTS,
+} from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -354,6 +360,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.define-element-data",
   "js.object.reflect-array-length",
 ]);
 /**
@@ -513,10 +520,11 @@ const familyIntrinsics = (names: readonly string[]): readonly string[] =>
 const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
 /**
  * (#7934) `Symbol`, its prototype and the prototype's native methods and `description` getter, which every Symbol's
- * member access reads through; (#7732) `BigInt`, its prototype and the prototype's native methods, without the statics.
+ * member access reads through, without (#8994) the @@toPrimitive only a Symbol object's conversion calls; (#7732) `BigInt`,
+ * its prototype and the prototype's native methods, without the statics.
  */
 const PRIMITIVE_FAMILY_BASE = {
-  Symbol: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+  Symbol: [...familyIntrinsics(["Symbol"]).filter((id) => id !== SYMBOL_TO_PRIMITIVE_ID), SYMBOL_DESCRIPTION_GETTER_ID],
   BigInt: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
 };
 /** (#8752) What an object made of a Symbol or a BigInt inherits. */
@@ -529,8 +537,14 @@ const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
-/** (#8565) The DisposableStack family with its getter. */
-const DISPOSABLE_STACK_IDS = [...familyIntrinsics([DISPOSABLE_STACK]), DISPOSED_GETTER_ID];
+/**
+ * (#8565, #8898) A stack's family, held whole with its getter: a resource may be another stack, whose disposer the realm
+ * reads and calls. `contract` creates its stacks; the other contracts of a stack are its methods', which name it.
+ */
+function disposableStackFamily({ name, getter, create }: { name: string; getter: string; create: string }): HeldFamily {
+  const members = [...familyIntrinsics([name]), getter];
+  return { members, contracts: new Set([create]), base: members, throws: ["%TypeError%"] };
+}
 /**
  * (#8571) Whether a use can yield an object of the buffer constructor `name`: the contract that creates one, and, for
  * an ArrayBuffer, a read of a view's `buffer`, by that key or by one the program computes. So every program that can
@@ -715,6 +729,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.is-regexp",
       "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
+      "js.object.try-regexp-test",
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
@@ -724,6 +739,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
+      { name: "RegExp", creates: (use) => use.feature === "js.object.try-regexp-test", always: ["test", "exec"] },
     ]),
   },
   BUFFER_FAMILY,
@@ -807,6 +823,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
+  // (#8961) `Iterator` read by its name.
+  { members: ITERATOR_BASE, contracts: new Set(), base: ITERATOR_BASE, pinned: iteratorHelpers },
   // (#8361) The iterator helper objects and (#8371) Iterator.from's wrappers.
   ...LAZY_ITERATOR_KINDS.map((kind) => ({
     members: lazyIteratorIds(kind),
@@ -821,6 +839,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       STRING_ITERATOR_ID,
       HAS_INSTANCE_ID,
+      SYMBOL_TO_PRIMITIVE_ID,
       ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
     ],
     contracts: new Set<string>(),
@@ -861,20 +880,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: PROMISE_HELD,
     throws: ["%TypeError%"],
   },
-  // (#8565) DisposableStack, held whole: a resource may be another stack, whose `dispose` the realm reads and calls.
-  {
-    members: DISPOSABLE_STACK_IDS,
-    contracts: new Set([
-      "js.object.create-disposable-stack",
-      "js.object.disposable-stack-disposed",
-      "js.object.disposable-stack-capability",
-      "js.object.disposable-stack-take",
-      "js.object.dispose-capability-resources",
-      "js.object.dispose-capability-push",
-    ]),
-    base: DISPOSABLE_STACK_IDS,
-    throws: ["%TypeError%"],
-  },
+  disposableStackFamily(DISPOSABLE_STACKS.disposableStack),
+  disposableStackFamily(DISPOSABLE_STACKS.asyncDisposableStack),
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {
@@ -1115,10 +1122,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
+  if (!values.has(ERROR_ID)) return { error: [], boundFunction: [], objects };
   return {
     // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
-    anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
+    error: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
     boundFunction: [...V8_ERROR_KEYS],
     objects,
   };
@@ -1162,6 +1169,8 @@ function namedOwnMisses(uses: readonly Use[]): Record<string, string[]> {
     for (const id of ownMisses) keys.set(id, (keys.get(id) ?? new Set()).add(constantKey!));
   return Object.fromEntries([...keys].map(([id, names]) => [id, [...names]]));
 }
+/** The operations that list the keys of any object: (#8045) a for-in and (#9011) `Object.getOwnPropertyNames`. */
+const WALKS_GLOBAL_KEYS: ReadonlySet<string> = new Set(["js.object.for-in-keys", "js.object.own-names"]);
 /**
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
@@ -1172,6 +1181,7 @@ function globalObjectKeys(
   startup: readonly IrModuleInitPlan[],
   uses: NativeObjectAccessRequirements["uses"],
   held: Set<string>,
+  whole: boolean,
 ): GlobalObjectKeys | undefined {
   // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
   // by its constant key.
@@ -1181,11 +1191,11 @@ function globalObjectKeys(
   const { stored: names = [], live: writtenNames = [], unseeded = [] } = globalNamesOf(startup) ?? {};
   // (#8213) The realm seeds its global functions as configurable properties, and a value read of one asks the object.
   const live = [...writtenNames, ...GLOBAL_FUNCTION_IDS.keys()];
-  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !live.includes(key)))
+  if (bindingKeys.some((key) => realmGlobalMayHold(key) && !isObjectPrototypeMethod(key) && !live.includes(key)))
     fail("a global-object property read names a global the realm holds");
   const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
   const stored = declared.filter(({ state }) => state === "stored");
-  const readsNames = usesSelector(uses, GLOBAL_NAMES_SELECTOR);
+  const readsNames = whole || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
   const readsUnstored =
     readsNames ||
     bindingKeys.some((key) => !GLOBAL_FUNCTION_IDS.has(key)) ||
@@ -1195,7 +1205,7 @@ function globalObjectKeys(
   // An access of one global function's key seeds all of them, so that each is there for a key known at run time only.
   if (uses.some(({ constantKey }) => constantKey !== undefined && GLOBAL_FUNCTION_IDS.has(constantKey)))
     for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
-  if (!readsUnstored && !uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+  if (!readsUnstored && !uses.some(({ feature }) => WALKS_GLOBAL_KEYS.has(feature)))
     return { declared: stored, builtins: names, live, unseeded };
   const unnamed: readonly string[] = held.has(BIGINT_ARRAY_PROTOTYPE_ID) ? [] : BIGINT_ARRAY_CONSTRUCTORS;
   return {
@@ -1224,28 +1234,34 @@ function calculate(
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = convertsNumbers(access);
   const families = heldFamilies(access.uses, program);
-  const held = new Set([
-    ...families,
-    ...heldPrototypeMethods(access.uses),
-    ...heldSymbolKeyedValues(access.uses, families),
-  ]);
-  const completeRows = reachCompleteRows(access.uses, held);
+  const whole = program.wholeRuntime === true;
+  const held = new Set(
+    whole
+      ? [...NATIVE_VALUE_INTRINSICS, ...COMPLETE_ROW_VALUES]
+      : [...families, ...heldPrototypeMethods(access.uses), ...heldSymbolKeyedValues(access.uses, families)],
+  );
+  const completeRows = whole
+    ? [...held].filter((id) => completeRow(id) !== undefined)
+    : reachCompleteRows(access.uses, held);
   const ownMisses = namedOwnMisses(access.uses);
-  const globalKeys = globalObjectKeys(program.startup, access.uses, held);
-  if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
+  const globalKeys = globalObjectKeys(program.startup, access.uses, held, whole);
+  if (!whole && !selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program))
+    return undefined;
   return {
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
-    features: [...new Set(access.uses.map(({ feature }) => feature))],
-    intrinsicSelectors: [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
+    features: whole ? ORDINARY_OBJECT_RUNTIME_FEATURES : [...new Set(access.uses.map(({ feature }) => feature))],
+    intrinsicSelectors: whole
+      ? [...NATIVE_INTRINSIC_SELECTORS.keys()]
+      : [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
     intrinsics: [...NATIVE_VALUE_INTRINSICS, ...COMPLETE_ROW_VALUES].filter(
       (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
     ),
     ...(completeRows.length ? { completeRows } : {}),
     ...(Object.keys(ownMisses).length ? { ownMisses } : {}),
     restrictedFunctionAccessors:
-      access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
+      whole || access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

@@ -10,7 +10,6 @@ import {
   MATH_METHODS_CALLED_AS_VALUES,
   NUMERIC_MATH_METHODS,
 } from "../src/shared/contracts/math-methods.js";
-import { EXACT_MATH_LIBRARY, mathLibraryMember } from "../src/stdlib/math/index.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -24,7 +23,7 @@ vi.setConfig({ testTimeout: 240_000 });
 afterEach(yieldToRpc);
 afterAll(() => vi.restoreAllMocks());
 
-const UNKNOWN_KEY = `var o = { p: 1, q: 2 }, k = function () { return "p"; }; o[k()];\n`;
+const UNKNOWN_KEY = `var o = { p: 1, q: 2 }, k = function (i) { return ["p", "q"][i]; }; for (var j = 0; j < 2; j++) o[k(j)];\n`;
 const ABORT = "__call_of_a_builtin_this_program_cannot_call_through_a_value";
 
 describe("#8511 a built-in called beside a read with an unknown key", () => {
@@ -71,11 +70,6 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
       "returned",
     ));
 
-  it.each(["Math.log2(8)", "Math.hypot(3, 4)"])(
-    "aborts by name where this path cannot write the method: %s",
-    async (call) => expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call};`)).toBe(ABORT),
-  );
-
   // A limit (#8543): a call through a value answers the built-ins whose names the source spells.
   it.each([
     ["called at once", `Math["flo" + "or"](1.5);`],
@@ -90,20 +84,10 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
   it("calls such a method where the source spells its name elsewhere", () =>
     agreesWithNode(`${UNKNOWN_KEY}var h = Math.floor; var out = "" + Math["flo" + "or"](1.5);`));
 
-  it("marks as exact the Math plans whose body is in the exact library", () => {
-    const marked = Object.entries(NUMERIC_MATH_METHODS).flatMap(([name, plan]) =>
-      "library" in plan && plan.library === "exact" ? [name] : [],
-    );
-    const exact = EXACT_MATH_LIBRARY.flatMap((fn) => mathLibraryMember(fn) ?? []);
-    expect(marked.sort()).toEqual(exact.sort());
-  });
-
   it("leaves out the Math methods without a form this path can write", () => {
     const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
     const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
-    expect(without.sort().join(" ")).toBe(
-      "acosh asinh atanh cbrt cosh expm1 f16round hypot log10 log1p log2 sinh tanh",
-    );
+    expect(without.sort().join(" ")).toBe("f16round");
   });
 });
 

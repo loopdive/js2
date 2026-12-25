@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The Math library: every `Math.*` member that needs a function body, and the
- * helpers those bodies call.
+ * helpers those bodies call. Each member agrees with node on every input.
  *
  * A body is either dialect source — ordinary TypeScript in the subset the IR
  * front end claims, compiled by the compiler's own pipeline
@@ -18,17 +18,18 @@
  *   - a function calls another library function by its `name`, and lists it
  *     in `callees`.
  */
-import { EXACT_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { WasmFunction } from "../../wasm/model/module-records.js";
 import type { NeutralFunction } from "../../wasm/model/neutral-instructions.js";
 import type { TrigStorage } from "../../wasm/physical/trig-storage.js";
-import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
+import { MATH_CBRT } from "./cbrt.js";
+import { MATH_EXPM1, MATH_LOG10, MATH_LOG1P, MATH_LOG2 } from "./exp-log-es2015.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
+import { HYPERBOLIC_FUNCTIONS } from "./hyperbolic.js";
 import { INVERSE_TRIG_FUNCTIONS } from "./inverse-trig.js";
 import { MATH_POW } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
 import { TRIG_FUNCTIONS } from "./trig.js";
-import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
+import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_OUTWARD_23, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
 
 interface MathLibrarySignature {
   /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
@@ -56,9 +57,8 @@ interface MathStorageFunction extends MathLibrarySignature {
 export type MathLibraryFunction = MathSourceFunction | MathWasmFunction | MathStorageFunction;
 
 /**
- * Every library function, callees before callers. A module emits its functions
- * in this order, so the position of a function that is not yet ported keeps
- * modules that use only such functions byte-identical.
+ * Every library function, callees before callers; a module emits its functions
+ * in this order.
  */
 export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_HIGH_WORD,
@@ -66,15 +66,20 @@ export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_HIGH_PART,
   F64_SIGNIFICAND,
   F64_SCALE,
+  F64_OUTWARD_23,
   MATH_EXP,
   MATH_LOG,
   MATH_POW,
   ...INVERSE_TRIG_FUNCTIONS,
   ...TRIG_FUNCTIONS,
-  ...LEGACY_CORE_FUNCTIONS,
+  MATH_LOG2,
+  MATH_LOG10,
+  MATH_CBRT,
   MATH_ROUND,
   MATH_SIGN,
-  ...LEGACY_DERIVED_FUNCTIONS,
+  MATH_EXPM1,
+  MATH_LOG1P,
+  ...HYPERBOLIC_FUNCTIONS,
 ];
 
 const MEMBER_PREFIX = "Math_";
@@ -104,10 +109,3 @@ export function mathLibraryClosure(members: Iterable<string>): readonly MathLibr
   const reached = withMathCallees(MATH_LIBRARY.filter((fn) => wanted.has(mathLibraryMember(fn))));
   return MATH_LIBRARY.filter((fn) => reached.has(fn));
 }
-
-/**
- * The functions that agree with node on every input: the bodies of the members
- * the contract marks `exact`, written from the reference algorithms, and their
- * callees.
- */
-export const EXACT_MATH_LIBRARY: readonly MathLibraryFunction[] = mathLibraryClosure(EXACT_MATH_METHODS);

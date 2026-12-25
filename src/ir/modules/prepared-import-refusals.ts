@@ -25,6 +25,8 @@
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above. (#8894) So
  *   does an `import()` that may answer such an object.
+ * - (#8990) An `import.meta` asked for a member that Node defines and a compiled module does not have, in a module
+ *   whose code may run before its prologue, which makes the object, or as a `new` expression's callee without parentheses.
  * - (#9014) A statement whose attributes no module has, or whose file one source requests under two types.
  */
 import { ts } from "../../ts-api.js";
@@ -32,6 +34,7 @@ import { suspendsAtAwait } from "../async/generator-selection.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { isImportMeta } from "../../shared/new-target-reads.js";
 import { requestedType } from "../../shared/requested-module.js";
 import {
   isImportBinding,
@@ -42,6 +45,7 @@ import {
 } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { type DynamicImports, isImportCall } from "./dynamic-imports.js";
+import { hostImportMetaMember } from "./import-meta.js";
 import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
@@ -60,7 +64,7 @@ export interface ImportRefusalInput {
   /** Each source's Prepared module-init statements. */
   readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
   /** The home each binding's declaration has, which a read lowers to. */
-  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, unknown>;
+  readonly globalByDeclaration: ReadonlyMap<ts.Node, unknown>;
   /** (#8894) What the program's `import()` calls load. */
   readonly imports: DynamicImports;
   /** The planned direct calls. */
@@ -199,6 +203,13 @@ export function unlinkedName(moduleExports: ModuleExports, node: ts.Node): strin
     : undefined;
 }
 
+function refuseImportMeta(input: RefusalContext, meta: ts.MetaProperty): void {
+  const member = hostImportMetaMember(meta);
+  if (member !== undefined) refuse(input, meta, `import.meta${member}: a compiled module has no file`);
+  if (input.moduleExports.mayRunBeforeItsImports(meta.getSourceFile()))
+    refuse(input, meta, "import.meta in a module on an import cycle, or that one imports");
+}
+
 /**
  * (#9014) Why the attributes of `node`, an `import` or an `export … from`, cannot be served: none a module has, or a
  * type its file has no module of, or not the one the checker binds its names to (`checkedModule`).
@@ -296,6 +307,9 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     const mistyped = attributesRefusal(input, node);
     if (mistyped) refuse(input, node, mistyped);
     if (ts.isIdentifier(node)) visitIdentifier(node);
+    else if (isImportMeta(node)) refuseImportMeta(input, node);
+    else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "")
+      refuse(input, node, "`new import.meta…`: TypeScript reads no callee there; write `new (import.meta.X)()`");
     else if (isImportCall(node))
       imports.sitesOf
         .get(node.getSourceFile())

@@ -4,11 +4,15 @@
  * adapter (`src/codegen/regex-runtime/compiler.ts`) links them, with the realm's types and exception tag. It reserves
  * `$__RxState`, every helper from its signature, the driver (`__regex_compile_dynamic_full(pattern, flagBits)`,
  * answering a matcher of the literal table's carrier, or `null` outside the compiler) and the construction's checks
- * (`construction.ts`). The standalone driver links the Unicode General_Category partition and records capture names.
+ * (`construction.ts`). The standalone driver links the Unicode General_Category partition with the
+ * other properties the program's texts spell (#9081), and records capture names.
  * (#7739) A new matcher's source is EscapeRegExpPattern's text (`escape.ts`), as a literal's is, so `source` reads it.
  */
-import { generalCategorySpans } from "../../../shared/contracts/regexp-unicode-ranges.js";
-import { GENERAL_CATEGORY_LEAF_NAMES } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/unicode.js";
+import { generalCategorySpans, spelledUnicodeProperties } from "../../../shared/contracts/regexp-unicode-ranges.js";
+import {
+  GENERAL_CATEGORY_LEAF_NAMES,
+  partitionAnswers,
+} from "../../../runtime/wasmgc/values/regexp-pattern-compiler/unicode.js";
 import {
   buildRegExpPatternCompilerDriverBody,
   defineRegExpPatternCompilerHelpers,
@@ -36,6 +40,8 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
+    /** The strings and RegExp sources of the program, which a pattern made at run time may be put together from. */
+    readonly texts: readonly string[];
   },
 ) {
   const { words, carrier, flatten } = inputs;
@@ -55,6 +61,7 @@ export function reserveNativeRegExpPatternCompiler(
     },
     fn,
     propertySpans: generalCategorySpans(GENERAL_CATEGORY_LEAF_NAMES),
+    namedProperties: spelledUnicodeProperties(inputs.texts, partitionAnswers),
     define: (name, signature, body) => {
       const token = tx.reserveFunction(`${key}:${name}`, signature.name, signature);
       fn[name] = token.handle;

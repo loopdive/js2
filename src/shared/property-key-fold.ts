@@ -91,7 +91,7 @@ export function foldComputedPropertyKey(name: ts.ComputedPropertyName): string |
 
 /**
  * A static property name as its key: an identifier's or string literal's
- * text, or a numeric literal's text (already canonical, see the module doc).
+ * text, a numeric literal's text (already canonical, see the module doc), or a BigInt literal's digits.
  * Null for a computed name. The one copy the selector, the lowerer, the
  * propagation pass and the destructuring planner share (#7106).
  *
@@ -101,6 +101,8 @@ export function foldComputedPropertyKey(name: ts.ComputedPropertyName): string |
  */
 export function phase1PropertyName(name: ts.PropertyName): string | null {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  // (#9046) Its decimal value, whatever its base (§13.2.5.5).
+  if (ts.isBigIntLiteral(name)) return BigInt(name.text.slice(0, -1)).toString();
   return null;
 }
 

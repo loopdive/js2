@@ -2,16 +2,19 @@
 //
 // (#8869) The objects a file creates, one for each place that creates them, and what is stored in their properties.
 import type ts from "typescript";
+import type { Audit } from "./audit.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE, type Clock } from "./clock.js";
 import type { Context } from "./contexts.js";
 import { bothFields, type Fields, type Start } from "./constructor-fields.js";
-import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED } from "./known.js";
+import { join, type Known, NONE, objectsOf, type Open, openPart, type Type, UNDEFINED, wider } from "./known.js";
 
 import { type Certainty, PropertyValues } from "./property-values.js";
 
 /** Counts every value that arrives at a place it had not reached: the analysis is done when a round adds none. */
 export class Growth {
   count = 0;
+  /** Which walk over the code this is. */
+  round = 0;
 }
 
 /** An open value can be any object that code outside the file has, so it does not list them. */
@@ -24,8 +27,9 @@ export class Cell implements Known {
   constructor(private readonly growth = new Growth()) {}
 
   add(value: Known): void {
-    if (!this.open && value.open) {
-      this.open = value.open;
+    const widest = wider(this.open, value.open);
+    if (widest !== this.open) {
+      this.open = widest;
       this.growth.count++;
       for (const type of this.types) if (!isListed(type)) this.types.delete(type);
     }
@@ -45,7 +49,7 @@ export const SYMBOL = "@@symbol";
 
 /** The name of a property that a number spells. */
 export const isIndexName = (name: string): boolean => String(Number(name)) === name;
-const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
+export const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>
   key === ANY ? !name.startsWith("@@") : key === INDEX ? isIndexName(name) : key === name;
@@ -91,7 +95,7 @@ export interface Shape {
   readonly code?: Code;
   readonly inherent?: Inherent;
   /** What a key that the file does not spell can give of those properties. */
-  readonly unspelled?: Known;
+  readonly unspelled?: () => Known | undefined;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
   readonly isBuiltIn?: boolean;
@@ -101,6 +105,7 @@ export interface Shape {
 export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
+  readonly audit?: Audit;
 }
 
 /** Where an object comes from. */
@@ -130,7 +135,7 @@ export class AbstractObject {
   readonly #fixed = new Set<string>();
   #isFrozen = false;
   /** The first code that needs more than its properties by name. */
-  listed?: Open;
+  listed?: Pick<Open, "reason" | "at">;
   /** The first moment at which it can exist. */
   born = AFTER_THE_FILE;
   #shortest = Number.POSITIVE_INFINITY;
@@ -342,7 +347,7 @@ export class AbstractObject {
     if (setters.length > getters.length) found.add(UNDEFINED);
     found.add(this.#others);
     if (isIndex(key)) found.add(this.elements);
-    if (key === ANY && this.shape.unspelled) found.add(this.shape.unspelled);
+    if (key === ANY) found.add(this.shape.unspelled?.() ?? NONE);
     this.#anyHandedOut?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
@@ -352,8 +357,16 @@ export class AbstractObject {
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
-    found.add(openPart(this.prototypes));
+    const unknown = openPart(this.prototypes);
+    found.add(this.progress.audit?.propertyOf(unknown, key) ?? unknown);
     if (above.length === 0 || this.prototypes.types.has("null") || typeof key !== "string") found.add(absent);
+  }
+
+  /** `object.__proto__ = …` gives it another prototype. */
+  get hasSetPrototype(): boolean {
+    return (
+      this.prototypes.open !== undefined || [...this.chain()].some(({ origin: { at } }) => at === "Object.prototype")
+    );
   }
 
   /** The object and those it inherits from. */
@@ -372,6 +385,13 @@ export class AbstractObject {
   /** All that is stored in its properties. */
   held(): Known {
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
+  }
+
+  /** The same with the key that each is stored under. */
+  *entries(): Iterable<[Key, Known]> {
+    for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
+    yield [ANY, join(this.#others, ...this.#accessors.get.values())];
+    yield [INDEX, this.elements];
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
