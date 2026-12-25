@@ -429,12 +429,17 @@ export class AbstractObject {
     return join(...this.#properties.all(), ...this.#accessors.get.values(), this.#others, this.elements);
   }
 
+  /** What is stored under keys that are not spelled. */
+  get storedAnywhere(): Known {
+    return this.#others;
+  }
+
   /** What the object itself can hold under some index. */
   indexed(): Known {
     return join(...this.#held(INDEX), this.elements, this.#others, this.iterated);
   }
 
-  /** The same with the key that each is stored under. */
+  /** All that is stored, with the key of each. */
   *entries(): Iterable<[Key, Known]> {
     for (const name of this.#properties.names()) yield [name, this.#properties.get(name)!];
     yield [ANY, join(this.#others, ...this.#accessors.get.values())];

@@ -9,11 +9,13 @@
  * - On the way from the struct to that object, each prototype is one object that never gets another prototype.
  *
  * Every other value has the walk, unless none of the objects that `F.prototype` ever is can be among its prototypes.
+ * The analysis does not know what every built-in object inherits from (`Uint8Array.prototype`), nor which of them are
+ * above a value from outside, so there each built-in object stands for all of them.
  */
 import type { ts } from "../../ts-api.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isPrimitive, join, type Known, NONE, objectsOf, only } from "../analysis/object-flow/known.js";
-import { type AbstractObject, ANY, oneObject } from "../analysis/object-flow/objects.js";
+import { isPrimitive, join, type Known, objectsOf, only, openPart, type Type } from "../analysis/object-flow/known.js";
+import { type AbstractObject, oneObject } from "../analysis/object-flow/objects.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { comparesPrototypes } from "./general-uses.js";
@@ -39,10 +41,17 @@ export function sealedInstanceTests(
   constructors: Pick<SealedConstructors, "of">,
 ): (node: ts.BinaryExpression) => SealedInstanceTest | undefined {
   const { flow } = known;
+  const objectsThat = (are: (object: AbstractObject) => boolean): Known => only(...[...flow.objects()].filter(are));
+  let builtIns: Known | undefined;
+  const anyBuiltIn = (): Known => (builtIns ??= objectsThat(({ isBuiltIn }) => isBuiltIn));
   let outside: Known | undefined;
   /** What code outside the file can use as a prototype. */
   const fromOutside = (): Known =>
-    (outside ??= join(flow.outside.anyObject, only(...[...flow.objects()].filter(({ isHandedOut }) => isHandedOut))));
+    (outside ??= join(
+      flow.outside.anyObject,
+      anyBuiltIn(),
+      objectsThat(({ isHandedOut }) => isHandedOut),
+    ));
 
   /** Whether one of `targets` can be among `prototypes` and all that these inherit from. */
   const mayInherit = (prototypes: readonly Known[], targets: ReadonlySet<AbstractObject>): boolean => {
@@ -54,9 +63,15 @@ export function sealedInstanceTests(
       unseen.forEach((object) => seen.add(object));
       pending.push(...unseen.flatMap(prototypesOf));
       if (each.open || unseen.some(({ isHandedOut }) => isHandedOut)) pending.push(fromOutside());
+      else if (unseen.some(hasUnknownParent)) pending.push(anyBuiltIn());
     }
     return false;
   };
+
+  /** Whether one of the values, of which none is a struct that passes, can have an object of `targets` above it. */
+  const mayPass = (values: Known, targets: ReadonlySet<AbstractObject>): boolean =>
+    [...values.types].some((type) => typeof type === "string" && !isPrimitive(type)) ||
+    mayInherit([...objectsOf(values).flatMap(prototypesOf), openPart(values)], targets);
 
   return ({ left, right }) => {
     const target = known.expression(right);
@@ -67,23 +82,21 @@ export function sealedInstanceTests(
       const prototype = flow.clock.at(instance.born, () => flow.read(target, "prototype", right));
       return alwaysInherits(instance, oneObject(prototype));
     };
-    const { types, open } = known.expression(left);
-    const objects = objectsOf({ types });
-    const passing = objects.filter(passes);
-    const others = objects.filter((object) => !passing.includes(object));
-    const mayPass =
-      [...types].some((type) => typeof type === "string" && !isPrimitive(type)) ||
-      mayInherit(
-        [...others.flatMap(prototypesOf), { types: NONE.types, open }],
-        new Set(objectsOf(fn.own("prototype"))),
-      );
-    const areOthers = open !== undefined || types.size > passing.length;
+    const values = known.expression(left);
+    const passing = new Set<Type>(objectsOf(values).filter(passes));
+    const rest: Known = { types: new Set([...values.types].filter((type) => !passing.has(type))), open: values.open };
+    const others =
+      !rest.open && rest.types.size === 0
+        ? "none"
+        : mayPass(rest, new Set(objectsOf(fn.own("prototype"))))
+          ? "maybe"
+          : "fail";
     // Where no value gets there at all, nothing is known either.
-    if (passing.length === 0 && (mayPass || !areOthers)) return undefined;
+    if (passing.size === 0 && others !== "fail") return undefined;
     return {
-      passing: passing.map((instance) => constructors.of(instance)!),
-      areAllStructs: !others.some((object) => constructors.of(object) || object.isIterable),
-      others: mayPass ? "maybe" : areOthers ? "fail" : "none",
+      passing: objectsOf({ types: passing }).map((instance) => constructors.of(instance)!),
+      areAllStructs: !objectsOf(rest).some((object) => constructors.of(object) || object.isIterable),
+      others,
     };
   };
 }
@@ -109,10 +122,11 @@ function alwaysInherits(object: AbstractObject, prototype: AbstractObject | unde
 }
 
 /** What the object can inherit from: a store under a key that is not spelled can be one to `__proto__`. */
-const prototypesOf = (object: AbstractObject): Known[] => [
-  object.prototypes,
-  ...[...object.entries()].flatMap(([key, value]) => (key === ANY ? [value] : [])),
-];
+const prototypesOf = (object: AbstractObject): Known[] => [object.prototypes, object.storedAnywhere];
+
+/** Whether the analysis may name another parent of the object than the language gives it. */
+const hasUnknownParent = ({ isBuiltIn, origin }: AbstractObject): boolean =>
+  isBuiltIn && origin.at !== "Object.prototype" && origin.at !== "Function.prototype";
 
 /** `value instanceof target`, both evaluated. `readPrototype` is the [[Get]] of `target.prototype`. */
 export type SealedInstanceTestLowering = (
@@ -132,7 +146,7 @@ export function sealedInstanceTestLowering(
     const walk = () => walkPrototypes(builder, shapes, value, target, readPrototype);
     if (!test) return walk();
     const { passing, areAllStructs, others } = test;
-    const answer = (value: boolean) => builder.emitConst({ kind: "bool", value }, BOOLEAN);
+    const answer = (passes: boolean) => builder.emitConst({ kind: "bool", value: passes }, BOOLEAN);
     if (others === "none") return answer(true);
     if (passing.length === 0) return answer(false);
     const isPassing = areAllStructs

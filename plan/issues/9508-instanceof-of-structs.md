@@ -53,7 +53,8 @@ So S can be F itself, a function whose prototype comes from `Object.create(F.pro
 
 **Every other value never passes** if no object that `F.prototype` *ever* was can be among its prototypes, over all prototypes that these objects
 ever have. "Ever" matters: before a replacement, the test asks for the old one. A value of unknown origin can have what code outside the file has as
-a prototype, and what the file sets on unknown objects. `F.prototype` itself does not pass by being that object, only if it
+a prototype, what the file sets on unknown objects, and every built-in prototype (`JSON.parse("[1]")` with `F.prototype = Array.prototype`). The
+analysis does not know what each built-in prototype inherits from, so where a value has one, it counts as having all of them. `F.prototype` itself does not pass by being that object, only if it
 inherits from another one that F had. Primitives never pass.
 
 This gives for each site:
@@ -93,9 +94,14 @@ The loop holds one `ref.test` for each `instanceof` and no call.
 
 ### Checks
 
-- `tests/issue-9508-instanceof-of-structs.test.ts`: about 50 programs that answer as node does, each with what is known at its `instanceof`s, and
+- `tests/issue-9508-instanceof-of-structs.test.ts`: about 45 programs that answer as node does, each with what is known at its `instanceof`s, and
   random programs (`tests/helpers/random-instance-program.ts`). 28 seeds ran once; two stay in the test.
 - Octane's richards, deltablue, raytrace, crypto, navier-stokes and splay, and Acorn as one JavaScript file, keep their bytes.
+
+- An independent review with about 1,390 programs found three wrong answers, all with built-in prototypes, and nothing else: values from outside
+  and errors with `F.prototype = Array.prototype` or `Error.prototype`, and `Symbol.hasInstance` on `Error` under `class E extends RangeError`.
+  The analysis now knows that the kinds of errors inherit from `Error`, and the walk over prototypes takes built-in ones as above. Each case is a
+  row of the test.
 
 ### Refactored
 

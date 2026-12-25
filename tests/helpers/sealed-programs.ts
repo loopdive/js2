@@ -23,7 +23,7 @@ const structs = {
   literals: [] as string[],
   calls: [] as string[],
   makers: [] as string[],
-  /** (#9508) What is known at each `instanceof`, by its text. */
+  /** (#9508) What is known at each `instanceof`, by its text; functions with several bodies can know several things. */
   tests: {} as Record<string, string>,
   hasArrays: false,
 };
@@ -55,14 +55,16 @@ vi.spyOn(facts, "sealedFacts").mockImplementation((known) => {
     const bodies = new Map([...real.bodies].filter(([callable]) => needed.has(callable)));
     return { ...real, calls: new Map(), constructions, bodies };
   }
-  const calls = [real, ...real.bodies.values()].flatMap((view) => [...view.calls.keys()]);
+  const views = [real, ...real.bodies.values()];
+  const calls = views.flatMap((view) => [...view.calls.keys()]);
   structs.calls = [...new Set(calls.map(({ expression }) => expression.getText()))].sort();
-  structs.tests = Object.fromEntries(
-    [...real.instanceTests].map(([node, { passing, others }]) => [
-      node.getText(),
-      [...passing.map(({ layout }) => layout.name).sort(), others].join(),
-    ]),
-  );
+  const tests = new Map<string, Set<string>>();
+  for (const { instanceTests } of views)
+    for (const [node, { passing, others }] of instanceTests) {
+      const known = [...passing.map(({ layout }) => layout.name).sort(), others].join();
+      tests.set(node.getText(), (tests.get(node.getText()) ?? new Set()).add(known));
+    }
+  structs.tests = Object.fromEntries([...tests].map(([text, known]) => [text, [...known].sort().join(" or ")]));
   structs.makers = [...real.constructions].filter(([, { callable }]) => callable).map(([node]) => node.getText());
   if (structs.claims === "real") return real;
   const accesses = new Map([...real.accesses].map(([node, access]) => [node, { ...access, hasOtherReceivers: false }]));

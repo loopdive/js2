@@ -36,24 +36,48 @@ describe("#9508 instanceof with structs", { timeout: 120_000 }, () => {
 
   it.each<Row>([
     [
-      "primitives",
-      each("pair, other, null, undefined, 1, 'a', true, 10n, Symbol.iterator"),
+      "primitives, other objects and the prototype itself",
+      each(
+        "pair, other, null, undefined, 1, 'a', true, 10n, Symbol.iterator, {}, [], [1], id, Pair, /a/, new Date(0), new Map(), new TypeError('a'), new Uint8Array(1), JSON.parse('[1]'), Pair.prototype",
+      ),
       { "v instanceof Pair": "Pair,fail" },
     ],
     [
-      "other objects",
-      each("pair, {}, [], [1], id, Pair, /a/, new Date(0), new Map()"),
-      { "v instanceof Pair": "Pair,fail" },
+      "values that all pass, or never",
+      "function run() { t(() => pair instanceof Pair); t(() => other instanceof Pair); t(() => 5 instanceof Pair); t(() => null instanceof Pair); }",
+      {
+        "pair instanceof Pair": "Pair,none",
+        "other instanceof Pair": "fail",
+        "5 instanceof Pair": "fail",
+        "null instanceof Pair": "fail",
+      },
     ],
     [
-      "always an instance",
-      "function run() { t(() => pair instanceof Pair); }",
-      { "pair instanceof Pair": "Pair,none" },
+      "null and undefined, also in fields",
+      `var p = id(true) ? pair : null, q = id(false) ? pair : null;
+      function Box() { this.p = null; } var b = new Box(), c = new Box(); c.p = undefined; var d = new Box(); d.p = pair;
+      function run() { t(() => p instanceof Pair); t(() => q instanceof Pair); for (var x of [b, c, d]) t(() => x.p instanceof Pair); }`,
+      { "p instanceof Pair": "Pair,fail", "q instanceof Pair": "Pair,fail", "x.p instanceof Pair": "Pair,fail" },
     ],
     [
-      "never an instance",
-      "function run() { t(() => other instanceof Pair); t(() => 5 instanceof Pair); t(() => null instanceof Pair); }",
-      { "other instanceof Pair": "fail", "5 instanceof Pair": "fail", "null instanceof Pair": "fail" },
+      "built-in prototypes that a function has",
+      `function A() {} A.prototype = Array.prototype; function R() {} R.prototype = RangeError.prototype;
+      function E() {} E.prototype = Error.prototype; function U() {} U.prototype = Uint8Array.prototype;
+      class Mine extends TypeError {} var thrown; try { new Array(-1); } catch (e) { thrown = e; }
+      function run() {
+        for (var v of [JSON.parse("[1]"), new TypeError("a"), new Mine("a"), thrown, new Uint8Array(1), pair]) {
+          t(() => v instanceof A); t(() => v instanceof R); t(() => v instanceof E); t(() => v instanceof U);
+        }
+        t(() => pair instanceof E);
+      }`,
+      { "pair instanceof E": "fail" },
+    ],
+    [
+      "a prototype that a built-in one gets",
+      `Object.setPrototypeOf(Array.prototype, Pair.prototype); Error.prototype.__proto__ = Other.prototype;
+      ${each("pair, JSON.parse('[1]'), new TypeError('a')")}
+      var run1 = run; run = function () { run1(); for (var v of values) t(() => v instanceof Other); }`,
+      { "v instanceof Pair": "Pair,maybe" },
     ],
     [
       "an operand with effects",
@@ -61,23 +85,11 @@ describe("#9508 instanceof with structs", { timeout: 120_000 }, () => {
       { "say(pair) instanceof Pair": "Pair,fail", "say(other) instanceof Pair": "Pair,fail" },
     ],
     [
-      "an instance or null",
-      "var p = id(true) ? pair : null, q = id(false) ? pair : null; function run() { t(() => p instanceof Pair); t(() => q instanceof Pair); }",
-      { "p instanceof Pair": "Pair,fail", "q instanceof Pair": "Pair,fail" },
-    ],
-    [
-      "fields with null and undefined",
-      `function Box() { this.p = null; } var b = new Box(), c = new Box(); c.p = undefined; var d = new Box(); d.p = pair;
-      function run() { for (var x of [b, c, d]) t(() => x.p instanceof Pair); }`,
-      { "x.p instanceof Pair": "Pair,fail" },
-    ],
-    [
       "this in a constructor that is called without new",
       `function F(a) { if (!(this instanceof F)) return new F(a); this.a = a; }
       function run() { t(() => new F(1).a); t(() => F(2).a); }`,
       { "this instanceof F": "F,fail" },
     ],
-    ["the prototype itself", each("pair, Pair.prototype"), { "v instanceof Pair": "Pair,fail" }],
     [
       "Object.create(F.prototype)",
       each("pair, Object.create(Pair.prototype), Object.create(Object.create(Pair.prototype)), 1"),
@@ -122,27 +134,13 @@ describe("#9508 instanceof with structs", { timeout: 120_000 }, () => {
       {},
     ],
     [
-      "a prototype that is replaced later",
-      `var F = function (a) { this.a = a; }, f = new F(1); function change() { F.prototype = {}; }
-      function run() { t(() => f instanceof F); change(); t(() => f instanceof F); }`,
-      {},
-    ],
-    [
-      "a prototype under a computed key",
-      `var F = function (a) { this.a = a; }, f = new F(1); function change() { F[id("proto") + "type"] = {}; }
-      function run() { t(() => f instanceof F); change(); t(() => f instanceof F); }`,
-      {},
-    ],
-    [
-      "a prototype from Object.defineProperty",
-      `var F = function (a) { this.a = a; }, f = new F(1); function change() { Object.defineProperty(F, "prototype", { value: {} }); }
-      function run() { t(() => f instanceof F); change(); t(() => f instanceof F); }`,
-      {},
-    ],
-    [
-      "a prototype that is no object",
-      `var F = function (a) { this.a = a; }, f = new F(1); function change() { F.prototype = 5; }
-      function run() { t(() => f instanceof F); change(); t(() => f instanceof F); t(() => 1 instanceof F); }`,
+      "prototypes that change after an instance",
+      `var A = function (a) { this.a = a; }, B = function (a) { this.a = a; }, C = function (a) { this.a = a; }, D = function (a) { this.a = a; };
+      var a = new A(1), b = new B(1), c = new C(1), d = new D(1);
+      function change() { A.prototype = {}; B[id("proto") + "type"] = {}; Object.defineProperty(C, "prototype", { value: {} }); D.prototype = 5; }
+      function run() {
+        for (var i = 0; i < 2; i++) { t(() => a instanceof A); t(() => b instanceof B); t(() => c instanceof C); t(() => d instanceof D); t(() => 1 instanceof D); change(); }
+      }`,
       {},
     ],
     [
@@ -186,28 +184,19 @@ describe("#9508 instanceof with structs", { timeout: 120_000 }, () => {
       { "v instanceof A": "A,maybe" },
     ],
     [
-      "a class with Symbol.hasInstance",
-      `class A { constructor(a) { this.a = a; } static [Symbol.hasInstance](x) { return x === pair; } } ${each("new A(1), pair, 1", "A")}`,
-      {},
-    ],
-    [
-      "Symbol.hasInstance of a parent class",
-      `class A { static [Symbol.hasInstance](x) { return x === pair; } } class B extends A { constructor(b) { super(); this.b = b; } } ${each("new B(1), pair, 1", "B")}`,
-      {},
-    ],
-    [
-      "Symbol.hasInstance on a function",
-      `Object.defineProperty(Pair, Symbol.hasInstance, { value: function (x) { return x === 1; } }); ${each("pair, 1")}`,
+      "Symbol.hasInstance of functions, classes and what is above them",
+      `class A { constructor(a) { this.a = a; } static [Symbol.hasInstance](x) { return x === pair; } }
+      class B extends A { constructor(b) { super(1); this.b = b; } }
+      Object.defineProperty(Pair, Symbol.hasInstance, { value: function (x) { return x === 1; } });
+      Object.setPrototypeOf(Other, { [Symbol.hasInstance]: function (x) { return x === other; } });
+      Object.defineProperty(Error, Symbol.hasInstance, { value: () => true });
+      class E extends RangeError {}
+      function run() { for (var v of [pair, other, new A(1), new B(1), 1]) { t(() => v instanceof A); t(() => v instanceof B); t(() => v instanceof Pair); t(() => v instanceof Other); t(() => v instanceof E); } }`,
       {},
     ],
     [
       "a failing store of Symbol.hasInstance",
       `Pair[Symbol.hasInstance] = function () { return true; }; Function.prototype[Symbol.hasInstance] = 5; ${each("pair, other, 1")}`,
-      {},
-    ],
-    [
-      "Symbol.hasInstance above a function",
-      `Object.setPrototypeOf(Pair, { [Symbol.hasInstance]: function (x) { return x === other; } }); ${each("pair, other")}`,
       {},
     ],
     ["bound functions", `var Bound = Pair.bind(null); ${each("pair, other, 1", "Bound")}`, {}],
