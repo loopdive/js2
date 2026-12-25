@@ -6,6 +6,7 @@
 // an explicit heap, and instantiates the returned binaries in-process.
 // Reads a JSON array of { source, options } on stdin; prints a JSON array of
 // the serialisable CompileResult fields the test reads.
+import "../../scripts/lib/direct-path.mjs";
 import { compile } from "../../src/index.ts";
 
 let input = "";

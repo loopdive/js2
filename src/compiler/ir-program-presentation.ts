@@ -1093,11 +1093,13 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
             feature === "js.object.try-read-function-prototype-data",
         )
         .map(({ index }) => index);
-      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
+      const globalVariables = runtime?.globalVariables;
+      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes, globalVariables };
       if (guard && normalize?.space === "function")
         registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
       else if (
         probes.length ||
+        globalVariables ||
         (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor || receiverLayout.hintedLookups))
       )
         registerPropertyReadSlots(mod.types, reads);
