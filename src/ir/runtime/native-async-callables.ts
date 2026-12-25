@@ -41,12 +41,15 @@ function declaration(
   return Object.freeze({ feature, ref, params: Object.freeze(params), results: Object.freeze(results) });
 }
 
+/** The native formatter: ToString of a number, and a number in another radix. */
+export const NUMBER_TO_STRING_RUNTIME_FEATURE = "async.native.number-to-string";
+
 /** Six closed contracts; console has zero results, concat uses the existing family. */
 export const NATIVE_ASYNC_CALLABLE_DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.freeze([
   declaration("async.native.delay", irRuntimeFuncRef(IR_NATIVE_PROMISE_DELAY_FN), [F64, F64], [PROMISE]),
   declaration("async.native.all", irRuntimeFuncRef(IR_ASYNC_PROMISE_ALL_NATIVE_FN), [PROMISE_VECTOR], [EXTERNREF]),
   declaration("async.native.clock-zero", irIntrinsicFuncRef(IR_ASYNC_CLOCK_SNAPSHOT_FN), [], [F64]),
-  declaration("async.native.number-to-string", irIntrinsicFuncRef(IR_ASYNC_NUMBER_TO_STRING_FN), [F64], [STRING]),
+  declaration(NUMBER_TO_STRING_RUNTIME_FEATURE, irIntrinsicFuncRef(IR_ASYNC_NUMBER_TO_STRING_FN), [F64], [STRING]),
   declaration(NATIVE_STDOUT_APPEND_FEATURE, irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), [STRING], []),
   declaration("js.string.concat.many", irIntrinsicFuncRef(IR_ASYNC_STRING_CONCAT_5_FN), Array(5).fill(STRING), [
     STRING,
@@ -108,7 +111,7 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDe
       ["native.async.delay", "async.native.delay", IR_NATIVE_PROMISE_DELAY_FN, PROMISE_DEPENDENCIES],
       ["native.async.all", "async.native.all", IR_ASYNC_PROMISE_ALL_NATIVE_FN, PROMISE_DEPENDENCIES],
       ["native.async.clock-zero", "async.native.clock-zero", null, []],
-      ["native.async.number-to-string", "async.native.number-to-string", "__ir_number_toString_native", []],
+      ["native.async.number-to-string", NUMBER_TO_STRING_RUNTIME_FEATURE, "__ir_number_toString_native", []],
       ["native.async.console-append", NATIVE_STDOUT_APPEND_FEATURE, "__stdout_append", []],
     ] as const
   ).map(([id, feature, symbol, dependencies]) =>

@@ -1,6 +1,7 @@
 [
   {
     "path": "examples/benchmarks/fib.ts",
+    "compilerPath": "prepared-ir",
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "mode": "no-jit",
@@ -15,16 +16,17 @@
       "--no-wasm-tier-up",
       "--liftoff"
     ],
-    "wasmUs": 7518.555976744189,
-    "jsUs": 78948.49160000012,
-    "wasmStdUs": 15.981012405289789,
-    "jsStdUs": 383.59572517405167,
-    "ratioStd": 0.05091146266765471,
+    "wasmUs": 2883.70675,
+    "jsUs": 59785.22270000012,
+    "wasmStdUs": 32.41556270393408,
+    "jsStdUs": 780.2464183999572,
+    "ratioStd": 0.2917977801824888,
     "warmupRounds": 2,
     "measuredRounds": 9
   },
   {
     "path": "examples/benchmarks/loop.ts",
+    "compilerPath": "prepared-ir",
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "mode": "no-jit",
@@ -39,16 +41,17 @@
       "--no-wasm-tier-up",
       "--liftoff"
     ],
-    "wasmUs": 311.68767432950193,
-    "jsUs": 17752.37145454546,
-    "wasmStdUs": 0.15468843897412946,
-    "jsStdUs": 867.4662743433676,
-    "ratioStd": 2.7884212468956138,
+    "wasmUs": 319.99233439829635,
+    "jsUs": 12664.941666666673,
+    "wasmStdUs": 4.707078563756614,
+    "jsStdUs": 188.76513308638906,
+    "ratioStd": 0.9300102009114005,
     "warmupRounds": 2,
     "measuredRounds": 9
   },
   {
     "path": "examples/benchmarks/string.ts",
+    "compilerPath": "prepared-ir",
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "mode": "no-jit",
@@ -63,16 +66,17 @@
       "--no-wasm-tier-up",
       "--liftoff"
     ],
-    "wasmUs": 0.16382608704105514,
-    "jsUs": 20.105965714285702,
-    "wasmStdUs": 0.0004689195811982806,
-    "jsStdUs": 0.3809335280972504,
-    "ratioStd": 2.3800242315851357,
+    "wasmUs": 5.021343656171117,
+    "jsUs": 16.480368756285614,
+    "wasmStdUs": 0.5534095868695221,
+    "jsStdUs": 0.6215267328533283,
+    "ratioStd": 0.4165640337432129,
     "warmupRounds": 2,
     "measuredRounds": 9
   },
   {
     "path": "examples/benchmarks/array.ts",
+    "compilerPath": "prepared-ir",
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "mode": "no-jit",
@@ -87,11 +91,11 @@
       "--no-wasm-tier-up",
       "--liftoff"
     ],
-    "wasmUs": 17.705155961869043,
-    "jsUs": 524.0480558558559,
-    "wasmStdUs": 0.18622973872827678,
-    "jsStdUs": 6.033053825429993,
-    "ratioStd": 0.40190944389217825,
+    "wasmUs": 15.564274819095209,
+    "jsUs": 396.4762862745095,
+    "wasmStdUs": 0.312312332342907,
+    "jsStdUs": 4.341367437792737,
+    "ratioStd": 0.45974910353546844,
     "warmupRounds": 2,
     "measuredRounds": 9
   }
