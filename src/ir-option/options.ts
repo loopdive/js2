@@ -45,7 +45,9 @@ export const OPTION_RULES: Readonly<Record<keyof CompileOptions, OptionRule>> = 
   wit: refused(undefined, false),
   link: refused(),
   deferTopLevelInit: "forwarded",
+  environment: refused(),
   exceptionKindExport: refused(undefined, false),
+  hostClock: refused(INTERNAL),
   testRuntime: refused(undefined, false),
   strictNoHostImports: "no effect", // The module imports nothing.
   runtimeEvalProvider: "no effect", // The same: code from a text throws.
