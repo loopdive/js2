@@ -100,7 +100,8 @@ describe("#9215 — the execution report of a program", () => {
       actualBinary: "MATCHED_ACTUAL_ENGINE_OPERAND",
       actualImports: "MATCHED_ACTUAL_ENGINE_OPERAND",
       base: {
-        ...request,
+        requestedTarget: request.target,
+        backend: request.backend,
         units: {
           sources: ["test.js"],
           original: units(rows),
