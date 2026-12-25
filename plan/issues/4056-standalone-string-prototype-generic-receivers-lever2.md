@@ -1,10 +1,11 @@
 ---
 id: 4056
 title: "LEVER 2 — `String.prototype` generic receivers in standalone: 218/630 ≤ES5 failures (34.6%)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-02
-updated: 2026-08-02
+updated: 2026-12-25
 assignee: ttraenkler/dev-4056-string-proto-standalone
 priority: high
 horizon: m
@@ -182,3 +183,7 @@ the P1 shape unmoved; kill-switch seen to fail. Report pass→fail and fail→pa
 from a scoped standalone A/B with rows floored.
 
 **No code was changed for this entry — it is a measurement/diagnosis record.**
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the test262 file it names passes in the standalone baseline of 2026-12-25; covered by `test262/test/built-ins/String/prototype/lastIndexOf/S15.5.4.8_A10.js` (all 383 ES5 rows of the family pass).

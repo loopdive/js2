@@ -19,6 +19,7 @@ import {
 import { ownSources } from "../ir/realm-library/program-parts.js";
 import { applyEdits, isBroughtIn, markWrittenOver, type TextEdit, type WrittenOver } from "../shared/written-over-source.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
+import { globalEvalCallee } from "../eval-call-shape.js";
 import { ts } from "../ts-api.js";
 import type { Test262CompileOptions } from "./test262-prepared-entry.js";
 
@@ -36,16 +37,24 @@ const runsScript = ({ expression }: ts.CallExpression): boolean =>
   ts.isIdentifier(expression.expression) &&
   expression.expression.text === "$262" &&
   !nameBoundBelow(expression, "$262", expression.getSourceFile()) &&
-  declaresHarnessObject(expression.getSourceFile());
+  harnessObject(expression.getSourceFile()) !== undefined;
 
-/** Whether `$262` is the harness's own (`scripts/test262-fyi-runtime.js`): a test may declare or change one itself. */
-function declaresHarnessObject(file: ts.SourceFile): boolean {
-  if (sourceWritesMemberNamed(file, "evalScript")) return false;
+/** The fallback that the harness's `evalScript` has for an engine without a way to run a Script. */
+const isHostsEval = (node: ts.Node): boolean => {
+  if (!ts.isCallExpression(node) || !globalEvalCallee(node)?.direct) return false;
+  const host = harnessObject(node.getSourceFile());
+  return host !== undefined && ts.findAncestor(node, (ancestor) => ancestor === host) !== undefined;
+};
+
+/** The harness's own `$262` (`scripts/test262-fyi-runtime.js`): a test may declare or change one itself. */
+function harnessObject(file: ts.SourceFile): ts.VariableDeclaration | undefined {
+  if (sourceWritesMemberNamed(file, "evalScript")) return undefined;
   const [declared, ...others] = file.statements
     .filter(ts.isVariableStatement)
     .flatMap(({ declarationList }) => declarationList.declarations)
     .filter(({ name }) => ts.isIdentifier(name) && name.text === "$262");
-  return others.length === 0 && declared?.initializer?.getText().includes("__js2wasm_global_script_eval") === true;
+  const isHarness = declared?.initializer?.getText().includes("__js2wasm_global_script_eval");
+  return others.length === 0 && isHarness ? declared : undefined;
 }
 
 /** What an analysis says that the rewrite of its evals needs. */
@@ -61,6 +70,7 @@ const factsOf = (
     return !sourceEarlyErrors(source, options).some(({ severity }) => severity !== "warning");
   },
   runsScript,
+  isHostsEval,
 });
 
 type FunctionTexts = ReturnType<typeof literalFunctionTexts>;

@@ -1,10 +1,10 @@
 ---
 id: 7684
 title: "Compile acorn with the IR path only (Prepared whole-program path, standalone)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-25
 priority: high
 horizon: xl
 feasibility: hard
@@ -314,3 +314,7 @@ and callable through the existing built-in call. No identifier is special-cased 
 ## Not in scope
 
 The JS-host lane; the legacy AST path; exporting dynamic values out of the binary; acorn's run-time speed.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-02. The open points above are unchanged.

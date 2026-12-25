@@ -1,9 +1,10 @@
 ---
 id: 7739
 title: "Prepared path: RegExp.prototype source, flag getters and flags as native accessors of the realm (acorn lineBreakG)"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -277,3 +278,7 @@ Bytes, head `d7151554` against a base tree at `c66b98d1`:
 
 Not done or open: see Follow-up. The adversarial review ran (see Review) and its findings are fixed or rebutted. A
 second review of the fixes has not run.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a68afb7a38` (2026-12-05).

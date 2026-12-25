@@ -2,9 +2,10 @@
 id: 3888
 slug: null-receiver-method-call-never-raises
 title: "Standalone: method call on a null receiver returns normally instead of raising TypeError"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-07-31
-updated: 2026-07-31
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -98,3 +99,7 @@ whether a justified re-baseline is needed. Do not estimate it.
   across brands. Same family, separate defect and separate fix site.
 - **#3877** — the investigation that surfaced both.
 - **#3885** — the instrument-control rule that made these numbers trustworthy.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3888.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-1.test.ts`).

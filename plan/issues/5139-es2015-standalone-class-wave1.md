@@ -1,10 +1,11 @@
 ---
 id: 5139
 title: "ES2015 standalone: class conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -394,3 +395,7 @@ target list, before and after, in this worktree (base `577ce9d6`).
   `--max-old-space-size=6144`. Environmental, not a verdict.
 - All five source-ratchet gates green (loc, func, coercion-sites,
   oracle-ratchet, dead-exports).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `75b75397ca` (2026-08-29); 2 of the 2 test262 files it names pass in the standalone baseline of 2026-12-25.
