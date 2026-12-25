@@ -31,7 +31,9 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 // @ts-expect-error — plain .mjs helper, no type declarations.
-import { adaptToPreview2Component, resolveJco } from "../scripts/wasi-p2-component.mjs";
+import { adaptToPreview2Component } from "../scripts/wasi-p2-component.mjs";
+// @ts-expect-error — plain .mjs helper, no type declarations.
+import { resolveJco } from "../scripts/lib/jco.mjs";
 
 // GC + function-references + exceptions are required for our WasmGC core module;
 // component-model=y is required for the adapted Preview-2 component.

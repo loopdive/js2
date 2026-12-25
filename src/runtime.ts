@@ -98,7 +98,7 @@ import {
   prepareCompiledCapabilityAuthority,
   type CompiledCapabilityAuthorityOptions,
 } from "./runtime/compiled-capability-authority.js";
-import type { PageRoot } from "./runtime/page-host.js";
+import type { PageOptions } from "./runtime/page-host.js";
 import {
   createStandaloneTimerCallbackBridge,
   wrapStandaloneTimerCallback,
@@ -4033,8 +4033,7 @@ export function checkPolicy(manifest: ImportDescriptor[], policy: ImportPolicy):
  * `setExports(instance.exports)` remains available for legacy callback, vec,
  * closure, and string wiring.
  */
-export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions {
-  domRoot?: PageRoot;
+export interface BuildImportsOptions extends CompiledCapabilityAuthorityOptions, PageOptions {
   globalSandbox?: Record<string, any>;
   /**
    * Install compatibility-only ambient Iterator/RegExp shims. Defaults to
@@ -4157,11 +4156,6 @@ export function buildImports(
   // parent registries — initialized in `instanceState` above (was module-level,
   // which crossed and retained concurrently-live instances).
 
-  const embedder = {
-    root: options?.domRoot,
-    exports: callbackState.getExports,
-    toHostError: moduleExceptionToHost,
-  };
   for (const imp of manifest) {
     if (imp.module !== "env") continue;
     if (options?.ambientCompatibility === false) {
@@ -4179,7 +4173,7 @@ export function buildImports(
     let fn: Function =
       domBinding ??
       clockBinding ??
-      embedderHostImport(imp.intent.type, embedder) ??
+      embedderHostImport(imp.intent, options, callbackState.getExports, moduleExceptionToHost) ??
       resolveImport(
         imp.intent,
         deps,

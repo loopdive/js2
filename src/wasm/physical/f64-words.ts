@@ -2,12 +2,13 @@
 // Access to the two 32-bit words of an f64, with an f64-only ABI so a pure-f64
 // leaf function can call it. Each builder returns fresh instructions and
 // allocates no module resources.
-import type { Instr } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
+import type { PlainInstr } from "../model/neutral-instructions.js";
 
-type LeafBody = Pick<WasmFunction, "locals" | "body">;
+export type LeafBody = Pick<WasmFunction, "locals" | "body">;
 
-const bitsOfParam = (index: number): Instr[] => [{ op: "local.get", index }, { op: "i64.reinterpret_f64" }];
+/** The bits of parameter `index`. */
+export const bitsOfParam = (index: number): PlainInstr[] => [{ op: "local.get", index }, { op: "i64.reinterpret_f64" }];
 
 /** `(x) ->` the high word of `x` as a signed 32-bit integer, so a set sign bit reads as negative. */
 export function buildF64HighWordBody(): LeafBody {
@@ -37,13 +38,13 @@ export function buildF64FromWordsBody(): LeafBody {
   };
 }
 
-/** `(x) ->` `x` with its low word cleared. */
-export function buildF64HighPartBody(): LeafBody {
+/** `(x) ->` `x` with its low `bits` bits cleared. */
+export function buildF64HighPartBody(bits: number): LeafBody {
   return {
     locals: [],
     body: [
       ...bitsOfParam(0),
-      { op: "i64.const", value: -0x100000000n },
+      { op: "i64.const", value: -(1n << BigInt(bits)) },
       { op: "i64.and" },
       { op: "f64.reinterpret_i64" },
     ],

@@ -391,6 +391,7 @@ export const RUNTIME_FEATURE_SIGNATURES: Readonly<Partial<Record<RuntimeFeature,
   "math.cosh": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.exp": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.expm1": F64_UNARY_INTRINSIC_SIGNATURE,
+  "math.f16round": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.floor": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.fround": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.imul": F64_BINARY_INTRINSIC_SIGNATURE,
@@ -1103,6 +1104,7 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
   "math.cosh": mathLibraryProvider("math.cosh"),
   "math.exp": mathLibraryProvider("math.exp"),
   "math.expm1": mathLibraryProvider("math.expm1"),
+  "math.f16round": mathLibraryProvider("math.f16round"),
   "math.floor": provider("backend.f64.floor", "math.floor", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "backend-op",
     opcode: "f64.floor",
@@ -1332,14 +1334,9 @@ function signatureEquals(left: IntrinsicSignature, right: IntrinsicSignature): b
 }
 
 function cloneProvider(value: RuntimeProviderDefinition): RuntimeProviderDefinition {
-  const signature =
-    value.signature === undefined
-      ? undefined
-      : signatureEquals(value.signature, F64_UNARY_INTRINSIC_SIGNATURE)
-        ? F64_UNARY_INTRINSIC_SIGNATURE
-        : signatureEquals(value.signature, F64_BINARY_INTRINSIC_SIGNATURE)
-          ? F64_BINARY_INTRINSIC_SIGNATURE
-          : value.signature;
+  const own = value.signature;
+  const shared = [F64_UNARY_INTRINSIC_SIGNATURE, F64_BINARY_INTRINSIC_SIGNATURE];
+  const signature = own && (shared.find((candidate) => signatureEquals(own, candidate)) ?? own);
   return Object.freeze({
     ...value,
     ...(signature === undefined ? {} : { signature }),
@@ -1350,6 +1347,9 @@ function cloneProvider(value: RuntimeProviderDefinition): RuntimeProviderDefinit
     implementation: Object.freeze({ ...value.implementation }),
   });
 }
+
+/** The catalogue as a builder holds it. Its rows define what a provider must be, so only other rows are compared. */
+const CATALOGUE_ROWS: ReadonlySet<RuntimeProviderDefinition> = new Set(RUNTIME_PROVIDERS.map(cloneProvider));
 
 function cycleKey(features: readonly RuntimeFeature[]): string {
   return [...features].sort(compareStrings).join("\u0000");
@@ -1516,7 +1516,7 @@ export class RuntimeManifestBuilder {
       hostCallbackWrap: Object.freeze({ wrap: hostCallbackWrap.wrap }),
       functionPrototypeCall: Object.freeze({ call: functionPrototypeCall.call }),
     });
-    this.#providers = (options.providers ?? RUNTIME_PROVIDERS).map(cloneProvider);
+    this.#providers = options.providers?.map(cloneProvider) ?? [...CATALOGUE_ROWS];
     this.#hostCapabilityRecords = options.hostCapabilityRecords ?? RUNTIME_HOST_CAPABILITY_RECORDS;
   }
 
@@ -1744,7 +1744,7 @@ export class RuntimeManifestBuilder {
     const ids = new Set<RuntimeProviderId>();
     const byFeature = new Map<RuntimeFeature, RuntimeProviderDefinition[]>();
     for (const provider of this.#providers) {
-      const nativeMismatch = semanticCallableProviderMismatch(provider);
+      const nativeMismatch = CATALOGUE_ROWS.has(provider) ? undefined : semanticCallableProviderMismatch(provider);
       if (nativeMismatch)
         throw new RuntimeManifestInvariantError(
           "provider-signature-mismatch",

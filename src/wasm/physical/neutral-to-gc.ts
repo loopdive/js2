@@ -3,7 +3,7 @@
 // (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place. A scan is its
 // definition: no GC instruction reads several elements of an array.
 
-import type { Instr } from "../model/instructions.js";
+import { atPosition, type Instr, SOURCE_POS } from "../model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
@@ -13,6 +13,7 @@ import {
 } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import type { WithBodies } from "./neutral-program.js";
+import { rareArmApart } from "./rare-arms.js";
 
 /** What one conversion has written. A list or an instruction that a body uses twice stays one object in its GC form. */
 interface Written {
@@ -51,10 +52,10 @@ function list(body: readonly LoweredInstr[], written: Written): Instr[] {
         instructions.pop();
         kept++;
       }
-      instructions.push(...definition.slice(kept));
+      instructions.push(...definition.slice(kept).map((step) => atPosition(step, instr[SOURCE_POS])));
       continue;
     }
-    const gc = written.instructions.get(instr) ?? instruction(instr, written);
+    const gc = written.instructions.get(instr) ?? atPosition(instruction(instr, written), instr[SOURCE_POS]);
     written.instructions.set(instr, gc);
     instructions.push(gc);
   }
@@ -69,6 +70,9 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
     case "loop":
     case "try_table": {
       const body = list(instr.body, written);
+      const last = body.at(-1);
+      if (instr.op === "block" && last?.op === "if" && last.rare)
+        return { ...instr, body: rareArmApart(body.slice(0, -1), last) };
       return body === instr.body ? (instr as Instr) : { ...instr, body };
     }
     case "if": {

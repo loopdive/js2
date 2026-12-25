@@ -2,8 +2,8 @@
 //
 // #7489 slice A — a function's `caller` on the Prepared path. The realm's Function.prototype holds the `caller` /
 // `arguments` accessors with %ThrowTypeError% as getter and setter (§10.2.4), and a sloppy plain function owns V8's
-// read-only `caller`, which is `null` here. Where V8 answers a sloppy caller this answers `null`: the value is
-// implementation-defined and §17.1 forbids only a strict function.
+// read-only `caller`, which is `undefined` here (#9217). Where V8 answers a sloppy caller this answers `undefined`: the
+// value is implementation-defined and §17.1 forbids only a strict function.
 import { FUNCTION_CONSTRUCTOR_KIND as KIND } from "../src/shared/contracts/function-constructor-kind.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emitFunctionObjectInit } from "../src/ir/functions/function-object-lowering.js";
@@ -44,11 +44,7 @@ var out = ${caught("s()")};`,
 // A sloppy function's `caller` is implementation-defined, and V8's answer has changed between node versions, so these
 // pin this model instead of the node that runs the test: an own, read-only `undefined` (#9217), which tells code that
 // asks whether callers are supported that they are not.
-const pinned = async (body: string, expected: string) => {
-  const asserting = (answer: string) => `${body}\nif (out !== ${JSON.stringify(answer)}) throw new Error(out);`;
-  expect(await runPrepared(asserting(expected), runnerOptions())).toBe("returned");
-  expect(await runPrepared(asserting(`${expected}!`), runnerOptions())).toBe("threw");
-};
+const pinned = (body: string, expected: string) => agreesWithNode(body, true, runnerOptions(), () => expected);
 
 describe("#7489 A — the implementation-defined answer", () => {
   it(

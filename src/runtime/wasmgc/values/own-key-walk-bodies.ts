@@ -5,7 +5,7 @@
  * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
-import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   argumentVectorEach,
@@ -15,6 +15,7 @@ import {
 } from "./argument-vector-bodies.js";
 import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { plainForInKeys } from "./plain-for-in-keys.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 import { abortUnmodelledRow } from "./builtin-function-property-bodies.js";
 import {
@@ -24,6 +25,7 @@ import {
   type GlobalObjectOperands,
   type TableWalkLocals,
 } from "./global-key-bodies.js";
+import { isHeldObject } from "./emit-idioms.js";
 
 /** The kernel's own-key list and own-property read, and the vector its list is. */
 export interface OwnKeyWalkOperands extends ArgumentVectorTypes {
@@ -92,14 +94,11 @@ export interface PartialOwnKeyReceiver {
  * `receivers`.
  */
 export function abortAtPartialReceivers(
-  sameValue: FuncHandle,
   receivers: readonly PartialOwnKeyReceiver[],
   object: readonly NeutralInstr[],
 ): NeutralInstr[] {
   return receivers.flatMap(({ receiver, abort }): NeutralInstr[] => [
-    ...object,
-    ...receiver,
-    { op: "call", funcIdx: sameValue },
+    ...isHeldObject(object, receiver),
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -135,6 +134,9 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * (#8045) The global object, as the walked object itself, lists the keys the program declares, then walks the keys it
  * stores (a created or eval-instantiated property among them) ({@link globalLevel}). (#8150) A partially materialized
  * prototype, anywhere on the chain, hides the keys it does not store ({@link shapeLevel}).
+ *
+ * (#9332) An ordinary object that inherits nothing enumerable, the usual receiver, is answered first and without the
+ * walk ({@link plainForInKeys}).
  */
 export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefinition {
   const [result, seen, cursor, next, keys, index, key, word, probe, hidden, seenBefore, walksGlobal] = [
@@ -221,17 +223,20 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   const empty: NeutralInstr[] = [get(result), { op: "return" }];
+  const locals: LocalDef[] = [
+    ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
+    { name: "index", type: { kind: "i32" } },
+    { name: "key", type: { kind: "externref" } },
+    ...["word", "probe", "hidden", "seenBefore", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
+      name,
+      type: { kind: "i32" } as const,
+    })),
+  ];
+  const plain = plainForInKeys(d, locals.length + 1);
   return {
-    locals: [
-      ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
-      { name: "index", type: { kind: "i32" } },
-      { name: "key", type: { kind: "externref" } },
-      ...["word", "probe", "hidden", "seenBefore", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
-        name,
-        type: { kind: "i32" } as const,
-      })),
-    ],
+    locals: [...locals, ...plain.locals],
     body: [
+      ...plain.body,
       { op: "call", funcIdx: d.initializer },
       { op: "call", funcIdx: d.newVector },
       set(result),
@@ -350,7 +355,7 @@ function storedGlobalKeys(
 
 /**
  * (#9011) `body` for every own key of the global object, which `object` leaves, as `eachOwnKey` runs it: for the realm's
- * globals, then for what the program declares, then for what the storage holds beside them, as they are created. (#9351)
+ * globals, then for what the program declares, then for what the storage holds beside them, as they are created. (#9394)
  * A walk that reads the attributes skips the realm's globals, which are not enumerable.
  */
 export function eachGlobalObjectKey(

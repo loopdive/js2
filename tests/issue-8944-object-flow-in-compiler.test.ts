@@ -61,7 +61,7 @@ const LAYOUTS: Record<string, string[]> = {
   "layout-branches": ["Either { a int32, b string, late boolean? }"],
   "layout-callback": [],
   "layout-class": [
-    "Item { next Item|Special??, count number, #secret string }",
+    "Item { count number, next Item|Special??, #secret string }",
     "Special { count number, extra number, #secret string, next Item|Special?? }",
   ],
   "layout-class-prototype": ["Fixed {  }"],
@@ -75,10 +75,7 @@ const LAYOUTS: Record<string, string[]> = {
   "layout-field-counter": ["Jumps { x int32 }"],
   "layout-frozen": [],
   "layout-generator": [],
-  "layout-helper": [
-    "Base { setup^ dynamic?, name string, state int32 }",
-    "Derived { own number, name string, state int32 }",
-  ],
+  "layout-helper": ["Base { name string, state int32 }", "Derived { own number, name string, state int32 }"],
   "layout-in": ["Maybe: `in`"],
   "layout-later-store": [],
   "layout-listed": ["Bag: for-in"],

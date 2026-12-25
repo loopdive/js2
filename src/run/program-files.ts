@@ -1,0 +1,116 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9316) The files of a program that is run from disk: what its modules link, and what an `import()` may load. */
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, extname, relative, resolve } from "node:path";
+import { type ModuleType, MODULE_TYPES, typedModuleName, typedModuleSource } from "../shared/contracts/typed-module.js";
+import { ts } from "../ts-api.js";
+
+export interface ProgramFiles {
+  readonly entry: string;
+  /** The entry and the modules it links, by the name the compiler knows them under. */
+  readonly linked: Record<string, string>;
+  /** The modules only an `import()` can load. */
+  readonly importable: Record<string, string>;
+  /** The entry links a module, which can be itself. */
+  readonly linksModules: boolean;
+}
+
+interface FileRequest {
+  readonly path: string;
+  readonly type?: ModuleType;
+}
+
+const isRelative = (specifier: string): boolean => /^\.\.?\//.test(specifier);
+const isFile = (path: string): boolean => existsSync(path) && statSync(path).isFile();
+const moduleTypeNamed = (name: string): ModuleType | undefined => MODULE_TYPES.find((type) => type === name);
+
+function attributeType(attributes: ts.ImportAttributes | undefined): ModuleType | undefined {
+  const type = attributes?.elements.find(({ name }) => name.text === "type")?.value;
+  return type && ts.isStringLiteral(type) ? moduleTypeNamed(type.text) : undefined;
+}
+
+/** What `source` links, and what it may import when it runs: which file and type that is, only the run knows. */
+function requests(source: ts.SourceFile, path: string): { linked: FileRequest[]; importable: FileRequest[] } {
+  const at = (specifier: string): string => resolve(dirname(path), specifier);
+  const linked = source.statements.flatMap((statement): FileRequest[] => {
+    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
+    const { moduleSpecifier, attributes } = statement;
+    if (!moduleSpecifier || !ts.isStringLiteral(moduleSpecifier) || !isRelative(moduleSpecifier.text)) return [];
+    return [{ path: at(moduleSpecifier.text), type: attributeType(attributes) }];
+  });
+
+  const texts = new Set<string>();
+  let importsAtRunTime = false;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) importsAtRunTime = true;
+    if (ts.isStringLiteralLike(node)) texts.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!importsAtRunTime) return { linked, importable: [] };
+  const types = [...texts].map(moduleTypeNamed).filter((type) => type !== undefined);
+  const importable = [...texts].filter(isRelative).flatMap((specifier): FileRequest[] => {
+    const file = at(specifier);
+    return isJavaScript(file) ? [{ path: file }] : types.map((type) => ({ path: file, type }));
+  });
+  return { linked, importable: importable.filter((request) => isFile(request.path)) };
+}
+
+const isJavaScript = (path: string): boolean => [".js", ".mjs"].includes(extname(path));
+
+/** Reads the program that starts at `entryPath`. A linked file that is missing is an error of the program. */
+export function readProgramFiles(entryPath: string): ProgramFiles {
+  const entry = resolve(entryPath);
+  const linked = new Map<string, FileRequest & { text: string }>();
+  const importable: typeof linked = new Map();
+  const later: FileRequest[] = [];
+  const key = ({ path, type }: FileRequest): string => (type ? typedModuleName(path, type) : path);
+  const read = (request: FileRequest, files: typeof linked): void => {
+    const name = key(request);
+    if (linked.has(name) || importable.has(name)) return;
+    if (!isFile(request.path)) {
+      // What an `import()` loads fails when it runs, so a module it cannot find is left to the compiler.
+      if (files === importable) return;
+      throw new Error(`Cannot find module '${request.path}'`);
+    }
+    const text = readFileSync(request.path, "utf8");
+    files.set(name, { ...request, text });
+    if (request.type) return;
+    const found = requests(
+      ts.createSourceFile(request.path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS),
+      request.path,
+    );
+    later.push(...found.importable);
+    for (const next of found.linked) {
+      if (next.path === entry) linksEntry = true;
+      read(next, files);
+    }
+  };
+  let linksEntry = false;
+  read({ path: entry }, linked);
+  // The list grows while it is walked.
+  for (const request of later) read(request, importable);
+
+  const root = commonDirectory([...linked.values(), ...importable.values()].map(({ path }) => path));
+  const nameOf = (path: string): string => `./${relative(root, path).replaceAll("\\", "/")}`;
+  const named = (files: typeof linked): Record<string, string> =>
+    Object.fromEntries(
+      [...files.values()].map(({ path, type, text }) =>
+        type
+          ? [typedModuleName(nameOf(path), type), typedModuleSource(nameOf(path), text, type)]
+          : [nameOf(path), text],
+      ),
+    );
+  return {
+    entry: nameOf(entry),
+    linked: named(linked),
+    importable: named(importable),
+    linksModules: linked.size > 1 || linksEntry,
+  };
+}
+
+function commonDirectory(paths: readonly string[]): string {
+  let directory = dirname(paths[0]!);
+  while (paths.some((path) => relative(directory, path).startsWith(".."))) directory = dirname(directory);
+  return directory;
+}

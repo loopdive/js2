@@ -16,8 +16,8 @@ export const isEmbedderService = ({ module, name }) =>
 /** When the timers of a module are due, by its exports. */
 const alarms = new WeakMap();
 
-/** An instance of `module` that uses these services; without them it is an instance with no imports. */
-export async function instantiateWithServices(module) {
+/** The instance `instantiate` makes of a module that may import these services. */
+export async function instantiateWithServices(instantiate) {
   const alarm = { due: Infinity };
   let instance;
   const page = new PageHost({ root: undefined, exports: () => instance?.exports, afterCall() {} });
@@ -27,7 +27,7 @@ export async function instantiateWithServices(module) {
     [EMBEDDER_WAKE.name]: (ms) => void (alarm.due = performance.now() + ms),
     [EMBEDDER_PAGE.name]: page.exchange,
   };
-  instance = await WebAssembly.instantiate(module, { env });
+  instance = await instantiate({ env });
   alarms.set(instance.exports, alarm);
   return instance;
 }

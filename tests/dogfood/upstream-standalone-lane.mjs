@@ -210,7 +210,7 @@ function trapFrames(thrown) {
  * several Wasm modules: the consumer imports each provider's exports under the
  * provider's `js2wasm:npm:*` namespace, and every module shares one exception
  * tag (`env.__exn`). Those are Wasm-to-Wasm links supplied by the linker, not
- * host capabilities, so they are not counted. Anything else is.
+ * host capabilities, so they are not counted, and neither are the embedder's services. Anything else is.
  */
 function standaloneHostImports(module, linkNamespaces) {
   return WebAssembly.Module.imports(module)
@@ -250,9 +250,9 @@ export async function instantiateStandaloneResult(result) {
   if (providers.length > 0) {
     // Loaded lazily: the JS-host runner imports this module without the compiler.
     const { instantiateLinkedProject } = await import("../../src/index.ts");
-    return (await instantiateLinkedProject(result, {})).instance;
+    return instantiateWithServices(async (imports) => (await instantiateLinkedProject(result, imports)).instance);
   }
-  return instantiateWithServices(await WebAssembly.compile(result.binary));
+  return instantiateWithServices(async (imports) => (await WebAssembly.instantiate(result.binary, imports)).instance);
 }
 
 /** Run every queued native Promise job; `false` when the queue never went quiet. */

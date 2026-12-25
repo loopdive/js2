@@ -8,7 +8,7 @@ import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
-import { walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { isLocalAccess, walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
@@ -75,13 +75,12 @@ function checkProof(
       ops[6] = { op: "call", funcIdx: getter };
     }),
   ).toBe(false);
-  // The actual primitive disjunction must have one default allocation.
+  // (#9328) One test finds the ordinary prototype, whose arm is the allocation.
   const allocation = (ops: NeutralInstr[]) => {
-    const at = ops.findIndex((op) => op.op === "if");
-    const branch = ops[at];
-    if (branch?.op !== "if" || !branch.else || !ops.slice(5, at).some((o) => o.op === "i32.or"))
-      throw new Error("Missing grouped prototype discriminator");
-    return { at, branch };
+    const branch = ops[7];
+    if (branch?.op !== "if" || !branch.else || branch.then.length !== 2)
+      throw new Error("Missing test for an ordinary prototype");
+    return { at: 7, branch };
   };
   // A constructor operand cannot refer to a temporary filled by the skipped expansion.
   for (const slot of ["prototype", "receiver"]) {
@@ -104,21 +103,18 @@ function checkProof(
       }),
     ).toBe(same);
   }
-  // Redirect the actual anyref allocation result, including its reload.
-  // The ordinary path would overwrite the callee or an argument before the call.
+  // Let the new object take the place of the callee or an argument, which the ordinary path would overwrite before the call.
   for (const operand of ["callee", "argument"]) {
     expect(
       probe((_body, ops, i) => {
-        const { at, branch } = allocation(ops);
+        const { at } = allocation(ops);
+        const save = ops[at + 1];
         const use = ops[operand === "callee" ? at + 3 : i - 1];
-        const other = branch.else ?? [];
-        const nested = other.findIndex((op) => op.op === "if");
-        const save = other[nested + 1];
-        const load = other[nested + 2];
-        if (use?.op !== "local.get" || nested < 0 || save?.op !== "local.set" || load?.op !== "local.get")
-          throw new Error("Missing ordinary allocation or constructor operand");
-        save.index = use.index;
-        load.index = use.index;
+        if (use?.op !== "local.get" || save?.op !== "local.set") throw new Error("Missing receiver or operand");
+        const receiver = save.index;
+        walkInstructionDag(ops, (op) => {
+          if (isLocalAccess(op) && op.index === receiver) op.index = use.index;
+        });
       }),
     ).toBe(false);
   }
@@ -132,22 +128,24 @@ function checkProof(
       }),
     ).toBe(swap);
   }
-  expect(
-    probe((_body, ops) => {
-      const { at } = allocation(ops);
-      const or = ops.findIndex((op, i) => i < at && op.op === "i32.or");
-      ops[or] = { op: "i32.and" };
-    }),
-  ).toBe(false);
+  // Of two tests either may answer, and only a disjunction is known from one.
+  for (const op of ["i32.or", "i32.and"] as const) {
+    expect(
+      probe((_body, ops) => {
+        const { at } = allocation(ops);
+        ops.splice(at, 0, ...structuredClone(ops.slice(at - 2, at)), { op });
+      }),
+    ).toBe(op === "i32.or");
+  }
   for (const change of ["condition", "receiver"]) {
     expect(
       probe((_body, ops, i) => {
         const result = ops.at(-1);
         const arg = ops[i - 1];
-        if (result?.op !== "if" || !result.else || arg?.op !== "local.get")
+        if (result?.op !== "if" || result.then.length !== 1 || arg?.op !== "local.get")
           throw new Error("Missing result discriminator or argument");
         if (change === "condition") ops.splice(-1, 0, { op: "i32.eqz" });
-        else result.else[0] = arg;
+        else result.then[0] = arg;
       }),
     ).toBe(false);
   }
@@ -156,6 +154,15 @@ function checkProof(
       allocation(ops).branch.then.push({ op: "br", depth: 0 });
     }),
   ).toBe(false);
+  // The result may pass through a temporary of its own, but not come from another one.
+  for (const same of [true, false]) {
+    expect(
+      probe((_body, ops, _i, _bridge, scratch) => {
+        const index = scratch();
+        ops.push({ op: "local.set", index }, { op: "local.get", index: same ? index : scratch() });
+      }),
+    ).toBe(same);
+  }
   expect(probe((body) => body.push({ op: "return" }))).toBe(false);
   expect(
     probe((_body, _ops, _i, bridge) =>

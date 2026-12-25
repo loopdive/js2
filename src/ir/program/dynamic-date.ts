@@ -4,12 +4,14 @@ import {
   DATE_COMPONENT_SETTERS,
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
+  DATE_PART_TEXTS,
   DATE_SET_YEAR,
   DATE_TO_ISO_STRING,
   type DateComponent,
   type DateComponentGetter,
   type DateComponentSetter,
   type DateFieldMethod,
+  type DatePartText,
 } from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { CLOCK_NOW } from "../../shared/contracts/host-time.js";
@@ -313,8 +315,13 @@ function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, res
 }
 
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
+const isPartText = (name: DateFieldMethod): name is DatePartText =>
+  (DATE_PART_TEXTS as readonly DateFieldMethod[]).includes(name);
 
-/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713) `toISOString`. */
+/**
+ * (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, (#8713) `toISOString`, or
+ * (#9406) a text of the day, the time of day or both in UTC.
+ */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
@@ -328,6 +335,8 @@ export function dateFieldMethod(
       const [time, value] = [b.fresh(), b.fresh()];
       const read = realmCall("js.object.date-time", [call.receiver], time);
       if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
+      if (isPartText(name))
+        return [read, ...b.selectorCall("js.object.date-part-text", [time], DATE_PART_TEXTS.indexOf(name), r)];
       return [
         read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),

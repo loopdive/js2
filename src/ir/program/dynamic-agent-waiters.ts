@@ -15,16 +15,17 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { AGENT_NOW, AGENT_REST, AGENT_WAIT } from "../../shared/contracts/host-time.js";
 import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { AGENT_ENTRIES } from "../../shared/contracts/agent-entries.js";
-import { HEAD, agentHead, setElement } from "./dynamic-agent-head.js";
+import { HEAD, agentHead } from "./dynamic-agent-head.js";
 import { throwUnhandledRejection } from "./dynamic-command-failures.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { undefinedAnswer } from "./builtin-method-algorithms.js";
+import { callHostFunction } from "./dynamic-host-callbacks.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { holdsWaiters } from "./builtin-prototype-keys.js";
-import { callWith, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
+import { CALLER, drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
 import { numberElement } from "./dynamic-promise-statics.js";
-import { argumentOf, dataObject, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, dataObject, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import {
@@ -459,16 +460,9 @@ export const AGENT_ENTRY_ALGORITHMS: readonly EntryAlgorithm[] = [
  */
 export function letAgentsRun(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
   if (!b.program.objects.schedulesAgents || !mayHoldWaiters(b.program)) return [];
-  const [head, none, absent] = Array.from({ length: 3 }, b.fresh);
-  const scheduler = argumentOf(b, head!, HEAD.scheduler);
+  const head = b.fresh();
   return [
-    ...agentHead(b, instr, head!),
-    ...scheduler.instrs,
-    { kind: "unary", op: "ref.is_null", rand: scheduler.value, result: absent!, resultType: BOOLEAN },
-    statementIf(
-      absent!,
-      [],
-      [b.intrinsic(instr, "js.value.undefined", [], none!), ...callWith(b, instr, scheduler.value, none!)],
-    ),
+    ...agentHead(b, instr, head),
+    ...callHostFunction(b, instr, CALLER, head, HEAD.scheduler, (absent) => [absent]),
   ];
 }

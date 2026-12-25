@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type {
   NativeDeclaredSignature,
@@ -103,6 +104,8 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeObjectStorageR
     owner.dependencies.lookupDependencies !== owner.identities.lookupDependencies
   )
     fail("substituted dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   requireDependencies(tx, owner.dependencies);
   const currentPlan = declareNativeObjectStorageResources(
     owner.key,

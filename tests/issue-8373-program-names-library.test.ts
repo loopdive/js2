@@ -206,10 +206,17 @@ var { "Toolbox": U } = globalThis; add(typeof U); var { ["Toolbox"]: V } = globa
     await agrees(`var g = this; add("Toolbox" in g); add(g.hasOwnProperty("Toolbox"));
 function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } add(has(g, "Toolbox"));`);
     await yieldToRpc();
-    await agrees(`add(new Function("return typeof Tool\\\\u0062ox")());`);
-    await yieldToRpc();
     await agrees(`Toolbox.extra = 5; add(Toolbox.extra); Toolbox.Point.from = function () { return 6; };
 add(Toolbox.Point.from(1));`);
+  },
+  2 * TIMEOUT,
+);
+
+it(
+  "is found by a name in dynamic code",
+  async () => {
+    await yieldToRpc();
+    await agrees(`add(new Function("return typeof Tool\\\\u0062ox")());`);
     await yieldToRpc();
     await agrees(`add(eval("1 + 1")); add(typeof Toolbox); add(typeof eval("Toolbox"));`);
   },
@@ -272,9 +279,9 @@ for (var k in this) if (k === "Toolbox" || k === "x") add(k);`);
       `var Toolbox; with ({ q: 1 }) { Toolbox = q; } add(this.Toolbox); add(delete this.Toolbox); add("Toolbox" in this);`,
     );
     await yieldToRpc();
-    expect(await refusal(`eval("1"); Function("return 1")(); var Toolbox; typeof Toolbox;`)).toEqual([
-      expect.stringContaining("script var 'Toolbox' binds the global's existing Toolbox"),
-    ]);
+    await agrees(
+      `add(eval("1")); add(Function("return 2")()); var Toolbox; add(typeof Toolbox); add(this.Toolbox === Toolbox);`,
+    );
   },
   TIMEOUT,
 );

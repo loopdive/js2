@@ -4,12 +4,14 @@ import { LITERAL_HOME, superBindings } from "../objects/super-references.js";
 import { usesSuperProperty } from "../objects/super-syntax.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
 import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
-import { storesBinding } from "../bindings/const-binding-writes.js";
+import { storesBinding, writtenOutside } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import type { SlotStorage } from "../classes/sealed-shapes.js";
+import { valueType } from "../classes/sealed-values.js";
 import { classRecordName } from "../classes/class-record.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -43,6 +45,7 @@ export function heldType(binding: ScopeBinding): IrType | undefined {
   if (binding.kind === "slot") return binding.asType ?? binding.type;
   if (binding.kind === "mappedParameter") return binding.type;
   if (binding.kind !== "local") return undefined;
+  if (binding.content) return valueType(binding.content);
   return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
 }
 
@@ -192,17 +195,16 @@ type CapturingFunction =
   | ts.ConstructorDeclaration;
 
 /**
- * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
- * the closure's own references, a write of another binding of the same name is none, nor (#8490) is one in the head of
- * the `for` that declares it: it writes the next iteration's binding. The Prepared lane has the cell by now; the scan
- * stays so that a closure made before it (in a parameter list, over a written parameter) is refused and never copies a
- * value somebody writes later.
+ * Whether the function around the closure `fn` writes a captured name somewhere else than in `fn`, conservatively.
+ * (#8489) With the `captured` symbols of the closure's own references, a write of another binding of the same name is
+ * none, nor (#8490) is one in the head of the `for` that declares it: it writes the next iteration's binding. The
+ * Prepared lane has the cell by now; the question stays so that a closure made before it (in a parameter list, over a
+ * written parameter) is refused and never copies a value somebody writes later.
  */
-function collectOuterWrites(
+function outerWrites(
   fn: ClosureCode["owner"],
   captured?: { readonly symbols: ReadonlySet<ts.Symbol>; readonly checker: ts.TypeChecker },
-): Set<string> {
-  const writes = new Set<string>();
+): (name: string) => boolean {
   let outer: ts.Node | undefined = fn.parent;
   while (
     outer &&
@@ -216,32 +218,17 @@ function collectOuterWrites(
   ) {
     outer = outer.parent;
   }
-  if (!outer || !("body" in outer) || !outer.body) return writes;
-  const body = outer.body as ts.Node;
-  // (#6992) Names declared so far, in source order: a later `var` declarator
-  // with an initializer for one of them is a re-declaration, i.e. a write.
-  const declared = new Set<string>();
-  if ("parameters" in outer) {
-    for (const p of (outer as ts.SignatureDeclaration).parameters) {
-      for (const n of collectPatternBindingNames(p.name)) declared.add(n);
-    }
-  }
-  const ofAnother = (id: ts.Identifier): boolean => {
-    const symbol = captured && identifierValueSymbol(captured.checker, id);
-    if (symbol === undefined) return false;
+  if (!outer || ts.isSourceFile(outer) || !outer.body) return () => false;
+  const { body, parameters } = outer;
+  const declared = new Set(parameters.flatMap((p) => [...collectPatternBindingNames(p.name)]));
+  const ofCaptured = (store: ts.Identifier): boolean => {
+    const symbol = captured && identifierValueSymbol(captured.checker, store);
+    if (symbol === undefined) return true;
     const loop = symbol.valueDeclaration && forStatementOf(symbol.valueDeclaration);
-    const inHead = loop !== undefined && !ts.findAncestor(id, (node) => node === loop.statement);
-    return inHead || !captured!.symbols.has(symbol);
+    const inHead = loop !== undefined && !ts.findAncestor(store, (node) => node === loop.statement);
+    return !inHead && captured!.symbols.has(symbol);
   };
-  const visit = (node: ts.Node): void => {
-    if (node === fn) return;
-    if (ts.isIdentifier(node) && storesBinding(node) && !ofAnother(node)) writes.add(node.text);
-    for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
-    if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
-    forEachChild(node, visit);
-  };
-  forEachChild(body, visit);
-  return writes;
+  return (name) => writtenOutside(fn, name, body, declared, ofCaptured);
 }
 
 /** Allocate shared storage before control flow can create an accessor capture. The Prepared lane asks `sharedStorage`. */
@@ -331,6 +318,8 @@ export interface NestedCapture {
   readonly type: IrType;
   readonly mutable: boolean;
   readonly outerValue: IrValueId;
+  /** (#9115) How the cell of a mutable capture holds its values. */
+  readonly content?: SlotStorage;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
   readonly mappedParameter?: true;
   /** (#8477) The cell that says whether the binding of the capture before this one, of the same name, is initialized. */
@@ -341,7 +330,13 @@ export interface NestedCapture {
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
   | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
-  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType; readonly entry?: EntryCell }
+  | {
+      readonly kind: "local";
+      readonly value: IrValueId;
+      readonly type: IrType;
+      readonly content?: SlotStorage;
+      readonly entry?: EntryCell;
+    }
   | {
       readonly kind: "withField";
       readonly receiver: IrValueId;
@@ -441,7 +436,7 @@ function codeCaptures(
   for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 
   const { checker, resolver } = host;
-  const outerWrites = collectOuterWrites(
+  const writtenAround = outerWrites(
     owner,
     checker && onPreparedDynamicLane(resolver) ? { symbols, checker } : undefined,
   );
@@ -500,12 +495,13 @@ function codeCaptures(
     // read in `lowerClosureExpression`. #1926 — boxed.inner is already an
     // IrType, so use it directly (no irVal re-wrap).
     const logicalType: IrType = binding.type.kind === "boxed" ? binding.type.inner : binding.type;
-    const isMutable = binding.type.kind === "boxed" || written.has(name) || outerWrites.has(name);
+    const isMutable = binding.type.kind === "boxed" || written.has(name) || writtenAround(name);
     captures.push({
       name,
       type: logicalType,
       mutable: isMutable,
       outerValue: binding.value,
+      ...(binding.content && { content: binding.content }),
     });
     const initialized = binding.entry?.initialized;
     if (initialized !== undefined) {
@@ -590,7 +586,7 @@ export function bindCapture(
   if (cap.mappedParameter) scope.set(cap.name, { kind: "mappedParameter", cell: value, type: irDynamic() });
   else if (cap.withField) scope.set(cap.name, { kind: "withField", receiver: value, ...cap.withField });
   else if (cap.initialized) bindInitializedCell(cap.name, value, scope);
-  else scope.set(cap.name, { kind: "local", value, type });
+  else scope.set(cap.name, { kind: "local", value, type, ...(cap.content && { content: cap.content }) });
 }
 
 /** Bind each captured field of a lifted closure before installing its own arguments binding. */
