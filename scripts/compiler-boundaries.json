@@ -422,6 +422,7 @@
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
         "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
+        "src/backend/wasmgc/program/forking-map.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -3411,6 +3412,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/realm-state.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/forking-map.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
