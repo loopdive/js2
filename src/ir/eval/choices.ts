@@ -7,7 +7,7 @@ export type Choose = <T>(options: readonly T[]) => T;
 /** Thrown by an evaluation whose choices lead to no value. */
 export class NoSuchWay extends Error {}
 
-/** A table of more ways than this says little about any one of them. */
+/** The time that one call may take; the ways after these stay unguessed. */
 const MAX_WAYS = 2048;
 
 /** What `evaluate` answers on each way through its choices, in the order of their options. */

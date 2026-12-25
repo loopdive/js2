@@ -18,7 +18,7 @@ import { primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
 import { precedingStringBinding } from "../analysis/first-evaluation.js";
 import { leavesOwnScope, storesNone, type StoresProperty } from "./function-text-scope.js";
-import { knownFunctionPieces } from "./known-function-texts.js";
+import { fewGuessedTexts } from "./guessed-texts.js";
 import { calleeIsUnshadowedGlobal } from "./literal-eval-site.js";
 import { suspendsCaller } from "./text-at-call.js";
 
@@ -28,7 +28,7 @@ export type FunctionSite = ts.CallExpression | ts.NewExpression;
 export interface FunctionSiteText {
   readonly site: FunctionSite;
   readonly text: string;
-  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`knownFunctionPieces`). */
+  /** (#8907) The arguments the text was made of where it is only a candidate of its site (`fewGuessedTexts`). */
   readonly pieces?: readonly string[];
 }
 
@@ -257,7 +257,7 @@ export function functionSiteTexts(
 ): readonly FunctionSiteText[] {
   const literal = literalFunctionPieces(site, allowStringBindings);
   const mayBeKnown = !literal && allowStringBindings && calleeIsUnshadowedGlobal(site, "Function");
-  const candidates = mayBeKnown ? knownFunctionPieces(site) : [];
+  const candidates = mayBeKnown ? fewGuessedTexts(site) : [];
   const texts: FunctionSiteText[] = [];
   const add = (made: LiteralFunctionPieces | undefined, pieces?: readonly string[]) => {
     const text = made && validFunctionText(made, `${DYNAMIC_FUNCTION_PREFIX}${index + texts.length}`, storesProperty);

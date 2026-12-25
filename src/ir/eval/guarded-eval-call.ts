@@ -9,8 +9,6 @@ import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { type EvalRewrite, heldAtScriptStart } from "./eval-rewrite.js";
-import { hidesGlobal } from "./sloppy-function-call.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
@@ -18,12 +16,6 @@ const CALLEE = `${WRITTEN_NAME_PREFIX}callee`;
 
 /** The end of the program, as at every string that reaches the realm's `eval` as a value. */
 export const ABORT = `${BUILT_IN}("")`;
-
-/** What throws the SyntaxError of a text that is no program; undefined where the script hides the realm's own. */
-export const thrownSyntaxError = (rewrite: EvalRewrite): string | undefined =>
-  hidesGlobal(rewrite.file, "SyntaxError")
-    ? undefined
-    : `(() => { throw new ${heldAtScriptStart(rewrite, "SyntaxError", "SyntaxError")}("Invalid text of dynamic code"); })()`;
 
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of

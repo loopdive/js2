@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * What the source of a file shows of the values its parameters and variables get, for a guess (`guessed-texts.ts`):
- * the calls spelled with a function's name, the stores spelled with a variable's. Another binding of that name decides
- * only how good a guess is.
+ * the calls spelled with a function's name, the stores spelled with a variable's. Another binding of that name makes a
+ * guess worse, not the program wrong.
  */
 import { stripParens } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -15,14 +15,8 @@ type Store =
   | { readonly kind: "counts"; readonly counts: readonly number[] };
 
 export interface FileValues {
-  /** The parameter or the first declaration of the variable that `name` means. */
-  readonly bindingOf: (name: ts.Identifier) => ts.ParameterDeclaration | ts.VariableDeclaration | undefined;
   readonly functionsNamed: (name: string) => readonly ts.FunctionLikeDeclaration[];
-  /** The expressions that calls of the function answer. */
-  readonly answersOf: (made: ts.FunctionLikeDeclaration) => readonly ts.Expression[];
   readonly callsOf: (made: ts.SignatureDeclaration) => readonly Call[];
-  /** The array whose elements a callback gets: `list.forEach(callback)`. */
-  readonly elementsPassedTo: (made: ts.SignatureDeclaration) => ts.Expression | undefined;
   readonly storesInto: (declaration: ts.Node, name: string) => readonly Store[];
 }
 
@@ -44,6 +38,7 @@ function collected(file: ts.SourceFile): FileValues {
   const valueCalls: Call[] = [];
   /** The names of what calls pass on. */
   const passed = new Set<string>();
+  const declared = new Map<string, ts.VariableDeclaration[]>();
   const assigned = new Map<string, ts.Expression[]>();
   const visit = (node: ts.Node): void => {
     if (isFunctionWithBody(node)) {
@@ -57,6 +52,7 @@ function collected(file: ts.SourceFile): FileValues {
       if (ts.isCallExpression(callee) || (ts.isIdentifier(callee) && isParameterName(callee))) valueCalls.push(node);
       for (const argument of node.arguments ?? []) if (ts.isIdentifier(argument)) passed.add(argument.text);
     }
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) add(declared, node.name.text, node);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const target = stripParens(node.left);
       if (ts.isIdentifier(target)) add(assigned, target.text, node.right);
@@ -65,17 +61,16 @@ function collected(file: ts.SourceFile): FileValues {
   };
   visit(file);
   return {
-    bindingOf,
     functionsNamed: (name) => functions.get(name) ?? [],
-    answersOf,
     callsOf: (made) => {
+      const direct = callAround(made);
+      if (direct) return [direct];
       const name = nameOf(made);
       const named = (name !== undefined && calls.get(name)) || [];
       return name === undefined || passed.has(name) ? [...named, ...valueCalls] : named;
     },
-    elementsPassedTo,
     storesInto: (declaration, name) => [
-      ...declaredValue(declaration),
+      ...(declared.get(name) ?? []).filter((other) => sharesFunction(other, declaration)).flatMap(declaredValue),
       ...(assigned.get(name) ?? []).map((expression) => ({ kind: "value", expression }) as const),
     ],
   };
@@ -90,11 +85,22 @@ function add<V>(lists: Map<string, V[]>, name: string, value: V): void {
 const isFunctionWithBody = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
   ts.isFunctionLike(node) && (node as Partial<ts.FunctionLikeDeclaration>).body !== undefined;
 
+function withParens(node: ts.Node): ts.Node {
+  let value = node;
+  while (ts.isParenthesizedExpression(value.parent)) value = value.parent;
+  return value;
+}
+
+/** The call of the function where it stands: `((a) => …)(1)`. */
+function callAround(made: ts.SignatureDeclaration): ts.CallExpression | undefined {
+  const callee = withParens(made);
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee ? callee.parent : undefined;
+}
+
 /** The name that calls of the function use: its own, or that of the variable or member it is stored in. */
 function nameOf(made: ts.SignatureDeclaration): string | undefined {
   if (made.name && ts.isIdentifier(made.name)) return made.name.text;
-  let value: ts.Node = made;
-  while (ts.isParenthesizedExpression(value.parent)) value = value.parent;
+  const value = withParens(made);
   const { parent } = value;
   if ((ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent)) && ts.isIdentifier(parent.name))
     return parent.name.text;
@@ -103,7 +109,8 @@ function nameOf(made: ts.SignatureDeclaration): string | undefined {
   return ts.isIdentifier(target) ? target.text : ts.isPropertyAccessExpression(target) ? target.name.text : undefined;
 }
 
-function answersOf({ body }: ts.FunctionLikeDeclaration): readonly ts.Expression[] {
+/** The expressions that calls of the function answer. */
+export function answersOf({ body }: ts.FunctionLikeDeclaration): readonly ts.Expression[] {
   if (!body) return [];
   if (!ts.isBlock(body)) return [body];
   const answers: ts.Expression[] = [];
@@ -115,7 +122,8 @@ function answersOf({ body }: ts.FunctionLikeDeclaration): readonly ts.Expression
   return answers;
 }
 
-function elementsPassedTo(made: ts.SignatureDeclaration): ts.Expression | undefined {
+/** The array whose elements a callback gets: `list.forEach(callback)`. */
+export function elementsPassedTo(made: ts.SignatureDeclaration): ts.Expression | undefined {
   const { parent } = made;
   return ts.isCallExpression(parent) &&
     parent.arguments[0] === (made as ts.Node) &&
@@ -130,7 +138,8 @@ const isParameterName = (name: ts.Identifier): boolean => {
   return binding !== undefined && ts.isParameter(binding);
 };
 
-function bindingOf(name: ts.Identifier): ts.ParameterDeclaration | ts.VariableDeclaration | undefined {
+/** The parameter or the first declaration of the variable that `name` means. */
+export function bindingOf(name: ts.Identifier): ts.ParameterDeclaration | ts.VariableDeclaration | undefined {
   const isIt = (node: ts.Node): boolean =>
     (ts.isParameter(node) || ts.isVariableDeclaration(node)) &&
     ts.isIdentifier(node.name) &&
@@ -150,9 +159,12 @@ function bindingOf(name: ts.Identifier): ts.ParameterDeclaration | ts.VariableDe
   return undefined;
 }
 
+/** Two `var`s of a name in one function are one variable: `for (var a of b) …; for (var a of c) …`. */
+const sharesFunction = (a: ts.Node, b: ts.Node): boolean =>
+  ts.findAncestor(a, ts.isFunctionLike) === ts.findAncestor(b, ts.isFunctionLike);
+
 /** What the declaration itself stores. */
-function declaredValue(declaration: ts.Node): readonly Store[] {
-  if (!ts.isVariableDeclaration(declaration)) return [];
+function declaredValue(declaration: ts.VariableDeclaration): readonly Store[] {
   const { initializer, parent: list } = declaration;
   const loop = list.parent;
   if (ts.isForOfStatement(loop)) return [{ kind: "element", expression: loop.expression }];

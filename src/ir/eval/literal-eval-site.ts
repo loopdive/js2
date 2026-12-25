@@ -111,9 +111,6 @@ export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   return !!site && rejectsEvalSite(call, site);
 }
 
-/** A call that throws the realm's SyntaxError. */
-export const INVALID_TEXT = `(0, eval)("(")`;
-
 export const rejectsEvalSite = (call: ts.CallExpression, site: EvalTextSite): boolean =>
   site.callerRejects || evalTextCertainlyThrows(call, site.direct, site.script);
 

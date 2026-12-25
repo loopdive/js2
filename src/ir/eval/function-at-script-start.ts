@@ -4,6 +4,7 @@ import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import { textMark } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { type EvalRewrite, runAtScriptStart } from "./eval-rewrite.js";
+import { fitsProgram } from "./expected-texts.js";
 import {
   certainDeclaration,
   declarationOfTexts,
@@ -25,8 +26,10 @@ export const functionOfTexts = (texts: readonly string[], rewrite: EvalRewrite):
 
 /** The same for texts that are a guess: undefined where the program has no such function, and cannot refuse them. */
 export const functionOfGuess = (texts: readonly string[], rewrite: EvalRewrite): string | undefined =>
-  placedFunction(texts, rewrite) ??
-  (hasFunctionText(texts, propertiesBeside(rewrite.file)) ? callOfFunction(texts) : uncallableFunction(texts));
+  fitsProgram(sourceTextOfTexts(texts, "function"))
+    ? (placedFunction(texts, rewrite) ??
+      (hasFunctionText(texts, propertiesBeside(rewrite.file)) ? callOfFunction(texts) : uncallableFunction(texts)))
+    : undefined;
 
 /**
  * A function that may not run as a script of its own stands at the script's start. Strict code cannot hold it, so there

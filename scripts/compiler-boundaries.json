@@ -5202,6 +5202,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/invalid-text.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9378",
+      "nextBoundary": "Move the throws of invalid texts to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/local-eval-var.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -5216,14 +5224,6 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Move the site texts with literal dynamic code admission into the frontend."
-    },
-    {
-      "path": "src/ir/eval/known-function-texts.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Move the candidate discovery with literal dynamic code admission into the frontend."
     },
     {
       "path": "src/ir/eval/octal-literals.ts",

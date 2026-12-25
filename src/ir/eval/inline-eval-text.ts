@@ -16,21 +16,15 @@ import { functionConstructorCall } from "./function-constructor-calls.js";
 import { functionSubclassEdits } from "./function-subclasses.js";
 import { functionOfTexts } from "./function-at-script-start.js";
 import { furtherScript } from "./further-script.js";
-import { whereExpected } from "./expected-texts.js";
+import { fitsProgram, whereExpected } from "./expected-texts.js";
 import { guessedTexts } from "./guessed-texts.js";
-import {
-  asksForBuiltInEval,
-  BUILT_IN_EVAL_CAPTURE,
-  callReplacement,
-  guardedEvalCall,
-  thrownSyntaxError,
-} from "./guarded-eval-call.js";
+import { asksForBuiltInEval, BUILT_IN_EVAL_CAPTURE, callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
+import { INVALID_TEXT, thrownSyntaxError } from "./invalid-text.js";
 import { inlinedText, type TextKind } from "./inlined-text.js";
 import {
   bindsNameAt,
   calleeIsUnshadowedGlobal,
   evalTextSite,
-  INVALID_TEXT,
   isValidEvalSite,
   rejectsEvalSite,
 } from "./literal-eval-site.js";
@@ -105,26 +99,13 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   if (call.questionDotToken && (facts.mayReplaceEval || inFieldInitializer(call))) return undefined;
   const [source, ...ignored] = call.arguments;
   if (!source) return "void 0";
-  const isDirect = callee?.direct === true;
-  const isRejected = (text: string): boolean => {
-    const site = evalTextSite(call, isDirect, text);
-    return site !== undefined && rejectsEvalSite(call, site);
-  };
-  const run = (constant: string, kind: TextKind): string | undefined => {
-    const text = withOwnEvals(withoutOctalLiterals(constant), rewrite, false);
-    const site = evalTextSite(call, isDirect, text);
-    if (site && (isHeld || call.questionDotToken) && rejectsEvalSite(call, site)) return INVALID_TEXT;
-    const vars = site && kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
-    return vars
-      ? runInParameters(call, textWithOwnNames(site!, vars), vars, rewrite)
-      : site && inlinedText(call, site, rewrite, kind);
-  };
+  const { isRejected, run } = textsAt(call, callee?.direct === true, isHeld, rewrite);
   const checked = (argument: string, guesses: readonly string[]): string =>
     checkedArgument(
       argument,
       whereExpected(guesses, {
         is: isValue,
-        run: (text) => run(text, "guess"),
+        run: (text) => (fitsProgram(text) ? run(text, "guess") : undefined),
         isRejected,
         throws: () => (facts.isOnlyScript ? thrownSyntaxError(rewrite) : undefined),
       }),
@@ -137,6 +118,27 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   if (held !== undefined) return run(held, "eval");
   const partly = partlyKnownRun(source, (text) => run(text, "guess"), asEvalValue);
   return partly ?? checked(source.getText(), guessedTexts([source], call).flat());
+}
+
+/** What a constant text does at `call`: whether it certainly throws a SyntaxError, and what runs it. */
+function textsAt(call: ts.CallExpression, isDirect: boolean, isHeld: boolean, rewrite: EvalRewrite) {
+  const siteOf = (text: string) => evalTextSite(call, isDirect, text);
+  const isRejected = (text: string): boolean => {
+    const site = siteOf(text);
+    return site !== undefined && rejectsEvalSite(call, site);
+  };
+  const run = (constant: string, kind: TextKind): string | undefined => {
+    const isSloppy = siteOf(constant)?.script.evalIsStrict === false;
+    const text = withOwnEvals(isSloppy ? withoutOctalLiterals(constant) : constant, rewrite, false);
+    const site = siteOf(text);
+    if (!site) return undefined;
+    if ((isHeld || call.questionDotToken) && rejectsEvalSite(call, site)) return INVALID_TEXT;
+    const vars = kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
+    return vars
+      ? runInParameters(call, textWithOwnNames(site, vars), vars, rewrite)
+      : inlinedText(call, site, rewrite, kind);
+  };
+  return { isRejected, run };
 }
 
 /** `text`, whose `var`s have the names that `vars` gives the parameters around the call. */

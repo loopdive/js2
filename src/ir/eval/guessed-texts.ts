@@ -6,10 +6,11 @@
  * (`choices.ts`). All are guesses: the code that uses one compares the argument with it when it runs.
  */
 import { stripParens, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { nodesOf } from "../../shared/syntax-nodes.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { type Choose, everyChoice, NoSuchWay } from "./choices.js";
-import { type FileValues, valuesOf } from "./file-values.js";
+import { answersOf, bindingOf, elementsPassedTo, type FileValues, valuesOf } from "./file-values.js";
 
 /** The elements of an array, each evaluated only where it is chosen. */
 class List {
@@ -38,6 +39,25 @@ export function guessedTexts(passed: readonly ts.Expression[], site: ts.Node): r
     found.set(JSON.stringify(texts), texts);
   return [...found.values()];
 }
+
+/** More texts than this at one site are a table of programs, which each would join the compiled one. */
+const MAX_TEXTS = 16;
+/** (#9264) The table one file may have: its `Function` sites share it. */
+const MAX_TEXTS_OF_FILE = 128;
+
+/** (#8907) The texts of a `Function` site whose function each is a script of its own, where the file has only few. */
+export function fewGuessedTexts(site: ts.CallExpression | ts.NewExpression): readonly (readonly string[])[] {
+  const passed = site.arguments ?? [];
+  if (passed.length === 0 || passed.some(ts.isSpreadElement)) return [];
+  const texts = guessedTexts(passed, site);
+  const isFew = () => texts.length * nodesOf(site.getSourceFile(), isFunctionSite).length <= MAX_TEXTS_OF_FILE;
+  return texts.length <= MAX_TEXTS || isFew() ? texts : [];
+}
+
+const isFunctionSite = (node: ts.Node): node is ts.CallExpression | ts.NewExpression =>
+  (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+  ts.isIdentifier(node.expression) &&
+  node.expression.text === "Function";
 
 /** One way through the choices. */
 class Evaluation {
@@ -155,7 +175,7 @@ class Evaluation {
     const passed = new Map(
       made.parameters.map((parameter, place) => [parameter, this.argument(parameter, call.arguments[place])]),
     );
-    return this.below(passed, () => this.value(this.choose(this.values.answersOf(made))));
+    return this.below(passed, () => this.value(this.choose(answersOf(made))));
   }
 
   private argument({ initializer, dotDotDotToken }: ts.ParameterDeclaration, passed: ts.Expression | undefined): Value {
@@ -178,12 +198,12 @@ class Evaluation {
   }
 
   private store(name: ts.Identifier, value: Value): Value {
-    this.stored.set(this.values.bindingOf(name) ?? name.getSourceFile(), value);
+    this.stored.set(bindingOf(name) ?? name.getSourceFile(), value);
     return value;
   }
 
   private held(name: ts.Identifier): Value {
-    const binding = this.values.bindingOf(name);
+    const binding = bindingOf(name);
     if (!binding) {
       if (name.text === "undefined") return undefined;
       throw new NoSuchWay();
@@ -203,7 +223,7 @@ class Evaluation {
   private passedTo(parameter: ts.ParameterDeclaration): Value {
     const { parent: owner } = parameter;
     const place = owner.parameters.indexOf(parameter);
-    const elements = this.values.elementsPassedTo(owner);
+    const elements = elementsPassedTo(owner);
     if (elements && place === 0) return this.oneOf(this.value(elements));
     const call = this.callers.get(owner) ?? this.choose(this.values.callsOf(owner));
     this.callers.set(owner, call);
@@ -214,9 +234,9 @@ class Evaluation {
   private lastStored(name: ts.Identifier, declaration: ts.Node): Value {
     const last = lastAssignedBefore(this.site, name.text);
     const stores = this.values.storesInto(declaration, name.text);
-    const [store, ...others] = last ? [{ kind: "value", expression: last } as const, ...stores] : stores;
-    if (!store) return undefined;
-    const chosen = this.choose([store, ...others]);
+    const shown = last ? [{ kind: "value", expression: last } as const, ...stores] : stores;
+    if (shown.length === 0) return undefined;
+    const chosen = this.choose(shown);
     if (chosen.kind === "counts") return this.choose(chosen.counts);
     const value = this.value(chosen.expression);
     return chosen.kind === "element" ? this.oneOf(value) : value;

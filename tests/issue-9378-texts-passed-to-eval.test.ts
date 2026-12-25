@@ -30,10 +30,22 @@ describe("#9378 texts that reach eval through the program", () => {
       for (const t of ["3", "4 + 1", ")"]) print(String(check(t)));
       ["x.y", "7"].forEach(function (t) { print(String(check(t))); });
       for (var i = 0; i < 3; i++) print(String(eval("0" + i)));`,
+    "one variable of two loops": `
+      for (var t of ["1", "2"]) print(String(eval(t)));
+      for (var t of ["3", "4"]) print(String(eval(t)));`,
     "a text that no call shows": `
       function check(t) { return eval(t); }
       var seen = [check("1"), check("2")]; print(seen.join());
       try { check({ toString: function () { return "1"; } }); print("an object is its own result"); } catch (e) { print(e.name); }`,
+    "octal literals in strict code": String.raw`
+      function name(f) { try { return f(); } catch (e) { return e.name; } }
+      print(name(function () { return eval("'use strict'; 010"); }));
+      print(name(function () { "use strict"; return eval("010 + 1"); }));
+      print(name(function () { return eval("'\\01'; 'use strict'; 7"); }));`,
+    "a text of another language that no call gets": `
+      function check(t) { return (0, eval)(t); }
+      var never = false; if (never) check("(function (a?) {})");
+      print("fine");`,
     "octal literals of sloppy code": String.raw`
       function check(t) { return eval(t); }
       print([check("010 + 1"), check("09"), check("'\\101'"), check("'\\165se strict'; 010"), check("var a = 5\n010"), check("010.toFixed(1)"), check("(function () { return 1; })()")].join());`,
@@ -61,7 +73,20 @@ describe("#9378 the proofs about a Script", () => {
   const parses = (text: string) => sloppyScriptCertainlyParses(parseEvalSource(text, false, false).sourceFile);
 
   it("reject what is no Script", () => {
-    for (const text of ["1 +", "'use strict'; 010", "function f() { 'use strict'; 010 }", "let a; let a", "const"])
+    for (const text of [
+      "1 +",
+      "'use strict'; 010",
+      "'use strict'; 08.5",
+      "function f() { 'use strict'; 010 }",
+      "let a; let a",
+      "const",
+      "var {a}",
+      "for (var a = 1, b in {});",
+      "[this] = []",
+      "[a?.b] = []",
+      "[([a])] = []",
+      "({ a: 1 } = {})",
+    ])
       expect([text, throws(text), parses(text)]).toEqual([text, true, false]);
   });
 
@@ -73,12 +98,30 @@ describe("#9378 the proofs about a Script", () => {
       "var let; yield = 1",
       "[a = 1] = []",
       "({ async() {}, async: 1 })",
+      "[(a), (a.b)] = []",
+      "for (var {a} of []);",
     ])
       expect([text, throws(text), parses(text)]).toEqual([text, false, true]);
   });
 
+  it("do not accept TypeScript", () => {
+    for (const text of ["x as y", "x!", "enum A {}", "function f(a?) {}", "var a: b", "class A { public x }", "<a/>"])
+      expect([text, parses(text)]).toEqual([text, false]);
+  });
+
   it("leave open what TypeScript reads as another program", () => {
-    for (const text of ["await (1)", "async < 1", "a <!-- b", "for (let in {});", "\\u0061 = 1"])
+    for (const text of [
+      "await (1)",
+      "async < 1",
+      "async(...a, b)",
+      "async function await() {}",
+      "a <!-- b",
+      "for (let in {});",
+      "for (let.x in {});",
+      "for (yield in {});",
+      "if (1) let\n{}",
+      "\\u0061 = 1",
+    ])
       expect([text, throws(text), parses(text)]).toEqual([text, false, false]);
   });
 });

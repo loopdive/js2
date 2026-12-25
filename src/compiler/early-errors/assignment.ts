@@ -141,6 +141,16 @@ export function validateAssignmentTarget(ctx: EarlyErrorContext, expr: ts.Expres
     ctx.addError(expr, "Invalid destructuring assignment target");
     return;
   }
+  // Only a simple target may stand in parentheses.
+  if (
+    target !== expr &&
+    !ts.isIdentifier(target) &&
+    !ts.isPropertyAccessExpression(target) &&
+    !ts.isElementAccessExpression(target)
+  ) {
+    ctx.addError(expr, "Invalid destructuring assignment target");
+    return;
+  }
   // Nested array pattern
   if (ts.isArrayLiteralExpression(target)) {
     validateArrayAssignmentPattern(ctx, target, strict);
@@ -163,28 +173,13 @@ export function validateAssignmentTarget(ctx: EarlyErrorContext, expr: ts.Expres
     }
     return;
   }
-  if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
+  if ((ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) && !ts.isOptionalChain(target)) {
     return;
   }
-  // (#6491 r2) A MetaProperty — `import.meta`, `new.target` — has
-  // AssignmentTargetType ~invalid~ in every goal and every dialect, so it can
-  // never be a DestructuringAssignmentTarget (§13.15.1). The four
-  // `import.meta/syntax/invalid-assignment-target-*` rows land here:
-  // `[import.meta] = []`, `({a: import.meta} = {})` and the two rest forms all
-  // reach this validator with the MetaProperty as the element target, and the
-  // permissive tail below accepted them.
-  //
-  // Deliberately the ONLY kind added to that tail. The tail is permissive on
-  // purpose — a general "every element must be a simple target" rule would also
-  // have to model TS-only wrappers (`as`, `satisfies`, type assertions) that
-  // erase at emit, and getting that wrong rejects valid product code. A
-  // MetaProperty needs no such judgement: there is no dialect in which it is
-  // assignable. The general element-validation gap (`[this] = []` is still
-  // accepted) is recorded in #6491 as not fixed.
-  if (ts.isMetaProperty(target)) {
-    const meta = target.keywordToken === ts.SyntaxKind.ImportKeyword ? "import.meta" : "new.target";
-    ctx.addError(expr, `Invalid destructuring assignment target '${meta}'`);
-  }
+  // (#6491, #9378) Every other expression has an invalid AssignmentTargetType (§13.15.1), but for TypeScript's wrappers of
+  // a target, which only its checker sees through.
+  if (ts.isAssertionExpression(target) || ts.isNonNullExpression(target) || ts.isSatisfiesExpression(target)) return;
+  ctx.addError(expr, "Invalid destructuring assignment target");
 }
 
 export function validateForInOfTarget(ctx: EarlyErrorContext, node: ts.ForInStatement | ts.ForOfStatement): void {

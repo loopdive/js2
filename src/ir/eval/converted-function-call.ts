@@ -4,7 +4,7 @@
  * `Function` with the constant texts they are expected to be. Other texts reach `Function` as a value, which has no
  * source for them.
  *
- * The expected texts are guesses (`known-function-texts.ts`, `guessed-texts.ts`). The written code compares the converted
+ * The expected texts are guesses (`guessed-texts.ts`). The written code compares the converted
  * arguments with them, so a wrong one costs nothing.
  */
 import { constantTexts } from "../../shared/literal-string-value.js";
@@ -14,9 +14,8 @@ import type { EvalRewrite } from "./eval-rewrite.js";
 import { whereExpected } from "./expected-texts.js";
 import { functionOfGuess, functionOfTexts } from "./function-at-script-start.js";
 import { argumentTexts, rejectsFunctionTexts } from "./function-site-texts.js";
-import { thrownSyntaxError } from "./guarded-eval-call.js";
+import { thrownSyntaxError } from "./invalid-text.js";
 import { guessedTexts } from "./guessed-texts.js";
-import { knownFunctionPieces } from "./known-function-texts.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
 const CALLEE = `${WRITTEN_NAME_PREFIX}function`;
@@ -33,7 +32,7 @@ export function convertedFunctionCall(
   if (constants) return functionOfTexts(constants, rewrite);
   const numbered = (name: string) => passed.map((_, index) => `${name}_${index}`);
   const [values, texts] = [numbered(WRITTEN_VALUE), numbered(TEXT)];
-  const expected = whereExpected([...knownFunctionPieces(site), ...guessedTexts(passed, site)], {
+  const expected = whereExpected(guessedTexts(passed, site), {
     is: (guess) => texts.map((text, index) => `${text} === ${JSON.stringify(guess[index])}`).join(" && "),
     run: (guess) => functionOfGuess(guess, rewrite),
     isRejected: rejectsFunctionTexts,

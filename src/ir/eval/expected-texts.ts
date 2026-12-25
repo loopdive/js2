@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The comparisons in front of a call of `eval` or `Function` with a text the source does not settle. */
 
+import { usesTypeScriptSyntax } from "../../frontend/eval/checker-errors.js";
+import { parseEvalSource } from "../../frontend/eval/script.js";
+
 /** Each text that runs joins the program, once for every site that expects it. */
 const MAX_TEXTS = 64;
 
@@ -26,6 +29,10 @@ export function whereExpected<T>(guesses: readonly T[], { is, run, isRejected, t
     ...valid.map(([condition, text]) => whereItRuns(condition, run(text))),
   ].join("");
 }
+
+/** A program with the guess `text` compiles: one with TypeScript's own syntax would not, even where no call has the text. */
+export const fitsProgram = (text: string): boolean =>
+  !usesTypeScriptSyntax(parseEvalSource(text, false, false).sourceFile);
 
 const whereItRuns = (condition: string, code: string | undefined): string =>
   code === undefined ? "" : `${condition} ? ${code} : `;

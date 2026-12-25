@@ -5,10 +5,11 @@
  */
 import { detectEarlyErrors } from "../../compiler/early-errors/index.js";
 import { ts } from "../typescript.js";
-import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
+import { hasUseStrictPrologue } from "../../shared/is-strict-function.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
+import { checkerAccepts } from "./checker-errors.js";
 import { isValidRegExpLiteral } from "../../shared/regexp-static.js";
 import {
   evalCallerCapabilities,
@@ -49,7 +50,7 @@ export function parseEvalSource(source: string, inheritedStrict: boolean, caller
   const statements = inheritedStrict
     ? ts.factory.createNodeArray(sourceFile.statements.slice(1))
     : sourceFile.statements;
-  const bodyIsStrict = evalBodyHasUseStrictDirective(statements);
+  const bodyIsStrict = hasUseStrictPrologue(statements);
   return { sourceFile, statements, bodyIsStrict, evalIsStrict: bodyIsStrict || callerStrict };
 }
 
@@ -234,34 +235,44 @@ const breaksScriptRules = (sourceFile: ts.SourceFile): boolean =>
       ({ severity }) => severity !== "warning",
     ));
 
-/** `var` or `var a,`: TypeScript recovers a missing declarator without a parse diagnostic. */
+/** `var`, `var a,` or `var {a}`: TypeScript recovers a missing declarator or initializer without a parse diagnostic. */
 const hasUnfinishedVarList = (node: ts.Node): boolean =>
-  (ts.isVariableDeclarationList(node) && (node.declarations.length === 0 || !!node.declarations.hasTrailingComma)) ||
+  (ts.isVariableDeclarationList(node) &&
+    (node.declarations.length === 0 ||
+      !!node.declarations.hasTrailingComma ||
+      (!ts.isForInStatement(node.parent) &&
+        !ts.isForOfStatement(node.parent) &&
+        node.declarations.some(({ name, initializer }) => !ts.isIdentifier(name) && !initializer)))) ||
   ts.forEachChild(node, hasUnfinishedVarList) === true;
 
-/** (#9378) The text of a sloppy global Script certainly has no SyntaxError: not the negation, some texts prove neither. */
+/** (#9378) No check finds a SyntaxError in the text of a sloppy global Script: not the negation, some texts prove neither. */
 export const sloppyScriptCertainlyParses = (sourceFile: ts.SourceFile): boolean =>
   parsesAsScript(sourceFile) &&
   !DEPENDS_ON_CALLER.test(sourceFile.text) &&
   parseDiagnostics(sourceFile).every(({ code }) => OCTAL_CODES.has(code)) &&
   !hasScriptOnlyEarlyError(sourceFile) &&
   staticEarlyError(sourceFile, SLOPPY_SCRIPT_GOAL) === undefined &&
-  !breaksScriptRules(sourceFile);
+  !breaksScriptRules(sourceFile) &&
+  // No check here compares a `var` with the names that the pattern of a `catch` around it binds.
+  !/\bcatch\s*\(\s*[[{]/.test(sourceFile.text) &&
+  checkerAccepts(sourceFile);
 
 /**
  * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text with an
  * `await` outside every async function (TypeScript parses a top-level one as an AwaitExpression, where a Script reads
  * an identifier), one where `async` may be the left operand of `<` (#8611: TypeScript reads `async<a, b>(/x/)` as a
- * generic arrow function), an HTML-like comment, a loop head that starts with
- * the name `let` or with a pattern that uses `in`, and an identifier that is escaped or not plain ASCII (TypeScript's
- * identifier tables and its rules for escaped keywords are not the engine's).
+ * generic arrow function) or a function that gets a spread argument, an HTML-like comment, a loop head that starts with
+ * the name `let` or `yield` or with a pattern that uses `in`, a `let` that ends its line, and an identifier that is
+ * escaped or not plain ASCII (TypeScript's identifier tables and its rules for escaped keywords are not the engine's).
  */
 function parsesAsScript(sourceFile: ts.SourceFile): boolean {
   const { text } = sourceFile;
   return (
     !/\basync\s*(?:[</]|of\b)/.test(text) &&
-    !/\bfor\s*\(\s*let\s*(?:[;=]|in\b)/.test(text) &&
+    !(/\basync\s*\(/.test(text) && text.includes("...")) &&
+    !/\bfor\s*\(\s*(?:yield\b|let\b(?!\s*[\w$[{])|let\s+in(?:stanceof)?\b)/.test(text) &&
     !(/\bfor\s*(?:await\s*)?\(\s*(?:(?:var|let|const)\s*)?[[{]/.test(text) && /\bin\b/.test(text)) &&
+    !/\blet[^\S\n\r\u2028\u2029]*[\n\r\u2028\u2029]/.test(text) &&
     !hasHtmlLikeComment(text) &&
     !(/\bawait\b/.test(text) && hasOuterAwait(sourceFile)) &&
     !hasEscapedOrNonAsciiIdentifier(sourceFile)
@@ -273,9 +284,10 @@ const hasOuterAwait = (node: ts.Node): boolean =>
   ts.isAwaitExpression(node) ||
   (ts.isForOfStatement(node) && node.awaitModifier !== undefined) ||
   (ts.isIdentifier(node) && node.text === "await") ||
-  (!isAsync(node) && ts.forEachChild(node, hasOuterAwait) === true);
+  // The name of an async function is one of the scope around it.
+  (isAsync(node) ? !!node.name && hasOuterAwait(node.name) : ts.forEachChild(node, hasOuterAwait) === true);
 
-const isAsync = (node: ts.Node): boolean =>
+const isAsync = (node: ts.Node): node is ts.SignatureDeclaration =>
   ts.isFunctionLike(node) && (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
 
 function hasEscapedOrNonAsciiIdentifier(node: ts.Node): boolean {

@@ -15,7 +15,8 @@ import { type EvalRewrite, heldAtScriptStart } from "./eval-rewrite.js";
 import { firstValue, listedValues } from "./first-values.js";
 import { functionOfKeyword } from "./function-at-script-start.js";
 import { argumentTexts, type FunctionKeyword, type FunctionSite } from "./function-site-texts.js";
-import { guardedCall, thrownSyntaxError } from "./guarded-eval-call.js";
+import { guardedCall } from "./guarded-eval-call.js";
+import { thrownSyntaxError } from "./invalid-text.js";
 import { hidesGlobal } from "./sloppy-function-call.js";
 
 /** The keywords of the functions that the callee of `call` is likely to make, and the constant texts it gets. */
