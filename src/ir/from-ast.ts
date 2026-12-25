@@ -3371,7 +3371,6 @@ function dynamicPatternHost<Leaf>(
 }
 
 /**
-/**
  * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
  * heritage in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure is a function value's,
  * without a function object of its own (its trampoline's is the member's).
@@ -3474,13 +3473,14 @@ function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
 /** Resolves where a leaf's value goes and answers the store. The dynamic walk reads the value in between (§14.3.3). */
 type LeafBinder = (leaf: BindingLeaf) => (value: IrValueId) => void;
 
-/** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
+/** A leaf binds as its declaration binds a name; a `var` one bound at its function's entry assigns that binding. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf) => (value) => {
+    if (hoisting.matchingVarBinding(leaf, cx.scope))
+      return assignmentTargetReference(leaf.name, cx)(boxDynamicStoreOperand(value, leaf.name, cx));
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
-    if (cx.scope.has(leaf.name.text)) {
+    if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
-    }
     bindLocalName(leaf, leaf.name.text, value, isConst, cx);
   };
 }

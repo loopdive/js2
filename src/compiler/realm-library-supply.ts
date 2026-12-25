@@ -6,6 +6,7 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { ts } from "../ts-api.js";
 import { type RealmLibrary, namesLibrary } from "../ir/realm-library/demand.js";
+import { absentGlobals } from "../ir/realm-library/absent-globals.js";
 import { markLibrarySource } from "../ir/realm-library/program-parts.js";
 
 export interface RealmLibrarySupply {
@@ -26,8 +27,11 @@ export function demandedLibraries(
   dynamicCodeTexts: readonly string[],
 ): readonly RealmLibrarySupply[] {
   const texts = dynamicCodeTexts.map((text) => ts.createSourceFile("code.js", text, ts.ScriptTarget.Latest, true));
+  const absent = absentGlobals([...sourceFiles, ...texts]);
   return supplies.filter(({ library }) =>
-    sourceFiles.some((source) => namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library)),
+    sourceFiles.some((source) =>
+      namesLibrary(checker, source, source === entryFile ? texts : [], scriptGoal, library, absent),
+    ),
   );
 }
 
