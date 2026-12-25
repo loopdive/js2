@@ -55,6 +55,12 @@ for (var i = 0; i < others.length; i++) { both(others[i]); both(make(0)); }
 for (var i = 0; i < 4; i++) { var o = new (makers[3])(i); put(o.run(1)); o.n += 2; put(o.n); o.n++; put(o.run(o.n)); }`,
   ],
   [
+    "objects that are no records, and have records as prototypes",
+    `for (var i = 0; i < 6; i++) { var o = { c: i }; Object.setPrototypeOf(o, make(i % 3)); both(o); var list = [i]; Object.setPrototypeOf(list, make(i % 3)); both(list); }
+var chain = AB; for (var i = 0; i < 7; i++) { chain = (function (Up) { function L() { Up.call(this); this.l = 1; } L.prototype = Object.create(Up.prototype); return L; })(chain); makers.push(chain); }
+for (var i = 3; i < 10; i++) { both(make(i)); var o = {}; Object.setPrototypeOf(o, make(i)); both(o); }`,
+  ],
+  [
     "arrays are pushed and popped beside records",
     `make(0); var list = []; for (var i = 0; i < 5; i++) { list.push(make(i % 3)); put(list.length); } both(list.pop()); both(list[1]); put(list.length);`,
   ],

@@ -39,6 +39,7 @@ answer where they hold the key in the same slot, as TypeScript's nodes do with `
 - The pass runs last: the passes before it find their reads by the call of the fused read, and profiled sites stay as they
   are.
 - An object that is no record goes to a copy of the general read without the test for a record, so it is tested once.
+  The copy makes ordinary objects of the prototypes whose tables it reads, as the general read does.
 - A key the record lacks goes straight to the prototype: the general Get would search the shape a second time.
 - `literalOperands` holds what three modules worked out by hand: the literal key of an operand.
 - Reused: `readBody` and `hashedKey` of `wide-record-access.ts`, `literalPropertyKey`, `projectionRewriter`, `guardLiveRecord`.
