@@ -92,7 +92,7 @@ export function prefixOf(
 export class HeldResources {
   readonly #byKey = new Map<PhysicalResourceKey, PhysicalReservation>();
   readonly #digests = new Map<PhysicalReservation, string | undefined>();
-  readonly #carried = new Set<unknown>();
+  readonly #settled = new Set<unknown>();
 
   add(token: PhysicalReservation, digest: string | undefined): void {
     this.#byKey.set(token.key, token);
@@ -132,26 +132,23 @@ export class HeldResources {
     throw new Error(`image lacks ${key}`);
   }
 
-  /** The content of a held resource has to be the library's, whose module is the one that carries it. */
-  assertContent(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): void {
-    if (this.has(token) && contentDigest(content) !== this.#digests.get(token))
-      throw new Error(`image holds another body of ${token.key}`);
-  }
-
   /**
-   * (#9234) Whether the library carries this content, which was checked when the library was made. Then a program need
-   * not check it again or keep a copy to audit: that is left to the self-checks. Refuses another content.
+   * The content of a held resource has to be the library's, whose module is the one that carries it. (#9234) Answers
+   * whether that settles the fill: the content was checked when the library was made, so to check it again, and to keep a
+   * copy to audit, is left to the self-checks.
    */
-  carries(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): boolean {
-    if (preparedValidationEnabled() || !this.has(token)) return false;
-    this.assertContent(token, content);
-    this.#carried.add(token.object);
+  settles(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): boolean {
+    if (!this.has(token)) return false;
+    if (contentDigest(content) !== this.#digests.get(token))
+      throw new Error(`image holds another body of ${token.key}`);
+    if (preparedValidationEnabled()) return false;
+    this.#settled.add(token.object);
     return true;
   }
 
-  /** The records whose content {@link carries} answered for. */
-  carried(): ReadonlySet<unknown> {
-    return this.#carried;
+  /** The records whose content {@link settles} settled. */
+  settled(): ReadonlySet<unknown> {
+    return this.#settled;
   }
 }
 

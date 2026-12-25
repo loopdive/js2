@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { PhysicalModulePrefix } from "../src/wasm/physical/module-prefix.js";
@@ -54,7 +54,30 @@ function program(prefix = library()) {
   return { module, tx: new PhysicalModuleReservations(module, "gc", prefix) };
 }
 
-describe("a module on top of a library", () => {
+/** (#9234) Without the self-checks a program keeps no copy of what the library carries. The rest holds in both modes. */
+const MODES = [
+  ["with", true],
+  ["without", false],
+] as const;
+const useSelfChecks = (enabled: boolean) => {
+  beforeEach(() => setPreparedValidation(enabled));
+  afterEach(() => setPreparedValidation(true));
+};
+
+describe.each(MODES)("a module on top of a library, %s self-checks", (_, selfChecks) => {
+  useSelfChecks(selfChecks);
+
+  it("counts and keeps what fills of both kinds stored", () => {
+    const { module, tx } = program();
+    const shared = reserveShared(tx, "");
+    tx.freezeReservations();
+    tx.fillOwnedFunction(shared.one, { locals: [{ name: "a", type: F64 }], body: constant(1) });
+    tx.fillGlobal(shared.count, constant(0));
+    tx.assertCompletedReservation(shared.one);
+    expect(module.functions[0]!.body).toHaveLength(1);
+    expect(tx.seal()).toMatchObject({ completedFunctions: 1, completedGlobals: 1 });
+  });
+
   it("keeps the library's places and appends its own", () => {
     const { module, tx } = program();
     const shared = reserveShared(tx, "2");
@@ -118,7 +141,9 @@ describe("a module on top of a library", () => {
   });
 });
 
-describe("what a library lacks or holds differently", () => {
+describe.each(MODES)("what a library lacks or holds differently, %s self-checks", (_, selfChecks) => {
+  useSelfChecks(selfChecks);
+
   it("refuses a missing resource of the runtime by its key", () => {
     expect(() => program().tx.reserveFunction("two", "two", toNumber)).toThrow("image lacks two");
     expect(() => program().tx.reserveType("two", pair("two"))).toThrow("image lacks two");
@@ -177,39 +202,6 @@ describe("what a library lacks or holds differently", () => {
     expect(() => tx.fillFunction(shared.one, { locals: [{ name: "a", type: F64 }], body })).toThrow(
       "image holds another body of one",
     );
-  });
-
-  // (#9234) Without the self-checks a program keeps no copy of what the library carries. The refusals stay.
-  it("compares and fills once also without the self-checks", () => {
-    setPreparedValidation(false);
-    try {
-      const { module, tx } = program();
-      const shared = reserveShared(tx, "");
-      tx.freezeReservations();
-      fillShared(tx, shared);
-      expect(module.functions[0]!.body).toEqual(constant(1));
-      expect(() => tx.fillGlobal(shared.count, constant(0))).toThrow("duplicate global fill count");
-      const fills = [
-        (tx, s) => tx.fillFunction(s.one, { locals: [{ name: "a", type: F64 }], body: constant(2) }),
-        (tx, s) => tx.fillOwnedFunction(s.one, { locals: [], body: constant(1) }),
-        (tx, s) => tx.fillGlobal(s.count, constant(-0)),
-      ] satisfies ((tx: PhysicalModuleReservations, s: ReturnType<typeof reserveShared>) => void)[];
-      for (const fill of fills) {
-        const other = program().tx;
-        const held = reserveShared(other, "");
-        other.freezeReservations();
-        expect(() => fill(other, held)).toThrow("image holds another body of");
-        expect(other.state).toBe("failed");
-      }
-      const again = program().tx;
-      const { one } = reserveShared(again, "");
-      again.freezeReservations();
-      const once = () => again.fillFunction(one, { locals: [{ name: "a", type: F64 }], body: constant(1) });
-      once();
-      expect(once).toThrow("duplicate function fill one");
-    } finally {
-      setPreparedValidation(true);
-    }
   });
 
   it("reserves and fills each held resource once", () => {

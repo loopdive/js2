@@ -27,8 +27,8 @@ library's module carries that content and was checked when it was made.
 
 | Part | Where |
 |---|---|
-| `HeldResources.carries`: refuses another content, and answers whether the comparison is enough | `src/wasm/physical/module-prefix.ts` |
-| The three fills stop after it, and the seal does not walk carried functions | `src/wasm/physical/module-reservations.ts`, `validate-module.ts` |
+| `HeldResources.settles`: refuses another content, and answers whether the comparison is enough | `src/wasm/physical/module-prefix.ts` |
+| The three fills stop after it, and the seal does not walk settled functions | `src/wasm/physical/module-reservations.ts`, `validate-module.ts` |
 | The plan of the source closures is made again for comparison only with the self-checks | `requireNativeSourceClosureTypes` in `src/backend/wasmgc/resources/native-source-closures.ts` |
 
 With `JS2WASM_VALIDATE_PREPARED=1`, which the unit tests use, everything is done as before.
@@ -53,7 +53,7 @@ byte-identical to main's.
 - [x] Same modules as main, for programs on a library and for ordinary programs
 - [x] Without the self-checks another content and a second fill are still refused
       (`tests/issue-8710-module-prefix.test.ts`, `tests/issue-8635-program-on-compiled-library.test.ts`)
-- [x] Code quality: one question (`carries`) for all three fills, one "already filled" check
+- [x] Code quality: one comparison (`settles`) in each of the three fills, one "already filled" check
 
 ## What is left
 
