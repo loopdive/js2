@@ -1,10 +1,11 @@
 ---
 id: 7335
 title: "IR: standalone dynamic module storage for script vars (lever D), slice 1: `var o = {}`"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -340,3 +341,7 @@ at `aae9eda0b2`, which includes #7288. Same 2,000-file sample.
   longer differs, since #7288 handles it on both sides.
 - **Pass/fail:** `runTest262File` passes all 9 on base and on head.
   **0 regressions.**
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a553bf6846` (2026-11-15).

@@ -29,14 +29,14 @@ r.push(new Temporal.PlainDate(2024, 2, 29).toPlainMonthDay().toString({ calendar
 var out = r.join();`;
 
 /**
- * Not taken from the library: the js-temporal polyfill 0.5.1 gives the same, but for two calls. It has arithmetic for `with`
- * in the calendar gregory, which this library refuses, and its toLocaleString uses Intl.
+ * Not taken from the library: the js-temporal polyfill 0.5.1 gives the same, but its toLocaleString
+ * uses Intl.
  */
 const ANSWER =
   "02-29,05-06,RangeError,RangeError,TypeError,RangeError,04-19,RangeError,02-29,02-28,RangeError,02-29," +
   "TypeError,TypeError,RangeError,RangeError,02-29,1972-05-06[u-ca=iso8601],05-06,2024-05-06[u-ca=gregory]," +
   "02-28,RangeError,RangeError,RangeError,RangeError,TypeError,iso8601,M02,29,,,gregory," +
-  "RangeError,2024-05-06[u-ca=gregory],2024-05-06,1972-02-29[!u-ca=iso8601],02-29,2024-05-06[u-ca=gregory],02-01,12-29," +
+  "1972-05-01[u-ca=gregory],2024-05-06[u-ca=gregory],2024-05-06,1972-02-29[!u-ca=iso8601],02-29,2024-05-06[u-ca=gregory],02-01,12-29," +
   "02-28,RangeError,TypeError,TypeError,true,false,false,false,TypeError,2023-02-28,2024-02-29,TypeError," +
   "TypeError,1972-02-29[u-ca=iso8601],2024-02,RangeError,12:14:00";
 

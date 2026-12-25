@@ -1,10 +1,11 @@
 ---
 id: 5138
 title: "ES2015 standalone: typedarray conformance wave 1"
-status: in-review
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-29
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -461,3 +462,7 @@ property makes it undefined").
 - **#1523 / #4238** — $262 host object / QuickJS eval seam (why detach tests
   need the artifact locally).
 - **#5139** — sibling wave-1 issue (class work package), same program.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `37dd4d850c` (2026-08-29); the test262 file it names passes in the standalone baseline of 2026-12-25.
