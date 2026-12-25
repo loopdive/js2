@@ -439,8 +439,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
-  // (#9545) Call(setter, this, value) alike.
-  "js.object.call-setter": declaration("js.object.call-setter", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9545) Makes a string what `RegExp.input` answers until the next match.
+  "js.object.set-regexp-input": declaration("js.object.set-regexp-input", [EXTERNAL], [EXTERNAL]),
   // (#7727) IsExtensible and PreventExtensions of an ordinary or function object; SetIntegrityLevel and
   // TestIntegrityLevel, frozen when the i32 is 1, sealed when 0 (`object-static-bodies.ts`).
   "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
@@ -658,6 +658,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
+  // (#8903) Whether every code unit of a string is below a limit.
+  "js.object.string-normalized-below": declaration("js.object.string-normalized-below", [EXTERNAL, I32], [BOOLEAN]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
   // (#8920) The environment's time (`host-time.ts`).

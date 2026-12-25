@@ -35,6 +35,10 @@ export const REGEXP_LEGACY_SETTABLE: readonly string[] = REGEXP_LEGACY_PARTS.fla
   part === "input" ? names : [],
 );
 export const regexpLegacyId = (half: "get" | "set", name: string): string => `%${half} RegExp.${name}%`;
+/** (#9545) The setters: the program converts the value, so they run there (`program-accessors.ts`). */
+export const REGEXP_INPUT_SETTER_IDS: readonly string[] = REGEXP_LEGACY_SETTABLE.map((name) =>
+  regexpLegacyId("set", name),
+);
 const ACCESSORS = [...REGEXP_LEGACY_NAMES].map((name) => ({
   name,
   get: regexpLegacyId("get", name),
@@ -47,6 +51,6 @@ export const REGEXP_LEGACY_ROWS: readonly NativeRealmIntrinsic[] = ACCESSORS.fla
   accessorFunction("get", get, name, `RegExp.${name}`, ["GetLegacyRegExpStaticProperty"], "native"),
   ...(set === undefined
     ? []
-    : [accessorFunction("set", set, name, `RegExp.${name}`, ["SetLegacyRegExpStaticProperty"], "native")]),
+    : [accessorFunction("set", set, name, `RegExp.${name}`, ["SetLegacyRegExpStaticProperty"])]),
 ]);
 export const REGEXP_LEGACY_STATIC_IDS: readonly string[] = REGEXP_LEGACY_ROWS.map(({ id }) => id);

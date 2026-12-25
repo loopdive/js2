@@ -36,13 +36,11 @@ import type {
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 
-/** The parts of the last match whose accessors a realm of `intrinsics` holds, each with the ids of its functions. */
+/** The parts of the last match whose accessors a realm of `intrinsics` holds, each with the ids of its getters. */
 const heldParts = (intrinsics: readonly string[]) =>
   REGEXP_LEGACY_PARTS.flatMap(([names, part]) => {
-    const held = (half: "get" | "set") =>
-      names.map((name) => regexpLegacyId(half, name)).filter((id) => intrinsics.includes(id));
-    const [getters, setters] = [held("get"), held("set")];
-    return getters.length + setters.length === 0 ? [] : [{ name: names[0]!, part, getters, setters }];
+    const getters = names.map((name) => regexpLegacyId("get", name)).filter((id) => intrinsics.includes(id));
+    return getters.length === 0 ? [] : [{ name: names[0]!, part, getters }];
   });
 
 export type NativeRealmRegExpLegacy = NonNullable<ReturnType<typeof reserveNativeRealmRegExpLegacy>>;
@@ -54,9 +52,10 @@ export function reserveNativeRealmRegExpLegacy(
   intrinsics: readonly string[],
   layout: NativeStringLayout,
   matches: { readonly carrier: TypeReservation; readonly words: TypeReservation } | undefined,
+  setsInput: boolean,
 ) {
   const parts = heldParts(intrinsics);
-  if (parts.length === 0) return undefined;
+  if (parts.length === 0 && !setsInput) return undefined;
   const global = (name: string, type: ValType) =>
     tx.reserveGlobal(`${key}:${name}`, `__regexp_last_${name}`, type, true);
   const nullable = (typeIdx: number) => ({ kind: "ref_null", typeIdx }) as const;
@@ -68,20 +67,15 @@ export function reserveNativeRealmRegExpLegacy(
     start: global("start", I32),
     slice: tx.reserveFunction(`${key}:part`, "__regexp_last_part", { params: [I32, I32], results: [EXT] }),
   };
-  const accessors = parts.map(({ name, part, getters, setters }) => ({
+  const accessors = parts.map(({ name, part, getters }) => ({
     part,
     getters,
-    setters,
     get: tx.reserveFunction(`${key}:get:${name}`, `__realm_regexp_last_${name}`, { params: [EXT], results: [EXT] }),
-    ...(setters.length === 0
-      ? {}
-      : {
-          set: tx.reserveFunction(`${key}:set:${name}`, `__realm_regexp_set_${name}`, {
-            params: [EXT, EXT],
-            results: [EXT],
-          }),
-        }),
   }));
+
+  const setInput = setsInput
+    ? tx.reserveFunction(`${key}:set-input`, "__realm_regexp_set_input", { params: [EXT], results: [EXT] })
+    : undefined;
 
   const lastMatch = (from: NonNullable<typeof match>): RegExpLastMatch => ({
     matcher: tx.physicalIndex(from.matcher),
@@ -119,47 +113,42 @@ export function reserveNativeRealmRegExpLegacy(
     tx.fillGlobal(input, [{ op: "object.null", type: layout.anyStrTypeIdx }]);
     const answer = answers(kernel.text(""), search);
     const { singleton } = kernel.entries.find(({ id }) => id === REGEXP_ID)!;
-    /** The accessors are %RegExp%'s own: a subclass is a TypeError like any other receiver. */
-    const ofRegExp = (body: readonly NeutralInstr[]) => ({
-      locals: [],
-      body: [
-        localGet(0),
-        globalGet(singleton),
-        { op: "value.from_object" },
-        { op: "call", funcIdx: kernel.sameValue },
-        { op: "i32.eqz" },
-        ifEmpty(builtinFailure(kernel)),
-        ...body,
-      ] satisfies NeutralInstr[],
-    });
-    for (const { part, get, set } of accessors) {
-      tx.fillFunction(get, ofRegExp(answer(part)));
-      if (set)
-        tx.fillFunction(
-          set,
-          ofRegExp([...setLegacyInput(tx.physicalIndex(input), layout.anyStrTypeIdx), ...builtinUndefined(kernel)]),
-        );
-    }
+    for (const { part, get } of accessors)
+      tx.fillFunction(get, {
+        locals: [],
+        // The accessors are %RegExp%'s own: a subclass is a TypeError like any other receiver.
+        body: [
+          localGet(0),
+          globalGet(singleton),
+          { op: "value.from_object" },
+          { op: "call", funcIdx: kernel.sameValue },
+          { op: "i32.eqz" },
+          ifEmpty(builtinFailure(kernel)),
+          ...answer(part),
+        ],
+      });
+    if (setInput)
+      tx.fillFunction(setInput, {
+        locals: [],
+        body: [...setLegacyInput(tx.physicalIndex(input), layout.anyStrTypeIdx), ...builtinUndefined(kernel)],
+      });
   }
 
   return Object.freeze({
     algorithms: Object.freeze(
-      Object.fromEntries(
-        accessors.flatMap(({ getters, setters, get, set }) => [
-          ...getters.map((id) => [id, get] as const),
-          ...(set ? setters.map((id) => [id, set] as const) : []),
-        ]),
-      ),
+      Object.fromEntries(accessors.flatMap(({ getters, get }) => getters.map((id) => [id, get] as const))),
     ),
     functions: Object.freeze([
       ...(match ? [match.slice] : []),
-      ...accessors.flatMap(({ get, set }) => (set ? [get, set] : [get])),
+      ...accessors.map(({ get }) => get),
+      ...(setInput ? [setInput] : []),
     ]),
     globals: Object.freeze([input, ...(match ? [match.matcher, match.subject, match.start] : [])]),
     /** Where the realm matches: what makes a match the last one ({@link recordRegExpMatch}); fill phase only. */
     ...(match && {
       record: (found: RegExpMatchLocals) => recordRegExpMatch(lastMatch(match), layout.anyStrTypeIdx, found),
     }),
+    ...(setInput && { setInput }),
     fill,
   });
 }

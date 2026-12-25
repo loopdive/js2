@@ -98,6 +98,34 @@ describe("#9545 — after a match, as in node", () => {
         step(`/(b)(c)/.exec("abcd"); out += RegExp["$&"] + RegExp["$+"] + RegExp["$\`"] + RegExp["$'"] + RegExp.$_`),
         step(`RegExp.input = "mine"; out += RegExp.$_ + RegExp.lastMatch; RegExp.$_ = "two"`),
         step(`RegExp.input = "mine"; /b/.exec("abc")`),
+        step(`RegExp.input = 5; out += typeof RegExp.input; RegExp.$_ = null`),
+        step(`RegExp.input = { toString: function () { return "made"; } }`),
+        step(`var K = RegExp; K.input = 5`),
+        step(`/x/.constructor.input = 7`),
+        step(`out += Reflect.set(RegExp, "input", 8)`),
+        step(`try { RegExp.input = Symbol("x"); } catch (e) { out += e instanceof TypeError; }`),
+      ),
+    SLOW,
+  );
+  it(
+    "RegExp reached by another way, and an `input` that is not RegExp's",
+    () =>
+      agrees(
+        step(`var { $1, lastMatch: m, ["leftContext"]: l } = RegExp; out += $1 + m + l`),
+        step(`var { lastMatch: { get: g } } = Object.getOwnPropertyDescriptors(RegExp); out += g.call(RegExp)`),
+        step(`var r = /(b)/; r.exec("abc"); out += r.constructor.$1`),
+        step(`var o = { input: "abc" }; o.input = 3; out += o.input + /(b)/.exec("abc").input`),
+      ),
+    SLOW,
+  );
+  it(
+    "a program that stores a number and has no function of its own",
+    () =>
+      agreesWithNode(
+        `RegExp.input = 5; var out = RegExp.$_ + typeof RegExp.input;`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
       ),
     SLOW,
   );

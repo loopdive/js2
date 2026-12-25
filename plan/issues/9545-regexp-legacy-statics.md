@@ -39,25 +39,33 @@ Specification: the proposal "Legacy RegExp features" (stage 3), which the test26
   `regExpSearchCall` in `regexp-shared-instrs.ts`.
 - **Accessors** in `src/backend/wasmgc/resources/native-realm-regexp-legacy.ts` with the bodies of
   `src/runtime/wasmgc/values/regexp-legacy-bodies.ts`: a receiver other than %RegExp% is a TypeError.
-- **`RegExp.input = value`** stores a String until the next match. ToString runs in the IR
-  (`src/ir/program/regexp-legacy-statics.ts`), since a conversion can call the program.
+- **`RegExp.input = value`** stores a String until the next match. ToString can call the program, so the setters run in
+  its caller of built-ins, as `program-accessors.ts` already has it for other setters
+  (`src/ir/program/regexp-legacy-statics.ts`).
+- **Who holds the accessors:** `input` is a common name. A program that cannot reach %RegExp% itself (it has literals
+  only, no `RegExp`, no `constructor`, no computed key) holds none and records nothing.
 
 Acceptance criteria: the 24 files pass; the `testIntl.js` files pass this point; programs without these names keep their
 bytes; no second search and no second table of names.
 
 ## Result
 
-- 106 test262 files on the Prepared path (2026-12-25, main 552b9ba5a with PR 9381's libraries): 100 pass, among them 20
-  of the 24 accessor files and all sampled `testIntl.js` files but two, which stop at `toLocaleString` later on.
-- Open: three files of `legacy-accessors/index` build the name (`"$" + i`). A key the program computes still ends the
-  program with a clear reason where no accessor of that name is held; holding all of them wherever a key is computed
-  would add them to programs that never read them. The fourth, `index/this-cross-realm-constructor.js`, does the same.
-- The 805 programs of `scripts/prepared-byte-identity.mts` keep their bytes. A program that spells `.input` and has a
-  RegExp made at run time grows by 65 to 99 bytes.
+- 106 test262 files on the Prepared path (2026-12-25, main 552b9ba5a with PR 9381's libraries, before the last merge of
+  main): 100 pass, among them 20 of the 24 accessor files and all sampled `testIntl.js` files but two, which stop at
+  `toLocaleString` later on.
+- Open: the four files of `legacy-accessors/index` build the name (`"$" + i`). A key the program computes still ends the
+  program with a clear reason where no accessor of that name is held.
+- Open: js2's own library code matches with the same matcher, so `new URL(…)` between a match and a read of `RegExp.$1`
+  changes the answer. In an engine whose URL is native it does not.
+- The 805 programs of `scripts/prepared-byte-identity.mts` keep the bytes they have on the merged main.
+- Size against that main: a program with RegExp literals only that reads some `.input` shrinks by 1.2 KB (the accessors
+  are gone); with `new RegExp(…)` it grows by 421 bytes (113,425 to 113,846).
 - Speed with `.input` spelled (medians of 7, two runs each on main and here): 1,000,000 `test` 81 to 101 ms and 90 to
   100 ms; 300,000 `exec` 67 to 70 ms and 57 to 69 ms; 200,000 `split` 44 to 54 ms and 44 to 57 ms. No difference
   beyond the noise.
-- Where V8 leaves the proposal, the proposal is followed: another receiver than %RegExp% is a TypeError.
-- `reserveKernelRegExp` moved out of `native-realm.ts` (over 1,500 lines) into `native-realm-regexps.ts`.
+- Where V8 leaves the proposal, the proposal is followed: another receiver than %RegExp% is a TypeError, and the parts
+  have no setter.
+- Simplified: one table of names instead of two; the call of the matcher exists once; main's rung that ended the program
+  at `RegExp.$1` (#9215) is gone; `reserveKernelRegExp` moved out of `native-realm.ts` into `native-realm-regexps.ts`.
 
 Tests: `tests/issue-9545-regexp-legacy-statics.test.ts`.

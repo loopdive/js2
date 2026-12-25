@@ -19,7 +19,6 @@ import {
   localSlotTable,
   localTee as tee,
   objectAs,
-  objectIs,
 } from "./emit-idioms.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import { regExpSearchCall, regExpSlotCount, type RegExpSearchOperands } from "./regexp-shared-instrs.js";
@@ -199,14 +198,9 @@ export const storedInput = (global: number, otherwise: readonly NeutralInstr[]):
   },
 ];
 
-/** Stores parameter 1 as `RegExp.input`; ToString of a value that is no string is the program's, so one aborts. */
+/** Stores the string in parameter 0 as `RegExp.input`. */
 export const setLegacyInput = (input: number, anyString: number): NeutralInstr[] => [
-  get(1),
-  { op: "value.to_object" },
-  objectIs(anyString),
-  { op: "i32.eqz" },
-  when([{ op: "unreachable" }]),
-  get(1),
+  get(0),
   { op: "value.to_object" },
   objectAs(anyString),
   globalSet(input),

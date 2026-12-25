@@ -17,6 +17,7 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
+import type { NativeRealmRegExpLegacy } from "./native-realm-regexp-legacy.js";
 import {
   ownRegExpMethodBody,
   ownRegExpProtocol,
@@ -42,6 +43,7 @@ import {
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../../shared/contracts/ascii-word-entry.js";
+import { throwTypeError } from "../../../runtime/contracts/realm-catalog-rows.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
@@ -249,6 +251,7 @@ export interface NativeSourceObjectDependencies
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
   readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
+  readonly regexpLegacy?: NativeRealmRegExpLegacy;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
@@ -605,6 +608,9 @@ const ROWS = {
   "js.object.shared-regexp": {
     binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
     literals: ["lastIndex"],
+  },
+  "js.object.set-regexp-input": {
+    binds: ({ regexpLegacy }) => regexpLegacy?.setInput ?? fail("missing RegExp.input"),
   },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
   // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
@@ -984,7 +990,6 @@ const ROWS = {
   },
   ...descriptorReaders(objectStaticOperands),
   "js.object.call-getter": { binds: ({ kernel }) => kernel.functions.method0 },
-  "js.object.call-setter": { binds: ({ kernel }) => kernel.functions.method1 },
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.set-integrity": {
@@ -1026,8 +1031,7 @@ const ROWS = {
       const value = (id: string): readonly NeutralInstr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
-        // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
-        // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
+        // (#9214) The other bootstrap entry, %ThrowTypeError%, is a value of every realm.
         const held =
           id === FUNCTION_PROTOTYPE_ID
             ? intrinsics.some(
@@ -1035,7 +1039,7 @@ const ROWS = {
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : kernel.entries.some((entry) => entry.id === id);
+            : id === throwTypeError || kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return object && readBuiltinRealmGlobal(d, object.global);

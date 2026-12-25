@@ -46,10 +46,7 @@ export interface BuiltinFunctionEntryOperands {
    * family member's holder is in its family's property lists.
    */
   readonly behavior: "function-prototype" | "throw-type-error" | "object-prototype-method" | "native";
-  /**
-   * (#7739) The algorithm `(this, ...parameters) -> value` that the family's resource supplies for a `native` accessor
-   * function: a getter's or (#9545) a setter's.
-   */
+  /** (#7739) A `native` member's algorithm `(this) -> value` that its family's resource supplies (a getter). */
   readonly supplied?: FuncHandle;
   /** `object-prototype`, `function-prototype`, or (#7354 G1) an earlier entry's id. */
   readonly prototype: string;
@@ -622,25 +619,16 @@ export function buildBuiltinFunctionLiftedDefinition(
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
  * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
- * (#7739) its family supplies the algorithm. (#8758) %Object.prototype.valueOf% answers
+ * (#7739) its family supplies the algorithm, which takes the receiver alone. (#8758) %Object.prototype.valueOf% answers
  * an ordinary object with itself: the realm's own ToPrimitive (an array's length) calls it on one.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  {
-    id,
-    behavior,
-    supplied,
-    initialLength,
-  }: Pick<BuiltinFunctionEntryOperands, "id" | "behavior" | "supplied" | "initialLength">,
+  { id, behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "id" | "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: NeutralInstr[] =
     supplied !== undefined
-      ? [
-          get(0),
-          ...Array.from({ length: initialLength }, (_, index) => buildBuiltinFunctionArgument(d, 1, index)).flat(),
-          call(supplied),
-        ]
+      ? [get(0), call(supplied)]
       : behavior === "function-prototype"
         ? builtinUndefined(d)
         : behavior === "throw-type-error"

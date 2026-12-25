@@ -47,21 +47,22 @@ export function reserveRealmRegExps(
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
       })
     : undefined;
-  const matches = Object.values(regexpUses).includes(true);
+  const matching = regexpLiterals && words && Object.values(regexpUses).includes(true) ? regexpLiterals : undefined;
   const regexpLegacy = reserveNativeRealmRegExpLegacy(
     tx,
     key + ":regexp-legacy",
     intrinsics,
     flatten.stringPack.layout,
-    regexpLiterals && words && matches ? { carrier: regexpLiterals.carrier, words } : undefined,
+    matching && words && { carrier: matching.carrier, words },
+    features.includes("js.object.set-regexp-input"),
   );
   const regexpMatch =
-    regexp && regexpLiterals && words && matches
+    regexp && matching && words
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
           regexp,
-          regexpLiterals,
+          matching,
           words,
           flatten,
           regexpUses,
