@@ -153,9 +153,16 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
-    this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
+    this.flow.store(this.flow.builtIns.globalObject(this.flow.at), name, value);
     this.flow.outside.handOut(value);
+    this.changeGlobal(name);
+  }
+
+  /** The file stores in the global `name`, or deletes it. */
+  changeGlobal(name: string): void {
+    if (this.#globalWrites.has(name)) return;
     this.#globalWrites.add(name);
+    this.flow.growth.count++;
   }
 
   /**
@@ -163,14 +170,16 @@ export class Names {
    * and creates no such global either, a read throws, unless the global object inherits it from `Object.prototype`.
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
-    const { flow } = this;
-    if (!this.isCompiled || symbol !== undefined) {
-      return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
-    }
-    return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
+    const { outside, builtIns } = this.flow;
+    const above = join(outside.anyObject, builtIns.prototype("Object"));
+    const inherited = this.flow.stored(above, at.text, at, builtIns.globalObject(at));
+    if (this.isCompiled && symbol === undefined) return inherited;
+    return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
   }
 
-  isGlobalWritten = (name: string): boolean => this.#globalWrites.has(name);
+  isGlobalWritten(name: string): boolean {
+    return this.#globalWrites.has(name) || this.flow.outside.mayChangeGlobal(name);
+  }
 
   #cell(symbol: ts.Symbol): Cell {
     const key = this.#key(symbol);

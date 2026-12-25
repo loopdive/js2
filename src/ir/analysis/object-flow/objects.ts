@@ -64,7 +64,7 @@ const spells = (key: Key, name: string): boolean =>
 export type Accessor = "get" | "set";
 
 /** How a property is read or written: `run` calls the accessors found on the way. */
-type Run = (accessor: Known) => Known;
+export type Run = (accessor: Known) => Known;
 
 /** The arguments of a call: those with a known position, and the rest behind a spread. */
 export interface Arguments {
@@ -113,6 +113,7 @@ export interface Progress {
   readonly growth: Growth;
   readonly clock: Clock;
   readonly audit?: Audit;
+  readonly outside: { readonly builtIns?: AbstractObject };
 }
 
 /** Where an object comes from. */
@@ -195,6 +196,10 @@ export class AbstractObject {
     if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     if (typeof key === "string") this.#properties.add(key, value);
     else (key === INDEX ? this.elements : this.#others).add(value);
+    this.runSetters(key, run);
+  }
+
+  runSetters(key: Key, run: Run): void {
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
   }
 
@@ -370,12 +375,13 @@ export class AbstractObject {
     found.add(this.#others);
     if (isIndex(key)) found.add(this.elements);
     if (key === ANY) found.add(this.shape.unspelled?.() ?? NONE);
-    this.#anyHandedOut?.read(key, run, found, NONE, seen);
+    const others = this.isBuiltIn ? this.progress.outside.builtIns : this.#anyHandedOut;
+    others?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) {
       found.add(inherent);
-      return;
+      if (!this.isRemoved(key as string) && !others?.isRemoved(key as string)) return;
     }
     const above = objectsOf(this.prototypes);
     for (const prototype of above) prototype.read(key, run, found, absent, seen);
@@ -388,6 +394,15 @@ export class AbstractObject {
   get hasSetPrototype(): boolean {
     return (
       this.prototypes.open !== undefined || [...this.chain()].some(({ origin: { at } }) => at === "Object.prototype")
+    );
+  }
+
+  /** What a read of `name` can find that the file stored, and not the language. */
+  added(name: string): Known {
+    const { builtIns } = this.progress.outside;
+    const places = [...this.chain()].flatMap((each) => (each.isBuiltIn && builtIns ? [each, builtIns] : [each]));
+    return join(
+      ...places.flatMap((each) => [...each.#held(name), each.#others, ...each.#found(each.#accessors.get, name)]),
     );
   }
 

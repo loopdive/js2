@@ -141,6 +141,16 @@ export class Outside {
     return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
   }
 
+  /** (#9417) An open value can be an object of the language, too. An audit reports what happens to those itself. */
+  get builtIns(): AbstractObject | undefined {
+    return this.flow.audit ? undefined : this.#anyHandedOut;
+  }
+
+  /** (#9417) Whether an open value that got the property `name`, or lost it, can have been the global object. */
+  mayChangeGlobal(name: string): boolean {
+    return this.builtIns !== undefined && (this.builtIns.offers(name) || this.builtIns.isRemoved(name));
+  }
+
   /** What a property of an unknown object can be because the file has stored it in an object that others have. */
   sharedUnder(key: Key): Known {
     const keys = [...this.#shared.keys()].filter(
