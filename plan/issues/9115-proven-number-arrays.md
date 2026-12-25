@@ -1,9 +1,10 @@
 ---
 id: 9115
 title: "Arrays that hold only numbers become Wasm arrays of f64, also in fields, parameters and captured variables"
-status: in-review
+status: done
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
