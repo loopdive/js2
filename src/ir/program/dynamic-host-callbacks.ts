@@ -7,7 +7,7 @@
 import { PROMISE_STATE, TRACK_REJECTIONS_ENTRY } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, callbackCall, realmCall, setElement, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, callbackCall, realmRecord, setElement } from "./dynamic-realm-calls.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanOf, nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -40,12 +40,8 @@ export function callHostFunction(
 
 /** The watcher's record, whose one element is the function. */
 function watcherRecord(b: ObjectStaticBuilders, record: IrValueId): IrInstr[] {
-  const [none, initial] = [b.fresh(), b.fresh()];
-  return [
-    nullConst(none),
-    ...vectorOf(b, [none], initial),
-    realmCall("js.object.rejection-watcher", [initial], record),
-  ];
+  const none = b.fresh();
+  return [nullConst(none), ...realmRecord(b, "js.object.rejection-watcher", [none], record)];
 }
 
 /** The legalized `__js2wasm_track_rejections(watcher)`; it answers undefined. A program without promises rejects none. */

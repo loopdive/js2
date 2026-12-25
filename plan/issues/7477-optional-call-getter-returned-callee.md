@@ -1,10 +1,11 @@
 ---
 id: 7477
 title: "A callee returned by a getter: `o?.g?.()` never runs the getter, `o.g()` calls with the wrong `this` (legacy)"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -50,3 +51,7 @@ o?.g?.(); // node: true (getter runs once, the result is called with this === o)
   the optional `o?.g?.()` are fixed together: the callee is read through the
   existing accessor read and called with `this === o`. The optional form then
   reuses `compileOptionalPropertyValueCall`. No new call path is added.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7477.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the work is on main with PR 7437 (`fcecdf4ef0`, 2026-11-27).

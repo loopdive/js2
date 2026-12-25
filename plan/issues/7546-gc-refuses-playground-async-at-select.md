@@ -1,10 +1,11 @@
 ---
 id: 7546
 title: "The JS target refuses the playground `js/async.ts` owners at select, while standalone claims them"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: low
 horizon: s
 feasibility: medium
@@ -42,3 +43,7 @@ compiles these owners through legacy. The `call-graph-closure` refusals follow f
 - gc claims the same owners as standalone for this file, or each remaining gc refusal names a JS-environment
   capability that standalone genuinely lacks.
 - Measure after #7533 lands; that PR does not change these outcomes (no playground file reaches its guard).
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

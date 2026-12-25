@@ -1,10 +1,11 @@
 ---
 id: 7404
 title: "Legacy: `c ? n : 0` over a script var later set to a string gives NaN instead of the string"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -62,3 +63,7 @@ result is returned.
   instead of f64.
 - **Test:** pin the repro on gc, standalone and wasi, plus the
   `var r = c ? n : 0` form.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7404.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

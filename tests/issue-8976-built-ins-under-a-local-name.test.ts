@@ -75,7 +75,7 @@ var out = [maps, wrapped, [...map].join(), map.size, new SafeSet([1, 1]).size, m
 it.each([
   [
     "a class extends a built-in under another name",
-    `const held = [Map]; const M = held[0]; class Heir extends M {} var out = String(new Heir().size);`,
+    `const held = { mine: Map }; const M = held.mine; class Heir extends M {} var out = String(new Heir().size);`,
     "super() of a realm built-in constructor no class names as its heritage",
   ],
   [

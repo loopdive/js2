@@ -1,7 +1,9 @@
 ---
 id: 3875
 title: "Standalone: reflection routes disagree on built-in prototype properties — hasOwnProperty false and getOwnPropertyNames short while getOwnPropertyDescriptor is spec-exact"
-status: ready
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 created: 2026-07-31
 priority: high
 feasibility: medium
@@ -297,3 +299,7 @@ Structural, unrelated to reflection, not yet filed.
 - Functional behaviour unchanged (methods already work; do not regress them).
 - Twin-control per-row measurement of what actually flips, with all three
   denominators.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/3875.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`); the test262 file it names passes in the standalone baseline of 2026-12-25.

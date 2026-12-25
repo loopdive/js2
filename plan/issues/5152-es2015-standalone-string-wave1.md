@@ -1,10 +1,11 @@
 ---
 id: 5152
 title: "ES2015 standalone: string conformance wave 1"
-status: in-progress
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-09-20
+updated: 2026-12-25
 priority: high
 horizon: l
 feasibility: medium
@@ -2476,3 +2477,7 @@ the new normalize modules, generator, or fixtures. A read-only `git merge-tree`
 scan produced no textual conflict markers; no merge was performed here, and a
 normal hook-slot sync must still preserve both issue histories and revalidate
 the committed result.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `a9d4139493` (2026-08-29); 17 of the 17 test262 files it names pass in the standalone baseline of 2026-12-25.

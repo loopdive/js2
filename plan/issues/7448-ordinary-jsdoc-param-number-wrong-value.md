@@ -1,9 +1,10 @@
 ---
 id: 7448
 title: "Ordinary pipeline: a JSDoc `@param {number}` makes `x + 1` numeric for a string argument"
-status: in-progress
+status: done
+completed: 2026-12-25
 created: 2026-11-22
-updated: 2026-11-26
+updated: 2026-12-25
 priority: high
 horizon: s
 goal: core-semantics
@@ -206,3 +207,7 @@ Verification (2026-11-26, base `41f0654e8c`):
 
 Left out (unchanged on main and here): a call through a value (`var f = h; f()`), arrow and function
 expression callees, `new P()` reading the omitted field, `.call`/`.apply`, method calls.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `2a6a74f919` (2026-11-26).

@@ -1,10 +1,11 @@
 ---
 id: 6465
 title: "#6412's declaration/body agreement assertion turns 174 standalone `for-await-of` tests into compile errors"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-09-13
-updated: 2026-09-13
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -84,3 +85,7 @@ source.
   `--target standalone`.
 - A regression test that fails on the parent and passes with the fix, plus an
   anti-vacuity control (the shape #6412 originally repaired must stay fixed).
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 5955 (`a32dbb6dec`, 2026-09-17); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.
