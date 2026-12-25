@@ -17,7 +17,14 @@ import { furtherScript } from "./further-script.js";
 import { guessedTexts } from "./guessed-texts.js";
 import { asksForBuiltInEval, BUILT_IN_EVAL_CAPTURE, callReplacement, guardedEvalCall } from "./guarded-eval-call.js";
 import { inlinedText, type TextKind } from "./inlined-text.js";
-import { calleeIsUnshadowedGlobal, evalTextSite, isValidEvalSite, rejectsEvalSite } from "./literal-eval-site.js";
+import {
+  bindsNameAt,
+  calleeIsUnshadowedGlobal,
+  evalTextSite,
+  INVALID_TEXT,
+  isValidEvalSite,
+  rejectsEvalSite,
+} from "./literal-eval-site.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import {
   declaringRun,
@@ -26,6 +33,7 @@ import {
   parameterVars,
   textWithOwnNames,
 } from "./parameter-eval-vars.js";
+import { partlyKnownRun } from "./partly-known-text.js";
 import { heldText, suspendsCaller } from "./text-at-call.js";
 import { WRITTEN_NAME_PREFIX, WRITTEN_VALUE } from "./written-names.js";
 
@@ -35,7 +43,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   // The names the rewrite makes are no names of the program.
   if (!/eval|Function/.test(file.text) || file.text.includes(WRITTEN_NAME_PREFIX)) return edits;
   const holders = facts.isOnlyScript ? namesHoldingEval(file) : new Set<string>();
-  const rewrite = newRewrite(facts, holders);
+  const rewrite = newRewrite(file, facts, holders);
   const visit = (node: ts.Node): void => {
     const text = ts.isCallExpression(node) || ts.isNewExpression(node) ? writtenCall(node) : undefined;
     if (text === undefined) ts.forEachChild(node, visit);
@@ -51,7 +59,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
       return guardedEvalCall(call, inlined, rewrite.declaring.has(call));
     return inlined ?? functionThroughCall(call, facts.isBuiltin, make) ?? madeFunction(call);
   };
-  const make = (texts: readonly string[]) => functionOfTexts(texts, file, rewrite);
+  const make = (texts: readonly string[]) => functionOfTexts(texts, rewrite);
   const madeFunction = (call: ts.CallExpression | ts.NewExpression) =>
     facts.isOnlyScript ? convertedFunctionCall(call, facts.isBuiltin, make) : undefined;
   visit(file);
@@ -62,6 +70,7 @@ export function inlinedEvalEdits(file: ts.SourceFile, facts: InlineEvalFacts): r
   // Each function's fresh `var`s stand at the end of its body: nothing reads them before their eval.
   for (const [body, names] of rewrite.fresh) edits.push(insertion(body.end - 1, `\nvar ${[...names].join(", ")};`));
   edits.push(...parameterVarEdits(rewrite.inParameters));
+  for (const [{ pos }, names] of rewrite.late) edits.push(insertion(pos, `\nlet ${names.join(", ")};`));
   return edits;
 }
 
@@ -76,16 +85,17 @@ const inFieldInitializer = (call: ts.CallExpression): boolean =>
 function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewrite): string | undefined {
   const { facts } = rewrite;
   const callee = globalEvalCallee(call);
-  if (callee ? !calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier) : !isHeld) return undefined;
+  if (!isHeld && !(callee && calleeIsUnshadowedGlobal(call, "eval", callee.evalIdentifier))) return undefined;
   if (callee && !facts.mayReplaceEval && !facts.isBuiltin(callee.evalIdentifier)) return undefined;
+  // What the held eval is written as names `eval` itself.
+  if (isHeld && bindsNameAt(call, "eval")) return undefined;
   if (call.questionDotToken && (facts.mayReplaceEval || inFieldInitializer(call))) return undefined;
   const [source, ...ignored] = call.arguments;
   if (!source) return "void 0";
   const run = (constant: string, kind: TextKind): string | undefined => {
-    const text = withOwnEvals(constant, facts.mayReplaceEval, false);
+    const text = withOwnEvals(constant, rewrite, false);
     const site = evalTextSite(call, callee?.direct === true, text);
-    if (site && (isHeld || call.questionDotToken) && rejectsEvalSite(call, site))
-      return `(0, eval)(${JSON.stringify(text)})`;
+    if (site && (isHeld || call.questionDotToken) && rejectsEvalSite(call, site)) return INVALID_TEXT;
     const vars = site && kind === "eval" && isValidEvalSite(site) ? parameterVars(call, site, rewrite) : undefined;
     return vars
       ? runInParameters(call, textWithOwnNames(site!, vars), vars, rewrite)
@@ -97,7 +107,8 @@ function inlinedCall(call: ts.CallExpression, isHeld: boolean, rewrite: EvalRewr
   }
   const held = constantStringValue(source, (name) => heldText(name, call));
   if (held !== undefined) return run(held, "eval");
-  return checkedArgument(source.getText(), guessedTexts([source], call)?.[0], run);
+  const partly = partlyKnownRun(source, (text) => run(text, "guess"), asEvalValue);
+  return partly ?? checkedArgument(source.getText(), guessedTexts([source], call)?.[0], run);
 }
 
 /** `text`, whose `var`s have the names that `vars` gives the parameters around the call. */
@@ -123,6 +134,9 @@ function checkedArgument(
   const expected = guess === undefined ? undefined : run(guess, "guess");
   return (
     `((${WRITTEN_VALUE}) => ${expected === undefined ? "" : `${WRITTEN_VALUE} === ${JSON.stringify(guess)} ? ${expected} : `}` +
-    `typeof ${WRITTEN_VALUE} === "string" ? ((${WRITTEN_VALUE}_eval) => ${WRITTEN_VALUE}_eval(${WRITTEN_VALUE}))(eval) : ${WRITTEN_VALUE})(${source})`
+    `typeof ${WRITTEN_VALUE} === "string" ? ${asEvalValue(WRITTEN_VALUE)} : ${WRITTEN_VALUE})(${source})`
   );
 }
+
+/** The call of `eval` as a value with `text`, which aborts at any string (`guardedEvalCall`). */
+const asEvalValue = (text: string): string => `((${WRITTEN_VALUE}_eval) => ${WRITTEN_VALUE}_eval(${text}))(eval)`;

@@ -32,7 +32,7 @@ import type { ScopeBinding } from "../from-ast.js";
 import { isFrameViewed } from "../core/frame-forms.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
-import { asyncEntryCanThrow, isClassFrameMethod } from "./generator-selection.js";
+import { asyncEntryCanThrow } from "./generator-selection.js";
 import { demoteToLegacy } from "../outcomes.js";
 
 /**
@@ -241,9 +241,4 @@ function generatorArguments(cx: GeneratorClosureContext) {
     };
   }
   return { values, restore };
-}
-
-/** (#8124, #8364) A class generator or async method's leading parameter, its function object (`leadingFunctionObject`). */
-export function leadingFunctionObject(fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined {
-  return isClassFrameMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
 }

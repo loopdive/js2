@@ -8,7 +8,7 @@ import { ts } from "../../ts-api.js";
 import { realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 import { ownDescriptor } from "./eval-declaration-edits.js";
 import { codeMayName, namedOnlyAfter } from "./eval-name-places.js";
-import { type EvalRewrite, type InlineEvalFacts, heldBuiltin } from "./eval-rewrite.js";
+import { type EvalRewrite, heldBuiltin } from "./eval-rewrite.js";
 import { ABORT } from "./guarded-eval-call.js";
 import { inlinedText, meansTheSameInCaller } from "./inlined-text.js";
 import { type EvalTextSite, evalTextSite, rejectsEvalSite } from "./literal-eval-site.js";
@@ -66,7 +66,7 @@ function lexicalScript(
   const restricted = lexical
     .map((name) => `(${ownDescriptor(name, "globalThis", held)})?.configurable === false`)
     .join(" || ");
-  const canStand = mayStandInProgram(call, site, lexical, rewrite.facts);
+  const canStand = mayStandInProgram(call, site, lexical, rewrite);
   const checked = `(${restricted} ? ${invalidScript(rewrite)} : ${canStand ? "0" : ABORT})`;
   return canStand ? `${checked};\n${site.text}\n` : checked;
 }
@@ -75,15 +75,15 @@ function mayStandInProgram(
   call: ts.CallExpression,
   site: EvalTextSite,
   lexical: readonly string[],
-  facts: InlineEvalFacts,
+  rewrite: EvalRewrite,
 ): boolean {
   const program = call.getSourceFile();
   // Whether a text other than a further Script's names `name`: an `eval` may declare it, too.
   const evalNames = (node: ts.Node, name: string): boolean =>
-    !(ts.isCallExpression(node) && facts.runsScript(node)) &&
+    !(ts.isCallExpression(node) && rewrite.facts.runsScript(node)) &&
     (codeMayName(node, name) || ts.forEachChild(node, (child) => evalNames(child, name)) === true);
   return (
-    meansTheSameInCaller(call, site, facts) &&
+    meansTheSameInCaller(call, site, rewrite) &&
     !site.script.bodyIsStrict &&
     ts.isExpressionStatement(call.parent) &&
     ts.isSourceFile(call.parent.parent) &&

@@ -33,6 +33,12 @@ export interface FunctionSiteText {
 /** The prefix of a dynamic function's synthesized name; no other identifier of a program may use it. */
 export const DYNAMIC_FUNCTION_PREFIX = "__js2wasm_dynamic_function_";
 
+/** Whether `node` is the declaration a `Function` site's text became, which only that site makes a value of. */
+export const isDynamicFunction = (node: ts.Node): node is ts.FunctionDeclaration =>
+  ts.isFunctionDeclaration(node) &&
+  node.name?.text.startsWith(DYNAMIC_FUNCTION_PREFIX) === true &&
+  /^\d+$/.test(node.name.text.slice(DYNAMIC_FUNCTION_PREFIX.length));
+
 /** The one declaration a `function` source holds: the receipt matched its text with a qualifying site's. */
 export function literalFunctionDeclaration(source: ts.SourceFile): ts.FunctionDeclaration {
   return source.statements[0] as ts.FunctionDeclaration;

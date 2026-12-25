@@ -32,6 +32,7 @@ import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "
 import type { IrModuleInitPlan } from "../program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import { functionObjectContract } from "../functions/arguments-object.js";
 import { newTargetContract } from "../functions/this-binding.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
@@ -47,7 +48,8 @@ export function sourceCallSignature(
     funcKind === "generator"
       ? irDynamic()
       : (preparedIrProgramCallableResults({ funcKind, resultTypes: bodyResult ? [bodyResult] : [] })[0] ?? null);
-  const newTarget = newTargetContract(declaration, onPreparedDynamicLane(resolver));
+  const lane = onPreparedDynamicLane(resolver);
+  const leading = { ...newTargetContract(declaration, lane), ...(lane && functionObjectContract(declaration)) };
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
@@ -55,8 +57,8 @@ export function sourceCallSignature(
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
-    return { params, returnType, returnsImplicitUndefined: true, ...newTarget };
-  return { params, returnType, ...newTarget };
+    return { params, returnType, returnsImplicitUndefined: true, ...leading };
+  return { params, returnType, ...leading };
 }
 
 function unsupported(detail: string): never {

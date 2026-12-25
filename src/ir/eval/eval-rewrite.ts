@@ -19,6 +19,8 @@ export interface InlineEvalFacts {
 }
 
 export interface EvalRewrite {
+  /** The program's file, which the calls stand in. */
+  readonly file: ts.SourceFile;
   readonly facts: InlineEvalFacts;
   /** The names of the script that may hold the global `eval`. */
   readonly holders: ReadonlySet<string>;
@@ -26,6 +28,8 @@ export interface EvalRewrite {
   readonly inParameters: ParameterVars[];
   /** The `var`s each function body gets. */
   readonly fresh: Map<ts.Node, Set<string>>;
+  /** The `let`s each statement gets before it. */
+  readonly late: Map<ts.Statement, readonly string[]>;
   /** The calls whose texts have `var`s among those. */
   readonly declaring: Set<ts.CallExpression>;
   /** The declarations the script's start gets, of functions that run in the global scope. */
@@ -34,11 +38,13 @@ export interface EvalRewrite {
   readonly byScripts: Map<string, "var" | "lexical">;
 }
 
-export const newRewrite = (facts: InlineEvalFacts, holders: ReadonlySet<string>): EvalRewrite => ({
+export const newRewrite = (file: ts.SourceFile, facts: InlineEvalFacts, holders: ReadonlySet<string>): EvalRewrite => ({
+  file,
   facts,
   holders,
   inParameters: [],
   fresh: new Map(),
+  late: new Map(),
   declaring: new Set(),
   atScript: [],
   byScripts: new Map(),

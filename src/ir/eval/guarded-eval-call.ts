@@ -6,7 +6,9 @@
  * realm's function is the value the global held before the program's first statement.
  */
 import { ts } from "../../ts-api.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { TextEdit } from "../../shared/written-over-source.js";
+import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { WRITTEN_NAME_PREFIX } from "./written-names.js";
 
 const BUILT_IN = `${WRITTEN_NAME_PREFIX}eval`;
@@ -17,12 +19,21 @@ export const ABORT = `${BUILT_IN}("")`;
 
 /**
  * `inlined`, or the call of what the callee is instead. Where the text `declaresInCaller`, the caller has the `var`s of
- * the text whatever runs. Then the other call has no right scope, and the program ends ({@link ABORT}).
+ * the text whatever runs. Then the other call has no right scope, and the program ends ({@link ABORT}). The same where
+ * the object of a `with` may hold the callee, which its call then gets as `this`.
  */
 export function guardedEvalCall(call: ts.CallExpression, inlined: string, declaresInCaller: boolean): string {
   const args = call.arguments.map((argument) => argument.getText()).join(", ");
-  const other = declaresInCaller ? ABORT : `${CALLEE}(${args})`;
+  const other = declaresInCaller || isInWithBody(call, true) ? ABORT : `${CALLEE}(${args})`;
   return `((${CALLEE}) => ${CALLEE} === ${BUILT_IN} ? ${inlined} : ${other})(${call.expression.getText()})`;
+}
+
+/** Whether `name` is the callee that {@link guardedEvalCall} reads: it evaluates nothing, for its text is written. */
+export function isGuardedCallee(name: ts.Identifier): boolean {
+  const call = name.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== name) return false;
+  const guard = skipOuterExpressions(call.expression);
+  return ts.isArrowFunction(guard) && guard.parameters[0]?.name.getText() === CALLEE;
 }
 
 /** Whether the written `code` compares a callee with the realm's `eval`. */

@@ -32,6 +32,8 @@ import {
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { ARGUMENT_ARRAY_HELPER } from "../program/dynamic-realm-calls.js";
 import { demoteToLegacy } from "../outcomes.js";
+import { isClassFrameMethod } from "../async/generator-selection.js";
+import { isDynamicFunction } from "../eval/function-site-texts.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
 import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
@@ -43,6 +45,22 @@ import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
 function argumentsUnmapped(fn: ts.SignatureDeclaration, strict: boolean): boolean {
   return strict || !isSimpleParameterList(fn.parameters);
 }
+
+/**
+ * Whether `fn`'s unit takes its own function object as a leading parameter, since no home holds it: each evaluation of
+ * a class makes a new one of a generator or async method (#8124, #8364), and each run of a `Function` site a new one of
+ * its text (#9348), whose arguments object has it as `callee`.
+ */
+export const takesFunctionObject = (fn: ts.Node): boolean =>
+  isClassFrameMethod(fn) || (isDynamicFunction(fn) && materializesStableArguments(fn, true));
+
+/** The part of `fn`'s unit contract {@link takesFunctionObject} decides (`IrDirectCallSignature`). */
+export const functionObjectContract = (fn: ts.Node): { readonly leadingFunctionObject?: true } =>
+  takesFunctionObject(fn) ? { leadingFunctionObject: true } : {};
+
+/** The leading parameter of such a unit. */
+export const leadingFunctionObject = (fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined =>
+  takesFunctionObject(fn) ? builder.addParam("__function", irDynamic()) : undefined;
 
 /** Per-invocation storage for a written index independent of its parameter (unmapped or originally omitted). */
 interface MutablePosition {
@@ -244,7 +262,7 @@ export function functionArgumentsFrame(
 
 /**
  * (#8151) A top-level declaration's entry frame: the arguments object where its entry builds one, whose `callee` is
- * the function object its home holds (`ownFunctionObject`), else the frame {@link functionArgumentsFrame} plans. A
+ * the `functionObject` its unit takes or its home holds (`ownFunctionObject`), else the frame {@link functionArgumentsFrame} plans. A
  * body that needs an object without a home to read refuses.
  */
 export function declarationArgumentsFrame(
@@ -254,6 +272,7 @@ export function declarationArgumentsFrame(
   builder: IrFunctionBuilder,
   scope: Map<string, ScopeBinding>,
   funcName: string,
+  functionObject: IrValueId | undefined,
 ): ArgumentsFrame | undefined {
   const home = options.ownFunctionObject;
   // Class code is strict. CreateUnmappedArgumentsObject installs the throwing
@@ -261,7 +280,9 @@ export function declarationArgumentsFrame(
   const read =
     hasClassArgumentsFrame(fn) && servesClassMembers(options)
       ? () => builder.emitDynUndefined()
-      : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
+      : functionObject !== undefined
+        ? () => functionObject
+        : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const cx = { builder, resolver: options.resolver, funcName };
   const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, cx, scope);
   if (object) return object;

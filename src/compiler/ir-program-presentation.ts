@@ -15,6 +15,7 @@ import {
 import { moduleBindingDeclarationOrder } from "../ir/modules/module-init-vars.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { runsInitializer } from "../shared/class-syntax.js";
+import { takesFunctionObject } from "../ir/functions/arguments-object.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { ts } from "../ts-api.js";
@@ -492,8 +493,10 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (ts.isFunctionDeclaration(node) && node.body) {
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
+        // (#9348) Nor does one that leads with its function object.
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const signature = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
+        const signature =
+          leadsWithNewTarget || takesFunctionObject(node) ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.

@@ -8,16 +8,23 @@ import { functionLeavingItsScope } from "./function-site-texts.js";
 import { withOwnEvals } from "./nested-eval-texts.js";
 import { hasOtherMeaningInCaller } from "./text-at-call.js";
 
-/** The function that `texts` make. One that may not run as a script of its own stands at the script's start. */
-export function functionOfTexts(texts: readonly string[], file: ts.SourceFile, rewrite: EvalRewrite): string {
-  const { isOnlyScript, mayReplaceEval } = rewrite.facts;
-  const canStandThere = isOnlyScript && !hasUseStrictPrologue(file.statements);
-  const declaration = !canStandThere ? undefined : functionLeavingItsScope(texts);
-  const code = declaration && withOwnEvals(declaration.getText(), mayReplaceEval, true);
-  if (code === undefined || hasDirectEval(code))
-    return `Function(${texts.map((text) => JSON.stringify(text)).join(", ")})`;
-  const expression = code.replace("function anonymous", `function ${textMark(declaration!.getText())}`);
-  return runAtScriptStart(rewrite, `({ anonymous: ${expression} }).anonymous`);
+/**
+ * The function that `texts` make. One that may not run as a script of its own stands at the script's start. Strict code
+ * cannot hold it, so there it stays a script of its own, with its evals written.
+ */
+export function functionOfTexts(texts: readonly string[], rewrite: EvalRewrite): string {
+  const declaration = rewrite.facts.isOnlyScript ? functionLeavingItsScope(texts) : undefined;
+  const code = declaration && withOwnEvals(declaration.getText(), rewrite, true);
+  const asked = (pieces: readonly string[]) => `Function(${pieces.map((text) => JSON.stringify(text)).join(", ")})`;
+  if (code === undefined || hasDirectEval(code)) return asked(texts);
+  const text = declaration!.getText();
+  if (!hasUseStrictPrologue(rewrite.file.statements)) {
+    const expression = code.replace("function anonymous", `function ${textMark(text)}`);
+    return runAtScriptStart(rewrite, `({ anonymous: ${expression} }).anonymous`);
+  }
+  const head = text.slice(0, declaration!.body!.getStart() - declaration!.getStart() + "{\n".length);
+  if (code === text || !code.startsWith(head)) return asked(texts);
+  return asked([...texts.slice(0, -1), textMark(text) + code.slice(head.length, -2)]);
 }
 
 const hasDirectEval = (text: string): boolean =>

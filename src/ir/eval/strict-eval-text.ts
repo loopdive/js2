@@ -4,6 +4,7 @@ import { identifierWritesOf, isStoreTarget } from "../../shared/binding-writes.j
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import { ts } from "../../ts-api.js";
 import { textMayName } from "./eval-name-places.js";
+import type { EvalRewrite } from "./eval-rewrite.js";
 import { type EvalTextSite, strictEvalScript } from "./literal-eval-site.js";
 
 /**
@@ -11,23 +12,18 @@ import { type EvalTextSite, strictEvalScript } from "./literal-eval-site.js";
  * stores into and deletes no property, which strict code may refuse with an error, and stores into no name that may be
  * unbound, or read-only since the program `observesGlobalObject`.
  */
-export function meansTheSameStrict(
-  call: ts.CallExpression,
-  site: EvalTextSite,
-  observesGlobalObject: boolean,
-): boolean {
+export function meansTheSameStrict(call: ts.CallExpression, site: EvalTextSite, { file, facts }: EvalRewrite): boolean {
   const strict = strictEvalScript(call, site);
   if (!strict) return false;
-  const program = call.getSourceFile();
-  const bound = new Set([...site.names.varNames, ...scriptGlobalDeclarations(program).names]);
+  const bound = new Set([...site.names.varNames, ...scriptGlobalDeclarations(file).names]);
   // Only a sloppy function has a `caller` of its own.
-  const asksForCaller = textMayName(program.text, "caller");
+  const asksForCaller = textMayName(file.text, "caller");
   const differs = (node: ts.Node): boolean =>
     (ts.isFunctionLike(node) && (asksForCaller || tellsItsMode(node))) ||
     ts.isClassLike(node) ||
     ts.isDeleteExpression(node) ||
     ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isStoreTarget(node)) ||
-    identifierWritesOf(node).some(({ target }) => observesGlobalObject || !bound.has(target.text)) ||
+    identifierWritesOf(node).some(({ target }) => facts.observesGlobalObject || !bound.has(target.text)) ||
     ts.forEachChild(node, differs) === true;
   return !differs(strict.sourceFile);
 }

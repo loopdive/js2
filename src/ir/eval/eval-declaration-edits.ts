@@ -43,7 +43,12 @@ export function declarationEdits(
       // A nested function declaration that code stores into has no lowering, unlike a `var`.
       if (!places.has(text) && !isStoredInto(sourceFile, text)) return true;
       functions.delete(text);
-      functions.set(text, `${places.has(text) ? "" : "var "}${text} = ${functionExpression(node, sourceFile)};`);
+      const value = functionExpression(node, sourceFile);
+      const stored =
+        places.get(text) === "hidden"
+          ? `${receiver}.${text} = ({ ${text}: ${value} }).${text};`
+          : `${places.has(text) ? "" : "var "}${text} = ${value};`;
+      functions.set(text, stored);
       edits.push({ pos: node.getStart(sourceFile), end: node.end, text: ";" });
       return true;
     }
@@ -74,7 +79,7 @@ export function declarationEdits(
     const { text } = row.declaration.name;
     setters.push(`let ${setterOf(text)} = (${WRITTEN_VALUE}) => { ${text} = ${WRITTEN_VALUE}; };`);
   }
-  const globals = [...places].flatMap(([name, place]) => (place === "global" ? [name] : []));
+  const globals = [...places].flatMap(([name, place]) => (place === "global" || place === "hidden" ? [name] : []));
   const checked = observesGlobalObject ? [...places.keys()] : globals;
   // §16.1.7 asks of every name whether it can be declared, then makes the functions, then the `var`s.
   const created = [

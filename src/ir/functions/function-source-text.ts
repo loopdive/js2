@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The [[SourceText]] a source function's object keeps (§20.2.3.5), for each kind of function. */
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
-import { suppliedText } from "../../shared/written-over-source.js";
+import { markedText, suppliedText } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { holdsBuiltins } from "../realm-library/program-parts.js";
 import type { FunctionObjectName, FunctionObjectSource } from "./function-object-lowering.js";
@@ -36,5 +36,7 @@ export function functionSourceTextOf(fn: FunctionObjectSource, name: FunctionObj
   const start = definitionStart(fn);
   if (!ts.isFunctionDeclaration(fn) || !fn.name || typeof name !== "string" || name === fn.name.text)
     return slice(start, fn.end);
-  return slice(start, fn.name.getStart()) + name + slice(fn.name.end, fn.end);
+  return (
+    markedText(file.text.slice(start, fn.end)) ?? slice(start, fn.name.getStart()) + name + slice(fn.name.end, fn.end)
+  );
 }
