@@ -1379,9 +1379,16 @@ function finalizePipelineModule(
   let binary: Uint8Array;
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
+  let startedWhileCompiling = false;
   try {
     if (input.preparedStartup)
-      encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject, library !== undefined);
+      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
+        mod,
+        targetProfile,
+        options,
+        relocatableObject,
+        library !== undefined,
+      ));
     if (library) {
       binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
     } else if (relocatableObject) {
@@ -1528,6 +1535,7 @@ function finalizePipelineModule(
     wit: witOutput,
     hasMain: mod.exports.some((e) => e.name === "main" && e.desc.kind === "func"),
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
+    startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
     exportBoundaryPolicies,
     adapterManifest,

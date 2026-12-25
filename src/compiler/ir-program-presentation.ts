@@ -198,6 +198,7 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "wit"
   | "hasMain"
   | "hasTopLevelStatements"
+  | "startedWhileCompiling"
   | "exportSignatures"
   | "exportBoundaryPolicies"
   | "adapterManifest"

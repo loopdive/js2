@@ -13,6 +13,7 @@ import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveBuilders } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
+  STRING_FALLBACK_HELPER,
   askedHint,
   toPrimitiveHelper,
   toPrimitiveVariant,
@@ -653,27 +654,44 @@ export function conversionBuilders(
       }
     }
   };
-  // ToString of the once-evaluated `value`: only the arms of the kinds it may hold (`held`).
-  const stringOf = (
+  // A shared function per conversion holds the arms of every kind but the usual one. Where a value may be any object, a
+  // site tests for the usual kind and calls that function for the rest.
+  const sharesArms = (held: readonly CarrierKind[]): boolean =>
+    program.sharedToPrimitive === true && admitted.includes("function") && held.includes("object");
+  const without = (kind: CarrierKind, held: readonly CarrierKind[]) => held.filter((other) => other !== kind);
+  /** `value` of `held` into `result`: `arm` for the kind `usual`, tested first, and `others` for the rest. */
+  const usualFirst = (
     instr: IrInstr,
     value: IrValueId,
     result: IrValueId,
-    held: readonly CarrierKind[] = kinds.kindsOf(value),
-  ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
-  // The shared function converts every kind but a Number, so a site calls it where its value may be any object.
-  const otherKinds = admitted.filter((kind) => kind !== "number");
-  const shareNumber = program.sharedToPrimitive && otherKinds.includes("function") && otherKinds.includes("object");
-  // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
-  // a built-in method answers is read as a number).
-  const toNumber = (
-    instr: IrInstr,
-    value: IrValueId,
-    result: IrValueId,
-    held: readonly CarrierKind[] = kinds.kindsOf(value),
+    held: readonly CarrierKind[],
+    usual: { readonly kind: CarrierKind; readonly arm: Arm; readonly others: Arm; readonly type: IrType },
   ): IrInstr[] => {
-    const unbox = (v: IrValueId, r: IrValueId): IrInstr[] => [intrinsic(instr, "js.number.unbox", [v], r)];
+    if (!held.includes(usual.kind)) return usual.others(result);
+    const cond = fresh();
+    return [...anyKind(instr, [usual.kind], value, cond), branch(cond, usual.arm, usual.others, result, usual.type)];
+  };
+  const stringArms: Conversion = (instr, value, result, held = kinds.kindsOf(value)) =>
+    kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
+  // ToString of the once-evaluated `value`: only the arms of the kinds it may hold (`held`).
+  const stringOf: Conversion = (instr, value, result, held = kinds.kindsOf(value)) =>
+    sharesArms(held)
+      ? usualFirst(instr, value, result, held, {
+          kind: "string",
+          arm: (r) => toStringArm(instr, "string", value, r),
+          others: (r) => [sharedCall(instr, STRING_FALLBACK_HELPER, [value], r, STRING)],
+          type: STRING,
+        })
+      : stringArms(instr, value, result, held);
+  const unboxNumber = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] => [
+    intrinsic(instr, "js.number.unbox", [value], result),
+  ];
+  // ToNumber of the once-evaluated `value`, which is no Number: the primitive unboxer, or an object's or a function's
+  // ToPrimitive (any text a built-in method answers is read as a number).
+  const numberArms = (instr: IrInstr, value: IrValueId, result: IrValueId, held: readonly CarrierKind[]): IrInstr[] => {
     const converted = held.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
-    if (converted.length === 0) return unbox(value, result);
+    const unbox: Arm = (r) => unboxNumber(instr, value, r);
+    if (converted.length === 0) return unbox(result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
       const primitive = fresh();
       if (TO_NUMBER_ARM[kind] === "type-error")
@@ -687,27 +705,33 @@ export function conversionBuilders(
         ...toNumber(instr, primitive, r, answers),
       ];
     };
-    const convert = (r: IrValueId) => kindChain(instr, value, r, arm, converted, F64);
+    const convert: Arm = (r) => kindChain(instr, value, r, arm, converted, F64);
     if (converted.length === held.length) return convert(result);
     const cond = fresh();
-    if (held.includes("number")) {
-      // A Number is by far the most frequent operand, so its test comes alone and every other kind after it.
-      const others = held.filter((kind) => kind !== "number");
-      const convertOther: Arm = (r) =>
-        shareNumber && others.includes("object")
-          ? [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)]
-          : toNumber(instr, value, r, others);
-      return [
-        ...anyKind(instr, ["number"], value, cond),
-        branch(cond, (r) => unbox(value, r), convertOther, result, F64),
-      ];
-    }
     // The test for an object is that for none of the others, so those are tested where an object is among the converted.
     if (converted.includes("object")) {
       const unboxed = held.filter((kind) => TO_NUMBER_ARM[kind] === "unbox");
-      return [...anyKind(instr, unboxed, value, cond), branch(cond, (r) => unbox(value, r), convert, result, F64)];
+      return [...anyKind(instr, unboxed, value, cond), branch(cond, unbox, convert, result, F64)];
     }
-    return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
+    return [...anyKind(instr, converted, value, cond), branch(cond, convert, unbox, result, F64)];
+  };
+  // ToNumber of the once-evaluated `value`. A Number is by far the most frequent operand.
+  const toNumber = (
+    instr: IrInstr,
+    value: IrValueId,
+    result: IrValueId,
+    held: readonly CarrierKind[] = kinds.kindsOf(value),
+  ): IrInstr[] => {
+    if (held.every((kind) => TO_NUMBER_ARM[kind] === "unbox")) return unboxNumber(instr, value, result);
+    return usualFirst(instr, value, result, held, {
+      kind: "number",
+      arm: (r) => unboxNumber(instr, value, r),
+      others: (r) =>
+        sharesArms(held)
+          ? [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)]
+          : numberArms(instr, value, r, without("number", held)),
+      type: F64,
+    });
   };
   /** (#7934) A Symbol's `@@toPrimitive` and (#8297) a Date tell the default hint from the numeric one. */
   const hintsDefault = admitted.includes("symbol") || holdsFamily(program, "date");
@@ -776,8 +800,11 @@ export function conversionBuilders(
     };
   };
   const sharedConversion = (instr: Extract<IrInstr, { kind: "call" }>, symbol: string): IrInstr[] | undefined => {
-    // The body converts no Number, so it cannot call itself.
-    if (symbol === NUMBER_FALLBACK_HELPER) return toNumber(instr, instr.args[0]!, instr.result!, otherKinds);
+    // Neither body asks for the kind its sites convert, so none calls itself.
+    if (symbol === NUMBER_FALLBACK_HELPER)
+      return numberArms(instr, instr.args[0]!, instr.result!, without("number", admitted));
+    if (symbol === STRING_FALLBACK_HELPER)
+      return stringArms(instr, instr.args[0]!, instr.result!, without("string", admitted));
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };

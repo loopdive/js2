@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { consoleLibrary } from "../compiler/console-library.js";
+import { ConsoleAborts, consoleLibrary } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -669,39 +669,31 @@ function present(
     );
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (demanded: DemandedLibraries, onSourcesLowered?: SitesReader): CompileResult => {
+  const compileWith = (demanded: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     libraries = demanded;
     const { sources, compiled } = demanded;
     const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
     const programAst = sources.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added, compiled, onSourcesLowered),
+      presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
     );
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
   const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  // (#8759) No source library joins a program on a compiled one.
-  if (!options.allowJs || demanded.compiled) return compileWith(demanded);
+  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library, and (#8759)
+  // no source library joins a program on a compiled one.
+  const inspection = options.allowJs && !demanded.compiled ? consoleLibrary(analyzedAst) : undefined;
+  if (inspection === undefined) return compileWith(demanded);
+  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.target === "wasi");
   try {
-    return compileWith(demanded, (sites) => {
-      const library = consoleLibrary(sites, analyzedAst);
-      if (library) throw new ConsoleLibraryDemand(library);
-    });
-  } catch (demand) {
-    if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
-    const inspecting = compileWith({ sources: [...demanded.sources, demand.library] });
-    return inspecting.success ? inspecting : compileWith(demanded);
+    const result = compileWith(demanded, aborts.meet);
+    if (result.startedWhileCompiling || !aborts.met) return result;
+  } catch (error) {
+    if (!aborts.met) throw error;
   }
-}
-/** Reads the run-time abort sites of a program whose sources are lowered. */
-type SitesReader = (sites: readonly AbortSiteRow[]) => void;
-/**
- * (#7172) Only the compile knows which values a program prints. (#9174) It does once the sources are lowered, so a
- * program that needs the console library ends its compile there: nothing optimises or emits it without the library.
- */
-class ConsoleLibraryDemand {
-  constructor(readonly library: SourceSupply) {}
+  const inspecting = compileWith({ sources: [...demanded.sources, inspection] });
+  return inspecting.success ? inspecting : compileWith(demanded);
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
@@ -721,6 +713,8 @@ interface PresentRequest {
   readonly pipeline: Pipeline;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** Hears of the abort sites ({@link AbortBodies}). */
+  readonly meetAbort?: (reason: string) => boolean;
 }
 /** `ast` without the diagnostics that refuse valid JavaScript. */
 function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
@@ -760,12 +754,11 @@ function suppliedSourceMap(json: string, files: Record<string, string>): string 
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, meetAbort }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
   library: CompiledLibrary | undefined,
-  onSourcesLowered?: SitesReader,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -791,8 +784,8 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
-  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located, meetAbort) : undefined;
+  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies(meetAbort) : undefined);
   const outcome = withForcedMisses(options.forcedMisses, () => pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
@@ -815,7 +808,6 @@ function presentAnalyzed(
     options: pipelineOptions,
     literalDynamicCodeSources,
     importableModules,
-    onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
     library,
