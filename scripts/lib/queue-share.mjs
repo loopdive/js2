@@ -9,9 +9,6 @@
 // matrix, and shares the next run. Never publish a verdict on an unmeasured
 // entry: a deferred one keeps its required check outstanding.
 
-/** The queue never merges more entries at once. */
-const MAX_ENTRIES = 5;
-
 const minute = 60 * 1000;
 /** After this long a deferred head is measured even if a run seems to cover it. */
 const DEFERRAL_TTL = 30 * minute;
@@ -44,7 +41,7 @@ export function queueChain(repo) {
   if (!(config.maximumEntriesToBuild >= 2)) return [];
   const chain = [];
   let parent = main.target?.oid;
-  for (const entry of queuedEntries(repo).slice(0, Math.min(config.maximumEntriesToMerge, MAX_ENTRIES))) {
+  for (const entry of queuedEntries(repo).slice(0, config.maximumEntriesToMerge)) {
     const stacked = SHA.test(parent) && entry?.headCommit?.parents?.nodes?.[0]?.oid === parent;
     if (!stacked || !LIVE.has(entry.state) || !SHA.test(commitOf(entry))) break;
     chain.push(entry);

@@ -28,13 +28,14 @@ import {
 } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
-import { constructList, reflectConstruct, type ListConstruct } from "./dynamic-function-operations.js";
+import { constructList, whereConstructor, type ListConstruct } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, callWithList, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, sharesConverting } from "./dynamic-value-kinds.js";
-import { proxyConstruct } from "./dynamic-proxy-invocation.js";
+import { prototypeReader, proxyConstruct, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import type { RealmConstructor } from "./builtin-prototype-keys.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
 /**
@@ -122,6 +123,19 @@ function withOptional(
   ];
 }
 
+/** Construct(target, list, newTarget) in place; `known`: the built-in the call spells as its target. */
+const constructing = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  list: IrValueId,
+  newTarget: IrValueId,
+  known: RealmConstructor | undefined,
+): Arm =>
+  constructList(b.functionOperations, instr, target, list, newTarget, constructBuiltin(b, instr, known), {
+    readPrototype: prototypeReader(b, instr),
+  });
+
 /**
  * Construct(target, list, newTarget) at `instr`, after the checks. It holds a construction per built-in the program
  * names, so the program writes it once, as a shared function, unless the call spells the one built-in it constructs.
@@ -132,17 +146,34 @@ const constructOverList =
     const known = realmConstructorOf(target, b.definitions);
     return known === undefined && sharesConverting(b.program)
       ? sharedConstructList(instr)(target, list, newTarget)
-      : constructList(b.functionOperations, instr, target, list, newTarget, constructBuiltin(b, instr, known));
+      : constructing(b, instr, target, list, newTarget, known);
   };
 
 /** The body of the shared function that {@link sharedConstructList} calls. */
 export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
-  const builtin = constructBuiltin(b, call, undefined);
-  return constructList(b.functionOperations, call, target, list, newTarget, builtin)(call.result!);
+  return constructing(b, call, target, list, newTarget, undefined)(call.result!);
 }
 
-/** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
+/**
+ * §28.1.2 steps 1–6 over `list`, an array-like, for a target that is no proxy: IsConstructor of the target, then of
+ * newTarget where one is given, then the list and the construction.
+ */
+function constructOrdinary(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  newTarget: IrValueId | undefined,
+  withList: (then: (list: IrValueId) => Arm) => Arm,
+): Arm {
+  const typeError: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
+  const constructed = withList((list) => constructOverList(b, instr)(target, list, newTarget ?? target));
+  const checked =
+    newTarget === undefined ? constructed : whereBaseConstructs(b, instr, newTarget, constructed, typeError);
+  return whereConstructor(b.functionOperations, instr, target, checked, typeError);
+}
+
+/** §28.1.2 Reflect.construct of any target: newTarget is the target where none is given. */
 function constructOverArrayLike(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -157,8 +188,7 @@ function constructOverArrayLike(
       target,
       (kind) => kind === "proxy",
       proxyConstruct(b, instr, target, withList, newTarget),
-      () => (s) =>
-        reflectConstruct(b.functionOperations, instr, target, newTarget, withList, constructOverList(b, instr), s),
+      () => constructOrdinary(b, instr, target, newTarget, withList),
       r,
       CARRIER,
     );

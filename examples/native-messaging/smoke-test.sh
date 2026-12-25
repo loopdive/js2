@@ -26,7 +26,7 @@ SHIM="$OUT_DIR/node-fs.wasm"
 (
   cd "$REPO_ROOT"
   node scripts/build-standalone-cli.mjs --outfile "$CLI"
-  node "$CLI" examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi --link node:fs -o "$OUT_DIR" --quiet
+  node "$CLI" examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi --link node:fs -o "$OUT_DIR" --quiet
   node scripts/build-node-fs-shim.mjs "$SHIM"
 )
 WASM="$OUT_DIR/nm_js2wasm_node_fs.wasm"

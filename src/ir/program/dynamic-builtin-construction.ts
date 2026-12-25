@@ -26,9 +26,10 @@ import {
 import { argumentArray } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dateOfArguments } from "./dynamic-date.js";
-import { getPrototype, type ListConstruct } from "./dynamic-function-operations.js";
+import type { ListConstruct } from "./dynamic-function-operations.js";
 import { abstractIterator } from "./dynamic-iterator-constructor.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { prototypeReader } from "./dynamic-proxy-invocation.js";
 import {
   argumentCount,
   argumentOf,
@@ -194,7 +195,7 @@ export const constructBoundBuiltin = (b: ObjectStaticBuilders, instr: IrInstr): 
 function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId): PrototypeRead {
   const prototype = b.fresh();
   return {
-    instrs: getPrototype(b.functionOperations, newTarget, prototype),
+    instrs: prototypeReader(b, instr)(newTarget)(prototype),
     link: (object) =>
       b.kindChain(
         instr,

@@ -33,19 +33,16 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     await agreesWithNode(source + ' var out = f() === Object.prototype ? "same" : "different";');
   }, 180_000);
 
-  // (#8266, #8474) Read from Number.prototype, which this program does not hold: it stops at the read.
-  it("aborts at a number literal's constructor", async () => {
-    await abortsAtRunTime(
-      "function f(){ return (1).constructor; } f();",
-      runnerOptions(),
-      "member read 'constructor' of a number needs Number.prototype's properties",
+  // (#9167) The read holds Number.prototype.
+  it("answers a number's constructor", async () => {
+    await agreesWithNode(
+      "function f(v){ return v.constructor; } var out = String((1).constructor === Number) + (f(1) === Number);",
     );
   }, 180_000);
 
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.
   it.each([
     ["a dynamic value's __proto__", "function f(v){ return v.__proto__; } f(1);"],
-    ["a dynamic value's constructor", "function f(v){ return v.constructor; } f(1);"],
     // (#7354 P1) The routes a populated Object.prototype method opens: it is a built-in function object, and every key
     // that would lead from it to a prototype (Function.prototype's, Object.prototype's accessor) aborts; (#7557) its
     // `call` is the realm's Function.prototype.call.
