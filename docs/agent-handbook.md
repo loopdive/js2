@@ -169,7 +169,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 - Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`, `src/codegen/type-coercion.ts`, `src/codegen/peephole.ts`
 - WIT generator: `src/wit-generator.ts` (TypeScript → WIT interface generation)
-- Optimizer: `src/optimize.ts` (Binaryen wasm-opt integration)
+- Optimizer: `src/optimize.ts` (Binaryen wasm-opt integration), `src/wasm-opt-path.ts` (which executable)
 - Tests: `tests/equivalence/` (main suite, a directory — gated by `scripts/equivalence-gate.mjs`), `tests/test262.test.ts` (conformance dashboard, non-failing)
 - Test262 runner: `tests/test262-runner.ts` — TEST_CATEGORIES list
 - Test262 runner (preferred): `pnpm run test:262` — vitest-based, auto-worktree, disk cache, default 3 forks. Use `TEST262_WORKERS=5` for solo runs (no dev agents).

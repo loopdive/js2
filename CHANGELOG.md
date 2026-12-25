@@ -36,6 +36,9 @@
 
 ### Changed
 
+- The optimizer runs as a native program on all cores: npm installs it with js2 on Node.js
+  24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
+  instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
 - The command line refuses a program that needs a Node module js2 does not have, such as
   `node:crypto`, and names the module. It wrote a module that could not start.
   `--allow-host-imports` still writes it, for JavaScript code that provides the imports.

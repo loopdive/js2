@@ -19,8 +19,10 @@ js2wasm --version
 ```
 
 `js2wasm` is the command; `@loopdive/js2` is the npm package. `binaryen` is
-optional. With it the compiler shrinks its output: the module in the next step
-goes from more than 10 kB to 41 bytes.
+optional. It shrinks the output where npm does not install the
+[native optimizer](cli.md#optimization-flags): Node.js older than 24.14 and Macs
+with an Intel processor. The module in the next step goes from more than 10 kB
+to 41 bytes.
 
 ## 2. Compile your first module
 
@@ -165,7 +167,7 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 | `--target standalone` | Pure WebAssembly GC with no imports from JavaScript. |
 | `--target wasi` | A program for WASI runtimes such as Wasmtime. Needs `--no-ir` for now. |
 | `--target linear` | Linear memory instead of WebAssembly GC. |
-| `-O1` .. `-O4` | Optimizer level. The default is `-O3`; it needs `binaryen`. |
+| `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See the note on `binaryen` in step 1. |
 | `--no-optimize` | Skip the optimizer. |
 | `--wat` | Print the module as text and write no files. |
 | `--wit` | Also write a WIT interface file for the Component Model. Needs `--no-ir` for now. |

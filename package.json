@@ -342,6 +342,13 @@
   "dependencies": {
     "typescript": "^5.7"
   },
+  "optionalDependencies": {
+    "@wasm-opt/darwin-arm64": "2.0.1",
+    "@wasm-opt/linux-arm64": "2.0.1",
+    "@wasm-opt/linux-x64": "2.0.1",
+    "@wasm-opt/win32-arm64": "2.0.1",
+    "@wasm-opt/win32-x64": "2.0.1"
+  },
   "devDependencies": {
     "@biomejs/biome": "^1",
     "@bytecodealliance/componentize-js": "^0.20.0",
