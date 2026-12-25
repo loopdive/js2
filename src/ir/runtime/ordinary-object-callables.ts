@@ -491,6 +491,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
+  // (#9204) The realm's own `test` (0) or `exec` (1), or `null`; and where such an `exec` begins, or -1.
+  "js.object.own-regexp-method": declaration("js.object.own-regexp-method", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.regexp-start": declaration("js.object.regexp-start", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
@@ -590,6 +593,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),
+  "js.object.shared-regexp": declaration("js.object.shared-regexp", [I32], [EXTERNAL]),
   // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),

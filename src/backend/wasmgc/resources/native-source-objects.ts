@@ -16,6 +16,8 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { reserveSharedRegExpLiterals } from "./native-regexp-shared-literals.js";
+import { ownRegExpProtocol, regExpStart } from "./native-regexp-own-protocol.js";
 import { libraryRow, type LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
@@ -206,7 +208,11 @@ import {
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
-import { buildRegExpTestProbe } from "../../../runtime/wasmgc/values/regexp-test-probe.js";
+import {
+  buildOwnRegExpMethod,
+  buildRegExpStart,
+  buildRegExpTestProbe,
+} from "../../../runtime/wasmgc/values/regexp-test-probe.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
@@ -250,6 +256,7 @@ export interface NativeSourceObjectDependencies
   readonly bigints: NativeBigIntReservations;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  readonly regexpShared?: ReturnType<typeof reserveSharedRegExpLiterals>;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
   readonly falseBoolean?: GlobalReservation;
@@ -644,6 +651,10 @@ const ROWS = {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
     literals: ["lastIndex"],
   },
+  "js.object.shared-regexp": {
+    binds: ({ regexpShared }) => regexpShared?.shared ?? fail("missing shared RegExps"),
+    literals: ["lastIndex"],
+  },
   // (#8056) Serving the brand test reserves the RegExp storage, whose `create` writes `lastIndex`: a program that holds
   // the family only through RegExp.prototype or the constructor creates no RegExp, but the storage still needs the key.
   "js.object.is-regexp": {
@@ -658,20 +669,16 @@ const ROWS = {
   "js.object.can-skip-literal-regexp-replace": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     own: [{ name: "literal-replace-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
-    body: ({ kernel, flatten }, tx, _records, [indexOf]) => {
-      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    body: (deps, tx, _records, [indexOf]) => {
+      const { kernel, flatten } = deps;
       const replace = realmMethodId("String.prototype", "replace");
-      const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
-      const exec = prototype?.properties.some(
-        (property) =>
-          property.key === "exec" && property.value.kind === "intrinsic" && property.value.id === REGEXP_EXEC_ID,
-      );
-      if (!prototype || !exec || !kernel.entries.some(({ id }) => id === replace) || indexOf === undefined)
+      const protocol = ownRegExpProtocol(deps, tx, ["exec"]);
+      if (!protocol || !kernel.entries.some(({ id }) => id === replace) || indexOf === undefined)
         return { locals: [], body: [{ op: "i32.const", value: 0 }] };
       return buildRegExpLiteralReplaceProbe(
-        operands,
+        protocol,
         flatten.stringPack.layout.anyStrTypeIdx,
-        prototype.global,
+        protocol.regexpPrototype,
         tx.physicalIndex(nativeBuiltinFunctionSingletonBinding(tx, kernel, replace).singleton),
         indexOf,
       );
@@ -681,33 +688,30 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: REGEXP_MATCH_LITERALS,
     body: (deps, tx) => {
-      const { kernel, regexp, regexpMatch, flatten } = deps;
-      const operands = nativeBuiltinFunctionOperands(tx, kernel);
-      const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
-      const holds = (key: string, id: string) =>
-        prototype?.properties.some(
-          (property) => property.key === key && property.value.kind === "intrinsic" && property.value.id === id,
-        );
-      if (
-        !regexp ||
-        !regexpMatch?.match ||
-        !prototype ||
-        !holds("test", REGEXP_TEST_ID) ||
-        !holds("exec", REGEXP_EXEC_ID)
-      )
-        return { locals: [], body: [{ op: "i32.const", value: -1 }] };
-      return buildRegExpTestProbe({
-        state: operands.state,
-        objectTypeIdx: operands.objectTypeIdx,
-        entryTypeIdx: operands.entryTypeIdx,
-        regexpType: regexp.carrier.typeIndex,
-        stringType: flatten.stringPack.layout.anyStrTypeIdx,
-        regexpPrototype: prototype.global,
-        findOrdinary: operands.findOrdinary,
-        match: regexpMatch.match.handle,
-        indexed: regexpMatch.indexed,
-        lastIndex: literalKey(tx, deps)("lastIndex"),
-      });
+      const start = regExpStart(deps, tx, literalKey(tx, deps));
+      const { regexpMatch } = deps;
+      if (!start || !regexpMatch?.match) return { locals: [], body: [{ op: "i32.const", value: -1 }] };
+      return buildRegExpTestProbe({ ...start, match: regexpMatch.match.handle, indexed: regexpMatch.indexed });
+    },
+  },
+  "js.object.regexp-start": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: REGEXP_MATCH_LITERALS,
+    body: (deps, tx) => {
+      const start = regExpStart(deps, tx, literalKey(tx, deps));
+      return start ? buildRegExpStart(start) : { locals: [], body: [{ op: "i32.const", value: -1 }] };
+    },
+  },
+  "js.object.own-regexp-method": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: (deps, tx) => {
+      const protocol = ownRegExpProtocol(deps, tx);
+      if (!protocol) return { locals: [], body: [{ op: "value.null" }] };
+      const singleton = nativeBuiltinFunctionSingletonBindings(tx, deps.kernel);
+      return buildOwnRegExpMethod(protocol, [
+        tx.physicalIndex(singleton(REGEXP_TEST_ID).singleton),
+        tx.physicalIndex(singleton(REGEXP_EXEC_ID).singleton),
+      ]);
     },
   },
   "js.object.regexp-adopt-matcher": {

@@ -310,7 +310,12 @@ export function planNativeStringValuePhysical(
   )
     fail("foreign realm program/projection");
   const regexpTable = demands.program.runtimeSupport?.regexpLiterals;
-  if (!regexpTable && realmRequirements?.access.uses.some(({ feature }) => feature === "js.object.create-regexp"))
+  if (
+    !regexpTable &&
+    realmRequirements?.access.uses.some(
+      ({ feature }) => feature === "js.object.create-regexp" || feature === "js.object.shared-regexp",
+    )
+  )
     fail("RegExp creation has no verified literal table");
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);
   const boolean = selectNativeBooleans(demands, invocationRequirements);

@@ -181,7 +181,8 @@ import {
   matchArrayPrototypeBorrowCall,
 } from "./arrays/array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp/regexp-runtime-contract.js";
-import { nativeStaticRegExpBuilt, planRegExpLiteral } from "./regexp/regexp-literal-admission.js";
+import { isRealmRegExpLiteral, nativeStaticRegExpBuilt, planRegExpLiteral } from "./regexp/regexp-literal-admission.js";
+import { lowerHoleyArrayFilter } from "./array-methods/holey-filter.js";
 import { matchRegExpCarrierCall, type RegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
 // (#1373b C-1) Leaf-module async helpers (no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async/async-static.js";
@@ -5005,11 +5006,10 @@ function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; fla
  * produce `RegExp("...", null)` at runtime, which JS rejects as
  * `TypeError: Invalid flags 'null'`.
  */
-function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType): IrValueId {
+function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType, shared = false): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type));
-  const { pattern, flags } = regExpPairOf(expr, cx)!;
-  return cx.builder.emitRegExpLiteral(pattern, flags, type);
+    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type, shared));
+  return cx.builder.emitRegExpLiteral({ ...regExpPairOf(expr, cx)!, ...(shared ? { shared } : {}) }, type);
 }
 
 /**
@@ -6729,18 +6729,21 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source, expected = irDynamic()) => lowerExpr(source, cx, expected),
-    lowerPureStringCandidate: (source) => {
-      if (ts.isStringLiteralLike(source)) return cx.builder.emitStringConst(source.text);
-      if (!ts.isIdentifier(source) || cx.objectEnvironment) return;
+    sharedRegExp: (source) => {
+      const literal = peelParensExpr(source);
+      return isRealmRegExpLiteral(literal, cx.resolver) && !/[gy]/.test(regExpPairOf(literal, cx)!.flags)
+        ? lowerRegExpLiteral(literal, cx, irDynamic(), true)
+        : undefined;
+    },
+    runsNoCode: (source) => {
+      if (ts.isStringLiteralLike(source)) return true;
+      if (!ts.isIdentifier(source) || cx.objectEnvironment) return false;
       const read = classifyIdentifierRead(source, cx);
-      if (read.kind !== "scope") return;
-      const binding = read.binding;
-      if (
-        (binding.kind === "local" || binding.kind === "slot") &&
-        (binding.type.kind === "dynamic" || binding.type.kind === "string")
-      ) {
-        return lowerExpr(source, cx, irDynamic());
-      }
+      return (
+        read.kind === "scope" &&
+        (read.binding.kind === "local" || read.binding.kind === "slot") &&
+        (read.binding.type.kind === "dynamic" || read.binding.type.kind === "string")
+      );
     },
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
     toStringOf: (value, source) => toStringOfOperand(value, source, cx),
@@ -8609,45 +8612,24 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return cx.builder.emitClassStaticCall(shape, methodName, args, method.returnType, method.target);
   }
 
+  // (#9231) The call makes the object of a RegExp literal only where something may see it.
+  if (
+    isRealmRegExpLiteral(peelParensExpr(expr.expression.expression), cx.resolver) &&
+    usesCarrierMethodCall(expr.expression, cx, irDynamic())
+  )
+    return functionObjects.lowerFunctionObjectMemberCall(expr, expr.expression, functionObjectLoweringHost(cx));
+
   const recv = lowerExpr(expr.expression.expression, cx, irVal({ kind: "f64" }));
   const recvType = cx.builder.typeOf(recv);
 
   if (methodName === "filter" && cx.resolver?.isHoleyArrayFilterCall?.(expr) === true) {
-    const resolvedVec = resolveIrVecType(recvType, cx);
-    if (!resolvedVec || resolvedVec.lowering.elementValType.kind !== "externref") {
-      throw new IrUnsupportedError(
-        "method-call-unsupported",
-        "build",
-        `ir/from-ast: sparse filter receiver lost its externref carrier (${cx.funcName})`,
-      );
-    }
-    if (expr.arguments.length !== 1 || ts.isSpreadElement(expr.arguments[0]!)) {
-      throw new IrUnsupportedError(
-        "method-call-unsupported",
-        "build",
-        `ir/from-ast: sparse filter callback shape diverged after selection (${cx.funcName})`,
-      );
-    }
-    const callback = lowerExpr(expr.arguments[0]!, cx, irVal({ kind: "externref" }));
-    const callbackType = cx.builder.typeOf(callback);
-    const callbackExtern =
-      callbackType.kind === "closure" || callbackType.kind === "callable"
-        ? cx.builder.emitCoerceToExternref(callback)
-        : asVal(callbackType)?.kind === "externref"
-          ? callback
-          : null;
-    if (callbackExtern === null) {
-      throw new IrUnsupportedError(
-        "method-call-unsupported",
-        "build",
-        `ir/from-ast: sparse filter callback is not a callable carrier (${cx.funcName})`,
-      );
-    }
-    return cx.builder.emitCall(
-      irRuntimeFuncRef("__hof_holey_array_filter"),
-      [cx.builder.emitCoerceToExternref(recv), callbackExtern, emitDefaultExternArg(cx, { kind: "externref" })],
-      irVal({ kind: "externref" }),
-    );
+    return lowerHoleyArrayFilter(expr, recv, {
+      builder: cx.builder,
+      funcName: cx.funcName,
+      elementValType: resolveIrVecType(recvType, cx)?.lowering.elementValType,
+      lowerExpr: (source, expected) => lowerExpr(source, cx, expected),
+      defaultThis: () => emitDefaultExternArg(cx, { kind: "externref" }),
+    });
   }
 
   if (usesCarrierMethodCall(expr.expression, cx, recvType))
