@@ -5,10 +5,10 @@
  * binding no code uses as a value goes, and a statement that loses its last binding goes with it. The emitter's own
  * answer (`isReferencedAliasDeclaration`) is internal and needs a full check of the file.
  */
-import { ts } from "../../ts-api.js";
-import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
-import { identifierValueSymbol } from "../../shared/binding-writes.js";
-import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
+import { ts } from "../ts-api.js";
+import { isAmbientDeclaration } from "./ambient-declarations.js";
+import { identifierValueSymbol } from "./binding-writes.js";
+import { isValueReference } from "./intrinsic-prototype-writes.js";
 
 export type RequestsModule = (statement: ts.Statement) => boolean;
 
@@ -40,6 +40,28 @@ function createModuleRequests(checker: ts.TypeChecker): RequestsModule {
     if (!exportClause || ts.isNamespaceExport(exportClause)) return true;
     return exportClause.elements.some(({ name }) => namesValue(checker, checker.getSymbolAtLocation(name)));
   };
+}
+
+/**
+ * (#9018) What tsc leaves out of the imports and exports of `source`: a statement, or a binding of one it keeps. Only for
+ * a TypeScript file.
+ */
+export function erasedModuleSyntax(checker: ts.TypeChecker, source: ts.SourceFile): readonly ts.Node[] {
+  const requests = moduleRequests(checker);
+  const used = importsUsedAsValues(checker, source);
+  return source.statements.flatMap((statement): readonly ts.Node[] => {
+    if (ts.isImportDeclaration(statement)) {
+      if (!requests(statement)) return [statement];
+      const bindings = statement.importClause ? importedBindings(statement.importClause) : [];
+      const erased = bindings.filter(({ name }) => !used.has(checker.getSymbolAtLocation(name!)!));
+      return erased.map((binding) => (ts.isImportClause(binding) ? binding.name! : binding));
+    }
+    if (!ts.isExportDeclaration(statement)) return [];
+    if (statement.isTypeOnly || !requests(statement)) return [statement];
+    const { exportClause } = statement;
+    if (!exportClause || ts.isNamespaceExport(exportClause)) return [];
+    return exportClause.elements.filter(({ name }) => !namesValue(checker, checker.getSymbolAtLocation(name)));
+  });
 }
 
 function importedBindings(clause: ts.ImportClause): (ts.ImportClause | ts.NamespaceImport | ts.ImportSpecifier)[] {
