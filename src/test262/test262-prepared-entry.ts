@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { consoleLibrary, consoleLibraryAhead } from "../compiler/console-library.js";
+import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
 import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
@@ -20,11 +20,14 @@ import {
   type ProjectModuleResolutions,
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { deferredModulesFile, isDeferredModulesFile } from "../shared/contracts/deferred-modules.js";
+import { withDeferredModules } from "./deferred-modules.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import type { WrittenOver } from "../shared/written-over-source.js";
 import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
+import { linkError } from "./prepared-module-linking.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -94,7 +97,8 @@ export interface RequiredPreparedEmissionObservation {
 }
 export interface RequiredPreparedFrontendFailure {
   readonly schema: "test262-required-prepared-frontend-failure-v1";
-  readonly phase: "syntax" | "early";
+  /** `resolution` (#9199): the entry parses, and it cannot be linked. */
+  readonly phase: "syntax" | "early" | "resolution";
   readonly backend: "wasmgc" | "linear";
   readonly target: "gc" | "linear" | "standalone" | "wasi";
   readonly diagnostics: readonly CompileError[];
@@ -184,6 +188,7 @@ function sourceGraph(files: Record<string, string>, entryFile: string): Record<s
     if (typeof value !== "string") invalidRequest(`source must be a string: ${key}`);
     const normalized = normalizeMultiFileName(key);
     if (names.has(normalized)) invalidRequest("duplicate normalized source name");
+    if (isDeferredModulesFile(normalized)) invalidRequest(`source name ${key} is reserved for deferred modules`);
     names.add(normalized);
     Object.defineProperty(copy, key, { value, enumerable: true });
   }
@@ -444,6 +449,27 @@ function failed(
   results.set(result, { rows: observeResult(result), outcome: diagnostic, frontendFailure });
   return result;
 }
+/** What the frontend rejects the program of `sources` for, with the text each was supplied as in `files`. */
+function frontendFailure(
+  phase: RequiredPreparedFrontendFailure["phase"],
+  diagnostics: readonly CompileError[],
+  { backend, target }: ReturnType<typeof resolveCompileTargetProfile>,
+  sources: readonly ts.SourceFile[],
+  files: Record<string, string>,
+): RequiredPreparedFrontendFailure {
+  const supplied = new Map(Object.entries(files).map(([file, text]) => [normalizeMultiFileName(file), text]));
+  return freezePreparedIrValue({
+    schema: "test262-required-prepared-frontend-failure-v1",
+    phase,
+    backend,
+    target,
+    diagnostics,
+    sources: sources.map(({ fileName }) => ({
+      file: fileName,
+      text: supplied.get(normalizeMultiFileName(fileName))!,
+    })),
+  }) as RequiredPreparedFrontendFailure;
+}
 /** A named refusal of the adapter itself, located at the entry's first line. */
 function adapterRefusal(entryFile: string, code: string, detail: string, message = detail): CompileResult {
   return failed({ kind: "adapter-unsupported", detail }, [
@@ -548,7 +574,7 @@ function present(
   pipeline: Pipeline = runPreparedIrPipelinePresentation,
   located?: LocatePlace,
 ): CompileResult {
-  const importable = importableNames(options.importableModules);
+  const importable = new Set(importableNames(options.importableModules));
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
   checkProjectResolutions(options.projectResolutions, exactFiles);
   const profile = resolveCompileTargetProfile(options);
@@ -609,12 +635,22 @@ function present(
     analyze,
     options,
   );
+  const unlinked = linkError(suppliedAst, options);
+  if (unlinked)
+    return failed(
+      { kind: "adapter-unsupported", detail: unlinked.message },
+      [unlinked],
+      frontendFailure("resolution", [unlinked], profile, suppliedAst.sourceFiles, exactFiles),
+    );
+  const deferringFiles = withDeferredModules(parserFiles, suppliedAst);
+  if (deferringFiles !== parserFiles) importable.add(deferredModulesFile(suppliedAst.entryFile.fileName));
+  const deferringAst = deferringFiles === parserFiles ? suppliedAst : analyze(deferringFiles);
   // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
   // A text is a JavaScript root, which only an allowJs program holds.
   const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
-  const elidedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
-  const elidedAst = elidedFiles === parserFiles ? suppliedAst : analyze(elidedFiles);
+  const elidedFiles = elide(deferringFiles, deferringAst, profile, options, importable);
+  const elidedAst = elidedFiles === deferringFiles ? deferringAst : analyze(elidedFiles);
   const compileWritten = (graph: Graph): CompileResult => {
     const joins = (libraries: readonly SourceSupply[]) =>
       Object.assign(analysis, { libraries, writtenOver: graph.writtenOver });
@@ -637,7 +673,7 @@ function presentWithTexts(
   analyze: (graph: Record<string, string>) => MultiTypedAST,
   joins: (libraries: readonly SourceSupply[]) => void,
 ): CompileResult {
-  const { entryFile, options, scriptGoal, isolatedEval } = request;
+  const { entryFile, options, scriptGoal, isolatedEval, profile } = request;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
   const entryKey = Object.keys(analyzedFiles).find(
@@ -663,41 +699,32 @@ function presentWithTexts(
       "identifier uses the reserved dynamic-function prefix",
     );
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  const compileWith = (demanded: DemandedLibraries, onSourcesLowered?: SitesReader): CompileResult => {
+  const compileWith = (demanded: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const { sources, compiled } = demanded;
     joins(sources);
     const programFiles = sources.length ? withLibrarySources(analyzedFiles, sources) : analyzedFiles;
     const programAst = sources.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-      presentAnalyzed(request, graph, ast, added, compiled, onSourcesLowered),
+      presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
     );
   };
   // The libraries are JavaScript.
   const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
-  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  // (#8759) No source library joins a program on a compiled one.
-  if (!options.allowJs || demanded.compiled) return compileWith(demanded);
-  const ahead = consoleLibraryAhead(analyzedAst);
-  if (ahead) return compileWith({ sources: [...demanded.sources, ahead] });
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts);
+  // (#7172) Only the compile knows which values a program prints. The library is JavaScript, as every library, and (#8759)
+  // no source library joins a program on a compiled one.
+  const inspection = options.allowJs && !demanded.compiled ? consoleLibrary(analyzedAst) : undefined;
+  if (inspection === undefined) return compileWith(demanded);
+  if (holdsNodeLibrary(analyzedAst)) return compileWith({ sources: [...demanded.sources, inspection] });
+  const aborts = new ConsoleAborts(analyzedAst, options.deferTopLevelInit === true || profile.environment === "wasi");
   try {
-    return compileWith(demanded, (sites) => {
-      const library = consoleLibrary(sites, analyzedAst);
-      if (library) throw new ConsoleLibraryDemand(library);
-    });
-  } catch (demand) {
-    if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
-    const inspecting = compileWith({ sources: [...demanded.sources, demand.library] });
-    return inspecting.success ? inspecting : compileWith(demanded);
+    const result = compileWith(demanded, aborts.meet);
+    if (result.startedWhileCompiling || !aborts.met) return result;
+  } catch (error) {
+    if (!aborts.met) throw error;
   }
-}
-/** Reads the run-time abort sites of a program whose sources are lowered. */
-type SitesReader = (sites: readonly AbortSiteRow[]) => void;
-/**
- * (#7172) Only the compile knows which values a program prints. (#9174) It does once the sources are lowered, so a
- * program that needs the console library ends its compile there: nothing optimises or emits it without the library.
- */
-class ConsoleLibraryDemand {
-  constructor(readonly library: SourceSupply) {}
+  const inspecting = compileWith({ sources: [...demanded.sources, inspection] });
+  return inspecting.success ? inspecting : compileWith(demanded);
 }
 /** The sources of a graph of Modules but the literal texts, each of which is a Script. */
 const modulesOf = (graph: Record<string, string>): ReadonlySet<string> =>
@@ -717,6 +744,8 @@ interface PresentRequest {
   readonly pipeline: Pipeline;
   /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
+  /** Hears of the abort sites ({@link AbortBodies}). */
+  readonly meetAbort?: (reason: string) => boolean;
 }
 /** `ast`, or a copy without the diagnostics that refuse valid JavaScript. */
 function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
@@ -757,12 +786,11 @@ function suppliedSourceMap(json: string, files: Record<string, string>): string 
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable, meetAbort }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
   library: CompiledLibrary | undefined,
-  onSourcesLowered?: SitesReader,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -779,14 +807,6 @@ function presentAnalyzed(
       : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added, isolatedEval);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
   const ast = withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources);
-  // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
-  const supplied = new Map(
-    [...Object.entries(graph), ...Object.entries(exactFiles)].map(([file, text]) => [
-      normalizeMultiFileName(file),
-      text,
-    ]),
-  );
-  const suppliedText = (source: ts.SourceFile): string => supplied.get(normalizeMultiFileName(source.fileName))!;
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
@@ -796,8 +816,8 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
-  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located, meetAbort) : undefined;
+  const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies(meetAbort) : undefined);
   const outcome = withForcedMisses(options.forcedMisses, () => pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
@@ -820,7 +840,6 @@ function presentAnalyzed(
     options: pipelineOptions,
     literalDynamicCodeSources,
     importableModules,
-    onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
     library,
@@ -829,17 +848,11 @@ function presentAnalyzed(
     // Query immediately for this call's actual outcome. No duplicate early-error
     // detection, text/name inference, registration API or decoded certificate.
     const observed = preparedFrontendRejectionObservation(outcome);
-    const frontendFailure = observed
-      ? (freezePreparedIrValue({
-          schema: "test262-required-prepared-frontend-failure-v1",
-          phase: observed.phase,
-          backend: profile.backend,
-          target: profile.target,
-          diagnostics: observed.diagnostics,
-          sources: ast.sourceFiles.map((source) => ({ file: source.fileName, text: suppliedText(source) })),
-        }) as RequiredPreparedFrontendFailure)
+    // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
+    const rejection = observed
+      ? frontendFailure(observed.phase, observed.diagnostics, profile, ast.sourceFiles, { ...graph, ...exactFiles })
       : undefined;
-    return failed(outcome, outcome.errors, frontendFailure);
+    return failed(outcome, outcome.errors, rejection);
   }
   if (outcome.kind === "unsupported") {
     const failure = outcome.failure;

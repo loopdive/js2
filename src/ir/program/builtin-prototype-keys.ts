@@ -323,6 +323,12 @@ const HELD_GLOBAL_FUNCTIONS: ReadonlyMap<string, HeldGlobalFunction> = new Map(
 export const heldGlobalFunction = (name: string): string | undefined => HELD_GLOBAL_FUNCTIONS.get(name)?.id;
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
+/** The catalog id of the plain object or global function `name`, if the program holds its family. */
+export function heldRealmObject(families: ReadonlySet<RealmFamily>, name: string): string | undefined {
+  const object = realmObjectOf(name);
+  if (object) return families.has(object.family) ? object.id : undefined;
+  return families.has("globalFunction") ? heldGlobalFunction(name) : undefined;
+}
 /**
  * (#8038) `generator`: the family of %GeneratorPrototype%, which no global names; a generator owner holds it. (#8114)
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.

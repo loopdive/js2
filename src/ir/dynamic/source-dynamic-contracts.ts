@@ -62,7 +62,7 @@ import { guardNumberLoops } from "../program/guarded-number-loops.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
-import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
+import { heldRealmObject } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/assignment-patterns.js";
 import {
@@ -742,6 +742,7 @@ function declarationReceivers(
     ]),
   );
   const isStrict = (code: ts.Node): boolean => codeStrictness?.(code) === true;
+  const evaluated = new Set(imports.asyncGraph?.modules);
   const declarationValues = functionObjects
     ? [...callsByName].flatMap(([part, calledByName]) =>
         declarationsReadAsValues(checker, part, {
@@ -752,6 +753,7 @@ function declarationReceivers(
           exportedAsValue,
           globalProperties,
           namespaces: imports.importable,
+          evaluated,
         }),
       )
     : [];
@@ -1040,7 +1042,7 @@ export function programDynamicContracts(
       memoryType(declaration as NamedFunction) ??
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, policy, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
@@ -1087,18 +1089,11 @@ const objectFacts = (objects: ProgramObjects, checker: ts.TypeChecker) =>
     createsFunctionValues: () => objects.functions,
     changesPrototypes: () => objects.setsPrototypeOf,
     iteratesByProtocol: () => iteratesByProtocol(objects),
-    heldRealmObject: (name) => heldRealmObject(objects, name),
+    heldRealmObject: (name) => heldRealmObject(objects.realmFamilies, name),
     holdsBigInts: () => objects.realmFamilies.has("bigint"),
     dynamicForInPlan: (receiver) =>
       forInPlan(objects.realmFamilies.has("proxy"), mayBeString(checker.getTypeAtLocation(receiver))),
   }) satisfies ProgramDynamicContracts["resolver"];
-/** The identity `name` has as an object of the realm, if the program holds its family. */
-function heldRealmObject({ realmFamilies }: ProgramObjects, name: string): ReturnType<typeof heldGlobalFunction> {
-  const object = realmObjectOf(name);
-  if (object) return realmFamilies.has(object.family) ? object.id : undefined;
-  return realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
-}
-
 /** Whether no declaration but writes of the global object's property binds `name` in the scope of `outer`. */
 function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
   const symbol = checker.resolveName(name, outer, ts.SymbolFlags.Value, false);
@@ -1108,6 +1103,7 @@ function declaredOnlyByPropertyWrites(checker: ts.TypeChecker, name: string, out
 /** {@link ProgramDynamicContracts.propagatedResult} */
 function propagatedResult(
   checker: ts.TypeChecker,
+  policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
   propagated: IrType | null | undefined,
 ): IrType | null {
@@ -1115,6 +1111,8 @@ function propagatedResult(
   const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
   // `return undefined;` is the void result a call reads as `undefined`.
   if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  // (#9289) An object of the realm the propagation has no type for (`return Math;`).
+  if ((result.flags & ts.TypeFlags.Object) !== 0 && nativeContractLane(policy, declaration)) return DYNAMIC;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",

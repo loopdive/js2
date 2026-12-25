@@ -30,6 +30,7 @@ import type { CaptureCellContext, LaneContext } from "../functions/closure-captu
 import { bindUninitialized, initializeCell, initializeEntryLexical } from "../functions/entry-lexical-cells.js";
 import { namesItselfEarly } from "./class-binding-reads.js";
 import { isClassFrameMethod } from "../async/generator-selection.js";
+import { functionObjectContract } from "../functions/arguments-object.js";
 import {
   emitSourceCallableObject,
   type FunctionValueHost,
@@ -127,7 +128,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
     ...classRecordContract(member, lane),
-    ...(framed && { leadingFunctionObject: true as const }),
+    ...functionObjectContract(member),
   };
 }
 

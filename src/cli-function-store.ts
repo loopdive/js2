@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9188) The function store of the command line: a directory with one file per function and stage.
+
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FunctionStore } from "./ir/function-objects/function-stage.js";
+
+/**
+ * Another compiler may give another answer, so each has a directory of its own, named by the content of its files: all
+ * beside the command line, or that one file where it holds the whole compiler (`scripts/build-standalone-cli.mjs`).
+ */
+function fingerprintOf(commandLine: string): string {
+  const beside = dirname(commandLine);
+  const isWhole = !existsSync(join(beside, `index${extname(commandLine)}`));
+  const files = isWhole
+    ? [commandLine]
+    : readdirSync(beside, { recursive: true, encoding: "utf8" })
+        .filter((name) => extname(name) === extname(commandLine))
+        .map((name) => join(beside, name))
+        .filter((file) => statSync(file, { throwIfNoEntry: false })?.isFile())
+        .sort();
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(readFileSync(file)).update("\0");
+  return hash.digest("hex").slice(0, 16);
+}
+
+/** A directory that cannot be read or written makes the build slower, not wrong and not a failure. */
+export function openFunctionStore(cacheDir: string, commandLine = fileURLToPath(import.meta.url)): FunctionStore {
+  const directory = join(cacheDir, "functions", fingerprintOf(commandLine));
+  const fileOf = (question: string) => join(directory, `${createHash("sha256").update(question).digest("hex")}.json`);
+  return {
+    read(question) {
+      try {
+        return readFileSync(fileOf(question), "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    write(question, answer) {
+      const file = fileOf(question);
+      const unfinished = `${file}.${randomUUID()}`;
+      try {
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(unfinished, answer);
+        renameSync(unfinished, file);
+      } catch {
+        // The next build makes the function again.
+      }
+    },
+  };
+}
