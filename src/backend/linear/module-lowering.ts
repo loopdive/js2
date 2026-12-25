@@ -19,6 +19,7 @@ import { BumpAllocator } from "./bump-allocator.js";
 import { CallGraph } from "./call-graph.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { evaluateStartup, type ProgramState, type StartedProgram } from "./evaluated-startup.js";
+import { FreeRecords } from "./free-records.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
@@ -116,10 +117,11 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
     this.#globals = this.#lowerGlobals();
     this.#allocator = new BumpAllocator(this, this.#image.end);
     const roots = this.#globals.filter(({ mutable }) => mutable);
+    const free = new FreeRecords(this, program.functions);
     this.#caches = new WeakRecords(this, this.types, this.layouts, this.#allocator);
-    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, this.#caches);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots, free, this.#caches);
     const calls = new CallGraph(program);
-    this.allocating = new AllocatingCode(program, this.types, calls);
+    this.allocating = new AllocatingCode(program, this.types);
     this.loopFields = new LoopFields(program, this.types, calls);
     this.#host = new HostRegions(
       this,
@@ -128,7 +130,7 @@ class ModuleLowering implements FunctionModule, ModuleSink, StartedProgram {
       this.#allocator,
       program.exports.map(({ name }) => name),
     );
-    this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
+    this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator, free);
     this.scans = new SequenceScans(this, this.layouts);
   }
 

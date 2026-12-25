@@ -1,0 +1,316 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The TypeScript module that stands for an imported Python module: its exports, with the checks and copies at the
+ * border. Its own names begin with `$`, which no Python name does, and hold a Python name only at their end, after `_`;
+ * what is numbered instead has another `$` there.
+ */
+import { type InstanceType, isInstance } from "../classes.js";
+import type { PythonCode } from "../code.js";
+import { refuse } from "../diagnostics.js";
+import type { FunctionSignature, PythonFunction } from "../module.js";
+import type { Annotation, Expression } from "../syntax.js";
+import { isList, type ListType, type ResultType, type ScalarType, type ValueType } from "../types.js";
+import { Entries, type Entry } from "./entries.js";
+
+/** Throws a Python exception as an `Error` with its name and message. */
+export const RAISE = "$raise";
+/** Runs the module's own Python code. */
+export const START = "$start";
+
+export interface Facade {
+  readonly text: string;
+  readonly entries: readonly Entry[];
+}
+
+const SCALARS: Readonly<Record<ScalarType, { readonly type: string; readonly condition: string }>> = {
+  float: { type: "number", condition: `typeof v === "number"` },
+  int: {
+    type: "number",
+    condition: `typeof v === "number" && Math.trunc(v) === v && v <= 9007199254740991 && v >= -9007199254740991`,
+  },
+  bool: { type: "boolean", condition: `typeof v === "boolean"` },
+  str: { type: "string", condition: `typeof v === "string" && $isPlain(v)` },
+};
+
+const FAIL = `function $fail(what: string): never {
+  throw new TypeError(what);
+}`;
+const THROW = `function ${RAISE}(name: any, message: any): any {
+  const error = new Error(message);
+  error.name = name;
+  throw error;
+}`;
+/** Whether every character of Python is one unit of the text. */
+const IS_PLAIN = `function $isPlain(text: string): boolean {
+  for (let i = 0; i < text.length; i++) if ((text.charCodeAt(i) & 0xf800) === 0xd800) return false;
+  return true;
+}`;
+/** The instance that the next call of its class's constructor stands for. */
+const ADOPTED = "let $adopted: any = null;";
+/** For the places of the entries: a number that no analysis knows, and what the instances hold. */
+const UNKNOWNS = "let $some = 0;\nlet $held: any = null;";
+
+const isPublic = (name: string): boolean => !name.startsWith("_");
+const isOptional = (annotation: Annotation): boolean =>
+  annotation.kind === "optional" || (annotation.kind === "quoted" && isOptional(annotation.type));
+const elementOf = (annotation: Annotation): Annotation | undefined =>
+  annotation.kind === "quoted"
+    ? elementOf(annotation.type)
+    : annotation.kind === "list"
+      ? annotation.element
+      : undefined;
+
+/** `code` is translated. */
+export function facadeOf(code: PythonCode): Facade {
+  const entries = new Entries(code);
+  return { text: new FacadeText(code, entries).text(), entries: entries.all };
+}
+
+class FacadeText {
+  private readonly parts: string[] = [];
+  /** The functions that carry values over the border, by name. */
+  private readonly carriers = new Set<string>();
+  private readonly listTypes: ListType[] = [];
+  private readonly exports: string[] = [];
+
+  constructor(
+    private readonly code: PythonCode,
+    private readonly entries: Entries,
+  ) {}
+
+  text(): string {
+    const { module } = this.code;
+    const variables: string[] = [];
+    for (const name of module.defined) {
+      const type = module.class(name);
+      if (type) this.classText(name, type);
+      else if (isPublic(name) && !name.includes(".")) this.functionText(module.function(name)!);
+    }
+    const { changedByFunctions } = module;
+    for (const name of module.assigned) {
+      const variable = module.variable(name);
+      if (!variable || !isPublic(name) || changedByFunctions.has(name) || !this.code.isBoundAfterStart(name)) continue;
+      const value = this.outward(variable.type, `${this.entries.variable(name)}()`);
+      variables.push(`const $_${name}: ${this.typeText(variable.type, undefined)} = ${value};`);
+      this.exports.push(name);
+    }
+    const stubs = [{ name: START, parameters: [], returns: "None" as const }, ...this.entries.all].map(stub);
+    const names = this.exports.map((name) => `$_${name} as ${name}`);
+    return [
+      FAIL,
+      THROW,
+      ADOPTED,
+      UNKNOWNS,
+      ...stubs,
+      ...this.parts,
+      `${START}();`,
+      ...variables,
+      `export { ${names.join(", ")} };`,
+      "",
+    ].join("\n");
+  }
+
+  private functionText(callee: PythonFunction): void {
+    const { name, returns, definition } = callee;
+    const { parameters, args } = this.parametersOf(callee, name, 0);
+    const result = this.resultText(returns, definition.returns);
+    this.parts.push(
+      `function $_${name}(${parameters}): ${result} {\n  ${this.answer(returns, this.entries.call(callee), args)}\n}`,
+    );
+    this.exports.push(name);
+  }
+
+  private classText(name: string, type: InstanceType): void {
+    const { entries } = this;
+    const initializer = type.method("__init__");
+    const { parameters, args } = initializer ? this.parametersOf(initializer, name, 1) : { parameters: "", args: [] };
+    const members = [
+      `#self: any;`,
+      `constructor(${parameters}) {
+    if ($adopted === null) this.#self = ${entries.construct(type)}(${args.join(", ")});
+    else {
+      this.#self = $adopted;
+      $adopted = null;
+    }
+    ${entries.hold(type)}(this.#self, this);
+  }`,
+      `static $in(v: any, what: string): any {
+    if (v === null || v === undefined) return null;
+    return v instanceof $_${name} ? v.#self : $fail(what);
+  }`,
+    ];
+    const hasText = Boolean(type.method("__str__") ?? type.method("__repr__"));
+    const taken = hasText ? ["constructor", "toString"] : ["constructor"];
+    for (const member of taken)
+      if (type.knows(member) || type.method(member))
+        refuse(`the class ${name} has a member '${member}', which means something else in JavaScript`, type.definition);
+    for (const field of type.fieldNames) if (isPublic(field)) members.push(...this.fieldText(type, field));
+    for (const method of type.definition.methods) {
+      if (method.name === "__str__" || method.name === "__repr__") continue;
+      if (isPublic(method.name)) members.push(this.methodText(name, type.method(method.name)!));
+    }
+    if (hasText) members.push(`toString(): string {\n    return ${entries.text(type)}(this.#self);\n  }`);
+    this.parts.push(
+      `class $_${name} {\n  ${members.join("\n  ")}\n}`,
+      `function $out_${name}(v: any): any {
+  if (v === null) return null;
+  const known = ${entries.holder(type)}(v);
+  if (known !== null) return known;
+  $adopted = v;
+  return new ($_${name} as any)();
+}`,
+    );
+    if (isPublic(name)) this.exports.push(name);
+  }
+
+  private fieldText(type: InstanceType, field: string): string[] {
+    const { entries } = this;
+    const fieldType = type.field(field)!;
+    const declared = type.definition.fields.find(({ name }) => name === field)?.annotation;
+    const text = this.typeText(fieldType, declared);
+    const value = this.inward(fieldType, "v", `${type}.${field}`);
+    return [
+      `get ${field}(): ${text} {
+    return ${this.outward(fieldType, `${entries.read(type, field)}(this.#self)`)};
+  }`,
+      `set ${field}(v: ${text}) {\n    ${entries.write(type, field)}(this.#self, ${value});\n  }`,
+    ];
+  }
+
+  private methodText(className: string, method: PythonFunction): string {
+    const { returns, definition } = method;
+    const { name } = definition;
+    const { parameters, args } = this.parametersOf(method, `${className}.${name}`, 1);
+    const result = this.resultText(returns, definition.returns);
+    const answer = this.answer(returns, this.entries.call(method), ["this.#self", ...args]);
+    return `${name}(${parameters}): ${result} {\n    ${answer}\n  }`;
+  }
+
+  /** The parameters from the one with the index `first` on, and what the entry gets for them. */
+  private parametersOf({ definition, parameters }: FunctionSignature, name: string, first: number) {
+    const own = definition.parameters.slice(first);
+    const text = own.map((parameter, index) => {
+      const { standard } = parameter;
+      const type = this.typeText(
+        parameters[first + index]!,
+        standard?.kind === "none" ? undefined : parameter.annotation,
+      );
+      return `$_${parameter.name}: ${type}${standard ? ` = ${literal(standard)}` : ""}`;
+    });
+    const args = own.map((parameter, index) =>
+      this.inward(parameters[first + index]!, `$_${parameter.name}`, `${name}(): '${parameter.name}'`),
+    );
+    return { parameters: text.join(", "), args };
+  }
+
+  private answer(returns: ResultType, entry: string, args: readonly string[]): string {
+    const call = `${entry}(${args.join(", ")})`;
+    return returns === "None" ? `${call};` : `return ${this.outward(returns, call)};`;
+  }
+
+  private resultText(type: ResultType, annotation: Annotation | undefined): string {
+    return type === "None" ? "void" : this.typeText(type, annotation);
+  }
+
+  /** Without an annotation nobody says that an instance is never None. */
+  private typeText(type: ValueType, annotation: Annotation | undefined): string {
+    if (typeof type === "string") return SCALARS[type].type;
+    if (isList(type)) return `(${this.typeText(type.element, annotation && elementOf(annotation))})[]`;
+    return `$_${type}${!annotation || isOptional(annotation) ? " | null" : ""}`;
+  }
+
+  /** The Python value for the value `text` of JavaScript, or a `TypeError` that names its place, `where`. */
+  private inward(type: ValueType, text: string, where: string): string {
+    return `${this.inwardCarrier(type)}(${text}, ${JSON.stringify(`${where} has to be ${type}`)})`;
+  }
+
+  private inwardCarrier(type: ValueType): string {
+    if (isInstance(type)) return `$_${type}.$in`;
+    if (isList(type))
+      return this.listCarrier(type, "$in_list$", (name) => {
+        const { entries } = this;
+        return `function ${name}(v: any, what: string): any {
+  if (!Array.isArray(v)) $fail(what);
+  const items = ${entries.list("_new_list", type)}();
+  for (let i = 0; i < v.length; i++) ${entries.list("_add", type)}(items, ${this.inwardCarrier(type.element)}(v[i], what));
+  return items;
+}`;
+      });
+    if (type === "str") this.carrier("$isPlain", () => IS_PLAIN);
+    const { type: result, condition } = SCALARS[type as ScalarType];
+    const value = type === "int" ? "v + 0" : "v";
+    return this.carrier(
+      `$in_${type}`,
+      (name) =>
+        `function ${name}(v: any, what: string): ${result} {\n  return ${condition} ? ${value} : $fail(what);\n}`,
+    );
+  }
+
+  /** The JavaScript value for the value `text` that an entry answers. */
+  private outward(type: ValueType, text: string): string {
+    if (isInstance(type)) return `$out_${type}(${text})`;
+    if (!isList(type)) return text;
+    const name = this.listCarrier(type, "$out_list$", (carrier) => {
+      const { entries } = this;
+      return `function ${carrier}(items: any): any {
+  const result: any[] = [];
+  const count = ${entries.list("_count", type)}(items);
+  for (let i = 0; i < count; i++) result.push(${this.outward(type.element, `${entries.list("_item", type)}(items, i)`)});
+  return result;
+}`;
+    });
+    return `${name}(${text})`;
+  }
+
+  private listCarrier(type: ListType, prefix: string, text: (name: string) => string): string {
+    if (!this.listTypes.includes(type)) this.listTypes.push(type);
+    return this.carrier(`${prefix}${this.listTypes.indexOf(type)}`, text);
+  }
+
+  private carrier(name: string, text: (name: string) => string): string {
+    if (!this.carriers.has(name)) {
+      this.carriers.add(name);
+      this.parts.push(text(name));
+    }
+    return name;
+  }
+}
+
+/**
+ * What an entry can answer, written so that no analysis of the JavaScript can hold it for less. Pointers are never looked
+ * into, so an object of the language stands for them.
+ */
+const ANSWERS: Readonly<Record<ScalarType | "None" | "pointer", string>> = {
+  float: "$some++ === 0 ? 0 / 0 : $some > 2 ? -1e300 : 0.5",
+  int: "$some++ === 0 ? 9007199254740991 : -9007199254740991",
+  bool: "$some++ === 0",
+  str: '$some++ === 0 ? "a" : "\\u1234b"',
+  None: "undefined",
+  pointer: "$some++ === 0 ? null : Error.prototype",
+};
+
+/** The place of an entry, whose body `join.ts` replaces. */
+function stub({ name, parameters, returns }: Pick<Entry, "name" | "parameters" | "returns">): string {
+  const names = parameters.map((_, index) => `a${index}: any`);
+  const answer = returns === "js" ? "$held" : ANSWERS[typeof returns === "string" ? returns : "pointer"];
+  const kept = parameters.includes("js") ? `$held = a${parameters.indexOf("js")};\n  ` : "";
+  return `function ${name}(${names.join(", ")}): any {\n  ${kept}return ${answer};\n}`;
+}
+
+/** A default, which the parser takes only as a constant. */
+function literal(value: Expression): string {
+  switch (value.kind) {
+    case "none":
+      return "null";
+    case "str":
+      return JSON.stringify(value.value);
+    case "negate":
+      return `-${literal(value.operand)}`;
+    case "int":
+    case "float":
+    case "bool":
+      return String(value.value);
+    default:
+      return refuse("this default is not supported in an imported module", value);
+  }
+}

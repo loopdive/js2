@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import { ConsoleAborts, consoleLibrary, holdsNodeLibrary } from "../compiler/console-library.js";
 import { GLOBAL_LIBRARIES } from "../compiler/global-libraries.js";
 import { intlLibrary } from "../compiler/intl-library.js";
@@ -79,6 +80,10 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** (#8635) The sources are a library, or a program on one. */
+  readonly sharesRealm?: true;
+  /** (#9504) `IrWholeProgramPreparationInput.joinSources`. */
+  readonly joinSources?: IrWholeProgramPreparationInput["joinSources"];
   /** The run-time checks that miss, so that their slow paths run. */
   readonly forcedMisses?: ForcedMisses;
   /**
@@ -177,9 +182,9 @@ function strictOptions(defaults?: Test262CompileOptions, options?: Test262Compil
   // These are explicit strict-wrapper defaults, never a waiver for true.
   if (copy.sourceMap === undefined) copy.sourceMap = false;
   if (copy.optimize === undefined) copy.optimize = false;
-  // (#8759) A library supply is no data: it reads its library when a program names it.
-  const { realmLibraries, ...data } = copy;
-  return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), realmLibraries } as Test262CompileOptions);
+  // (#8759, #9504) No data: a library supply reads its library when a program names it, and `joinSources` is code.
+  const { realmLibraries, joinSources, ...data } = copy;
+  return Object.freeze({ ...(freezePreparedIrValue(data) as Test262CompileOptions), realmLibraries, joinSources } as Test262CompileOptions);
 }
 function sourceGraph(files: Record<string, string>, entryFile: string): Record<string, string> {
   if (files === null || typeof files !== "object" || typeof entryFile !== "string")
@@ -629,7 +634,12 @@ function present(
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         moduleGoal: options.moduleGoal ? modulesOf(graph) : importable,
-        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
+        ...(standalone &&
+          standaloneSourceAnalysis({
+            isScript: scriptGoal,
+            sharesRealm: options.sharesRealm,
+            guardsKeys: options.guardKeys,
+          })),
         ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
@@ -716,7 +726,9 @@ function presentWithTexts(
   const compileWith = ({ sources, compiled }: DemandedLibraries, meetAbort?: PresentRequest["meetAbort"]): CompileResult => {
     const libraries = joinWebLibrary(sources);
     joins(libraries);
-    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programFiles = libraries.length
+      ? withLibrarySources(analyzedFiles, libraries, options.freezeBuiltIns)
+      : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
       presentAnalyzed({ ...request, meetAbort }, graph, ast, added, compiled),
@@ -828,7 +840,7 @@ function presentAnalyzed(
   // The public single-source compiler always applies its parser-syntax gate,
   // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
   // a source that is a Module by its metadata is one.
-  const { realmLibraries: _supplied, ...own } = options;
+  const { realmLibraries: _supplied, joinSources, ...own } = options;
   const strictSyntax = singleSource || options.moduleGoal === true ? { strictJsSyntax: true } : {};
   const pipelineOptions = freezePreparedIrValue({ ...own, ...strictSyntax }) as Test262CompileOptions;
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
@@ -858,6 +870,7 @@ function presentAnalyzed(
     options: pipelineOptions,
     literalDynamicCodeSources,
     importableModules,
+    joinSources,
     },
     abortBodies,
     library,

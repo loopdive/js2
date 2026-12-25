@@ -1,9 +1,10 @@
 ---
 id: 7484
 title: "Ordinary pipeline: a method called through a bare binding reads this.v without a TypeError"
-status: ready
+status: done
+completed: 2026-12-25
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -44,3 +45,7 @@ this.v; } }; var f = obj.m;` runs without throwing on both targets, like node's 
 - In strict code, a property read on `this` when `this` is `undefined` throws a TypeError on both targets; both
   module rows throw like node.
 - The script form keeps its answer and its bytes.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7484.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

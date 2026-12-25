@@ -1,9 +1,9 @@
 ---
 id: 7838
 title: "Prepared whole-program path: classes as values (class unit body producers, class home and carrier value)"
-status: in-progress
+status: ready
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-25
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -285,3 +285,7 @@ Children, in delivery order: #7840 (step 1), #7844 (new.target protocol; closes 
   declaration order, which shifts later ordinals in a file with classes (Prepared plans only).
 - **Population drift**: the Prepared population differs from `collectModuleInitPopulation` by the class statements;
   `program-startup-proof.ts` and the source-map preflight read the population and must read the same list.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-12-06. The open points above are unchanged.

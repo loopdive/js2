@@ -1,10 +1,10 @@
 ---
 id: 4294
 title: "codegen: pack JavaScript arguments for source closure rest parameters"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-08-09
-updated: 2026-08-09
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -63,3 +63,7 @@ before its remainder is copied into the rest vec. The focused reductions return
 inline-dynamic candidate experiment was removed after an adversarial reduction
 showed that funcref-only dedup cannot distinguish a rest allocation from an
 explicit-array allocation; that and mixed dynamic spread packing remain open.
+
+## Status check 2026-12-25 (#9516)
+
+Back to `ready`: no open PR and no commit since 2026-08-18. The open points above are unchanged.

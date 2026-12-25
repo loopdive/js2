@@ -1,10 +1,11 @@
 ---
 id: 4006
 title: "Array length's writable attribute is silently DROPPED ON STORE (both lanes) — sits underneath the defineProperties routing gap"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-08-01
-updated: 2026-08-01
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -51,3 +52,7 @@ confound here, not the pass count.
 
 Found by `g-arraylen` 2026-08-01 while closing the blocking question on the
 array-`length` routing fix. Gates a large share of the files that fix did not flip.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/4006.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-3.test.ts`).

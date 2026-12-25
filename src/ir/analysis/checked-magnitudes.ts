@@ -12,10 +12,9 @@ import {
   type IrInstrBinary,
   type IrValueId,
 } from "../core/nodes.js";
-import { counterRelationOf } from "./counter-bounds.js";
 import type { IntegerRange } from "./integer-range.js";
 import { unguarded, type SlotSsa, type SlotValue } from "./slot-ssa.js";
-import { decidedComparisons } from "./slot-tests.js";
+import { decidedComparisons, testedRelationOf } from "./slot-tests.js";
 
 /** What keeps one number: a value, or what every read of a slot sees that nothing has written to since. */
 type Holder = IrValueId | SlotValue;
@@ -69,12 +68,13 @@ export class CheckedMagnitudes {
 
   /** `abs(x) <= limit`, in any of its forms that no NaN passes. */
   private checkOf({ op, lhs, rhs }: IrInstrBinary, holds: boolean): readonly (readonly [Holder, number])[] {
-    const relation = holds ? counterRelationOf(op) : undefined;
+    const relation = holds ? testedRelationOf(op) : undefined;
+    if (!relation || relation === "ne") return [];
     const isUpper = relation === "lt" || relation === "le";
     const [magnitude, limit] = isUpper ? [lhs, rhs] : [rhs, lhs];
     const checked = this.defs.get(magnitude);
     const constant = this.constantOf(limit);
-    if (!relation || constant === undefined || checked?.kind !== "unary" || checked.op !== "f64.abs") return [];
+    if (constant === undefined || checked?.kind !== "unary" || checked.op !== "f64.abs") return [];
     return [[this.holderOf(checked.rand), constant]];
   }
 

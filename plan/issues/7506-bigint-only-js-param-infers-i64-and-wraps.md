@@ -1,10 +1,11 @@
 ---
 id: 7506
 title: "BigInt-only JS function gets an i64 parameter from call-site inference and wraps at the call"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -49,3 +50,7 @@ when an argument is a wide BigInt constant or any BigInt not provably within i64
 
 - The rows above answer like node on standalone and gc.
 - Pins fail on main and pass after; bytes unchanged for programs whose BigInt arguments all fit in i64.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7506.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-4.test.ts`).

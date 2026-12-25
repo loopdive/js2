@@ -1,9 +1,10 @@
 ---
 id: 7759
 title: "Finish checked Standalone ASCII prefix loops at a proved delimiter"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-25
 priority: high
 horizon: s
 feasibility: medium
@@ -94,3 +95,7 @@ milliseconds per parse were 404.562 to 338.709 and 411.616 to 423.924.
 These are integrated comparison results, with load-related variation.
 The candidate's offline compile and O4 costs were 569.698 s and 447.511 s,
 separately from harness setup and warm parser time.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `6eaf237f09` (2026-12-03).

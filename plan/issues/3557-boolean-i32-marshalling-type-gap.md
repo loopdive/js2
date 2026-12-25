@@ -1,7 +1,8 @@
 ---
 id: 3557
 title: "booleans cross the host boundary as i32 0/1 — systemic wrong-TYPE marshalling (boolean brand lost in struct-field type inference)"
-status: in-progress
+status: wont-fix
+completed: 2026-12-25
 assignee: sendev-bool-marshal
 sprint: current
 priority: medium
@@ -10,7 +11,7 @@ feasibility: hard
 reasoning_effort: high
 model: opus
 created: 2026-07-23
-updated: 2026-07-23
+updated: 2026-12-25
 task_type: bugfix
 area: runtime, codegen
 language_feature: host-marshalling, value-rep
@@ -179,3 +180,7 @@ value-rep slice deliberately (do not grind a substrate rewrite here).
 #1788/#2712 had to guard. PR-level test262 is a designed no-op — the real
 regression/standalone-floor gate is the **merge_group** re-validation; expect a
 possible auto-park and treat merge_group green as the acceptance evidence.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.

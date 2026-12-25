@@ -21,7 +21,6 @@
  * site predicate and the receipt that a site and a script belong together.
  */
 import {
-  calleeIsUnshadowedGlobal,
   discardsValue,
   isValidEvalSite,
   type LiteralEvalSite,
@@ -36,12 +35,7 @@ import { isBroughtIn } from "../../shared/written-over-source.js";
 import { ts } from "../../ts-api.js";
 import { switchCompletion } from "./switch-completion.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
-import {
-  bindsOrEvaluates,
-  hasScriptOnlyEarlyError,
-  parseEvalSource,
-  type ParsedEvalScript,
-} from "../../frontend/eval/script.js";
+import { bindsOrEvaluates, hasScriptOnlyEarlyError, type ParsedEvalScript } from "../../frontend/eval/script.js";
 import { completesWithUndefined } from "./eval-completion.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";

@@ -34,11 +34,16 @@ function advance(
   subject: IrValueId,
   unicode: IrValueId,
 ): IrInstr[] {
-  const [value, index, next, boxed] = Array.from({ length: 4 }, b.fresh);
+  const [value, index, text, next, boxed] = Array.from({ length: 5 }, b.fresh);
   const last = getNamed(b, regexp, "lastIndex", value);
-  const body: IrInstr[] = [...last.instrs, last.get, ...lengthNumber(b, instr, value, index)];
+  const body: IrInstr[] = [
+    ...last.instrs,
+    last.get,
+    ...lengthNumber(b, instr, value, index),
+    b.intrinsic(instr, "js.value.as_string", [subject], text),
+  ];
   const p = positions(b.fresh, body);
-  const width = codePointWidth(b, body, subject, p.integer(index));
+  const width = codePointWidth(b, body, text, p.integer(index));
   const amount = p.asNumber(p.select(unicode, width, p.constant(1)));
   return [
     ...body,

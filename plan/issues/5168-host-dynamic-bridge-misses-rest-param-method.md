@@ -1,10 +1,11 @@
 ---
 id: 5168
 title: "Host dynamic method dispatch cannot resolve a rest-parameter class method — `TypeError: <m> is not a function`"
-status: ready
+status: wont-fix
+completed: 2026-12-25
 sprint: current
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-25
 priority: medium
 horizon: s
 feasibility: medium
@@ -72,3 +73,7 @@ program never ran.
 
 Found while fixing #4644 against `@js-temporal/polyfill@0.5.1`; the polyfill's
 `DateTimeFormatImpl.formatToParts(e, ...t)` is the real-world instance.
+
+## Status check 2026-12-25 (#9516)
+
+Superseded: this concerns the JS-host mode, which #8057 removed from main. Its code lives on branch `js-host-mode`.
