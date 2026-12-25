@@ -69,11 +69,12 @@ export function lowerBridgeCall<Host extends BridgeCallHost>(
   host: Host,
   lower: (argument: ts.Expression, host: Host, type: IrType) => IrValueId,
 ): IrValueId | null | undefined {
-  if (!ts.isIdentifier(expression)) return undefined;
   const { builder, resolver } = host;
+  // Only the Prepared path has these calls and refuses a program that uses their prefix.
+  if (!ts.isIdentifier(expression) || resolver?.realmJobs === undefined) return undefined;
   const jobs = JOB_CALLS.get(expression.text);
   if (jobs !== undefined) {
-    if (resolver?.realmJobs?.() === true) builder.emitCall(irRuntimeFuncRef(jobs), [], null);
+    if (resolver.realmJobs()) builder.emitCall(irRuntimeFuncRef(jobs), [], null);
     return null;
   }
   const call = RUNTIME_CALLS.get(expression.text);
