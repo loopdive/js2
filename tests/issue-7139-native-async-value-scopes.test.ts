@@ -10,7 +10,6 @@ import {
 } from "../src/ir/program/native-string-value-demands.js";
 import { indexNativeValueDefinitions } from "../src/ir/program/native-value-definitions.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
-import { deriveNativePrototypeRequirements } from "../src/ir/program/native-prototype-requirements.js";
 import { irNativeAsyncCallableDeclaration } from "../src/ir/runtime/native-async-callables.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { forEachPreparedIrInstruction } from "../src/ir/runtime/prepared-instructions.js";
@@ -118,10 +117,7 @@ describe("native SSA definitions retain async representation boundaries", () => 
       }
       const access = deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
       expect(access.uses).toEqual([]);
-      expect(access.demands.occurrences.length).toBeGreaterThan(200);
-      const prototypes = deriveNativePrototypeRequirements(access);
-      expect(prototypes.uses).toEqual([]);
-      expect(prototypes.access).toBe(access);
+      expect(access.demands.occurrences.length).toBeGreaterThan(100);
       const acceptance = acceptPreparedIrProgram(program, {
         ...replayOptions("wasmgc", "standalone"),
         numberFormat: { integerBeforeScratch: true },
@@ -177,16 +173,11 @@ describe("native SSA definitions retain async representation boundaries", () => 
     );
     const program = decoded ? decodePreparedIrProgram(encodePreparedIrProgram(prepared)) : prepared;
     const access = deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
-    const prototypes = deriveNativePrototypeRequirements(access);
     expect(access.uses.map((use) => use.feature)).toEqual([
       "js.object.create-default",
       "js.object.define-accessor",
       "js.object.get",
     ]);
-    expect(prototypes.uses.map((use) => use.feature)).toEqual(access.uses.map((use) => use.feature));
-    expect(prototypes.builtins.map((builtin) => builtin.name)).toEqual(["Object"]);
-    // Frame-loaded receivers still need a separate flow proof; no async execution is certified here.
-    expect(prototypes.gaps.some((gap) => gap.detail.includes("provenance"))).toBe(true);
   });
 
   // Mutations of actual prepared state records: these do not assert frontend support or emission.

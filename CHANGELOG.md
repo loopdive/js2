@@ -2,14 +2,61 @@
 
 ## Unreleased
 
+### Changed: the new compiler core is the default
+
+- **`compile()` and the command line use the IR path**, the compiler core that 0.72.0
+  offered as `ir: true`. It passes 46,429 of 48,735 test262 files in our full list, the
+  legacy compiler 42,796.
+- **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
+  you ask for it.
+- **What the IR path does not support yet is an error** that names it, its place in the
+  source and `--no-ir`: WIT, `--link`, `--utf8-storage`, and programs that use functions of
+  the host or Node's modules other than `node:path`, and `node:fs` under WASI. A build that
+  uses one of these needs
+  `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
+- **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
+  - about 670 run a text through `eval` or `new Function`, which throws on the IR
+    path, also for a literal text;
+  - about 100 use a second realm, an environment of its own inside the test;
+  - about 460 are single cases, among them module features, iterator helpers and dates.
+  - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
+    as long to compile.
+  - Typed number code is slower: a loop over a `Float64Array` took 18 times as long in our
+    test, a recursive number function 4 times. `ir: false` keeps its speed.
+  - An error thrown by a function that takes and returns only numbers, or by the top
+    level, reaches JavaScript as a `WebAssembly.Exception` without its text.
+  - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
+    arrays and objects.
+
 ### Added
 
+- `--target wasi` on the IR path. The command starts with the exported `main`, writes
+  `console.error` to the error stream, waits for timers, and ends with status 1 after an
+  error or a rejected promise that nothing handles.
+- `process` and `node:fs` for `--target wasi` on the IR path: arguments, environment, exit
+  status, `stdin` as a stream, `stdout.write`, and reading and writing files.
+- Timers, `queueMicrotask`, `performance.now()` and `setImmediate` in real time on the IR
+  path without `--target wasi`: the program returns to its host, which calls it again when
+  the next timer is due.
+- `import path from "node:path"`, `path/posix` and `path/win32` work without a host: the
+  compiled program contains that part of Node's own library. Such a program takes about 80
+  seconds to compile and is about 150 KB larger.
+- `scripts/wasi-p3-component.mjs` makes a program compiled with `--target wasi` a component
+  of WASI 0.3, which runs in Wasmtime 46 or later. In Wasmtime 52, its timers go off while
+  it waits for input.
 - `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
   small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
   and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
 
 ### Changed
 
+- With `ir: true`, strings pass between JavaScript and the module 12 times faster on the way
+  in and 7 times faster on the way out (1,024 characters, Node 22, WasmGC and linear memory).
+- The optimizer runs as a native program on all cores: npm installs it with js2 on Node.js
+  24.14 or newer (not on Intel Macs). The output keeps its bytes. For Acorn it takes 4
+  instead of 40 seconds on 4 cores. The `binaryen` package is only needed elsewhere.
+- A missing expression, as in `let x = ;` or `while () {}`, is an error. It was a warning.
+- With `ir: true`, syntax errors that TypeScript does not report are errors, as on the default path.
 - The command line refuses a program that needs a Node module js2 does not have, such as
   `node:crypto`, and names the module. It wrote a module that could not start.
   `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
@@ -18,7 +65,8 @@
 
 ### Fixed: wrong results
 
-- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
+- On the IR path `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask` and `performance.now()` work in real
+  time. A waiting program returns to its host, which needs the instance for it: `imports.setInstance(instance)`.
 - Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
   `undefined`, `null` stays `null`, and a callback with a typed parameter works
   (default path).

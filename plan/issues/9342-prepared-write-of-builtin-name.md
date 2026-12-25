@@ -22,15 +22,9 @@ fraction.js sets a missing `BigInt` itself: `if (typeof BigInt === "undefined") 
 script declares and `globalThis.Map = f` already replaced a property of the global object; a bare name nothing declares
 did not.
 
-## Implementation Plan
+## Result
 
-- `src/ir/realm/builtin-global-binding.ts`: a built-in that a write replaces is read from the global object when the read
-  runs, as one that a key of the global object replaces.
-- `src/ir/functions/function-object-lowering.ts`: `namesGlobalProperty` answers for a read, as before, and now
-  for the assignment, the compound assignment and `++`, which each asked for a script's variable alone. The write throws where the property is gone, as in strict code.
-
-Not covered, refused as before: a name the realm does not hold as a constructor or namespace (`isNaN = f`), a write in
-the body of a `with`, and a name another module of the program declares for itself.
+Issue 9307 landed first and stores a built-in the program writes under its bare name on the global object. Its mechanism
+stays, and this issue adds its tests, which compare modules and scripts with Node.
 
 Acceptance: `tests/issue-9342-write-of-builtin-name.test.ts` agrees with Node.
-Code quality: one predicate in place of the conditions of a read and three writes.

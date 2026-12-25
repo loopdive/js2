@@ -47,6 +47,25 @@ export function jsHostModeRemovedError(spelling: string): Error {
   );
 }
 
+/**
+ * (#86, #8110) Throws for a compile option that no path has: the `standalone` / `wasi` booleans, which never selected a
+ * target (their types forbid them, but a caller can widen its options), and what only the JS host mode had.
+ */
+export function rejectRemovedOptions(
+  options: Readonly<Partial<Record<"standalone" | "wasi" | "allowFs" | "directEval", unknown>>>,
+): void {
+  const key = (["standalone", "wasi"] as const).find((name) => options[name] !== undefined);
+  if (key !== undefined) {
+    throw new Error(
+      `Unknown compile option '${key}' — the ${key} codegen regime is selected via ` +
+        `target: "${key}", not a '${key}' boolean. Passing { ${key}: true } silently ran the ` +
+        `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
+    );
+  }
+  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
+  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
+}
+
 /** (#8089) The target `options` asks for, with the default applied: read this, never `options.target` raw. */
 export function requestedCompileTarget(options: { readonly target?: CompileTarget } | undefined): CompileTarget {
   return options?.target ?? DEFAULT_COMPILE_TARGET;
@@ -54,10 +73,10 @@ export function requestedCompileTarget(options: { readonly target?: CompileTarge
 
 /**
  * The Prepared IR backend target of an output target. It says who provides the runtime: `standalone` is the program's
- * own, which linear memory has too (#8427), and gc presents as `host`.
+ * own, which linear memory (#8427) and a WASI command (#8920) have too, and gc presents as `host`.
  */
-export function preparedBackendTarget(target: CompileTarget): "standalone" | "wasi" | "host" {
-  return target === "gc" ? "host" : target === "wasi" ? "wasi" : "standalone";
+export function preparedBackendTarget(target: CompileTarget): "standalone" | "host" {
+  return target === "gc" ? "host" : "standalone";
 }
 
 /**
@@ -80,6 +99,11 @@ export function ambientPlatformOf(input: {
 
 export interface TargetProfileInput {
   readonly target?: CompileTarget;
+  /**
+   * (#8920) `"wasi"` makes a Prepared program a WASI command, which runs from `_start`, prints through `fd_write` and
+   * waits by the host's clock. `target: "wasi"` implies it; with `target: "linear"` its objects are in linear memory.
+   */
+  readonly environment?: "wasi";
   readonly ambientPlatform?: AmbientPlatform;
   readonly platform?: "web" | "node" | "deno";
   readonly emulateNode?: boolean;
@@ -172,7 +196,8 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
   const target = input.target ?? projected ?? DEFAULT_COMPILE_TARGET;
   if (target === "gc") throw jsHostModeRemovedError("Codegen option standalone: false");
   const backend: CompileBackend = target === "linear" ? "linear" : "wasmgc";
-  const environment: CompileEnvironment = target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown";
+  const environment: CompileEnvironment =
+    input.environment ?? (target === "wasi" ? "wasi" : target === "standalone" ? "none" : "unknown");
 
   // Preserve #1524's exact compatibility rule: WASI enables the env-import
   // gate unless explicitly disabled. Standalone owns a separate hard no-host
@@ -221,6 +246,10 @@ export function resolveCompileTargetProfile(input: TargetProfileInput = {}): Com
     ambientPlatform: input.ambientPlatform ?? ambientPlatformOf(input),
   });
 }
+
+/** (#2796) Whether the module body runs from an export. A WASI host starts a Prepared program through one (#8920). */
+export const defersTopLevelInit = (options: TargetProfileInput & { readonly deferTopLevelInit?: boolean }): boolean =>
+  options.deferTopLevelInit === true || resolveCompileTargetProfile(options).environment === "wasi";
 
 /**
  * (#6979) The last js2wasm release whose compiler accepted a host-semantic

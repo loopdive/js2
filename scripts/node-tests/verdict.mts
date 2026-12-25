@@ -11,12 +11,14 @@ export type Phase = "compile" | "run";
 export interface Observation {
   /** Modules js2 does not provide that every load of the program needs, in evaluation order. */
   readonly missingModules: readonly string[];
-  /** Modules js2 does not provide that only code that may not run needs. */
+  /** Modules js2 does not provide that only code that may not run needs; none for a script, which tells of it at its end. */
   readonly conditionalModules: readonly string[];
   /** The compiler's own first refusal or crash; absent when it emitted a binary. */
   readonly refusal?: string;
   /** What the program threw or trapped with; absent when it returned. */
   readonly thrown?: string;
+  /** Why the test did not run to the end it has in Node (a skip, or the end that the script tells of). */
+  readonly ending?: string;
   /** What a finished program could still have failed at, unseen. */
   readonly unverified: readonly string[];
 }
@@ -28,12 +30,13 @@ export interface Verdict {
 }
 
 export function verdictOf(observation: Observation): Verdict {
-  const { missingModules, conditionalModules, refusal, thrown, unverified } = observation;
+  const { missingModules, conditionalModules, refusal, thrown, ending, unverified } = observation;
   // A missing module refuses the file even where its `require` may not run: the program could catch the abort.
   const [missing] = [...missingModules, ...conditionalModules];
   if (missing !== undefined) return { status: "compile-refusal", reason: `module not provided: ${missing}` };
   if (refusal !== undefined) return { status: "compile-refusal", reason: refusal };
-  if (thrown !== undefined) return { status: "fail", reason: thrown };
+  const failure = thrown ?? ending;
+  if (failure !== undefined) return { status: "fail", reason: failure };
   if (unverified.length > 0) return { status: "fail", reason: `finished, but unverified: ${unverified[0]}` };
   return { status: "pass" };
 }

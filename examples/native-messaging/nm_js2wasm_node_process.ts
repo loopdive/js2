@@ -1,7 +1,7 @@
 // Native Messaging host, compiled to standalone WASI by js2wasm — the
 // **`node:process` async-stream** variant.
 //
-//   npx js2wasm examples/native-messaging/nm_js2wasm_node_process.ts --target wasi -o out
+//   npx js2wasm examples/native-messaging/nm_js2wasm_node_process.ts --no-ir --target wasi -o out
 //
 // This is the faithful Node `process.stdin` / `process.stdout` expression of the
 // host. Where the sibling `nm_js2wasm_node_fs.ts` uses the SYNCHRONOUS `node:fs`

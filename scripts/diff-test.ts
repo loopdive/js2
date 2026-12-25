@@ -27,6 +27,7 @@
 //
 // CI gate: `.github/workflows/diff-test.yml` — delta gate (no new mismatches).
 
+import "./lib/direct-path.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";

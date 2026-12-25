@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_REACHABLE_KEYS, isArrayIndexKey } from "./builtin-prototype-keys.js";
 import { constantKeyOf, type MemberAccessBuilders } from "./dynamic-member-access.js";
@@ -26,9 +27,11 @@ const eligibleKey = (name: string | undefined): name is string =>
   name !== "caller";
 
 type Copy = { readonly read: Read; readonly write: Write };
+type ParameterStores = { readonly first: Write; readonly second: Write; readonly literals: readonly IrInstr[] };
 type LiteralCopy = Copy & { readonly literals: readonly IrInstr[] };
 const copiesPerBatch = 4;
 const instrsPerLiteralCopy = 6;
+const instrsPerStorePair = 4;
 
 function copyOf(read: Read, write: IrInstr | undefined, readKey: string, b: MemberAccessBuilders): Copy | undefined {
   if (write?.kind !== "dyn.member_set" || write.recv !== read.recv || write.value !== read.result) return;
@@ -179,14 +182,13 @@ function lowerCopyBatch(
 // Two simple assignments from live parameters can share the same writable-data
 // proof as read/replace. Only the second key literal moves. A null result means
 // neither store ran, so execute both original operations in source order.
-function parameterStores(
+function selectParameterStores(
   buffer: readonly IrInstr[],
   index: number,
   b: MemberAccessBuilders,
-  lower: (instr: IrInstr) => IrInstr[],
   parameters: ReadonlySet<IrValueId>,
-): IrInstr[] | undefined {
-  const first = buffer[index];
+): ParameterStores | undefined {
+  const [first, key, box, second] = buffer.slice(index, index + instrsPerStorePair);
   if (
     first?.kind !== "dyn.member_set" ||
     first.result != null ||
@@ -194,9 +196,6 @@ function parameterStores(
     !parameters.has(first.value)
   )
     return;
-  const key = buffer[index + 1],
-    box = buffer[index + 2],
-    second = buffer[index + 3];
   if (
     key?.kind !== "string.const" ||
     box?.kind !== "box" ||
@@ -211,11 +210,18 @@ function parameterStores(
   const name = constantKeyOf(b.definitions, first.key);
   if (!eligibleKey(name) || !eligibleKey(key.value) || name === key.value || !b.kindsOf(first.recv).includes("object"))
     return;
-  const previous = b.fresh(),
-    missed = b.fresh();
+  return { first, second, literals: [key, box] };
+}
+
+function lowerParameterStores(
+  { first, second, literals }: ParameterStores,
+  b: MemberAccessBuilders,
+  lower: (instr: IrInstr) => IrInstr[],
+): IrInstr[] {
+  const previous = b.fresh();
+  const missed = b.fresh();
   return [
-    ...lower(key),
-    ...lower(box),
+    ...literals.flatMap(lower),
     ...probeData(first, first, second, previous, missed),
     statementIf(missed, [...lower(first), ...lower(second)]),
   ];
@@ -251,6 +257,7 @@ export function lowerOwnDataGroups(
   const output: IrInstr[] = [];
   for (let index = 0; index < buffer.length; index++) {
     const instr = buffer[index]!;
+    const unguarded = (length: number) => buffer.slice(index, index + length).flatMap(lower);
     if (instr.kind === "dyn.member_get" && instr.result != null) {
       const source = b.definitions.get(instr.recv);
       if (
@@ -260,28 +267,29 @@ export function lowerOwnDataGroups(
         eligibleKey(constantKeyOf(b.definitions, instr.key)) &&
         b.kindsOf(instr.recv).includes("object")
       ) {
-        output.push(...guardedRead(instr, b, lower));
+        output.push(...(forcesMiss() ? lower(instr) : guardedRead(instr, b, lower)));
         continue;
       }
     }
-    const stores = parameterStores(buffer, index, b, lower, parameters);
+    const stores = selectParameterStores(buffer, index, b, parameters);
     if (stores) {
-      output.push(...stores);
-      index += 3;
+      output.push(...(forcesMiss() ? unguarded(instrsPerStorePair) : lowerParameterStores(stores, b, lower)));
+      index += instrsPerStorePair - 1;
       continue;
     }
     const batch = selectCopyBatch(buffer, index, b, useCounts);
-    if (batch) {
+    // The slow path of a batch is its single copies, each with a check of its own.
+    if (batch && !forcesMiss()) {
       output.push(...lowerCopyBatch(batch, b, lower));
       index += batch.length * instrsPerLiteralCopy - 1;
       continue;
     }
     const group = selectGroup(buffer, index, b);
     if (!group) {
-      output.push(...lower(buffer[index]!));
+      output.push(...lower(instr));
       continue;
     }
-    output.push(...lowerGroup(group, b, lower));
+    output.push(...(forcesMiss() ? unguarded(group.length) : lowerGroup(group, b, lower)));
     index += group.length - 1;
   }
   return output;

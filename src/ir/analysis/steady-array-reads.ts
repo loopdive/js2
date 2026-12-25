@@ -29,7 +29,8 @@ export interface SteadyArrays {
   readonly reads: ReadonlyMap<IrValueId, ArrayRead>;
 }
 
-interface Definitions {
+/** What a function says about its values. */
+export interface Definitions {
   readonly defs: ReadonlyMap<IrValueId, IrInstr>;
   readonly types: ReadonlyMap<IrValueId, IrType>;
 }
@@ -48,10 +49,10 @@ export function steadyArraysOf(instrs: readonly IrInstr[], { defs, types }: Defi
     let variable: IrValueId | string = recv;
     let source: SteadySource = recv;
     if (def && inside.has(def)) {
-      if (def.kind === "global.get") variable = irGlobalBindingKey(def.target.binding);
-      else if (def.kind === "slot.read" && !written.has(def.slotIndex)) variable = `slot ${def.slotIndex}`;
-      else return undefined;
-      source = def;
+      const read = variableRead(def, (slot) => written.has(slot));
+      if (!read) return undefined;
+      variable = read.name;
+      source = read.instr;
     }
     const isLength = isLengthKey(key, defs);
     if (!isLength && numberInBox(key, types, defs) === undefined) return undefined;
@@ -63,7 +64,15 @@ export function steadyArraysOf(instrs: readonly IrInstr[], { defs, types }: Defi
   return reads.size > 0 ? { sources, reads } : undefined;
 }
 
-function isLengthKey(key: IrValueId, defs: Definitions["defs"]): boolean {
+/** What `instr` reads, and by which name to know it again, if it reads a variable that is not `written`. */
+export function variableRead(instr: IrInstr, written: (slot: number) => boolean) {
+  if (instr.kind === "global.get") return { instr, name: irGlobalBindingKey(instr.target.binding) };
+  return instr.kind === "slot.read" && !written(instr.slotIndex)
+    ? { instr, name: `slot ${instr.slotIndex}` }
+    : undefined;
+}
+
+export function isLengthKey(key: IrValueId, defs: Definitions["defs"]): boolean {
   const box = defs.get(key);
   const text = box?.kind === "box" ? defs.get(box.value) : undefined;
   return text?.kind === "string.const" && text.value === "length";

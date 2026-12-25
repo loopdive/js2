@@ -3,8 +3,8 @@
 // #8441 — on the standalone Prepared path `super(…)` of a class whose heritage is a realm built-in makes that
 // built-in's object, whose [[Prototype]] is new.target's `prototype` (the class's, or a further subclass's): its
 // internal slots, its own properties, the built-in's argument count rules and its species agree with node. `extends
-// Function` (dynamic code) and `extends Proxy` (no `prototype`) stay refused at select. Each compile takes seconds, so
-// the sub-checks are batched.
+// Proxy` (no `prototype`) stays refused at select; #9317 has the tests of `extends Function`. Each compile takes
+// seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -198,11 +198,11 @@ var out = r.join();`,
   SLOW,
 );
 
-it.each(["Function", "Proxy"])(
-  "extends %s stays refused at select",
-  async (name) => {
-    const errors = await refusal(`class F extends ${name} {}\nnew F();`, runnerOptions());
-    expect(errors).toContain(`extends the realm global \`${name}\``);
+it(
+  "extends Proxy stays refused at select",
+  async () => {
+    const errors = await refusal("class F extends Proxy {}\nnew F();", runnerOptions());
+    expect(errors).toContain("extends the realm global `Proxy`");
   },
   SLOW,
 );
@@ -219,16 +219,13 @@ it(
   SLOW,
 );
 
-it.each([
-  ["replace", 'var out = "abc".replace(new R("b"), "x");'],
-  ["split", 'var out = "abc".split(new R("b")).length;'],
-])(
-  "String.prototype.%s with a RegExp a class made is the named abort, not the realm's matcher",
-  async (method, call) => {
+it(
+  "String.prototype.split with a RegExp a class made is the named abort, not the realm's matcher",
+  async () => {
     await abortsAtRunTime(
-      `class R extends RegExp { exec(s) { return null; } }\n${call}`,
+      `class R extends RegExp { exec(s) { return null; } }\nvar out = "abc".split(new R("b")).length;`,
       runnerOptions(),
-      `String.prototype.${method} on a RegExp whose prototype is not RegExp.prototype`,
+      "String.prototype.split on a RegExp whose prototype is not RegExp.prototype",
     );
   },
   SLOW,

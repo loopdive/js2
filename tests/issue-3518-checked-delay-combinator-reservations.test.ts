@@ -19,18 +19,18 @@ it("preserves the existing planner exports as direct async-resource function ide
 it("tracks relocated source admission as explicit mixed debt without clean activation", () => {
   const policy = JSON.parse(readFileSync(new URL("../scripts/compiler-boundaries.json", import.meta.url), "utf8"));
   const path = "src/ir/prepared-program/program-native-async-resources.ts";
-  const rows = policy.files.filter((row: { path: string }) => row.path === path);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({
+  const row = classify(policy, path);
+  expect(row).toMatchObject({
     state: "unmigrated",
     layer: "mixed-needs-split",
     destination: "backend-wasmgc",
     owner: "3518-coordinator",
   });
-  expect(rows[0].nextBoundary).toContain("program-validation.ts");
+  expect(row.nextBoundary).toContain("program-validation.ts");
   expect(policy.layers.some((layer: { entries?: string[] }) => layer.entries?.includes(path))).toBe(false);
   expect(policy.activationHistory.some((row: { entries: string[] }) => row.entries.includes(path))).toBe(false);
 });
+import { classify } from "../scripts/check-compiler-boundaries.mjs";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
@@ -61,6 +61,7 @@ import {
   nativeDelayCombinatorReservationInventory,
   reserveNativeDelayCombinatorResources,
 } from "../src/backend/wasmgc/resources/native-delay-combinator.js";
+import { bufferPathSteps } from "./helpers/buffer-path.js";
 
 const policy = {
   backend: "wasmgc",
@@ -130,7 +131,7 @@ for (const replay of [false, true])
             rootKind: buffer.root.kind,
             rootIndex: buffer.root.index,
             rootId: buffer.root.id,
-            path: buffer.path.map((row) => ({ ...row })),
+            path: bufferPathSteps(buffer.path),
           };
         };
         const views = ["program", "projection"] as const;

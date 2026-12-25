@@ -40,6 +40,7 @@
 //
 // Pure tooling — fixes no compiler bug.
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

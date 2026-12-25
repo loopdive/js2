@@ -2,8 +2,8 @@
 function join(a, b) {          //| func @join(%0: externref a, %1: externref b) -> externref {
   const pair = { x: a, y: b }; //|   %2: externref = coerce.to_externref %0
                                //|   %3: externref = coerce.to_externref %1
-  return pair.x + pair.y;      //|   %4: i32 = intrinsic js.value.is_number (%2)
-                               //|   %5: i32 = intrinsic js.value.is_number (%3)
+  return pair.x + pair.y;      //|   %4: bool = intrinsic js.value.is_number (%2)
+                               //|   %5: bool = intrinsic js.value.is_number (%3)
                                //|   %6: bool = binary i32.and %4, %5
                                //|   %7: externref = if %6
                                //|   then {

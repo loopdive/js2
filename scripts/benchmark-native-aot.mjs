@@ -76,6 +76,7 @@
  * `.tmp/` — only the MEASUREMENTS are committed.
  */
 
+import "./lib/direct-path.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";

@@ -10,9 +10,11 @@ import {
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_CONVERTING_STATICS, DATE_PARSE_METHOD } from "../../shared/contracts/date-parse.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
+  MAP_GROUP_BY,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import {
@@ -43,18 +45,6 @@ import {
   URI_FUNCTION_NAMES,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
-import {
-  INTL_NAMESPACE,
-  INTL_SERVICES,
-  INTL_SERVICE_LENGTH,
-  INTL_SERVICE_REQUIRES,
-  INTL_SERVICE_STATICS,
-  INTL_ID,
-  INTL_KEYS,
-  intlBoundGetterId,
-  intlServicePath,
-  type IntlServiceName,
-} from "../../shared/contracts/intl-services.js";
 import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS, REVOKER_ID } from "../../shared/contracts/proxy.js";
 import {
   SPECIES_CONSTRUCTORS,
@@ -416,8 +406,6 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 ] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
-/** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
-const DATE_PARSE_METHOD = "parse";
 const html = (tag: string, attribute?: string) => ({ tag, attribute });
 /**
  * (#3069, #8588) §B.2.2.2–§B.2.2.14: the Annex B String.prototype HTML methods, each CreateHTML of its tag and, for a
@@ -541,7 +529,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Error: [ERROR_IS_ERROR],
-  Date: [DATE_UTC_METHOD],
+  Date: DATE_CONVERTING_STATICS,
   "Date.prototype": DATE_METHODS,
   BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -549,7 +537,12 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   RegExp: [REGEXP_ESCAPE_METHOD],
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
-  ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
+  ...Object.fromEntries(
+    KEYED_COLLECTIONS.flatMap(({ name, native, statics }) => [
+      [name, statics.map(([member]) => member)],
+      [`${name}.prototype`, native],
+    ]),
+  ),
   ...Object.fromEntries(
     WEAK_HOLDERS.map(({ name, methods }) => [`${name}.prototype`, methods.map(([method]) => method)]),
   ),
@@ -616,6 +609,8 @@ export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METH
 export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 export const REGEXP_ESCAPE_ID = realmMethodId("RegExp", REGEXP_ESCAPE_METHOD);
+/** (#9201) The catalog id of `Map.groupBy`. */
+export const MAP_GROUP_BY_ID = realmMethodId("Map", MAP_GROUP_BY);
 const regexpStatics: readonly Method[] = [[REGEXP_ESCAPE_METHOD, 1, ["EncodeForRegExpEscape"]]];
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
@@ -1123,7 +1118,9 @@ const originalValueIntrinsics: readonly string[] = [
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
-  ...KEYED_COLLECTIONS.flatMap((collection) => collectionRows(collection).map(({ id }) => id)),
+  ...KEYED_COLLECTIONS.flatMap((collection) =>
+    collectionRows(collection).flatMap(({ id }) => (id === MAP_GROUP_BY_ID ? [] : [id])),
+  ),
   SYMBOL_ID,
   SYMBOL_PROTOTYPE_ID,
   ...SYMBOL_PROTOTYPE_METHODS.map((name) => realmMethodId("Symbol.prototype", name)),
@@ -1242,22 +1239,11 @@ function familyPrototype(
 }
 /**
  * The identity-only constructor `name` of a family whose prototype is {@link familyPrototype}'s, with its `statics`.
- * Its initial name is its path's last part (`Collator` for `Intl.Collator`).
  */
 function familyConstructor(name: string, length: number, requires: readonly string[], statics: readonly Method[] = []) {
   const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
-  const initialName = name.slice(name.lastIndexOf(".") + 1);
   return {
-    ...callable(
-      id,
-      initialName,
-      length,
-      name,
-      requires,
-      [prototype, ...methodProperties(name, statics)],
-      true,
-      "native",
-    ),
+    ...callable(id, name, length, name, requires, [prototype, ...methodProperties(name, statics)], true, "native"),
     aliases: [id, name],
     identityOnly: ["length", "name", "prototype"],
   };
@@ -1368,7 +1354,7 @@ function dateRows(): NativeRealmIntrinsic[] {
     {
       ...familyConstructor("Date", 7, ["TimeClip"], statics),
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, DATE_UTC_METHOD, DATE_PARSE_METHOD],
+      identityOnly: ["length", "name", "prototype", DATE_NOW_METHOD, ...DATE_CONVERTING_STATICS],
     },
     {
       ...prototype,
@@ -1385,7 +1371,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | DisposableStackName | WeakHolderName | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | DisposableStackName | WeakHolderName,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1407,47 +1393,6 @@ function familyRows(
       accessorFunction("get", getterId, getter, `${prototype}.${getter}`, needs, "native"),
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
-}
-/**
- * ECMA-402 §8: %Intl%, holding each service constructor (`intl-services.ts`) in `familyRows`' shape; its bound
- * function's accessor is the service's getter. Every Intl row comes with the namespace. Where the current ECMA-402
- * gives the namespace or a prototype more keys than the realm models, a read of one of them aborts (`regexpRows`).
- */
-function intlRows(): NativeRealmIntrinsic[] {
-  const modelled = INTL_SERVICES.map(({ name }) => name);
-  const namespace = plainObjectRows({
-    name: INTL_NAMESPACE,
-    methods: [],
-    constants: INTL_SERVICES.map(({ name }) => reference(name, intrinsicId(intlServicePath(name)))),
-    identityOnly: modelled,
-    initialStringKeys: INTL_KEYS,
-    tagged: true,
-  });
-  const services = INTL_SERVICES.flatMap((service) => {
-    const getter = [service.bound, intlBoundGetterId(service), ["RequireInternalSlot", "BoundFunctionCreate"]] as const;
-    const [ctor, prototype, ...rows] = familyRows(
-      intlServicePath(service.name),
-      INTL_SERVICE_LENGTH,
-      INTL_SERVICE_REQUIRES,
-      INTL_SERVICE_STATICS,
-      service.methods,
-      [getter],
-    );
-    const keys = prototype!.properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
-    return [
-      { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...INTL_SERVICE_STATICS.map(([key]) => key)] },
-      service.unmodelled.length === 0
-        ? prototype!
-        : { ...prototype!, identityOnly: keys, initialStringKeys: [...keys, ...service.unmodelled] },
-      ...rows,
-    ];
-  });
-  // No service function has an algorithm yet: each is a function object whose call is the realm's named abort.
-  return [...namespace, ...services].map((row) => ({
-    ...row,
-    heldWith: INTL_ID,
-    ...(row.callable && { callable: { ...row.callable, implementation: "unavailable" as const } }),
-  }));
 }
 /** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
@@ -1597,15 +1542,19 @@ function regexpRows(): NativeRealmIntrinsic[] {
 }
 
 /**
- * (#7933) §24.1-24.4, in `regexpRows`' shape: a keyed collection's constructor, its prototype (string keys alone: the
- * `constructor`, members and, unless weak, `size` getter) and a row per getter and member, `unavailable` if unmodelled.
+ * (#7933) §24.1-24.4, in `regexpRows`' shape: a keyed collection's constructor with its statics, its prototype (string
+ * keys alone: the `constructor`, members and, unless weak, `size` getter) and a row per static, getter and member,
+ * `unavailable` if unmodelled.
  */
-function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollection): NativeRealmIntrinsic[] {
+function collectionRows(collection: KeyedCollection): NativeRealmIntrinsic[] {
+  const { name, weak, members: list, aliases = [] } = collection;
   const [id, parent] = [intrinsicId(name), `${name}.prototype`];
   const methods = list.map(([member, length]): Method => [member, length, [`RequireInternalSlot:${name}Data`]]);
+  const statics = collection.statics.map(([member, length]): Method => [member, length, ["GroupBy"]]);
+  const ctor = familyConstructor(name, 0, ["OrdinaryCreateFromConstructor", "GetIterator", "Call"], statics);
   const size = weak ? [] : [collectionSizeGetterId(name)];
   return [
-    familyConstructor(name, 0, ["OrdinaryCreateFromConstructor", "GetIterator", "Call"]),
+    { ...ctor, identityOnly: [...ctor.identityOnly, ...statics.map(([member]) => member)] },
     familyPrototype(name, {}, [
       reference("constructor", id),
       ...methodProperties(parent, methods),
@@ -1613,6 +1562,7 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
       ...size.map((getter) => accessor("size", getter)),
       toStringTag(name),
     ]),
+    ...members(name, statics),
     ...members(parent, methods),
     ...size.map((getter) => accessorFunction("get", getter, "size", `${parent}.size`, [], "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
@@ -2099,8 +2049,6 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...globalFunctionRows(URI_FUNCTION_NAMES, false),
     ...globalFunctionRows(ANNEX_B_STRING_FUNCTION_NAMES, true),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) After every earlier row, so no earlier row moves.
-    ...intlRows(),
     ...sharedBufferRows(),
     ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
@@ -2220,8 +2168,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...asyncGeneratorRows().map(({ id }) => id),
   ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id),
   ...asyncFunctionRows().map(({ id }) => id),
-  // (#8136) Appended, so no earlier selector moves.
-  ...intlRows().map(({ id }) => id),
   ...plainObjectIds(ATOMICS),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
@@ -2275,6 +2221,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...disposableStackRows("asyncDisposableStack").map(({ id }) => id),
   // (#8994) Appended alike.
   SYMBOL_TO_PRIMITIVE_ID,
+  // (#9201) Appended alike.
+  MAP_GROUP_BY_ID,
 ]);
 export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

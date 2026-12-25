@@ -126,3 +126,9 @@ export type AbstractFunction =
 
 /** (#8071) [[PromiseState]] as the realm stores it, and the state a value that is no promise reads as. */
 export const PROMISE_STATE = Object.freeze({ pending: 0, fulfilled: 1, rejected: 2, none: -1 } as const);
+
+/**
+ * (#9327) js2's own function that sets the watcher of rejections for the code around a program: Node's
+ * `unhandledRejection` needs it. A name no program binds.
+ */
+export const TRACK_REJECTIONS_ENTRY = "__js2wasm_track_rejections";

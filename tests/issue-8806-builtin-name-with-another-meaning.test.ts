@@ -106,6 +106,14 @@ describe("#8806: a name the program rebinds is not the built-in", () => {
     `,
   );
 
+  // (#9307) The global object stores a built-in the program writes under its bare name.
+  for (const [how, write] of [
+    ["a write in a function beside another function's local", `function w() { Map = 1; } w();`],
+    ["a write by a pattern", `[Map] = [1];`],
+    ["a write in a block whose const ended", `{ const Map = 2; } Map = 1;`],
+  ] as const)
+    row(how, `function local(Map) { return Map; } ${write} var out = local(1) + typeof Map;`);
+
   it("a script's function", async () => {
     const source = `function local(Map) { return Map; } function Map() { return 1; } Map(); var out = local(1) + typeof Map;`;
     const { success } = await compileAfterRpc(source, runnerOptions());
@@ -113,16 +121,7 @@ describe("#8806: a name the program rebinds is not the built-in", () => {
     if (success) await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut);
   }, 180000);
 
-  // (#8762, #9342) The global object stores a built-in the program writes, as its member or by its bare name.
-  row(
-    "a write in a function beside another function's local",
-    `function local(Map) { return Map; } function w() { Map = 1; } w(); var out = local(1) + typeof Map;`,
-  );
-  row("a write by a pattern", `function local(Map) { return Map; } [Map] = [1]; var out = local(1) + typeof Map;`);
-  row(
-    "a write in a block whose const ended",
-    `function local(Map) { return Map; } { const Map = 2; } Map = 1; var out = local(1) + typeof Map;`,
-  );
+  // (#8762) The global object stores a built-in the program writes as its member.
   row(
     "a write of the global object's member",
     `function local(Map) { return Map; } globalThis.Map = 1; var out = local(1) + typeof Map;`,

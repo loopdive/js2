@@ -158,7 +158,7 @@ function buildCli(outDir) {
 function compile(cli, source, outDir, key) {
   const dir = join(outDir, key);
   mkdirSync(dir, { recursive: true });
-  const r = spawnSync(process.execPath, [cli, source, "--target", "wasi", "-o", dir, "--quiet"], {
+  const r = spawnSync(process.execPath, [cli, source, "--no-ir", "--target", "wasi", "-o", dir, "--quiet"], {
     cwd: REPO_ROOT,
     stdio: ["ignore", "ignore", "inherit"],
   });

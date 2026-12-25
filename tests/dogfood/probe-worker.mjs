@@ -22,6 +22,7 @@
 //   { kind: "error", phase, message }
 // The parent (probe-driver.mjs) spawns this worker with the tsx loader flags in
 // execArgv, so static .ts imports resolve.
+import "../../scripts/lib/direct-path.mjs";
 import { parentPort, workerData } from "node:worker_threads";
 import { compile } from "../../src/index.ts";
 import { wrapExports } from "../../src/runtime.ts";

@@ -37,12 +37,22 @@ describe("#6491 r3 — `isScriptGoal` reads METADATA, never syntax", () => {
     expect(isScriptGoal("language/global-code", { flags: [] })).toBe(true);
   });
 
-  it("declines for module-flagged tests, module-only paths and raw tests", () => {
+  it("declines for module-flagged tests, module-only paths without metadata and raw tests", () => {
     expect(isScriptGoal("language/expressions/import.meta", { flags: ["module"] })).toBe(false);
-    expect(isScriptGoal("language/module-code", { flags: [] })).toBe(false);
-    expect(isScriptGoal("language/import", { flags: [] })).toBe(false);
-    expect(isScriptGoal("language/export", { flags: [] })).toBe(false);
+    expect(isScriptGoal("language/module-code", {})).toBe(false);
+    expect(isScriptGoal("language/import", {})).toBe(false);
+    expect(isScriptGoal("language/export", {})).toBe(false);
     expect(isScriptGoal("language/statements", { flags: ["raw"] })).toBe(false);
+  });
+
+  it("follows the metadata of a file on a module-only path (#9245)", () => {
+    const path = "language/module-code/top-level-await/new-await-script-code.js";
+    const source = "class await {}\nassert.sameValue(new await instanceof await, true);";
+    for (const flags of [undefined, [], ["async"]]) {
+      expect(isScriptGoal(path, { flags })).toBe(true);
+      expect(isModuleGoal(path, { flags }, source)).toBe(false);
+    }
+    expect(isModuleGoal(path, { flags: ["async", "module"] }, source)).toBe(true);
   });
 });
 

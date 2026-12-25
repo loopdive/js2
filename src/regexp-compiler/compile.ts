@@ -30,20 +30,18 @@ import {
   RE_FLAG_S,
   RE_FLAG_U,
   RE_FLAG_V,
+  RE_MAX_REPEAT,
 } from "../runtime/contracts/regexp-bytecode.js";
 import type { CompiledRegex } from "./bytecode.js";
 import { parsePattern, type ParsedRegex, type ReNode } from "./parse.js";
-import { foldCharUnitsLegacy, foldClassRangesLegacy, unitsToRanges } from "./casefold.js";
+import { foldClassRangesLegacy } from "./casefold.js";
 import { dotCpRanges } from "./unicode.js";
 
 /**
- * (#9331) `{n,m}` is expanded to copies of its atom. This limits the copies of a pattern, which may emit nothing, and
- * its instructions: one function makes their table of three words each, and V8 takes up to a million words (#8969).
+ * (#9409) The most instructions of a literal's program, since nested repetitions multiply: a Wasm function has at most
+ * 7,654,321 bytes, and the one that builds the program spends up to 13 on an instruction.
  */
-const MAX_EXPANSION = 330_000;
-
-/** (#9331) Each state the matcher returns to copies every scratch slot, so their number counts squared. */
-const MAX_SCRATCH_SLOTS = 5_000;
+const MAX_PROGRAM_LENGTH = 1 << 19;
 
 /** A lookaround body queued for sub-program emission after the main MATCH.
  *  Snapshot the modifier state (#1911) — the body compiles LATER but must see
@@ -82,7 +80,6 @@ class Emitter {
   private reversed = false;
   /** Lookaround bodies pending sub-program emission (drained by compileParsed). */
   private readonly pendingSubs: PendingSub[] = [];
-  private copies = 0;
   /** Count of scratch capture slots allocated for `ReOp.PROGRESS` empty-loop
    *  guards (#1959). Each nullable star/plus claims one slot, appended after
    *  the real capture slots so it is never reported as a capture. Seeded by
@@ -102,7 +99,7 @@ class Emitter {
   /** Append an instruction, return its program-counter (instruction index). */
   emit(op: number, a = 0, b = 0): number {
     const pc = this.instrs.length;
-    if (pc >= MAX_EXPANSION) throw tooLarge(`${MAX_EXPANSION} instructions`);
+    if (pc === MAX_PROGRAM_LENGTH) throw new RepeatTooLargeError(`a program over ${pc} instructions`);
     this.instrs.push([op, a, b]);
     return pc;
   }
@@ -126,8 +123,6 @@ class Emitter {
 
   /** Claim the next scratch capture slot for a PROGRESS guard (#1959). */
   private allocScratch(): number {
-    if (this.scratchCount >= MAX_SCRATCH_SLOTS)
-      throw tooLarge(`${MAX_SCRATCH_SLOTS} repeats of a part that may be empty`);
     return this.scratchBase + this.scratchCount++;
   }
 
@@ -274,13 +269,9 @@ class Emitter {
         // Non-Unicode `i`: full legacy (§22.2.2.9.3) Canonicalize, resolved at
         // compile time into the code-unit equivalence set and desugared to a
         // plain CHAR/CLASS so the VM needs no runtime Unicode tables. #2720.
-        const units = foldCharUnitsLegacy(node.code);
-        if (units.length === 1) {
-          this.emit(ReOp.CHAR, units[0]!);
-        } else {
-          const offset = this.addClass(unitsToRanges(units));
-          this.emit(ReOp.CLASS, offset, 0);
-        }
+        const [only, ...others] = foldClassRangesLegacy([[node.code, node.code]]);
+        if (others.length === 0 && only![0] === only![1]) this.emit(ReOp.CHAR, node.code);
+        else this.emit(ReOp.CLASS, this.addClass([only!, ...others]), 0);
         return;
       }
       case "any":
@@ -476,10 +467,10 @@ class Emitter {
    */
   private compileOptional(body: ReNode, greedy: boolean, count: number, follows: boolean): void {
     const nullable = canMatchEmpty(body);
+    // (#9409) One for all iterations: each saves its own start, and backtracking brings an earlier one back.
+    const guard = nullable ? this.allocScratch() : -1;
     const splits: number[] = [];
     for (let i = 0; i < count; i++) {
-      this.countCopy();
-      const guard = nullable ? this.allocScratch() : -1;
       if (guard >= 0) this.emit(ReOp.SAVE, guard);
       splits.push(this.emit(ReOp.SPLIT, this.here() + 1, this.here() + 1));
       if (follows || i > 0) this.emitClearForBody(body);
@@ -496,9 +487,12 @@ class Emitter {
   /** Expand `{min,max}` into mandatory copies + optional/star tail. */
   private compileRepeat(node: ReNode & { kind: "repeat" }): void {
     const { min, max, greedy } = node;
+    // (#7409) `min` mandatory copies are expanded for `{min,}` too, so the cap reads `min` whatever `max` is.
+    if (min > RE_MAX_REPEAT || max > RE_MAX_REPEAT) {
+      throw new RepeatTooLargeError(`{${min},${max === -1 ? "" : max}} exceeds expansion cap`);
+    }
     // Mandatory copies: node repeated `min` times, each after the first with the captures cleared (#8847).
     for (let i = 0; i < min; i++) {
-      this.countCopy();
       if (i > 0) this.emitClearForBody(node.node);
       this.compileNode(node.node);
     }
@@ -511,17 +505,14 @@ class Emitter {
     }
   }
 
-  private countCopy(): void {
-    if (++this.copies > MAX_EXPANSION) throw tooLarge(`${MAX_EXPANSION} copies of repeated parts`);
-  }
-
   /**
    * Emit all queued lookaround sub-programs (each body + MATCH), patching the
    * owning LOOKAROUND's `a` operand. Bodies may queue further lookarounds —
-   * the loop reaches them too. #1911.
+   * the queue keeps draining. #1911.
    */
   drainPendingSubs(): void {
-    for (const sub of this.pendingSubs) {
+    while (this.pendingSubs.length > 0) {
+      const sub = this.pendingSubs.shift()!;
       this.patchA(sub.patchPc, this.here());
       const saved: [boolean, boolean, boolean, boolean] = [
         this.caseInsensitive,
@@ -617,16 +608,13 @@ export function captureGroups(node: ReNode): CaptureGroup[] {
   }
 }
 
-/** Thrown when a pattern, its repeats expanded, would blow past a size cap. */
+/** Thrown when `{n,m}` expansion would blow past the size cap. */
 export class RepeatTooLargeError extends Error {
   constructor(detail: string) {
     super(detail);
     this.name = "RepeatTooLargeError";
   }
 }
-
-const tooLarge = (limit: string): RepeatTooLargeError =>
-  new RepeatTooLargeError(`a pattern of more than ${limit} exceeds expansion cap`);
 
 /** ASCII-only case fold (uppercase → lowercase). Phase 2a `i` is ASCII; full
  *  Unicode case folding is deferred (documented in the issue + test file). */
