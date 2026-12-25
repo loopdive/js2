@@ -855,8 +855,8 @@ set it again for another check.
 - A check takes as many runners as one queue entry (about 260 runner-minutes), so
   use it for a PR that combines others or changes much of the compiler.
 - GitHub lets no workflow token push a changed workflow file. For such a PR run
-  `node scripts/queue-check.mjs start <PR>` with your own login. From a cloud session
-  the statuses appear only with the results, not as pending.
+  `node scripts/queue-check.mjs start <PR>` with your own login; a cloud session may not do
+  it (its GitHub proxy refuses to create branches and statuses).
 - It proves the state it tested. The queue still tests the final merge.
 
 ### `needs-manual-enqueue` — a PR that will never auto-enqueue (#3584)

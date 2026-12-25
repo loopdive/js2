@@ -83,7 +83,7 @@ export function start(number, api = ghApi) {
       for (const [file, { context }] of Object.entries(CHECKS))
         setStatus(api, head.sha, context, state, description, `${head.repo.html_url}/actions/workflows/${file}`);
     } catch (error) {
-      // A cloud session's login may not set statuses. The workflows' own `report` can.
+      // Not worth stopping for: `report` sets the result, and an error must show its own cause.
       console.warn(`queue-check: no "${state}" status on #${number}: ${reasonOf(error)}`);
     }
   };
