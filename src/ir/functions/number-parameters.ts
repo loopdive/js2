@@ -26,12 +26,13 @@ import {
   storedValue,
 } from "../../shared/binding-writes.js";
 import type { ProvenDeclaration } from "../../shared/proven-types.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { answersNumber } from "../analysis/number-operations.js";
-import { fillStatement, isOnlyConstructed, referencesTo } from "../arrays/typed-array-uses.js";
+import { fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
