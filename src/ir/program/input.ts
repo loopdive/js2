@@ -119,12 +119,12 @@ export function admitTypedIrProgramInput(input: TypedIrProgramInput): AllocSiteR
 
 export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
   const captured = copyIrPreparationData(options);
-  fields(captured, ["policy", "runtimePolicies", "controls"]);
+  fields(captured, ["policy", "runtimePolicies", "controls"], ["wholeRuntime", "ownsFunctions"]);
   const controls = captured.controls;
   fields(
     controls,
     ["gvnMode", "ownership", "escape", "verifyIntermediateAllocations", "verifyDominanceNaive"],
-    ["prefer"],
+    ["prefer", "checkProofs"],
   );
   if (
     !["off", "on", "poison"].includes(controls.gvnMode) ||

@@ -44,7 +44,7 @@ const LIB_PRINT =
 /** A closure pulls in the native realm, whose emission takes tens of seconds on a loaded box. */
 const SLOW = 240_000;
 
-async function run(source: string): Promise<"returned" | "threw"> {
+async function run(source: string, fileName = "test.js"): Promise<"returned" | "threw"> {
   for (const spy of [
     vi.spyOn(gc, "generateModule"),
     vi.spyOn(gc, "generateMultiModule"),
@@ -55,7 +55,7 @@ async function run(source: string): Promise<"returned" | "threw"> {
       throw new Error("strict request entered a direct generator");
     });
   await yieldToRpc();
-  const result = await compile(source, options());
+  const result = await compile(source, { ...options(), fileName });
   expect(messages(result).filter((message) => !LIB_PRINT.test(message))).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -123,10 +123,15 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   );
 
   // (#8333) An async function expression stored in a var is called through its function value.
-  it("calls an async function stored in a var", () =>
-    printsAsNode(
-      `var f = async function (a) { return a; }; f(3).then(function (v) { print(v); }); print(f(1) instanceof Promise);`,
-    ));
+  // Compiling the promises takes over 30 s on a slow machine.
+  it(
+    "calls an async function stored in a var",
+    () =>
+      printsAsNode(
+        `var f = async function (a) { return a; }; f(3).then(function (v) { print(v); }); print(f(1) instanceof Promise);`,
+      ),
+    SLOW,
+  );
 
   // (#7743) An untyped arrow function stored in a var is called through its function value.
   it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
@@ -160,14 +165,12 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
   // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.
   it(
-    "refuses a closure in a callable contract anywhere but a closure body's `__self`",
+    "calls a typed closure from another function",
     async () => {
       const program =
         "function g(): number { const f = (a: number): number => a + 1; function inner(): number { return f(1); } " +
         "return inner(); } if (g() !== 2) throw 1;";
-      expect(await refusal(program, "standalone", "test.ts")).toContain(
-        "promise/reference callable contracts require an explicit boundary producer",
-      );
+      expect(await run(program, "test.ts")).toBe("returned");
     },
     SLOW,
   );
@@ -287,6 +290,7 @@ describe("#7354 Fa — the closure contracts", () => {
       "rewritten through top-level `this`",
       ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ],
+    ["rewritten through `globalThis.f`", ["var f = function (a) { return 1; }; globalThis.f = 0;"]],
     // (#8143) Where the global object escapes, the var is a property of it (`scriptVarProperties`).
     ["in a source that lets the global object escape", ["var f = function (a) { return a; }; var g = globalThis;"]],
   ])("refuses a static closure to a var %s", (_, sources) => {
@@ -299,7 +303,6 @@ describe("#7354 Fa — the closure contracts", () => {
   it.each([
     ["in a source that runs dynamic code", 'var f = function (a) { return a; }; eval("");'],
     ["rewritten through `this` in a function", "var f = function (a) { return 1; }; function w() { this.f = 0; }"],
-    ["rewritten through `globalThis.f`", "var f = function (a) { return 1; }; globalThis.f = 0;"],
     ["in a source that reaches `Function` by `constructor`", 'var f = function (a) {}; f.constructor("f = 0")();'],
     ["sharing its name with a parameter", "var f = function (a) { return a; }; function w(f) { f = 1; return f; }"],
   ])("knows a var holds its closure %s", (_, source) => {

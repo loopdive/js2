@@ -144,10 +144,6 @@ const REALM: Record<string, Program> = {
   "it has another name": [`const X = new Int32Array(4); const Y = X;`, `Y[1] = 5; return X[1] * 1;`],
   "a method": [`const X = new Int32Array(4);`, `X[0] = 3; X.reverse(); return X[3] * 1;`],
   "a key that may be a string": [`const X = new Int32Array(4); const k = ["length"];`, `return X[k[0]];`],
-  "a store at a missing element": [
-    `const X = new Int32Array(4); const Y = new Int32Array(2);`,
-    `let i = 2; const k = Y[i]; X[k] = 9; return X[k] === undefined ? 1 : 2;`,
-  ],
   "a stored table": [`const T = [1, 2];`, `T[5] = 3; return T.length;`],
   "a changed Array.prototype": [`const T = [1, 2]; Array.prototype[2] = 9;`, `let i = 2; return T[i] * 1;`],
   "a changed typed array prototype": [

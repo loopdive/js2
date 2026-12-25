@@ -84,14 +84,9 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     SLOW,
   );
 
-  it.each([["Date.prototype", "toPrimitive"]])(
-    "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
-    async (owner, symbol) =>
-      abortsAtRunTime(
-        `var out = typeof ${owner}[Symbol.${symbol}];`,
-        runnerOptions(),
-        `a Symbol.${symbol} key reaches an unmodelled builtin object`,
-      ),
+  it(
+    "(#8903) Date.prototype holds its @@toPrimitive where the program reads the key",
+    () => agreesWithNode("var out = typeof Date.prototype[Symbol.toPrimitive];", true, runnerOptions()),
     SLOW,
   );
 
@@ -111,9 +106,6 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%GeneratorFunction.prototype%": Object.getPrototypeOf(function* () {}),
       "%GeneratorPrototype%": Object.getPrototypeOf(function* () {}).prototype,
       "%GlobalObject%": runInNewContext("this"),
-      "%Intl%": Intl,
-      "%Intl.DateTimeFormat.prototype%": Intl.DateTimeFormat.prototype,
-      "%Intl.NumberFormat.prototype%": Intl.NumberFormat.prototype,
       "%IteratorHelperPrototype%": Object.getPrototypeOf([].values().map(String)),
       "%IteratorPrototype%": Object.getPrototypeOf(iteratorPrototype([])),
       "%MapIteratorPrototype%": iteratorPrototype(new Map()),
@@ -124,7 +116,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),
       "%TypedArray.prototype%": Object.getPrototypeOf(Uint8Array.prototype),
-      "%WrapForValidIteratorPrototype%": Object.getPrototypeOf(Iterator.from({ next() {} })),
+      "%WrapForValidIteratorPrototype%": Object.getPrototypeOf(Iterator.from({ next: () => ({}) })),
     };
     // The rows a realm can hold in part (`partialShape`): those with known string keys, and the global object.
     const owns = (id: string, name: string) =>

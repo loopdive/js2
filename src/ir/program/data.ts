@@ -290,12 +290,10 @@ function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<o
     if (!descriptor || !("value" in descriptor)) {
       invalidPreparedData(`prepared data property ${String(key)} must be a non-executable data property`);
     }
-    Object.defineProperty(copy, key, {
-      value: copyItem(descriptor.value),
-      enumerable: descriptor.enumerable,
-      configurable: false,
-      writable: false,
-    });
+    const item = copyItem(descriptor.value);
+    // The copy has no prototype, so an assignment creates the property under any key; `freeze` below locks it.
+    if (descriptor.enumerable) copy[key] = item;
+    else Object.defineProperty(copy, key, { value: item });
   }
   activeCopies.delete(value);
   return Object.freeze(copy);
@@ -318,7 +316,13 @@ function isNonDataObject(value: object): boolean {
   );
 }
 
-/** Freeze producer-owned attachments without replacing authenticated plan/manifest identities. */
+/**
+ * How many nodes the in-place freezer remembers. A visit of a frozen node changes nothing, so it can forget them all: a
+ * program can have more nodes than the 2^24 entries a Set holds.
+ */
+const REMEMBERED_VISITS = 2 ** 20;
+
+/** Freeze what its producer owns, bodies and runtime attachments, without replacing authenticated identities. */
 export function freezePreparedIrRuntimeValue<T>(value: T): T {
   const visited = new Set<object>();
   const active = new Set<object>();
@@ -360,6 +364,7 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
     }
     active.delete(item);
     Object.freeze(item);
+    if (visited.size === REMEMBERED_VISITS) visited.clear();
     visited.add(item);
   };
   freeze(value);

@@ -78,6 +78,18 @@ test("validates frontend-only IPC DATA and freezes its delivered recursive metad
   );
 });
 
+test("a request's target names its backend (#9211)", () => {
+  const wholeProgram = { kind: "prepared-program-required", version: 1 };
+  for (const [target, backend] of [
+    ["standalone", "wasmgc"],
+    ["wasi", "wasmgc"],
+    ["linear", "linear"],
+  ])
+    assert.equal(capturePreparedJobRequest({ wholeProgram, target }).backend, backend);
+  assert.throws(() => capturePreparedJobRequest({ wholeProgram, target: "linear", backend: "wasmgc" }), /contradicts/);
+  assert.throws(() => capturePreparedJobRequest({ wholeProgram, target: "gc" }), /target is unavailable/);
+});
+
 test("requires the active job, process, backend, target and exact source", () => {
   for (const change of [
     { jobId: jobId + 1 },
@@ -97,12 +109,16 @@ test("requires the active job, process, backend, target and exact source", () =>
     assert.throws(() => validate(message(), job, source, request, jobId, pid), /association/);
 });
 
-test("retains parse versus early and rejects resolution, runtime and wrong expected error types", () => {
+test("retains parse, early and resolution and rejects runtime and wrong expected error types", () => {
   assert.equal(
     validate(message({ phase: "early", expectedPhase: "early" }), { ...job, negativePhase: "early" }).phase,
     "early",
   );
   assert.equal(validate(message({ phase: "early" })).expectedPhase, "parse");
+  const resolution = { ...job, negativePhase: "resolution" };
+  const linkError = message({ phase: "resolution", expectedPhase: "resolution" });
+  assert.equal(validate(linkError, resolution).phase, "resolution");
+  assert.throws(() => validate(message({ expectedPhase: "resolution" }), resolution), /reporting mismatch/);
   for (const expectation of [
     { ...job, negativePhase: "early" },
     { ...job, negativePhase: "resolution" },

@@ -4,7 +4,7 @@
 // may type a dynamic element or property is the place the literal flows into, never the type the checker infers for the
 // element. A literal that flows into a TypeScript annotation still refuses.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agreesWithNode, preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, preparedOptions, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -45,26 +45,16 @@ describe("#8622 — a literal's elements and properties are carriers", () => {
   };
   const PRELUDE = "function id(x: any): any { return x; }\n";
 
+  // (#9018) An annotation and an assertion are hints.
   it.each([
-    ["an object local", "const p: { x: number } = { x: id('x') }; return p;", "{ x: number; }", "VariableDeclaration"],
-    [
-      "a shorthand",
-      "const x = id('x'); const p: { x: number } = { x }; return p;",
-      "{ x: number; }",
-      "VariableDeclaration",
-    ],
-    [
-      "a nested one",
-      "const p: { x: number[] } = { x: [id('x')] }; return p;",
-      "{ x: number[]; }",
-      "VariableDeclaration",
-    ],
-    ["an array assertion", "return [id('x')] as number[];", "number[]", "AsExpression"],
-    ["an object assertion", "return { x: id('x') } as { x: number };", "{ x: number; }", "AsExpression"],
-    ["a satisfies", "return [id('x')] satisfies number[];", "number[]", "SatisfiesExpression"],
-  ])("still refuses a literal that flows into the annotation of %s", async (_name, body, type, place) => {
-    expect(await refusal(`${PRELUDE}function f(): any { ${body} }\nf();`, typescript)).toContain(
-      `a dynamic value flows into ${type} without a conversion (${place})`,
-    );
+    ["an object local", "const p: { x: number } = { x: id('x') }; return p.x;"],
+    ["a shorthand", "const x = id('x'); const p: { x: number } = { x }; return p.x;"],
+    ["a nested one", "const p: { x: number[] } = { x: [id('x')] }; return p.x[0];"],
+    ["an array assertion", "return ([id('x')] as number[])[0];"],
+    ["an object assertion", "return ({ x: id('x') } as { x: number }).x;"],
+    ["a satisfies", "return ([id('x')] satisfies number[])[0];"],
+  ])("a literal keeps its elements behind the annotation of %s", async (_name, body) => {
+    const program = `${PRELUDE}function f(): any { ${body} }\nif (f() !== "x") throw 1;`;
+    expect(await runPrepared(program, typescript)).toBe("returned");
   });
 });

@@ -83,11 +83,13 @@ export function selectNativeValueResources(
       toBoolean: nativeRealmNeedsToBoolean(realm.intrinsics, realm.features),
       bigInts: realm.intrinsics.includes(BIGINT_ID),
     },
+    demands.program.wholeRuntime,
   );
   // A refused source body can leave live brand tests and matching code without any constructor selector.
   const regexpPrograms =
-    demands.program.runtimeSupport?.regexpLiterals?.rows.map((row) => row.program) ??
-    (realm.features.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
+    demands.program.runtimeSupport?.regexpLiterals?.rows.map(({ program }) =>
+      demands.program.wholeRuntime ? Object.freeze({ ...program, isInterpreted: true as const }) : program,
+    ) ?? (realm.features.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   return {
     numbers: calls || !!booleans || !!dynamicValues || executable.some(needsNumbers),
     ...(booleans ? { booleans } : {}),

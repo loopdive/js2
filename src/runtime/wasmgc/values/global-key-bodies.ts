@@ -14,7 +14,7 @@ import {
   type ArgumentVectorTypes,
 } from "./argument-vector-bodies.js";
 import { buildArgumentVector } from "./builtin-caller-bodies.js";
-import { asEq } from "./prototype-receiver-bodies.js";
+import { isHeldObject } from "./emit-idioms.js";
 
 /** What the kernel knows of a key of the global object without reading the storage. */
 const PRESENT = 1;
@@ -23,7 +23,7 @@ const ENUMERABLE = 2;
 const STORED = 4;
 /** Nothing is known of the key: no other flag is set. */
 const UNDETERMINED = 8;
-/** (#8551) The storage holds a built-in the bare name reads without asking it. */
+/** (#8551) The storage holds a built-in that some read or call takes without asking it. */
 const HELD = 16;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
@@ -181,7 +181,7 @@ export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: numb
 export const hasEnumerableState = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
   has(mayHaveUnstoredKey(d, key), ENUMERABLE);
 
-/** (#8551) Whether the key in the local `key` names a built-in the global object holds for a read by a computed name. */
+/** (#8551) Whether the key in the local `key` names a built-in that no write may replace (`HELD`). */
 export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
   has(mayHaveUnstoredKey(d, key), HELD);
 
@@ -193,9 +193,7 @@ export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralIn
 export function wherePresentGlobalKey(d: TableOperands, state: number, then: NeutralInstr[]): NeutralInstr[] {
   if (!d.globalObject) return [];
   return [
-    ...asEq(get(0)),
-    ...asEq({ op: "global.get", index: d.globalObject.object }),
-    { op: "object.same" },
+    ...isHeldObject([get(0)], [{ op: "global.get", index: d.globalObject.object }]),
     when([
       ...mayHaveUnstoredKey(d.globalObject, 1),
       { op: "local.tee", index: state },

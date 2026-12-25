@@ -206,5 +206,5 @@ export function typedArrayElementWrite(
       b.branch(typed, writeAt(name.index), ordinary, result, BOOLEAN),
     ];
   }
-  return whereTypedArrayElement(b, object, { key: name.key, known: undefined }, writeAt, ordinary, BOOLEAN)(result);
+  return whereTypedArrayElement(b, object, name, writeAt, ordinary, BOOLEAN)(result);
 }

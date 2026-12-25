@@ -5,7 +5,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { packageNames } from "../scripts/npm-corpus/program.mts";
-import { lostCalls, publishedPackages, renderSummary, type Row } from "../scripts/npm-corpus/summary.mts";
+import {
+  lostCalls,
+  newWrongAnswers,
+  publishedPackages,
+  renderSummary,
+  type Row,
+} from "../scripts/npm-corpus/summary.mts";
 
 const right: Row = { file: "a", calls: [{ call: "p(1)", ok: true }] };
 const wrong: Row = { file: "b", calls: [{ call: "p(2)", ok: false, expected: "1", got: "2" }] };
@@ -26,6 +32,7 @@ describe("#8906 npm corpus", () => {
     const summary = renderSummary([right, wrong, refused, lost]);
     expect(summary).toContain("every call right: 1/4");
     expect(summary).toMatch(/calls right: +1\/3/);
+    expect(summary).toMatch(/wrong answers: +1 in 1 packages/);
     expect(summary).toContain("wrong answer\n      b");
     expect(summary).toContain('refused: identifier "x" is not in scope\n      c');
     expect(summary).toContain("timeout: census timeout\n      d");
@@ -47,5 +54,11 @@ describe("#8906 npm corpus", () => {
   it("lists a call that another run got right, in the packages that both measured", () => {
     const before: Row[] = [right, { file: "b", calls: [{ call: "p(2)", ok: true }] }, { ...right, file: "e" }];
     expect(lostCalls(before, [right, wrong])).toEqual(["b: p(2)"]);
+  });
+  it("lists a wrong answer that another run did not give, however the call ended there", () => {
+    const stopped: Row = { file: "b", calls: [{ call: "p(2)", ok: false, stopped: "aborted" }] };
+    expect(newWrongAnswers([stopped], [right, wrong])).toEqual(["b: p(2)"]);
+    expect(newWrongAnswers([wrong], [wrong])).toEqual([]);
+    expect(newWrongAnswers([wrong], [stopped])).toEqual([]);
   });
 });

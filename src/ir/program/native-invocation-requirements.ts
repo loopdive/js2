@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { PROTO_KEY } from "../../runtime/contracts/program-accessors.js";
 import type { IrInstr, IrInstrCall, IrValueId, IrType } from "../core/nodes.js";
 import { closureSignatureEquals } from "../core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -11,7 +12,7 @@ import {
   closureVectorArity,
 } from "../core/closure-invocation-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
-import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
+import { WHOLE_RUNTIME_ARITIES, type NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
 import { objectResultIsBoolean } from "./native-object-result-values.js";
@@ -30,6 +31,9 @@ import {
   reconcileNativeGetterInvocationRequirements,
   type NativeGetterInvocationUse,
 } from "./native-getter-invocation-requirements.js";
+import { NATIVE_INTRINSIC_SELECTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../runtime/contracts/program-accessors.js";
+import { REGEXP_LEGACY_ACCESSORS } from "../../runtime/contracts/realm-regexp-legacy.js";
 import { definesAccessors } from "../runtime/ordinary-object-callables.js";
 import {
   BUILTIN_CALLER_CALLABLES,
@@ -254,6 +258,16 @@ function undefinedScalarArguments(
   });
 }
 
+/** Whether the read `call` of a realm function names an accessor's that runs in the program. */
+const namesProgramAccessor = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, IrInstr>): boolean => {
+  const selector = definitions.get(call.args.at(-1)!);
+  return (
+    selector?.kind === "const" &&
+    selector.value.kind === "i32" &&
+    Object.hasOwn(PROGRAM_ACCESSOR_HALVES, NATIVE_INTRINSIC_SELECTORS[selector.value.value]!)
+  );
+};
+
 function calculate(
   source: NativeSourceClosureRequirements,
   objectAccess?: NativeObjectAccessRequirements,
@@ -269,24 +283,42 @@ function calculate(
   }
   const { demands } = source,
     index = indexNativeStringValueOwners(demands);
-  const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
+  const definitions = new Map<IrUnitId, ReadonlyMap<IrValueId, IrInstr>>();
+  const definitionsOf = (unitId: IrUnitId): ReadonlyMap<IrValueId, IrInstr> => {
+    const known = definitions.get(unitId);
+    if (known) return known;
+    const defs = new Map<IrValueId, IrInstr>();
+    for (const occurrence of index.occurrences.get(unitId)!) {
+      const { bufferIndex, instruction } = demands.occurrences[occurrence]!;
+      if (demands.buffers[bufferIndex]!.view === "projection" && instruction.result !== null)
+        defs.set(instruction.result, instruction);
+    }
+    definitions.set(unitId, defs);
+    return defs;
+  };
   // ArraySetLength can call a source valueOf, toString or @@toPrimitive
-  // even when the program never defines an accessor.
+  // even when the program never defines an accessor, and (#8903) `__proto__` is one the program's built-in caller runs.
   const accesses = objectAccess?.uses;
-  let realmAccessors = !!(
-    source.units.length &&
-    accesses?.some((use) => use.feature === "js.object.create-array") &&
-    accesses.some(
-      (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
-    )
-  );
+  const whole = demands.program.wholeRuntime === true;
+  let realmAccessors =
+    whole ||
+    !!(
+      source.units.length &&
+      (accesses?.some((use) => use.constantKey === PROTO_KEY) ||
+        (accesses?.some((use) => use.feature === "js.object.create-array") &&
+          accesses.some(
+            (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
+          )))
+    );
   for (const [occurrence, row] of demands.occurrences.entries()) {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (buffer.view !== "projection" || row.instruction.kind !== "call") continue;
     const call: IrInstrCall = row.instruction,
       binding = call.target.binding;
     if (binding.kind !== "intrinsic") continue;
-    realmAccessors ||= definesAccessors(binding.symbol);
+    realmAccessors ||=
+      definesAccessors(binding.symbol) ||
+      (binding.symbol === "js.object.intrinsic" && namesProgramAccessor(call, definitionsOf(buffer.ownerUnitId)));
     const kind = closureInvocationKind(binding.symbol);
     if (!kind) continue;
     const arity = closureMethodArity(binding.symbol);
@@ -322,17 +354,7 @@ function calculate(
       if (argv?.kind !== "vec" || !external(argv.elementType) || argv.layout)
         fail("apply lacks its actual native argument-vector input");
     }
-    let defs = definitions.get(unitId);
-    if (!defs) {
-      defs = new Map();
-      for (const candidateOccurrence of index.occurrences.get(unitId)!) {
-        const candidate = demands.occurrences[candidateOccurrence]!;
-        const region = demands.buffers[candidate.bufferIndex]!;
-        if (region.view === "projection" && candidate.instruction.result !== null)
-          defs.set(candidate.instruction.result, candidate.instruction);
-      }
-      definitions.set(unitId, defs);
-    }
+    const defs = definitionsOf(unitId);
     // (#7354 F2) A callee that is no packed allocation is a dynamic value: the dispatcher answers it over every source
     // closure (each meets the contract `dynamicCalleeGaps` checks), or throws its TypeError.
     if (kind === "method" && !packedAllocation(packedCallable(callee, defs, types)?.pack, defs)) {
@@ -388,7 +410,16 @@ function calculate(
       callbacks,
     });
   }
-  const builtinCaller = uses.some((use) => use.kind === "install-builtin-caller");
+  const has = (kind: NativeInvocationUse["kind"]): boolean => whole || uses.some((use) => use.kind === kind);
+  const arities = (kind: NativeInvocationUse["kind"]): readonly number[] =>
+    ascending([
+      ...(whole ? WHOLE_RUNTIME_ARITIES : []),
+      ...uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])),
+    ]);
+  const builtinCaller = has("install-builtin-caller");
+  // (#9215) The realm's caller answers a legacy static of RegExp, whose accessor a [[Get]] or [[Set]] of the realm calls.
+  realmAccessors ||=
+    builtinCaller && accesses?.some((use) => use.constantKey && REGEXP_LEGACY_ACCESSORS.has(use.constantKey)) === true;
   // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
   const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
   if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });
@@ -401,26 +432,25 @@ function calculate(
   return {
     uses,
     getterUses: getters.getterUses,
-    methodArities: [
-      ...new Set([
-        ...uses.flatMap((use) => (use.kind === "method" && use.arity !== undefined ? [use.arity] : [])),
-        ...(getters.getterUses.length ? [0] : []),
-        ...(realmAccessors ? [0, 1] : []),
-        ...(builtinCaller ? [BUILTIN_CALLER_ARITY] : []),
-      ]),
-    ].sort((a, b) => a - b),
-    applyVector: uses.some((use) => use.kind === "apply-vector"),
-    receiver: uses.some((use) => use.kind === "receiver"),
-    argumentsLength: uses.some((use) => use.kind === "arguments-length"),
-    publishArgc: uses.some((use) => use.kind === "publish-argc"),
-    argumentExtra: uses.some((use) => use.kind === "argument-extra"),
-    extrasVector: uses.some((use) => use.kind === "extras-vector"),
-    publishConstruct: uses.some((use) => use.kind === "publish-construct"),
-    takeNewTarget: uses.some((use) => use.kind === "take-new-target"),
-    publishExtrasArities: aritiesOf(uses, "publish-extras"),
-    vectorArities: aritiesOf(uses, "vector"),
+    methodArities: ascending([
+      ...(whole ? WHOLE_RUNTIME_ARITIES : []),
+      ...uses.flatMap((use) => (use.kind === "method" && use.arity !== undefined ? [use.arity] : [])),
+      ...(getters.getterUses.length ? [0] : []),
+      ...(realmAccessors ? [0, 1] : []),
+      ...(builtinCaller ? [BUILTIN_CALLER_ARITY] : []),
+    ]),
+    applyVector: has("apply-vector"),
+    receiver: has("receiver"),
+    argumentsLength: has("arguments-length"),
+    publishArgc: has("publish-argc"),
+    argumentExtra: has("argument-extra"),
+    extrasVector: has("extras-vector"),
+    publishConstruct: has("publish-construct"),
+    takeNewTarget: has("take-new-target"),
+    publishExtrasArities: arities("publish-extras"),
+    vectorArities: arities("vector"),
     builtinCaller,
-    callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => uses.some((use) => use.kind === kind)).map((kind) => ({
+    callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => has(kind)).map((kind) => ({
       kind,
       ...builtinCallerCallableSignature(kind),
     })),
@@ -492,6 +522,4 @@ function needsObjectResultProof(source: NativeSourceClosureRequirements): boolea
 /** A use checks only that the planner issued the pack (`issued-packs.ts`). */
 export const assertNativeInvocationRequirementsIssued = invocationPacks.assertIssued;
 
-/** The distinct arities of the `kind` uses, ascending. */
-const aritiesOf = (uses: readonly NativeInvocationUse[], kind: NativeInvocationUse["kind"]): readonly number[] =>
-  [...new Set(uses.flatMap((use) => (use.kind === kind ? [use.arity!] : [])))].sort((a, b) => a - b);
+const ascending = (arities: readonly number[]): readonly number[] => [...new Set(arities)].sort((a, b) => a - b);

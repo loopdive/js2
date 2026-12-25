@@ -10,6 +10,7 @@ import {
   VECTOR_CALLABLE_ELEMENT,
   VECTOR_CALLABLE_ELEMENTS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
+  isVectorCallableElement,
   collectVectorCallableDemands,
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
@@ -44,6 +45,7 @@ function fail(detail: string): never {
 }
 
 export interface NativeVectorResourceInput {
+  readonly wholeRuntime: boolean;
   readonly functions: readonly IrFunction[];
   readonly abiEntries: readonly PreparedIrAbiEntry[];
   readonly policy: RuntimeManifestPolicy;
@@ -99,8 +101,8 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
   const note = (type: IrType): void => {
     if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
       return;
-    const kind = type.elementType.val.kind;
-    if (kind === "f64" || kind === "externref") layouts.add(kind);
+    const { kind } = type.elementType.val;
+    if (isVectorCallableElement(kind)) layouts.add(kind);
   };
   for (const fn of input.functions) {
     fn.params.forEach((param) => note(param.type));
@@ -130,7 +132,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
     : [];
   helpers.forEach((helper) => layouts.add(VECTOR_CALLABLE_ELEMENT[helper.callable]));
   return freezePreparedIrValue({
-    layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => layouts.has(element)),
+    layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => input.wholeRuntime || layouts.has(element)),
     demands,
     helpers,
     exceptionRequired: helpers.length > 0,

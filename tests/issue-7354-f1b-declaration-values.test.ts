@@ -76,14 +76,9 @@ describe("#7354 F1b — function declarations as values", () => {
     expect(await runPrepared(source)).toBe("returned");
   });
 
-  it("refuses a declaration with a typed parameter read as a value by name", async () => {
-    const result = await compile("function f(x: number): number { return x; }\nvar g: any = f;\nf(1);", {
-      ...preparedOptions(),
-      fileName: "test.ts",
-    });
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "function declaration 'f' read as a value has a typed parameter",
-    );
+  // (#9018) Its type is a hint.
+  it("reads a declaration with a typed parameter as a value", async () => {
+    const program = "function f(x: number): number { return x; }\nvar g: any = f;\nif (g('a') !== 'a') throw 1;";
+    expect(await runPrepared(program, { ...preparedOptions(), fileName: "test.ts" })).toBe("returned");
   });
 });

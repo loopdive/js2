@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -134,16 +134,11 @@ it(
 );
 
 it(
-  "a value stored in a binding whose type the checker did not find is not `any`: refused",
+  "a value stored in a binding whose type the checker did not find",
   async () => {
     const program =
-      "function g(n: number) { return n + 1; } function f(x) { let v: Missing = x; return g(v); } f('3');";
-    const result = await compileAfterRpc(program, { ...runnerOptions(), fileName: "test.ts" });
-    const reasons = [
-      ...result.errors.map(({ message }) => message),
-      ...(result.success ? (requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail) : []),
-    ];
-    expect(reasons.join()).toContain("a dynamic value flows into");
+      "function g(n: number) { return n + 1; } function f(x) { let v: Missing = x; return g(v); } if (f('3') !== '31') throw 1;";
+    expect(await runPrepared(program, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
   },
   SLOW,
 );

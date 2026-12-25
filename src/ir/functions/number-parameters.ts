@@ -19,27 +19,35 @@
  */
 import {
   type IdentifierWrite,
-  identifierValueSymbol,
   isNumericCompoundAssignment,
   isStoreTarget,
   skipOuterExpressions,
   storedValue,
 } from "../../shared/binding-writes.js";
+import type { ProvenDeclaration } from "../../shared/proven-types.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { answersNumber } from "../analysis/number-operations.js";
-import { fillStatement, isOnlyConstructed, referencesTo } from "../arrays/typed-array-uses.js";
+import { fillStatement, isOnlyConstructed } from "../arrays/typed-array-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { TYPED_ARRAY_CONSTRUCTORS, objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { numberMathCallee } from "../realm/math-method-table.js";
 import { prototypesArePristine } from "../realm/pristine-prototypes.js";
-import { type CallsInSight, type NamedFunction, calledFunction, passedArguments } from "./calls-in-sight.js";
+import {
+  type CallsInSight,
+  type NamedFunction,
+  calledFunction,
+  declarationRead,
+  passedArguments,
+} from "./calls-in-sight.js";
 import { returnedExpressions } from "./function-body-shape.js";
 import { missingShown } from "./missing-element-uses.js";
+import type { TypedArrayFlow } from "./typed-array-flow.js";
 
 /**
  * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
@@ -66,14 +74,18 @@ export const takesProvenType = ({ parent, name, type }: ts.ParameterDeclaration)
 
 const NUMBER_ARRAYS: ReadonlySet<string> = new Set(TYPED_ARRAY_CONSTRUCTORS);
 
-/** The parameters of `sources`, all files of the program, that only ever hold a number. `calls` are theirs. */
-export function numberParameters(
+/**
+ * The parameters of `sources`, all files of the program, that only ever hold a number, and (#9270) the functions that
+ * only ever answer one. `calls` are theirs.
+ */
+export function provenNumbers(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
   calls: CallsInSight,
-): readonly ts.ParameterDeclaration[] {
+  typedArrays: Pick<TypedArrayFlow, "groupOf">,
+): readonly ProvenDeclaration["declaration"][] {
   const isBuiltinMath = foldsBuiltinMember(checker, sources);
-  const isBuiltinConstructor = pristineBuiltinGlobal(checker, sources);
+  const isBuiltin = pristineBuiltinGlobal(checker, sources);
   const solved = leastFixpointOfQuestions();
   const mayBeOther = solved((node: ts.Expression): boolean => !computesNumber(node));
   const isNumber = (value: ts.Expression): boolean =>
@@ -93,8 +105,8 @@ export function numberParameters(
     if (ts.isCallExpression(node)) return callIsNumber(node);
     return answersNumber(node, { isNumber, isNumberOrMissing });
   };
-  const declarationOf = (name: ts.Identifier): ts.Declaration | undefined =>
-    identifierValueSymbol(checker, name)?.valueDeclaration;
+  // Also an imported one, as only the module that declares a binding writes it.
+  const declarationOf = (name: ts.Identifier): ts.Declaration | undefined => declarationRead(checker, name);
   const bindingIsNumber = (name: ts.Identifier): boolean => {
     const declaration = declarationOf(name);
     if (declaration === undefined) return false;
@@ -106,10 +118,13 @@ export function numberParameters(
    * missing key names the property a store under a missing key made.
    */
   const isTypedArrayElement = ({ expression, argumentExpression, questionDotToken }: ts.ElementAccessExpression) => {
-    const array = questionDotToken ? undefined : typedArrayOf(expression);
-    if (!array) return false;
-    return isNumber(argumentExpression) || (isNumberOrMissing(argumentExpression) && !propertyMayBeMore(array));
+    if (questionDotToken) return false;
+    if (isNumber(argumentExpression)) return isTypedArray(expression);
+    const array = typedArrayOf(expression);
+    return array !== undefined && isNumberOrMissing(argumentExpression) && !propertyMayBeMore(array);
   };
+  const isTypedArray = (array: ts.Expression): boolean =>
+    typedArrayOf(array) !== undefined || typedArrays.groupOf(skipOuterExpressions(array)) !== undefined;
   /** The property "undefined" of the array may hold something else than a number. */
   const propertyMayBeMore = solved(
     (array: ts.VariableDeclaration): boolean =>
@@ -152,7 +167,7 @@ export function numberParameters(
     if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return undefined;
     const made = declaration.initializer && skipOuterExpressions(declaration.initializer);
     const maker = made && ts.isNewExpression(made) ? made.expression : undefined;
-    const isMaker = maker && ts.isIdentifier(maker) && NUMBER_ARRAYS.has(maker.text) && isBuiltinConstructor(maker);
+    const isMaker = maker && ts.isIdentifier(maker) && NUMBER_ARRAYS.has(maker.text) && isBuiltin(maker);
     return isMaker ? maker : undefined;
   };
   type Proof = (value: ts.Expression) => boolean;
@@ -175,12 +190,14 @@ export function numberParameters(
   const variableMayBeMore = solved(
     (variable: ts.VariableDeclaration): boolean => !onlyHolds(variable, isNumberOrMissing),
   );
+  const isNumberConversion = ({ expression }: ts.CallExpression): boolean =>
+    ts.isIdentifier(expression) && expression.text === "Number" && isBuiltin(expression);
   const isMathCall = ({ expression }: ts.CallExpression): boolean => {
     const math = numberMathCallee(expression);
     return math !== undefined && isBuiltinMath(math.receiver);
   };
   const callIsNumber = (call: ts.CallExpression): boolean => {
-    if (isMathCall(call)) return true;
+    if (isMathCall(call) || isNumberConversion(call)) return true;
     const callee = calledFunction(call, calls, declarationOf);
     return callee !== undefined && !resultMayBeOther(callee);
   };
@@ -191,6 +208,8 @@ export function numberParameters(
     declarationOf,
     isMathCall,
     isNumberOrMissing,
+    storesNumber: (target) =>
+      ts.isElementAccessExpression(target) && isTypedArray(target.expression) && isNumber(target.argumentExpression),
     lacksUndefinedProperty: (expression) => {
       const array = typedArrayOf(expression);
       return array !== undefined && !mayHaveProperty(array);
@@ -206,7 +225,11 @@ export function numberParameters(
       !onlyStores(parameter.name as ts.Identifier, isNumber)
     );
   });
-  return [...calls.keys()].flatMap((fn) =>
-    (fn as NamedFunction).parameters.filter((parameter) => !parameterMayBeOther(parameter)),
-  );
+  // A function that only throws answers nothing.
+  const answersOnlyNumbers = (fn: NamedFunction): boolean =>
+    !fn.type && returnedExpressions(fn)?.length !== 0 && !resultMayBeOther(fn);
+  return ([...calls.keys()] as NamedFunction[]).flatMap((fn) => [
+    ...fn.parameters.filter((parameter) => !parameterMayBeOther(parameter)),
+    ...(answersOnlyNumbers(fn) ? [fn] : []),
+  ]);
 }

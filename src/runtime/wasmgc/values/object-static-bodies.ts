@@ -81,6 +81,12 @@ export function buildDescriptorDefineDefinition(
   };
 }
 
+/** `js.object.define-element-data(object, key, value, word)`: DefinePropertyOrThrow of a data property. */
+export const buildDefineElementDataDefinition = (d: ObjectStaticOperands): SourceObjectDefinition => ({
+  locals: [],
+  body: [get(0), get(1), get(2), get(3), call(d.defineData), { op: "drop" }],
+});
+
 /**
  * `js.object.descriptors-define(object, properties)`: ObjectDefineProperties (§20.1.2.3.1). Every own enumerable
  * property of `properties` is read and converted (in own-key order) before the first define, so a TypeError in a later
@@ -217,9 +223,8 @@ export function buildOwnDescriptorDefinition(
   };
 }
 
-/** The kernel's SameValue and the held receivers whose own keys the integrity walk cannot see all of. */
+/** The held receivers whose own keys the integrity walk cannot see all of. */
 interface OwnKeyCompleteness {
-  readonly sameValue: FuncHandle;
   readonly partialReceivers: readonly PartialOwnKeyReceiver[];
 }
 
@@ -261,7 +266,7 @@ export function buildTestIntegrityDefinition(
       ...object,
       call(d.isExtensible),
       returnFalse,
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, object),
+      ...abortAtPartialReceivers(d.partialReceivers, object),
       ...eachOwnKey(d, object, INTEGRITY_KEYS, [...attributesAboveLevel(), returnFalse]),
       n(1),
     ],
@@ -307,7 +312,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
-      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
+      ...abortAtPartialReceivers(d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
       { op: "drop" },

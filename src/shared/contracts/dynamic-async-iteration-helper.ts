@@ -11,3 +11,4 @@ export const IR_DYN_ASYNC_ITERATOR_CALL = "__ir_dyn_async_iterator_call";
 export const IR_DYN_ASYNC_ITERATOR_ANSWER = "__ir_dyn_async_iterator_answer";
 export const IR_DYN_SYNC_ITERATOR_CALL = "__ir_dyn_sync_iterator_call";
 export const IR_DYN_ITERATOR_LACKS_METHOD = "__ir_dyn_iterator_lacks_method";
+export const IR_DYN_SYNC_ITERATOR_VALUE = "__ir_dyn_sync_iterator_value";

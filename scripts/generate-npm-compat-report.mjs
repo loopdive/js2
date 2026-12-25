@@ -102,6 +102,7 @@ import {
   STANDALONE_PERF_LANES,
   childLaneFailureDiagnostic,
 } from "./lib/npm-compat-perf.mjs";
+import { measureLaneCold } from "./lib/npm-compat-cold.mjs";
 import {
   laneBudgetOverrun,
   optimizationReceiptHolds,
@@ -278,10 +279,9 @@ if (reuseStandaloneBinaryPath && writeArtifacts) {
 
 const RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "npm-compat.json");
 const PUBLIC_PATH = resolve(ROOT, "website", "public", "benchmarks", "results", "npm-compat.json");
-// Sibling artifact in the EXACT row shape `<perf-benchmark-chart mode="perf">`
-// consumes (name / wasmUs / jsUs / ratioStd), so the npm-compat page reuses the
-// landing page's own chart component instead of re-implementing a bar chart.
-// `jsUs` is the native-Node time — the component's baseline tick.
+// Sibling artifact with the timing rows alone (name / wasmUs / jsUs / ratioStd)
+// for the homepage and the benchmark page (benchmark-speed-data.js). `jsUs` is
+// the native-Node time.
 const PERF_RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "npm-compat-perf.json");
 const PERF_PUBLIC_PATH = resolve(ROOT, "website", "public", "benchmarks", "results", "npm-compat-perf.json");
 const HISTORY_RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "npm-compat-history.json");
@@ -374,10 +374,10 @@ const HARNESS_PHASES = new Set(["setup", "resolve"]);
  * A failed lane. It names the Prepared compile path, except for a failure in a harness phase before any compile, so
  * that one is not read as a Prepared refusal.
  */
-function failedLane(inputMode, status, diagnostic, extra = {}) {
+function failedLane(inputMode, status, diagnostic, { placement = "standalone", ...extra } = {}) {
   const compiled = !HARNESS_PHASES.has(extra.phase);
   return failedPerfLane(
-    "standalone",
+    placement,
     status,
     diagnostic,
     requestedOptimizationMetadata({
@@ -456,7 +456,7 @@ async function buildPreparedLaneBinary(lane, fail) {
   markLanePhase("codegen");
   const started = performance.now();
   const elapsed = () => performance.now() - started;
-  const build = await compilePreparedBenchmark(lane.program, { target: "standalone" });
+  const build = await compilePreparedBenchmark(lane.program, { target: lane.target ?? "standalone" });
   if (!build.ok) {
     const { status, diagnostic } = refusalRecord(build);
     return {
@@ -489,11 +489,12 @@ async function buildPreparedLaneBinary(lane, fail) {
  * @param {{ inputMode: string, sampleOp: string, program: object,
  *   prepareRuntimeInput?: (exports: WebAssembly.Exports) => object,
  *   runtimeArgument?: number, nodeOperation: (runtimeArgument: number | undefined, index: number) => number,
- *   oracleFailure?: string }} lane
+ *   target?: "standalone" | "linear", oracleFailure?: string, inputText?: string }} lane `inputText` is what
+ *   `prepareRuntimeInput` leaves in the program
  */
 async function measurePreparedLane(lane) {
-  const { inputMode, runtimeArgument } = lane;
-  const fail = (status, diagnostic, extra = {}) => failedLane(inputMode, status, diagnostic, extra);
+  const { inputMode, runtimeArgument, target: placement = "standalone" } = lane;
+  const fail = (status, diagnostic, extra = {}) => failedLane(inputMode, status, diagnostic, { placement, ...extra });
   const built = await buildPreparedLaneBinary(lane, fail);
   if (built.failure) return built.failure;
   const { binary, abortSites } = built;
@@ -602,7 +603,8 @@ async function measurePreparedLane(lane) {
     if (profileRuntime === "wasm") await captureRuntimeProfile(() => invokeWasmBatch(1));
     if (profileRuntime === "node") await captureRuntimeProfile(() => nodeBatch(1));
     return {
-      ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { inputMode }),
+      ...measureStandalonePerf(lane.sampleOp, invokeWasmBatch, nodeBatch, { placement, inputMode }),
+      ...(await measureLaneCold(lane, binary)),
       compilerPath: PREPARED_COMPILER_PATH,
       ...checked,
       ...(runtimeArgument === undefined ? {} : { runtimeArgumentSuppliedAfterCompile: true }),
@@ -632,19 +634,15 @@ async function perfAcorn() {
   const { entryModulePath } = setupAcorn();
   const source = readFileSync(entryModulePath, "utf-8");
   const sampleOp = "parse(unchanged dist/acorn.mjs loaded after instantiation).body.length";
-  return selectedPerfRecord(sampleOp, async (lane) => {
-    if (lane === "standalone-static") {
-      return {
-        ...skippedPerfLane("standalone", "compile-time-static"),
-        reason: "Acorn self-parse requires external runtime input. Static evaluation is disabled.",
-      };
-    }
+  const measureTarget = async (target) => {
     const { parse } = await import(pathToFileURL(entryModulePath).href);
     const parseOptions = { ecmaVersion: 2022, sourceType: "module" };
     return measurePreparedLane({
+      target,
       inputMode: "runtime-dynamic",
       sampleOp,
       program: acornDriverProgram(source),
+      inputText: source,
       prepareRuntimeInput(exports) {
         // Reject stale drivers and verify that the same instance really switches input.
         const probe = "export const probe = 1;";
@@ -661,7 +659,19 @@ async function perfAcorn() {
       },
       nodeOperation: () => parse(source, parseOptions).body.length,
     });
-  });
+  };
+  const record = await selectedPerfRecord(sampleOp, (lane) =>
+    lane === "standalone-static"
+      ? {
+          ...skippedPerfLane("standalone", "compile-time-static"),
+          reason: "Acorn self-parse requires external runtime input. Static evaluation is disabled.",
+        }
+      : measureTarget("standalone"),
+  );
+  // The diagnostic flags name one binary and one profile, so they stay with the standalone lane.
+  const diagnosticRun = inspectBinaryPath || reuseStandaloneBinaryPath || profileRuntime;
+  if (runStandaloneDynamicLane && !diagnosticRun) record.lanes.linearDynamic = await measureTarget("linear");
+  return record;
 }
 
 async function perfClsx() {
@@ -884,7 +894,7 @@ async function perfNpmCompatPackage(name, { setupFactory } = {}) {
     const dynamic = inputMode === "runtime-dynamic";
     let program;
     try {
-      program = resolvedDriverProgram(
+      program = await resolvedDriverProgram(
         setup.root,
         lane,
         buildNpmCompatPerfDriver(spec, packageSpecifierFor(setup), lane),
@@ -1532,8 +1542,8 @@ if (!perfOnly && selectedPackages.has("eslint")) {
       eslintSuite.results?.scored > 0
         ? Number(((eslintSuite.results.passed / eslintSuite.results.scored) * 100).toFixed(1))
         : null,
-    admitted: eslintSuite.extraction?.admitted ?? null,
-    upstreamTestsSeen: eslintSuite.extraction?.upstreamTestsSeen ?? null,
+    admitted: eslintSuite.extraction?.testsRegistered ?? null,
+    upstreamTestsSeen: eslintSuite.extraction?.testsRegistered ?? null,
     harnessIncompatible: 0,
     scope: eslintSuite.upstreamSuite?.scope ?? null,
     sourceFiles: eslintSuite.upstreamSuite?.testFiles ?? [],

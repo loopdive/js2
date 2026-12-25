@@ -18,6 +18,34 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
 export const isStaticElement = (member: ts.ClassElement): boolean =>
   (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
 
+/** The decorators of a class, a class element or a parameter, in source order. */
+export const decoratorsOf = (node: ts.Node): readonly ts.Decorator[] =>
+  (ts.canHaveDecorators(node) && ts.getDecorators(node)) || [];
+
+export const isDecorated = (node: ts.Node): boolean => decoratorsOf(node).length > 0;
+
+/** Whether a class or one of its elements has a decorator. */
+export const hasDecorators = (node: ts.ClassLikeDeclaration): boolean => [node, ...node.members].some(isDecorated);
+
+/**
+ * Whether `part`, a child of a function or a class element, is evaluated by the code that defines it: a computed name
+ * (§13.2.5.4) or a decorator. Any other part is its own code's.
+ */
+export const isDefinitionPart = (part: ts.Node): boolean => ts.isComputedPropertyName(part) || ts.isDecorator(part);
+
+/** The {@link isDefinitionPart} children of a function or a class element, in source order. */
+export const definitionParts = (node: ts.Node): readonly ts.Node[] => {
+  const { name } = node as ts.NamedDeclaration;
+  return [...decoratorsOf(node), ...(name && ts.isComputedPropertyName(name) ? [name] : [])];
+};
+
+/** The parts of a class its surrounding code evaluates (§15.7.14): its decorators, its heritage and its elements' parts. */
+export const classDefinitionParts = (node: ts.ClassLikeDeclaration): readonly ts.Node[] => [
+  ...decoratorsOf(node),
+  ...(node.heritageClauses ?? []),
+  ...node.members.flatMap(definitionParts),
+];
+
 /** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
   const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
@@ -60,8 +88,8 @@ export const isErasedField = (field: ts.PropertyDeclaration): boolean =>
 
 /**
  * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. An
- * auto-accessor without an initializer is none until it has a lowering: a class that uses one is refused at select, and
- * in a class nothing reads it defines nothing that can be observed.
+ * auto-accessor without an initializer that `auto-accessor-text.ts` left is none: a class that uses one is refused at
+ * select, and in a class nothing reads it defines nothing that can be observed.
  */
 export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlacement): ts.PropertyDeclaration[] {
   return node.members.filter(

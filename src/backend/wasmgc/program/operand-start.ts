@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { numericSignature } from "../../../wasm/physical/numeric-signatures.js";
+import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+
+type Types = ReturnType<typeof indexPhysicalTypes>["entries"];
+/** How many values an instruction takes from the stack and leaves there. */
+type Effect = readonly [taken: number, left: number];
+
+function effectOf(mod: PhysicalModuleStorage<NeutralInstr>, types: Types, op: NeutralInstr): Effect | undefined {
+  switch (op.op) {
+    case "local.get":
+    case "global.get":
+    case "i32.const":
+    case "i64.const":
+    case "f64.const":
+    case "object.null":
+    case "value.null":
+      return [0, 1];
+    case "local.set":
+    case "drop":
+      return [1, 0];
+    case "local.tee":
+    case "record.get":
+    case "object.is":
+    case "object.as":
+    case "object.is_null":
+    case "object.non_null":
+    case "integer.box":
+    case "integer.unbox":
+      return [1, 1];
+    case "if":
+    case "block":
+      return op.blockType.kind === "type" ? undefined : [op.op === "if" ? 1 : 0, op.blockType.kind === "val" ? 1 : 0];
+    case "call": {
+      const { definition } = types[mod.functions[physicalFunctionIndex(mod, op.funcIdx)]!.typeIdx]!;
+      return definition.kind === "func" ? [definition.params.length, definition.results.length] : undefined;
+    }
+    default: {
+      const signature = numericSignature(op.op);
+      return signature && [signature.params.length, 1];
+    }
+  }
+}
+
+/**
+ * The position in `ops` where the code begins that computes the last value on the stack before the position `end`;
+ * undefined where an instruction in between is none that this function knows.
+ */
+export function operandStart(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  types: Types,
+  ops: readonly NeutralInstr[],
+  end: number,
+): number | undefined {
+  let missing = 1;
+  for (let i = end - 1; i >= 0; i--) {
+    const effect = effectOf(mod, types, ops[i]!);
+    if (!effect || effect[1] > missing) return undefined;
+    missing += effect[0] - effect[1];
+    if (missing === 0) return i;
+  }
+  return undefined;
+}

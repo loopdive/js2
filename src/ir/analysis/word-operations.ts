@@ -3,15 +3,47 @@
 import { numberComparisonOf, numberComparisonOperator } from "../../shared/contracts/number-comparisons.js";
 import type { IrBinop, IrInstr, IrInstrBinary, IrInstrUnary, IrValueId } from "../core/nodes.js";
 import { I32_MAX } from "./counter-bounds.js";
-import { int32Range, safeRange, uint32Range } from "./integer-range.js";
+import {
+  addRanges,
+  int32Range,
+  multiplyRanges,
+  safeRange,
+  subtractRanges,
+  uint32Range,
+  type IntegerRange,
+} from "./integer-range.js";
 import type { IntegerRanges } from "./value-ranges.js";
 
+const ARITHMETIC_RANGES: ReadonlyMap<IrBinop, typeof addRanges> = new Map([
+  ["f64.add", addRanges],
+  ["f64.sub", subtractRanges],
+  ["f64.mul", multiplyRanges],
+]);
+
 export class WordOperations {
+  private readonly wordRanges = new Map<IrValueId, IntegerRange | undefined>();
+
   constructor(private readonly ranges: IntegerRanges) {}
 
-  /** f64 holds the number exactly: it is a safe integer. */
+  /** f64 holds the number exactly: it is a safe integer, or -0, whose word is the one of 0. */
   isExact(value: IrValueId): boolean {
-    return safeRange(this.ranges.rangeOf(value)) !== undefined;
+    return safeRange(this.wordRangeOf(value)) !== undefined;
+  }
+
+  /** The range of `value` where -0 counts as 0. The product of a negative number and 0 has no other one. */
+  private wordRangeOf(value: IrValueId): IntegerRange | undefined {
+    if (!this.wordRanges.has(value))
+      this.wordRanges.set(value, this.ranges.rangeOf(value) ?? this.arithmeticRangeOf(value));
+    return this.wordRanges.get(value);
+  }
+
+  private arithmeticRangeOf(value: IrValueId): IntegerRange | undefined {
+    const def = this.ranges.defs.get(value);
+    if (def?.kind !== "binary") return undefined;
+    const rangeOfTwo = ARITHMETIC_RANGES.get(def.op);
+    const left = rangeOfTwo && this.wordRangeOf(def.lhs);
+    const right = left && this.wordRangeOf(def.rhs);
+    return right && rangeOfTwo!(left!, right);
   }
 
   /** The number is an int32, or it is a uint32: its word says which one. */

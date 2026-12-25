@@ -6,6 +6,7 @@ import {
   ASCII_TOKEN_REGION_PUNCTUATION,
   type AsciiTokenRegionField,
 } from "../../shared/contracts/ascii-token-region.js";
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import { ts } from "../../ts-api.js";
 import {
   planAsciiPrefix,
@@ -26,6 +27,7 @@ import {
   type FunctionObjectLoweringHost,
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
+import { readLocal } from "../functions/entry-lexical-cells.js";
 import { emitAsciiRadixReduction } from "./ascii-radix-lowering.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -49,7 +51,7 @@ function readCarrier(b: IrFunctionBuilder, binding: ScopeBinding | undefined): I
   if (binding?.kind !== "local" && binding?.kind !== "slot") return;
   const type = binding.type;
   if (type.kind !== "dynamic" && type.kind !== "string" && asVal(type)?.kind !== "externref") return;
-  const value = binding.kind === "local" ? binding.value : b.emitSlotRead(binding.slotIndex);
+  const value = readLocal(binding, b);
   return asVal(b.typeOf(value))?.kind === "externref" ? value : b.emitCoerceToExternref(value);
 }
 
@@ -171,7 +173,7 @@ export function emitAsciiPrefixPlan(
     return;
   const flag = plan.lastFlag ? scope.get(plan.lastFlag) : undefined;
   if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  if (!hasLexicalCall(body, plan.predicate)) return;
+  if (!hasLexicalCall(body, plan.predicate) || forcesMiss()) return;
   const clear = () => {
     if (flag?.kind === "slot") b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL));
   };
@@ -237,7 +239,7 @@ function emitAsciiTokenRegion(
   const binding = scope.get("this");
   const receiver = readCarrier(b, binding);
   const context = readCarrier(b, scope.get(plan.context.text));
-  if (receiver === undefined || context === undefined) return;
+  if (receiver === undefined || context === undefined || forcesMiss()) return;
   const literal = (key: string) => b.emitCoerceToExternref(b.emitStringConst(key));
   const punctuation = plan.punctuation;
   const operand: Record<AsciiTokenRegionField, IrValueId> = {
@@ -368,7 +370,7 @@ export function emitAsciiTerminatedFor(
   }
   const receiver = readCarrier(b, scope.get("this"));
   const terminator = readCarrier(b, scope.get(plan.terminator));
-  if (receiver === undefined || terminator === undefined) {
+  if (receiver === undefined || terminator === undefined || forcesMiss()) {
     ordinary();
     return;
   }
@@ -388,6 +390,7 @@ export function lowerAsciiSwitchPlan(
   plan: NonNullable<ReturnType<typeof planAsciiSwitch>>,
   original: () => IrValueId,
 ): IrValueId {
+  if (forcesMiss()) return original();
   const { trivia } = plan;
   const keys = [plan.position, plan.input];
   if (trivia)

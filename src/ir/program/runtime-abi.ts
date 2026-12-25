@@ -4,6 +4,7 @@ import { irCallableBindingKey } from "../core/callable-bindings.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
 import { preparedIrDataMismatch } from "./data.js";
+import { programRuntimeCallables } from "./formatter-support.js";
 import { locatedFailure } from "./owner.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
@@ -33,6 +34,7 @@ export function prepareIrProgramRuntimeCallables(
   | PreparedIrProgramFailure {
   assertPreparedIrProgramPopulation(input);
   const declarations = new Map<string, IrRuntimeCallableDeclaration>();
+  const callableOf = programRuntimeCallables(input.inventory);
   for (const fn of input.ir.functions) {
     try {
       collectNativeAsyncCallableDemands([fn]);
@@ -61,20 +63,18 @@ export function prepareIrProgramRuntimeCallables(
               : instruction.kind === "closure.new"
                 ? instruction.liftedFunc
                 : undefined;
-          if (!ref || (ref.binding.kind !== "runtime" && ref.binding.kind !== "intrinsic")) return;
-          const declaration = irRuntimeCallableDeclaration(ref);
-          const key = irCallableBindingKey(ref.binding);
+          const declaration = ref && callableOf(ref);
           if (declaration) {
-            declarations.set(key, declaration);
+            declarations.set(irCallableBindingKey(declaration.ref.binding), declaration);
             return;
           }
           // Other intrinsic families retain their existing independent admission paths.
-          if (ref.binding.kind === "intrinsic") return;
+          if (ref?.binding.kind !== "runtime") return;
           failure = locatedFailure(input, fn.unitId, {
             kind: "invariant",
             code: "unknown-function-ref",
             stage: "resolve",
-            detail: `runtime callable ${key} has no canonical declaration`,
+            detail: `runtime callable ${irCallableBindingKey(ref.binding)} has no canonical declaration`,
           });
         });
     if (failure) return failure;

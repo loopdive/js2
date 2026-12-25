@@ -24,6 +24,7 @@ import {
   type RuntimeProviderDefinition,
 } from "./contracts/manifest.js";
 import type { PreparedIrFunction } from "./contracts/prepared.js";
+import { irStringConcatManySymbol } from "../core/string-callables.js";
 
 const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const EXTERNREF: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
@@ -40,12 +41,15 @@ function declaration(
   return Object.freeze({ feature, ref, params: Object.freeze(params), results: Object.freeze(results) });
 }
 
+/** The native formatter: ToString of a number, and a number in another radix. */
+export const NUMBER_TO_STRING_RUNTIME_FEATURE = "async.native.number-to-string";
+
 /** Six closed contracts; console has zero results, concat uses the existing family. */
 export const NATIVE_ASYNC_CALLABLE_DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.freeze([
   declaration("async.native.delay", irRuntimeFuncRef(IR_NATIVE_PROMISE_DELAY_FN), [F64, F64], [PROMISE]),
   declaration("async.native.all", irRuntimeFuncRef(IR_ASYNC_PROMISE_ALL_NATIVE_FN), [PROMISE_VECTOR], [EXTERNREF]),
   declaration("async.native.clock-zero", irIntrinsicFuncRef(IR_ASYNC_CLOCK_SNAPSHOT_FN), [], [F64]),
-  declaration("async.native.number-to-string", irIntrinsicFuncRef(IR_ASYNC_NUMBER_TO_STRING_FN), [F64], [STRING]),
+  declaration(NUMBER_TO_STRING_RUNTIME_FEATURE, irIntrinsicFuncRef(IR_ASYNC_NUMBER_TO_STRING_FN), [F64], [STRING]),
   declaration(NATIVE_STDOUT_APPEND_FEATURE, irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), [STRING], []),
   declaration("js.string.concat.many", irIntrinsicFuncRef(IR_ASYNC_STRING_CONCAT_5_FN), Array(5).fill(STRING), [
     STRING,
@@ -65,6 +69,24 @@ const DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDe
 export function irNativeAsyncCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
   const entry = DECLARATION_BY_SYMBOL.get(symbolOf(ref));
   return entry?.ref.binding.kind === ref.binding.kind ? entry : undefined;
+}
+
+const CONCAT_MANY = NATIVE_ASYNC_CALLABLE_DECLARATIONS.at(-1)!;
+
+const CONCAT_DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDeclaration> = new Map(
+  Array.from({ length: STRING_CONCAT_MANY_NATIVE_ARITY.max - STRING_CONCAT_MANY_NATIVE_ARITY.min + 1 }, (_, index) => {
+    const arity = STRING_CONCAT_MANY_NATIVE_ARITY.min + index;
+    const symbol = irStringConcatManySymbol(arity);
+    return [
+      symbol,
+      declaration(CONCAT_MANY.feature, irIntrinsicFuncRef(symbol), Array(arity).fill(STRING), CONCAT_MANY.results),
+    ];
+  }),
+);
+
+/** The contract of a call that joins several strings at once (`batch-string-concat.ts`), one for each arity. */
+export function irStringConcatManyDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
+  return ref.binding.kind === "intrinsic" ? CONCAT_DECLARATION_BY_SYMBOL.get(symbolOf(ref)) : undefined;
 }
 
 export function irRuntimeCallableHasNoSlot(ref: IrFuncRef): boolean {
@@ -89,7 +111,7 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDe
       ["native.async.delay", "async.native.delay", IR_NATIVE_PROMISE_DELAY_FN, PROMISE_DEPENDENCIES],
       ["native.async.all", "async.native.all", IR_ASYNC_PROMISE_ALL_NATIVE_FN, PROMISE_DEPENDENCIES],
       ["native.async.clock-zero", "async.native.clock-zero", null, []],
-      ["native.async.number-to-string", "async.native.number-to-string", "__ir_number_toString_native", []],
+      ["native.async.number-to-string", NUMBER_TO_STRING_RUNTIME_FEATURE, "__ir_number_toString_native", []],
       ["native.async.console-append", NATIVE_STDOUT_APPEND_FEATURE, "__stdout_append", []],
     ] as const
   ).map(([id, feature, symbol, dependencies]) =>

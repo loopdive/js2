@@ -8,8 +8,8 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   preparedOptions,
+  runPrepared,
   runnerOptions,
-  yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -379,23 +379,13 @@ describe("#7354 O2 — a helper that defines a computed key beside the Object st
 });
 
 describe("#7354 O2 — what stays an abort or a refusal", () => {
+  // (#9018) Its type is a hint.
   it(
-    "a typed closure (not dispatchable) as a descriptor's getter: its call is the abort, not a catchable TypeError",
+    "a typed closure as a descriptor's getter",
     async () => {
-      // node answers 5; the dispatcher has no arm for an f64-returning closure, so the read must not throw.
       const source =
-        "var o: any = {}; Object.defineProperty(o, 'x', {get: function(): number { return 5; }});" +
-        " var y: any = 0; try { y = o.x; } catch (e) { y = 'caught'; }";
-      await yieldToRpc();
-      const result = await compile(source, { ...preparedOptions(), fileName: "test.ts" });
-      expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-      let trap: unknown;
-      try {
-        (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.();
-      } catch (error) {
-        trap = error;
-      }
-      expect((trap as Error | undefined)?.constructor.name).toBe("RuntimeError");
+        "var o: any = {}; Object.defineProperty(o, 'x', {get: function(): number { return 5; }}); if (o.x !== 5) throw 1;";
+      expect(await runPrepared(source, { ...preparedOptions(), fileName: "test.ts" })).toBe("returned");
     },
     SLOW,
   );

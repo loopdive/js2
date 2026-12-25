@@ -11,6 +11,12 @@ interface HarnessMeta {
   negative?: unknown;
 }
 
+/** What the compiler under test brings, so that the assembly does not stand in for it. */
+export interface HarnessRealm {
+  /** (#9228) The global `Iterator`, which the ordinary pipeline does not have and the Prepared path does (#8961). */
+  readonly hasIterator?: boolean;
+}
+
 export interface OriginalHarnessVariant {
   source: string;
   bodyLineOffset: number;
@@ -107,6 +113,19 @@ const PROJECT_ROOT = join(import.meta.dirname ?? ".", "..");
 const HARNESS_ROOT = join(PROJECT_ROOT, "test262", "harness");
 const RUNTIME_PATH = join(PROJECT_ROOT, "scripts", "test262-fyi-runtime.js");
 const AGENT_RUNTIME_PATH = join(PROJECT_ROOT, "tests", "test262-agent-runtime.js");
+/** (#9225) The flag `CanBlockIsFalse`, on a host that has the entry (`src/shared/contracts/agent-entries.ts`). */
+const CANNOT_BLOCK = "try { __js2wasm_agent_cannot_block(); } catch (error) {}\n";
+/** (#9336) What `asyncTest` looks for: a function of a host's harness Script is on the global object, one of a module is not. */
+const MODULE_DONE = "globalThis.$DONE = $DONE;\n";
+/**
+ * (#9365) `$262.AbstractModuleSource`: %AbstractModuleSource% (§28.3), which a program reaches only through the source of
+ * a module and no JavaScript module has one, so the host's `$262` alone holds it.
+ */
+const ABSTRACT_MODULE_SOURCE = `$262.AbstractModuleSource = class AbstractModuleSource {
+  constructor() { throw new TypeError("AbstractModuleSource is no constructor"); }
+  get [Symbol.toStringTag]() { return undefined; }
+};
+`;
 const sourceCache = new Map<string, string>();
 
 function cachedSource(path: string): string {
@@ -186,6 +205,8 @@ function dedupeTopLevelFunctionDeclarations(prefix: string): string {
 export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = ""): HarnessSourcePart[] {
   const parts: HarnessSourcePart[] = [];
   if (async) parts.push({ name: "doneprintHandle.js", source: harnessSource("doneprintHandle.js") });
+  if (async && meta.flags?.includes("module") && meta.includes?.includes("asyncHelpers.js"))
+    parts.push({ name: "__js2wasm_test262_module_done__.js", source: MODULE_DONE });
   const runtime = { name: "__js2wasm_test262_runtime__.js", source: cachedSource(RUNTIME_PATH) };
   const agents = /\$262\.agent\b/.test(body);
   if (agents)
@@ -194,10 +215,14 @@ export function harnessSourceParts(meta: HarnessMeta, async: boolean, body = "")
       { name: "__js2wasm_test262_agents__.js", source: cachedSource(AGENT_RUNTIME_PATH) },
       { name: "__js2wasm_test262_agent_programs__.js", source: agentProgramsSource(body) },
     );
+  if (meta.flags?.includes("CanBlockIsFalse"))
+    parts.push({ name: "__js2wasm_test262_cannot_block__.js", source: CANNOT_BLOCK });
   for (const include of meta.includes ?? []) {
     parts.push({ name: include, source: harnessSource(include) });
   }
   if (!agents) parts.push(runtime);
+  if (/\$262\.AbstractModuleSource\b/.test(body))
+    parts.push({ name: "__js2wasm_test262_module_source__.js", source: ABSTRACT_MODULE_SOURCE });
   parts.push({ name: "assert.js", source: harnessSource("assert.js") });
   parts.push({ name: "sta.js", source: harnessSource("sta.js") });
   return parts;
@@ -215,10 +240,11 @@ function assembleVariant(
   strict: boolean,
   raw: boolean,
   async: boolean,
+  realm: HarnessRealm,
 ): OriginalHarnessVariant {
   if (raw) return { source, bodyLineOffset: 0, strict };
 
-  const iteratorBinding = needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
+  const iteratorBinding = !realm.hasIterator && needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
 
   // Keep this order byte-for-byte equivalent to test262.fyi/data/runner/read.js:
   // strict directive, async helper, metadata includes, runtime shim, assert.js,
@@ -572,7 +598,11 @@ export function resolveStrictRerun(source: string, meta: HarnessMeta, harnessPre
  * Assemble exactly the source variants executed by test262.fyi's original
  * harness reader. The raw test body is never rewritten.
  */
-export function assembleOriginalHarness(source: string, meta: HarnessMeta): OriginalHarnessAssembly {
+export function assembleOriginalHarness(
+  source: string,
+  meta: HarnessMeta,
+  realm: HarnessRealm = {},
+): OriginalHarnessAssembly {
   const flags = new Set(meta.flags ?? []);
   const raw = flags.has("raw");
   const async = flags.has("async");
@@ -581,8 +611,8 @@ export function assembleOriginalHarness(source: string, meta: HarnessMeta): Orig
   const strictRerun = decision.rerun;
 
   return {
-    primary: assembleVariant(source, meta, onlyStrict, raw, async),
-    ...(strictRerun ? { strictRerun: assembleVariant(source, meta, true, raw, async) } : {}),
+    primary: assembleVariant(source, meta, onlyStrict, raw, async, realm),
+    ...(strictRerun ? { strictRerun: assembleVariant(source, meta, true, raw, async, realm) } : {}),
     async,
     raw,
     ...(decision.rerun || decision.reason === "flagged" ? {} : { strictRerunSkipped: decision.reason }),

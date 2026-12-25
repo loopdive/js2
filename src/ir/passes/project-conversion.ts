@@ -13,18 +13,11 @@ import {
   type IrInstrIntrinsic,
   type IrValueId,
 } from "../core/nodes.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import { endsInLabeledExit, forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
 /** (#9048) ToNumber of a value that is no object, or of one as NaN: the unbox runs no code of the program. */
 export type ProjectedConversion = "js.value.to_boolean" | "js.number.unbox";
-
-export const isPlainCarrier = (t: IrType | null | undefined) =>
-  t?.kind === "val" && t.val.kind === "externref" && !t.typeRef;
-
-/** A pass can append to an arm. A labeled exit must stay the last instruction of its own. */
-export const endsInLabeledExit = (i: IrInstrIf) =>
-  i.then.at(-1)?.kind === "br.label" || i.else.at(-1)?.kind === "br.label";
 
 // Propagate demand backwards only when every use is the conversion. A second
 // arm using the same value counts twice. A mixed use or an ungrounded cycle

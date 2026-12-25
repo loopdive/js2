@@ -15,6 +15,7 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import type { IrNumberBuffer } from "./number-buffers.js";
 import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
 import type { BufferValue, OperandValue } from "./instruction-fields.js";
@@ -209,16 +210,22 @@ export type IrConst =
 // An IrInstr defines zero or one SSA values (`result`). Multi-result support
 // (for destructuring / tuple returns) is deferred to Phase 2.
 //
-// `site` carries source-location info for diagnostics and source maps. It's
-// kept minimal — line/column — and is optional so Phase 1 builders can omit
-// it without the verifier complaining.
+// `site` carries source-location info for diagnostics and source maps: the
+// file, the line from 1 and the column from 0. It is optional so Phase 1
+// builders can omit it without the verifier complaining.
 
 export type IrSiteId =
-  | { readonly line: number; readonly column: number; readonly origin?: never }
-  | { readonly line: number; readonly column: number; readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }> }
+  | { readonly line: number; readonly column: number; readonly file?: string; readonly origin?: never }
+  | {
+      readonly line: number;
+      readonly column: number;
+      readonly file?: never;
+      readonly origin: Extract<IrSourceMapOrigin, { kind: "source" }>;
+    }
   | {
       readonly line?: never;
       readonly column?: never;
+      readonly file?: never;
       readonly origin: Extract<IrSourceMapOrigin, { kind: "generated" }>;
     };
 
@@ -326,6 +333,9 @@ export type IrBinop =
   | "i32.or"
   // Exact-bit comparison used by the numeric default-parameter sentinel.
   | "i64.eq"
+  // The i64 beside an index variable (#9313).
+  | "i64.add"
+  | "i64.lt_u"
   // (#3758) Native i32 arithmetic — WRAPS modulo 2^32 on overflow, matching
   // ECMA-262 ToInt32's wrap semantics exactly (unlike `i32.trunc_sat_f64_s`,
   // which SATURATES to INT32_MIN/MAX instead — the distinction that made a
@@ -384,7 +394,9 @@ export type IrBinop =
   | "js.bitxor"
   | "js.shl"
   | "js.shr_s"
-  | "js.shr_u";
+  | "js.shr_u"
+  // (#9151) Whether two references to structs are the same one, or both null.
+  | "ref.eq";
 
 /**
  * Typed unary primitive. `f64.neg` negates a number. `i32.eqz` implements
@@ -413,6 +425,9 @@ export type IrUnop =
   // production subset), exactly like `f64.abs` et al.
   | "f64.convert_i32_s"
   | "f64.convert_i64_s"
+  | "i32.wrap_i64"
+  | "i64.extend_i32_s"
+  | "i64.extend_i32_u"
   // (#1371) Math.* unary ops that map 1:1 to a Wasm f64 instruction.
   // The IR's `case "unary"` lowerer already passes the `op` tag through
   // verbatim (lower.ts line 770), so we only need to extend the type
@@ -469,7 +484,7 @@ export interface IrInstrSelect extends IrInstrBase {
  * NOT visible to the other arm or to instructions following the if.
  *
  * The carrier values are `thenValue` / `elseValue` — IrValueIds defined
- * inside the corresponding arm. The lowerer emits a Wasm
+ * inside the corresponding arm or in front of the `if`. The lowerer emits a Wasm
  * `if (result T) ... else ... end` block where each arm leaves its
  * carrier value on the stack; the post-block `local.set` binds the
  * result to the if-instr's `result` SSA value.
@@ -484,6 +499,7 @@ export interface IrInstrIf extends IrInstrBase {
   readonly thenValue: IrValueId;
   readonly else: readonly IrInstr[];
   readonly elseValue: IrValueId;
+  readonly rare?: RareArm;
 }
 
 /**
@@ -1650,6 +1666,7 @@ export interface IrInstrIfStmt extends IrInstrBase {
   readonly cond: IrValueId;
   readonly then: readonly IrInstr[];
   readonly else: readonly IrInstr[];
+  readonly rare?: RareArm;
 }
 
 /**
@@ -1899,6 +1916,8 @@ export interface IrSlotDef {
   readonly index: number;
   readonly name: string;
   readonly type: ValType;
+  /** (#9045) The type a reference slot names, whose index the lowering resolves. */
+  readonly typeRef?: IrTypeRef;
   /**
    * (#7291) A `let s = ""` owned-append builder: its writes are only the
    * empty initializer and `s + rhs` owned appends (the verifier holds the
@@ -2053,6 +2072,8 @@ export interface IrFunction extends IrFunctionIdentity {
 
   /** (#8731) Strict source code with a call in tail position (§15.10.2), which gives up this function's frame. */
   readonly properTail?: true;
+  /** (#8781) The parameter whose built-in's [[Realm]] this function runs in (`lifted-helper-function.ts`). */
+  readonly realmOfParameter?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -2112,22 +2133,34 @@ export interface IrModule extends IrModuleDeclarations {
 
 type FieldsOf<T> = { readonly [name: string]: T };
 
+type InstrBuffer = readonly IrInstr[];
+const NO_BUFFERS: readonly InstrBuffer[] = [];
+
 /**
- * Invoke `fn` once per nested `IrInstr[]` buffer carried directly by `instr`
- * (NOT recursively — see `forEachInstrDeep` for the deep walk).
+ * The nested `IrInstr[]` buffers carried directly by `instr` (NOT recursively — see `forEachInstrDeep` for the deep
+ * walk).
  *
  * Buffer order is the lowering/evaluation order (cond before body before
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
-export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInstr[]) => void): void {
-  for (const name of bufferFields(instr.kind)) {
+function nestedBuffers(instr: IrInstr): readonly InstrBuffer[] {
+  const names = bufferFields(instr.kind);
+  // Most instructions hold no buffer, and every pass walks this way.
+  if (names.length === 0) return NO_BUFFERS;
+  const buffers: InstrBuffer[] = [];
+  for (const name of names) {
     const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
     if (field === undefined) continue;
-    if (isBufferList(name, field)) field.forEach((buffer) => fn(buffer));
-    else if ("body" in field) fn(field.body);
-    else fn(field);
+    if (isBufferList(name, field)) buffers.push(...field);
+    else buffers.push("body" in field ? field.body : field);
   }
+  return buffers;
+}
+
+/** Invoke `fn` once per buffer of {@link nestedBuffers}. */
+export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: InstrBuffer) => void): void {
+  for (const buffer of nestedBuffers(instr)) fn(buffer);
 }
 
 /**
@@ -2138,11 +2171,7 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
  */
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
-  // Most instructions hold no buffer, and every pass walks this way.
-  if (bufferFields(instr.kind).length === 0) return;
-  forEachNestedBuffer(instr, (buffer) => {
-    for (const sub of buffer) forEachInstrDeep(sub, visit);
-  });
+  for (const buffer of nestedBuffers(instr)) for (const sub of buffer) forEachInstrDeep(sub, visit);
 }
 
 /** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
@@ -2235,6 +2264,32 @@ export function collectTerminatorUses(block: IrBlock): readonly IrValueId[] {
       return [t.condition, ...t.ifTrue.args, ...t.ifFalse.args];
     case "unreachable":
       return [];
+  }
+}
+
+/** Rebuild `t` with each value it uses replaced by `mapUse(value)`; `t` itself when none changed. */
+export function mapTerminatorUses(t: IrTerminator, mapUse: (use: IrValueId) => IrValueId): IrTerminator {
+  const inBranch = (branch: IrBranch): IrBranch => {
+    const args = mapArray(branch.args, mapUse);
+    return args === branch.args ? branch : { ...branch, args };
+  };
+  switch (t.kind) {
+    case "return": {
+      const values = mapArray(t.values, mapUse);
+      return values === t.values ? t : { ...t, values };
+    }
+    case "br": {
+      const branch = inBranch(t.branch);
+      return branch === t.branch ? t : { ...t, branch };
+    }
+    case "br_if": {
+      const condition = mapUse(t.condition);
+      const [ifTrue, ifFalse] = [inBranch(t.ifTrue), inBranch(t.ifFalse)];
+      if (condition === t.condition && ifTrue === t.ifTrue && ifFalse === t.ifFalse) return t;
+      return { ...t, condition, ifTrue, ifFalse };
+    }
+    case "unreachable":
+      return t;
   }
 }
 

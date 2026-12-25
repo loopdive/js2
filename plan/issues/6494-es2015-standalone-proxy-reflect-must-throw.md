@@ -1,7 +1,9 @@
 ---
 id: 6494
 title: "ES2015 standalone: six Proxy/Reflect paths that must throw a TypeError return silently instead"
-status: in-review
+status: done
+completed: 2026-09-18
+pr: 5969
 sprint: current
 created: 2026-09-17
 updated: 2026-09-17

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import vm from "node:vm";
 import test from "node:test";
 import { IR_ARTIFACTS, publishIrMeasurements } from "./test262-ir-site-measurements.mjs";
+import { LINEAR_TITLE } from "./test262-ir-site-refresh.mjs";
 
 // Execute the actual deployment boundary with real temporary input/output files.
 // These synthetic metadata fixtures do not represent compiler execution or scores.
@@ -164,7 +165,7 @@ test("compiler errors cannot be counted as verified runtime executions", () =>
   check({ "test262-ir-report.json": { ...measured, compileErrorCases: 1 } }, true));
 
 const viewSource = fs.readFileSync(resolve(import.meta.dirname, "../website/components/t262-view-state.js"), "utf8");
-function view(search = "?ir=1", payload) {
+function view(search = "", payload) {
   const window = {
     location: {
       href: `https://example.test/${search}`,
@@ -179,20 +180,21 @@ function view(search = "?ir=1", payload) {
   return window.t262ViewState;
 }
 test("IR view displays an all-compile-error measurement without claiming execution", async () => {
-  const state = view("?ir=1", allCompileErrors);
+  const state = view("", allCompileErrors);
   assert.equal(await state.fetchData("./benchmarks/results/test262-standalone-report.json"), allCompileErrors);
-  assert.match(
-    state.irMeasurementLabel(allCompileErrors, "standalone"),
-    /verified IR executions 0.*unverified cases 3/,
-  );
+  assert.match(state.measurementLabel(allCompileErrors), /verified IR executions 0.*unverified cases 3/);
 });
-test("IR view rejects a swapped runtime even when query parameters mention standalone", async () => {
-  await assert.rejects(view("?ir=1", standalone).fetchData("./benchmarks/results/test262-report.json?note=standalone"));
+test("a backend's view rejects the other backend's measurement", async () => {
+  const report = "./benchmarks/results/test262-standalone-report.json";
+  await assert.rejects(view("?backend=linear", allCompileErrors).fetchData(report));
+  const linear = { ...allCompileErrors, mode: { target: "linear" } };
+  await assert.rejects(view("", linear).fetchData(report));
+  assert.equal(await view("?backend=linear", linear).fetchData(report), linear);
 });
 test("IR view reads standalone editions and the lane-neutral edition maps from the standalone measurement", async () => {
   const editions = [{ edition: "ES5", pass: 1, total: 3 }];
   assert.equal(
-    await view("?ir=1", { ...allCompileErrors, editions }).fetchData(
+    await view("", { ...allCompileErrors, editions }).fetchData(
       "./benchmarks/results/test262-standalone-editions.json",
       "editions",
     ),
@@ -200,13 +202,10 @@ test("IR view reads standalone editions and the lane-neutral edition maps from t
   );
   const data = { editions: ["ES5"], files: {} };
   for (const map of ["test262-category-editions.json", "test262-file-editions.json"])
-    assert.equal(
-      await view("?ir=1", { ...allCompileErrors, data }).fetchData(`./benchmarks/results/${map}`, "data"),
-      data,
-    );
+    assert.equal(await view("", { ...allCompileErrors, data }).fetchData(`./benchmarks/results/${map}`, "data"), data);
   // A bare regular-lane array at the IR URL is refused, not rendered.
   await assert.rejects(
-    view("?ir=1", editions).fetchData("./benchmarks/results/test262-standalone-editions.json", "editions"),
+    view("", editions).fetchData("./benchmarks/results/test262-standalone-editions.json", "editions"),
   );
 });
 test("IR view never fetches remote legacy fallbacks", () => {
@@ -214,29 +213,22 @@ test("IR view never fetches remote legacy fallbacks", () => {
     view().dataUrl("https://raw.githubusercontent.com/loopdive/js2wasm-baselines/main/test262-current.json"),
   );
 });
-test("historical JS Host data stays untouched in the ordinary view", async () => {
-  const historical = { timestamp: "2026-09-01T00:00:00Z", baseline_sha: "frozen", summary: { pass: 10, total: 20 } };
-  assert.equal(await view("?mode=host", historical).fetchData("./benchmarks/results/test262-report.json"), historical);
-});
 test("IR provenance separates request, measurement, proof, source and date", () => {
-  const label = view().irMeasurementLabel(
-    {
-      ...allCompileErrors,
-      attemptedCases: 6,
-      completedCases: 3,
-      timestamp: "2026-10-19T00:00:00Z",
-      baseline_sha: "source-revision",
-    },
-    "standalone",
-  );
-  assert.match(label, /IR requested.*measured 3 cases.*6 compiler attempts.*unverified cases 3/);
+  const label = view().measurementLabel({
+    ...allCompileErrors,
+    attemptedCases: 6,
+    completedCases: 3,
+    timestamp: "2026-10-19T00:00:00Z",
+    baseline_sha: "source-revision",
+  });
+  assert.match(label, /WasmGC.*measured 3 cases.*6 compiler attempts.*unverified cases 3/);
   assert.match(label, /source-revision.*2026-10-19/);
 });
 
 test("IR provenance adds a newer current-edition measurement with its own commit and date, and nothing else", async () => {
   const provenance = async (envelope) => {
     const node = { textContent: "" };
-    view("?ir=1", envelope).showIrProvenance(node, "full run", "./benchmarks/results/test262-standalone-editions.json");
+    view("", envelope).showProvenance(node, "full run", "./benchmarks/results/test262-standalone-editions.json");
     await new Promise((resolve) => setTimeout(resolve, 0));
     return node.textContent;
   };
@@ -255,13 +247,6 @@ test("IR provenance adds a newer current-edition measurement with its own commit
   assert.equal(await provenance({ ...allCompileErrors, editions: rawEditions }), "full run");
   // An editions file that is not a measured IR envelope adds nothing.
   assert.equal(await provenance({ editions: rawEditions, currentEdition }), "full run");
-});
-
-test("historical Host caption keeps the actual frozen date and revision", () => {
-  assert.equal(
-    view("?mode=host").historicalHostLabel({ baseline_sha: "old-revision", baseline_generated_at: "2026-09-01" }),
-    "Historical JS Host · retired 2026-10-12 · frozen results · source old-revision · 2026-09-01",
-  );
 });
 
 // Execute the actual workflow metadata programs without a compiler, shell, Git or network.
@@ -423,7 +408,37 @@ test("one full_run dispatch runs what the daily schedule runs (#7551)", async ()
   );
   assert.match(workflow, /\n {6}full_run:\n {8}description:/);
 });
-test("manual measurement is immediate, explicit and standalone only", async () => {
+test("a linear measurement is the whole corpus on few runners, under its own artifact name (#9211)", async () => {
+  const dispatch = { COMPILER_PATH: "ir", MEASUREMENT_TARGET: "linear", QUEUE_RUN: "42", QUEUE_INPUTS: "true" };
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, { ...dispatch, MEASUREMENT: "true" });
+  // The queue measures standalone only, so none of its rows are reused.
+  assert.deepEqual(
+    [outputs.target, outputs.scope, outputs.chunks, outputs.reuse_run, outputs.max_parallel],
+    ["linear", "full", "240", "", "20"],
+  );
+  assert.equal(outputs.artifact, IR_ARTIFACTS.linear);
+  await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...dispatch, FULL_RUN: "true" }), /daily run/);
+});
+test("a queue check measures what the queue does, and nothing else asks for it (#9498)", async () => {
+  const check = {
+    MEASUREMENT: "true",
+    QUEUE_CHECK: "true",
+    COMPILER_PATH: "ir",
+    MEASUREMENT_TARGET: "standalone",
+    QUEUE_RUN: "",
+  };
+  const { outputs } = await planMeasurement("workflow_dispatch", 1, check);
+  const { outputs: queued } = await planMeasurement("merge_group", 1, { RUN_SHARDS: "true" });
+  assert.deepEqual(outputs, queued);
+  // Without the measurement switch a dispatch runs, and promotes, the legacy matrix.
+  for (const wrong of [
+    { MEASUREMENT: "false" },
+    { MEASUREMENT: "false", FULL_RUN: "true" },
+    { MEASUREMENT_TARGET: "linear" },
+  ])
+    await assert.rejects(selectMeasurement("workflow_dispatch", 1, { ...check, ...wrong }), /queue_check needs/);
+});
+test("manual measurement is immediate, explicit and never JS Host", async () => {
   assert.equal(
     (
       await selectMeasurement("workflow_dispatch", 3, {
@@ -482,7 +497,7 @@ test("actual artifact program retains all-fail measurements and isolated history
   );
   vm.runInNewContext(snippet, {
     fs: fixture.fs,
-    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source" } },
+    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source", TARGET: "standalone" } },
   });
   const history = JSON.parse(fixture.files.get("ir-measurement/ir/runs/standalone-index.json"));
   assert.equal(history.runs[0].verifiedExecutionCases, 0);
@@ -513,7 +528,7 @@ function runArtifactProgram(rawFiles) {
   );
   vm.runInNewContext(snippet, {
     fs: fixture.fs,
-    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source" } },
+    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source", TARGET: "standalone" } },
   });
   return (path) => (fixture.files.has(path) ? JSON.parse(fixture.files.get(path)) : undefined);
 }
@@ -529,7 +544,11 @@ test("actual artifact program labels the regular generators' edition output as t
     ],
     "ir-editions-raw/test262-category-editions.json": { language: { ES5: { pass: 0, fail: 0, ce: 2, skip: 0 } } },
     "ir-editions-raw/test262-file-editions.json": { editions: ["ES5"], files: { "language/x.js": 0 } },
+    "ir-editions-raw/feature-examples-standalone.json": { features: [{ name: "eval()", passCount: 1 }] },
   });
+  const features = artifact("ir-measurement/ir/feature-examples-standalone.json");
+  assert.equal(features.features[0].name, "eval()");
+  assert.equal(features.mode.target, "standalone");
   const editions = artifact("ir-measurement/ir/test262-standalone-editions.json");
   assert.deepEqual(editions.editions, rawEditions);
   assert.equal(editions.compilerPath, "ir");
@@ -561,6 +580,7 @@ test("actual artifact program leaves editions unmeasured when the generator prod
       "runs/standalone-editions-index.json",
       "test262-category-editions.json",
       "test262-file-editions.json",
+      "feature-examples-standalone.json",
     ])
       assert.equal(artifact(`ir-measurement/ir/${file}`), undefined);
   }
@@ -573,7 +593,7 @@ test("IR merge classifies editions with the regular lane's generators, outside t
   );
   assert.match(step, /scripts\/generate-editions\.ts[\s\\]+--results ir-measurement\/results\.jsonl/);
   // The `test262-editions.json` basename is what makes the generator write the two maps beside it.
-  assert.match(step, /--output ir-editions-raw\/test262-editions\.json[\s\\]+--host-free --no-feature-examples/);
+  assert.match(step, /--output ir-editions-raw\/test262-editions\.json[\s\\]+--host-free --feature-examples-out/);
   assert.match(step, /scripts\/append-run-history\.mjs --runs-dir ir-editions-raw\/runs/);
   assert.match(step, /--standalone-editions ir-editions-raw\/test262-editions\.json/);
   assert.match(step, /if: env\.SCOPE == 'full'/);
@@ -710,7 +730,11 @@ function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}
       if (path.endsWith("/actions/artifacts"))
         return JSON.stringify({
           artifacts:
-            new URLSearchParams(query).get("name") === IR_ARTIFACTS.full ? artifacts : (options.editionArtifacts ?? []),
+            {
+              [IR_ARTIFACTS.full]: artifacts,
+              [IR_ARTIFACTS.edition]: options.editionArtifacts,
+              [IR_ARTIFACTS.linear]: options.linearArtifacts,
+            }[new URLSearchParams(query).get("name")] ?? [],
         });
       if (path.endsWith("/jobs")) {
         const runId = path.split("/").at(-2);
@@ -720,7 +744,9 @@ function retrieveMeasurements(artifacts, report = allCompileErrors, options = {}
       if (options.editionRunLookupFails && runId.endsWith("-run")) throw new Error("HTTP 404: Not Found");
       return JSON.stringify({
         id: runId,
-        name: "Test262 Sharded",
+        // The API's `name` is the run's title, and a linear measurement has its own.
+        name: options.linearArtifacts ? LINEAR_TITLE : "Test262 Sharded",
+        path: options.workflowPath ?? ".github/workflows/test262-sharded.yml",
         status: "completed",
         conclusion: options.conclusion || "success",
         head_sha: runSha(runId),
@@ -798,6 +824,7 @@ const publishedEditionFiles = [
   "test262-standalone-editions.json",
   "test262-category-editions.json",
   "test262-file-editions.json",
+  "feature-examples-standalone.json",
   "runs/standalone-editions-index.json",
 ];
 test("Pages publishes the latest IR editions and rebuilds their history across retained runs", () => {
@@ -806,6 +833,7 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
       "test262-standalone-editions.json": { editions: rawEditions },
       "test262-category-editions.json": { data: {} },
       "test262-file-editions.json": { data: { editions: [], files: {} } },
+      "feature-examples-standalone.json": { features: [{ name: "eval()" }] },
       "runs/standalone-editions-index.json": { runs: [{ timestamp: dir, editions: [] }] },
     }),
   });
@@ -814,6 +842,7 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
   assert.equal(published("test262-standalone-editions.json").mode.target, "standalone");
   assert.ok(published("test262-category-editions.json").data);
   assert.ok(published("test262-file-editions.json").data.files);
+  assert.equal(published("feature-examples-standalone.json").features[0].name, "eval()");
   const history = published("runs/standalone-editions-index.json");
   assert.equal(history.compilerPath, "ir");
   assert.deepEqual(
@@ -821,6 +850,43 @@ test("Pages publishes the latest IR editions and rebuilds their history across r
     [".ir-measurement-download/200", ".ir-measurement-download/100"],
   );
   assert.ok(history.runs.every((run) => run.runId === "42" && run.sourceSha === "source"));
+});
+test("Pages publishes the linear measurement under its own directory, apart from WasmGC (#9211)", () => {
+  const lane = "benchmarks/results/ir/linear";
+  const linear = { ...allCompileErrors, mode: { target: "linear" } };
+  const options = {
+    linearArtifacts: [mainArtifact(500)],
+    editionFiles: () => ({ "test262-standalone-editions.json": { editions: rawEditions } }),
+  };
+  const { files } = retrieveMeasurements([], linear, options);
+  const published = (file) => JSON.parse(files.get(`${lane}/${file}`));
+  assert.equal(published("test262-standalone-ir-status.json").state, "measured");
+  assert.equal(published("test262-standalone-ir-report.json").mode.target, "linear");
+  assert.deepEqual(published("test262-standalone-editions.json").editions, rawEditions);
+  assert.equal(published("runs/standalone-index.json").runs.length, 1);
+  assert.ok(!files.has("benchmarks/results/test262-standalone-ir-report.json"));
+  // A WasmGC report under the linear name is no linear figure, and does not fail the deploy.
+  const swapped = retrieveMeasurements([], allCompileErrors, options);
+  assert.match(swapped.warnings[0], /does not match its actual source run/);
+  assert.equal(JSON.parse(swapped.files.get(`${lane}/test262-standalone-ir-status.json`)).state, "unavailable");
+  assert.ok(!swapped.files.has(`${lane}/test262-standalone-ir-report.json`));
+});
+test("artifacts of which none is published leave a warning, not only an unmeasured page (#9507)", () => {
+  const { files, warnings } = retrieveMeasurements([], allCompileErrors, {
+    linearArtifacts: [mainArtifact(500), mainArtifact(501)],
+    workflowPath: ".github/workflows/ci.yml",
+  });
+  assert.deepEqual(warnings, [`None of the 2 ${IR_ARTIFACTS.linear} artifacts on main was published`]);
+  assert.equal(
+    JSON.parse(files.get("benchmarks/results/ir/linear/test262-standalone-ir-status.json")).state,
+    "unavailable",
+  );
+});
+test("linear files deploy only under the linear identity (#9211)", () => {
+  const linear = { ...standalone, mode: { target: "linear" } };
+  check({ "ir/linear/test262-standalone-ir-report.json": linear, "ir/linear/test262-file-editions.json": linear });
+  check({ "ir/linear/test262-standalone-ir-report.json": standalone }, true);
+  check({ "test262-standalone-ir-report.json": linear }, true);
 });
 test("Pages keeps one IR measurement per day, the newest", () => {
   const dated = (id, created_at) => ({ ...mainArtifact(id), created_at });
@@ -905,6 +971,22 @@ test("explicit unavailable status suppresses an older IR score instead of servin
     false,
     ["test262-standalone-ir-status.json"],
   ));
+test("the Temporal library is compiled for a full standalone run, and no shard depends on it (#9413)", () => {
+  const start = workflow.indexOf("  compile-realm-library:");
+  const library = workflow.slice(start, workflow.indexOf("  test262-ir-measurement-shard:"));
+  const shard = workflow.slice(start + library.length, workflow.indexOf("  merge-ir-measurement:"));
+  // Without `needs:` and without the queue's events it is skipped before a shard of the queue could wait.
+  assert.doesNotMatch(library, /needs:|merge_group|'push'/);
+  assert.match(library, /measurement_target != 'linear'/);
+  assert.match(library, /\n {4}continue-on-error: true\n/);
+  assert.match(library, /timeout-minutes: 10\n/);
+  const fetch = shard.slice(shard.indexOf("- name: Fetch the Temporal library"), shard.indexOf("- name: Take the"));
+  assert.match(fetch, /continue-on-error: true/);
+  const take = shard.slice(shard.indexOf("- name: Take the Temporal library"), shard.indexOf("- name: Run shard"));
+  assert.match(take, /if node scripts\/check-test262-realm-library\.mjs; then\s+echo "TEST262_REALM_LIBRARY=compiled"/);
+  assert.equal(workflow.split("TEST262_REALM_LIBRARY").length, 2);
+});
+
 test("IR shards keep the actual dynamic full-corpus harness and completion boundary", () => {
   const measurement = workflow.slice(
     workflow.indexOf("  test262-ir-measurement-shard:"),
@@ -915,7 +997,7 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
     block.slice(block.indexOf("      - name: Run shard"), block.indexOf("      - name: Upload shard artifacts")).trim();
   assert.equal(body(measurement), body(legacy));
   // (#8796) The gate is a required check itself, so the shards do not wait for it.
-  assert.match(measurement, /needs: compiler-path-measurement-plan\n/);
+  assert.match(measurement, /needs: \[compiler-path-measurement-plan, compile-realm-library\]\n/);
   assert.doesNotMatch(measurement, /needs\.gate/);
   assert.match(measurement, /TEST262_ORACLE_MODE: honest/);
   assert.match(measurement, /TEST262_PATH_FILTER: ""/);
@@ -1006,7 +1088,7 @@ test("actual unavailable artifact keeps the original transport reason without a 
   );
   vm.runInNewContext(snippet, {
     fs: fixture.fs,
-    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source" } },
+    process: { env: { RUN_ID: "12", RUN_ATTEMPT: "1", SOURCE_SHA: "source", TARGET: "standalone" } },
   });
   const status = JSON.parse(fixture.files.get("ir-measurement/test262-standalone-ir-status.json"));
   assert.equal(status.state, "unavailable");

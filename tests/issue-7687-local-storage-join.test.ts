@@ -3,18 +3,12 @@
 // #7687 — on the Prepared whole-program path a function-level local a later store of which is evidently the dynamic
 // value (the checker types it `any`, or it reads a local known to hold one) lives on the dynamic carrier instead of
 // refusing the store. The join is typed-or-dynamic only, and needs evidence: a store the checker types keeps the local
-// typed, and a mismatch is refused by name as before. A cycle of locals passing only typed values among themselves
+// typed. A cycle of locals passing only typed values among themselves
 // stays typed (the least fixpoint over the locals), and one dynamic source in it widens all of it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { dynamicLocals } from "./helpers/dynamic-locals.js";
-import {
-  abortBodies,
-  agreesWithNode,
-  preparedOptions,
-  refusal,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, preparedOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -198,11 +192,11 @@ describe("#7687 a local's storage is the join of its stores", () => {
     expect(await dynamicLocals(THIS_MEMBERS, stored, script())).toEqual(stored);
   }, 120_000);
 
-  it("a syntactically annotated local stored a dynamic value still refuses by name", async () => {
-    const message = await refusal(
-      `function f(state: any): number { var ch: number = 0; ch = state.current(); return ch; }\nvar r = f({ current: () => 1 });`,
-      { ...preparedOptions(), fileName: "test.ts", allowJs: false } as Test262CompileOptions,
-    );
-    expect(message).toContain('assignment to "ch" (f64) got dynamic');
+  // (#9018) The annotation is a hint.
+  it("a syntactically annotated local holds a dynamic value", async () => {
+    const program =
+      "function f(state: any): number { var ch: number = 0; ch = state.current(); return ch; }\n" +
+      "if (f({ current: () => 'a' }) !== 'a') throw 1;";
+    expect(await runPrepared(program, { ...preparedOptions(), fileName: "test.ts", allowJs: false })).toBe("returned");
   }, 120_000);
 });

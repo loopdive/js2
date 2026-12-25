@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import type {
@@ -515,6 +516,8 @@ function requireOwner(tx: PhysicalModuleReservations, pack: NativeInvocationRese
     fail("changed substrate selection");
   for (const key of Object.keys(owner.dependenciesSnapshot) as (keyof NativeInvocationDependencies)[])
     if (owner.dependencies[key] !== owner.dependenciesSnapshot[key]) fail("substituted dependency identity");
+  // The rest re-proves what the reservation has checked (#7380).
+  if (!preparedValidationEnabled()) return owner;
   authenticate(tx, pack.requirements, owner.dependencies);
   if (preparedIrDataMismatch(invocationLayout(owner.dependencies.source), owner.layout))
     fail("changed closure ancestry");
@@ -579,16 +582,34 @@ export function nativeInvocationTypes(
   return nativeInvocationSubstrateReservationInventory(tx, substrate).types;
 }
 
+/**
+ * (#8710) Where the program holds the whole runtime, its dispatchers are those of every program: they have an arm for
+ * each signature a function in a dynamic value can have, whether or not some function of this program has it.
+ */
+function anyCallableSignatures({ types }: NativeSourceClosureCallables) {
+  return types.requirements.signatures.flatMap(({ id, signature, anyProgram }) => {
+    const binding = anyProgram && types.closures?.signatures.find((row) => row.id === id)?.binding;
+    return binding ? [{ binding, returnType: signature.returnType }] : [];
+  });
+}
+
 function entries(
   owner: Owner,
   callables: NativeSourceClosureCallables,
   pack: NativeInvocationReservations,
 ): NativeClosureMethodEntry[] {
   const { values } = owner.dependencies;
-  const arms = callables.entries.map((row): NativeClosureMethodEntry => {
-    const info = row.signature.info;
+  const selected = [
+    ...anyCallableSignatures(callables),
+    ...callables.entries.map((row) => ({
+      binding: row.signature,
+      returnType: row.source.closureSubtype?.signature.returnType,
+    })),
+  ];
+  const arms = selected.map(({ binding, returnType }): NativeClosureMethodEntry => {
+    const info = binding.info;
     const booleanResult =
-      objectResultIsBoolean(row.source.closureSubtype?.signature.returnType) &&
+      objectResultIsBoolean(returnType) &&
       info.returnType?.kind === "i32" &&
       info.returnType.boolean === true &&
       owner.dependencies.booleanBoxes !== undefined;
@@ -598,8 +619,8 @@ function entries(
     )
       fail("selected callable lacks its actual native argument/result conversion");
     return {
-      selfTypeIdx: row.signature.liftedSelfTypeIndex,
-      funcTypeIdx: row.slot.object.typeIdx,
+      selfTypeIdx: binding.liftedSelfTypeIndex,
+      funcTypeIdx: binding.liftedFuncTypeIndex,
       closureArity: info.paramTypes.length,
       params: info.paramTypes,
       arguments: { unboxNumber: values.functions.unboxNumber.handle, isUndefined: pack.isUndefined.handle },

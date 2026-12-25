@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constants, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 describe("Script global properties across literal eval", () => {
   it.each([
@@ -27,11 +27,11 @@ describe("Script global properties across literal eval", () => {
     30_000,
   );
 
-  it("refuses a discarded call after replacement of the realm eval", async () => {
+  it("calls what replaced the realm eval (#9071)", async () => {
     const source = `var x = 7;
       Object.defineProperty(this, 'eval', {value: function(){x = 9;}, configurable: true});
       eval('this.x=12'); if(x !== 9) throw 1;`;
     expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
-    expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain("global eval is not pristine");
+    expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
   }, 30_000);
 });

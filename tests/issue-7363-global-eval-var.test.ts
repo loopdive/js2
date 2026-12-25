@@ -59,12 +59,39 @@ describe("global EvalDeclarationInstantiation", () => {
       "eval('var f=7');var d=Object.getOwnPropertyDescriptor(this,'f'); if(!d.configurable || !d.enumerable || !d.writable || d.value!==7)throw 1;",
     ],
     [
+      "keeps an accessor on the global object",
+      "Object.defineProperty(this,'f',{get:function(){return 2;}});eval('var f');if(f!==2)throw 1;",
+    ],
+    [
+      "rejects a pre-existing nonconfigurable function target",
+      "Object.defineProperty(this,'f',{value:42});try{eval('function f(){}');throw 1}" +
+        "catch(e){if(!(e instanceof TypeError)||f!==42)throw 2;}",
+    ],
+    [
+      "replaces a configurable accessor as a function declaration target",
+      "Object.defineProperty(this,'f',{set:function(){throw 1;},configurable:true});" +
+        "eval('function f(){}');if(typeof f!=='function')throw 2;",
+    ],
+    [
       "keeps strict eval declarations private",
       "eval('\"use strict\";{function f(){}}');if(typeof f!=='undefined')throw 1;",
     ],
     [
       "compares typeof before and after instantiation",
       "if(typeof f!=='undefined')throw 1;eval('var f=11');if(typeof f!=='number')throw 2;",
+    ],
+    // (#9071) The call asks for the global eval where it runs.
+    [
+      "calls what replaced an indirect eval",
+      "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});(0,eval)('var f=1');if(m!==1)throw 1;",
+    ],
+    [
+      "calls what replaced a direct eval",
+      "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});eval('var f');if(m!==1)throw 1;",
+    ],
+    [
+      "runs beside a replaced function that inspects the global object",
+      "Object.getOwnPropertyDescriptor=function(o,k){o.f=19;};eval('var f=7');Object.getOwnPropertyDescriptor(this,'f');if(f!==19)throw 1;",
     ],
   ])(
     "%s",
@@ -86,43 +113,6 @@ describe("global EvalDeclarationInstantiation", () => {
   });
 
   it.each([
-    [
-      "replaced indirect eval",
-      "Object.defineProperty(this,'eval',{value:function(){}});(0,eval)('var f=1');",
-      "global eval is not pristine",
-    ],
-    [
-      "a nonextensible global",
-      "Object.preventExtensions(this);try{eval('var f');throw 1}catch(e){if(!(e instanceof TypeError))throw 2;}",
-      "unmodelled binding",
-    ],
-    [
-      "a replaced global eval",
-      "var m=0;Object.defineProperty(this,'eval',{value:function(){m=1;}});eval('var f');if(m!==1)throw 1;",
-      "global eval is not pristine",
-    ],
-    [
-      "an accessor on the global object",
-      "Object.defineProperty(this,'f',{get:function(){return 2;}});eval('var f');if(f!==2)throw 1;",
-      "unmodelled binding",
-    ],
-    [
-      "a mutation of the function used to inspect the global object",
-      "Object.getOwnPropertyDescriptor=function(o,k){o.f=19;};eval('var f=7');Object.getOwnPropertyDescriptor(this,'f');if(f!==19)throw 1;",
-      "global eval is not pristine",
-    ],
-    [
-      "a pre-existing nonconfigurable function target",
-      "Object.defineProperty(this,'f',{value:42});try{eval('function f(){}');throw 1}" +
-        "catch(e){if(!(e instanceof TypeError)||f!==42)throw 2;}",
-      "unmodelled binding",
-    ],
-    [
-      "a configurable accessor as a function declaration target",
-      "Object.defineProperty(this,'f',{set:function(){throw 1;},configurable:true});" +
-        "eval('function f(){}');if(typeof f!=='function')throw 2;",
-      "unmodelled binding",
-    ],
     [
       "an inherited property",
       "Object.defineProperty(Object.prototype,'f',{value:42,configurable:true});eval('var f');if(f!==undefined)throw 1;",

@@ -11,22 +11,25 @@
  * being filled from its end (`filling-array-bodies.ts`).
  */
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import { nativeStringLiteralHash } from "../../../shared/contracts/ordinary-record-layout.js";
+import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   blockLoop,
   counterLoopInstrs,
   f64Const,
   i32Const,
   ifEmpty,
+  increment,
   localGet as get,
   localSet as set,
   localTee as tee,
 } from "./emit-idioms.js";
+import { knownDataEntry } from "./fresh-ordinary-record-body.js";
+import { type KnownEntry, knownPropertyTable } from "./known-property-table.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
+import { filledStorageFields } from "./ordinary-object-storage-bodies.js";
 
 /** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
 const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2, filling: 3, holes: 4 } as const);
@@ -90,18 +93,21 @@ export const denseLength = (d: DenseArrayTypes): NeutralInstr[] => [
   { op: "object.as", type: SMALL_INTEGER },
   { op: "integer.unbox" },
 ];
-/** Writes the i32 `length` pushes as the length of the dense array in the local `array`. */
-export const writeDenseLength = (
+/** Writes the i32 `length` pushes as the length of the dense array `array` pushes. */
+const storeDenseLength = (
   d: DenseArrayTypes,
-  array: number,
+  array: readonly NeutralInstr[],
   length: readonly NeutralInstr[],
 ): NeutralInstr[] => [
-  get(array),
+  ...array,
   denseArrayField(d, "lengthEntry"),
   ...length,
   { op: "integer.box" },
   { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
 ];
+/** The same for the dense array in the local `array`. */
+export const writeDenseLength = (d: DenseArrayTypes, array: number, length: readonly NeutralInstr[]): NeutralInstr[] =>
+  storeDenseLength(d, [get(array)], length);
 
 /**
  * Leaves the enclosing block unless the object that `object` pushes is a dense array, which goes to the local `array`
@@ -267,6 +273,22 @@ export function buildDenseArrayExpose(
   };
 }
 
+/** `[room] -> []`: `elements` becomes a sequence with that much room, which begins with its first `size` elements. */
+const moveToLarger = (
+  d: DenseArrayTypes,
+  { elements, larger, size }: Readonly<Record<"elements" | "larger" | "size", number>>,
+): NeutralInstr[] => [
+  { op: "sequence.new_default", type: d.elementsTypeIdx },
+  tee(larger),
+  i32Const(0),
+  get(elements),
+  i32Const(0),
+  get(size),
+  { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+  get(larger),
+  set(elements),
+];
+
 /** `(array: ref, value) -> ()`: the element behind the last one, which no property of the array may hold yet. */
 export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
   const [size, elements, larger, room, length] = [2, 3, 4, 5, 6];
@@ -314,16 +336,9 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
         get(room),
         { op: "i32.gt_u" },
         { op: "select" },
-        { op: "sequence.new_default", type: d.elementsTypeIdx },
-        tee(larger),
-        i32Const(0),
-        get(elements),
-        i32Const(0),
-        get(size),
-        { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+        ...moveToLarger(d, { elements, larger, size }),
         get(0),
-        get(larger),
-        tee(elements),
+        get(elements),
         writeDenseArrayField(d, "elements"),
       ]),
       get(elements),
@@ -360,6 +375,50 @@ export const appendToFreshArray = (
   ...value,
   call(d.append),
 ];
+
+/** Room for so many gathered elements at first: most arrays a native body makes are short. */
+const FIRST_ROOM = 4;
+
+/**
+ * The elements of an array the caller has just made (an externref in the local `array`), gathered in a sequence of the
+ * caller's own and handed over by `finish`. Until then the array is empty, and an element costs no reads and writes of
+ * the array. `start` comes before the first `push`, whose element `value` pushes; `count` counts them.
+ */
+export function gatherFreshArray(
+  d: DenseArrayTypes,
+  { array, count, elements, larger }: Readonly<Record<"array" | "count" | "elements" | "larger", number>>,
+): { start: NeutralInstr[]; push: (value: readonly NeutralInstr[]) => NeutralInstr[]; finish: NeutralInstr[] } {
+  const fresh: NeutralInstr[] = [get(array), { op: "value.to_object" }, { op: "object.as", type: d.arrayTypeIdx }];
+  return {
+    start: [i32Const(FIRST_ROOM), { op: "sequence.new_default", type: d.elementsTypeIdx }, set(elements)],
+    push: (value) => [
+      get(count),
+      get(elements),
+      { op: "sequence.length" },
+      { op: "i32.eq" },
+      ifEmpty<NeutralInstr>([
+        get(count),
+        i32Const(1),
+        { op: "i32.shl" },
+        ...moveToLarger(d, { elements, larger, size: count }),
+      ]),
+      get(elements),
+      get(count),
+      ...value,
+      { op: "sequence.set", type: d.elementsTypeIdx },
+      ...increment(count),
+    ],
+    finish: [
+      ...fresh,
+      get(elements),
+      writeDenseArrayField(d, "elements"),
+      ...fresh,
+      get(count),
+      writeDenseArrayField(d, "size"),
+      ...storeDenseLength(d, fresh, [get(count)]),
+    ],
+  };
+}
 
 /** The element at the index in the local `index`, the last one, goes. The length stays, so its place becomes a hole. */
 export const dropLastElement = (
@@ -508,9 +567,17 @@ const LARGEST_FIRST_SEQUENCE = 16;
 /** The table of a new array holds `length` alone and one free place. */
 const FIRST_TABLE = 2;
 
+/** A property a new array has besides `length`: writable, enumerable and configurable, its key and value externrefs. */
+export interface FirstProperty {
+  readonly name: string;
+  readonly key: readonly NeutralInstr[];
+  readonly value: readonly NeutralInstr[];
+}
+
 /**
  * A new array of the realm on the [[Prototype]] whose externref `prototype` pushes, with the f64 `length`, an array
- * length, in a local. Its `length` is writable, not enumerable and not configurable.
+ * length, in a local. Its `length` is writable, not enumerable and not configurable. `properties`, at most four, come
+ * after it: the table grows before a sixth entry.
  */
 export function newArray(
   d: DenseArrayTypes & { readonly objectTypeIdx: TypeHandle; readonly mapTypeIdx: TypeHandle },
@@ -521,37 +588,29 @@ export function newArray(
     readonly length: number;
     readonly entry: number;
   },
+  properties: readonly FirstProperty[] = [],
 ): NeutralInstr[] {
   const { length, entry } = operands;
+  const plain = flags.writable | flags.enumerable | flags.configurable;
   return [
-    ...operands.lengthKey,
-    { op: "value.to_object" },
-    { op: "object.as", type: COMPARABLE_OBJECT },
-    get(length),
-    call(operands.boxNumber),
-    { op: "value.to_object" },
-    i32Const(flags.writable),
-    i32Const(0),
-    { op: "object.null", type: flags.noneHeap },
-    { op: "object.null", type: flags.noneHeap },
-    { op: "record.new", type: d.entryTypeIdx },
+    ...knownDataEntry(d.entryTypeIdx, operands.lengthKey, [get(length), call(operands.boxNumber)], flags.writable, 0),
     set(entry),
     ...operands.prototype,
     ...asOrdinaryObject(d.objectTypeIdx),
-    // No `sequence.set`: the passes on property layouts let only the functions they know write a table.
-    ...Array.from(
-      { length: FIRST_TABLE },
-      (_, place): NeutralInstr =>
-        place === (nativeStringLiteralHash("length") & (FIRST_TABLE - 1))
-          ? get(entry)
-          : { op: "object.null", type: d.entryTypeIdx },
+    ...filledStorageFields(
+      knownPropertyTable(d, properties.length === 0 ? FIRST_TABLE : NATIVE_OBJECT_INITIAL_CAPACITY, [
+        ["length", [get(entry)]],
+        ...properties.map(
+          ({ name, key, value }, index): KnownEntry => [
+            name,
+            knownDataEntry(d.entryTypeIdx, key, value, plain, 1 + index),
+          ],
+        ),
+      ]),
+      1 + properties.length,
+      d.firstSlot,
+      flags.arrayExotic,
     ),
-    { op: "sequence.new_fixed", type: d.mapTypeIdx, length: FIRST_TABLE },
-    i32Const(1), // count
-    i32Const(0), // tombstones
-    i32Const(flags.arrayExotic),
-    i32Const(1), // nextSeq
-    ...emptyOptionalFields(d.firstSlot),
     get(length),
     f64Const(LARGEST_DENSE_LENGTH),
     { op: "f64.le" },

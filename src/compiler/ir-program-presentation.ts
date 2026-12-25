@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isInstanceViewed } from "../ir/core/frame-forms.js";
 import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
@@ -12,8 +13,10 @@ import {
   isClassValueDeclaration,
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
+import { moduleBindingDeclarationOrder } from "../ir/modules/module-init-vars.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { runsInitializer } from "../shared/class-syntax.js";
+import { takesFunctionObject } from "../ir/functions/arguments-object.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { ts } from "../ts-api.js";
@@ -28,6 +31,7 @@ import {
   type EmittedPreparedIrProgram,
 } from "../ir/prepared-program/program.js";
 import {
+  emittedLibraryStart,
   emittedModuleBoundary,
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
@@ -37,19 +41,22 @@ import {
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
+import { sealedAllocations } from "../ir/prepared-program/program-sealed-classes.js";
 import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { abiEntryIndex } from "../shared/contracts/abi-entry-index.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, moduleEnforcesStartup, opensAtStart, runsAtStartup } from "../ir/program/startup.js";
 import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
+import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { defersTopLevelInit } from "../target-profile.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -79,6 +86,9 @@ import {
   registerCallTargetProfile,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
+import type { SourceFunction } from "../ir/text/slow-spots.js";
+import { reportedFunctions } from "./program-performance-report.js";
+import { loweringTrace } from "../ir/lowering/lowering-trace.js";
 import { buildLinearOptions } from "./linear-options.js";
 import {
   boundaryEntryTarget,
@@ -106,6 +116,11 @@ export interface PreparedProfileOptions {
    * Enabled by default. Set to false to compile without the cache.
    */
   experimentalCompactRecordParentCache?: boolean;
+  /**
+   * Let a Prepared program without WASI import its embedder's clock and page where it asks for them. Without this, time
+   * stands still and there is no page.
+   */
+  hostServices?: boolean;
 }
 
 export function preparedBackendOptions(
@@ -133,6 +148,8 @@ export interface IrProgramPresentationRequest {
   readonly preparation: IrWholeProgramPreparationInput;
   readonly backendOptions: PreparedIrBackendOptions;
   readonly output: PipelineOutputContext;
+  /** (#8635) The compiled library the program is on top of. */
+  readonly library?: PhysicalModulePrefix;
 }
 export interface IrProgramPresentationGap {
   readonly field: string;
@@ -146,7 +163,8 @@ export type IrProgramPresentationStartup =
   | { readonly kind: "none"; readonly hasTopLevelStatements: false }
   | {
       readonly kind: "wasm-start";
-      readonly hasTopLevelStatements: true;
+      /** False for a program that only starts its library. */
+      readonly hasTopLevelStatements: boolean;
       readonly adapterIndex: number;
       readonly unitIds: readonly IrUnitId[];
     }
@@ -157,10 +175,18 @@ export type IrProgramPresentationStartup =
       readonly unitIds: readonly IrUnitId[];
       readonly exportName: "__module_init";
     };
+/**
+ * What a presented program still says about its source. (#9290) It has no bodies: the analyses of the acceptance live
+ * as long as they do, and the stages behind the presentation read only the module.
+ */
+export type PresentedIrProgram = Pick<PreparedIrProgram, "inventory" | "units" | "derivedUnits" | "abi"> & {
+  /** (#9476) What the performance report needs of the bodies, for a compile that asks for one. */
+  readonly sourceFunctions?: readonly SourceFunction[];
+};
 export type IrProgramPresentationResult =
   | {
       readonly kind: "prepared-presentation";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly output: PipelineOutputContext;
       readonly startup: IrProgramPresentationStartup;
@@ -191,6 +217,7 @@ export type PreparedIrPresentationArtifacts = Pick<
   | "wit"
   | "hasMain"
   | "hasTopLevelStatements"
+  | "startedWhileCompiling"
   | "exportSignatures"
   | "exportBoundaryPolicies"
   | "adapterManifest"
@@ -198,7 +225,7 @@ export type PreparedIrPresentationArtifacts = Pick<
 export type PreparedIrPipelinePresentationResult =
   | {
       readonly kind: "artifacts";
-      readonly program: PreparedIrProgram;
+      readonly program: PresentedIrProgram;
       readonly emission: EmittedPreparedIrProgram;
       readonly startup: IrProgramPresentationStartup;
       readonly artifacts: PreparedIrPresentationArtifacts;
@@ -323,6 +350,15 @@ function bodyNeedsWidening(
   }
   return false;
 }
+/** (#8635) What a library carries was compiled with it, so the program does not have to answer for it. */
+function withLibrarySlots(native: NativeSetupSlots, library: PhysicalModulePrefix | undefined): NativeSetupSlots {
+  if (!library) return native;
+  const globals = library.resources.filter(({ kind }) => kind === "global");
+  return {
+    types: new Set([...native.types, ...library.types.keys()]),
+    globals: new Set([...native.globals, ...globals.keys()]),
+  };
+}
 /**
  * Whether the module carries a reference value the presentation cannot authenticate. Without a native setup that is
  * any non-defaultable reference. With one, the setup's own type and global slots are exempt and every other
@@ -413,7 +449,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    defersTopLevelInit(options) !== input.deferTopLevelInit ||
     (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(
@@ -421,11 +457,11 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       "option-association",
       "resolved backend/module/storage/startup options disagree with presentation options",
     );
-  if (options.sourceMap || backend.sourceMap || options.abi === "c" || options.optimize)
+  if (options.abi === "c" || options.optimize)
     gap(
       "options",
       "unproved-output-option",
-      "source maps, C ABI and optimization require a separate complete presentation contract",
+      "C ABI and optimization require a separate complete presentation contract",
     );
   const expectedLinks = [...new Set(options.link ?? [])];
   if (
@@ -436,31 +472,32 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
   for (const source of input.sourceFiles) {
-    for (const statement of source.statements) {
-      const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+    const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+    for (const statement of source.statements)
       // (#7829) A function declaration is a global witness for its home, if it has one: the join finds the witness only
       // through the home's startup binding, which shares its span and name. (#7840) So is a class declaration.
       if (values && ((ts.isFunctionDeclaration(statement) && statement.body) || isClassValueDeclaration(statement)))
         globals.push({ ...span(statement), name: valueBindingName(statement), slot: "value" });
-      if (!ts.isVariableStatement(statement)) continue;
-      // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
-      // `export { name }` of one is refused at the export join, whose witness must have a slot.
-      // (#8162) Another source's export is internal linkage, as a function's is.
-      const modified = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name)) continue;
-        // A Boolean global keeps its own `i32` storage, which no global export presents.
-        const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
-        const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
-        if (modified && exportLeavesProgram(declaration, input) && !slot)
-          gap(
-            "declaration",
-            "non-numeric-boundary",
-            "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
-            { sourceFile: source.fileName },
-          );
-        globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
-      }
+    // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
+    // `export { name }` of one is refused at the export join, whose witness must have a slot.
+    // (#8162) Another source's export is internal linkage, as a function's is.
+    for (const declaration of moduleBindingDeclarationOrder(source, "with-for-in-of-heads")) {
+      if (!ts.isIdentifier(declaration.name)) continue;
+      // A Boolean global keeps its own `i32` storage, which no global export presents. (#9041) A pattern leaf is a
+      // carrier whatever its type.
+      const kind = ts.isBindingElement(declaration)
+        ? undefined
+        : primitiveKind(input.checker.getTypeAtLocation(declaration));
+      const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+      const modified = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
+      if (modified && exportLeavesProgram(declaration, input) && !slot)
+        gap(
+          "declaration",
+          "non-numeric-boundary",
+          "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
+          { sourceFile: source.fileName },
+        );
+      globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
     }
     const visit = (node: ts.Node): void => {
       // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do
@@ -475,8 +512,10 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (ts.isFunctionDeclaration(node) && node.body) {
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
+        // (#9348) Nor does one that leads with its function object.
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const signature = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
+        const signature =
+          leadsWithNewTarget || takesFunctionObject(node) ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
@@ -573,11 +612,14 @@ function checkAbiExports(
   if (entries.size !== program.abi.entries.length)
     gap("abi", "duplicate-binding", "prepared ABI binding identities are not unique");
   const joinedExports = new Set<string>(nativePublishedExportNames(emittedPhysicalSetupPlan(emission).nativeStrings));
-  // (#7354 D1, H, Str) Internal callables and unexported globals may carry the dynamic externref; callables a string.
+  // (#7354 D1, H, Str) Internal callables and unexported globals may carry the dynamic externref; callables a string,
+  // and (#9091) a typed array.
   const native = nativeDynamicLane(capture.backend);
   const dynamic = (type: IrType | undefined) => native && type?.kind === "val" && type.val.kind === "externref";
   const carried = (type: IrType) => (type.kind === "val" && numeric(type.val)) || dynamic(type);
-  const inCall = (type: IrType) => type.kind === "string" || carried(type);
+  // (#9045) A direct call passes a sealed instance as the reference it is; the function object's entry never does.
+  const inCall = (type: IrType) =>
+    type.kind === "string" || carried(type) || (native && (type.kind === "vec" || isInstanceViewed(type)));
   const closureBodies = new Set<IrUnitId | undefined>(
     native ? program.ir.functions.filter((fn) => fn.closureSubtype).map((fn) => fn.unitId) : [],
   );
@@ -694,7 +736,7 @@ function checkAbiExports(
       slot.space !== "function" ||
       exports.length !== 1 ||
       exports[0]!.desc.kind !== "func" ||
-      !exportReaches(mod, guard, exports[0]!.desc.index, slot.index)
+      !exportReaches(mod, guard, exports[0]!, slot.index)
     )
       gap(
         "exports",
@@ -780,6 +822,7 @@ function checkResourceDemand(
   program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   backend: PreparedIrBackendOptions,
+  library: PhysicalModulePrefix | undefined,
   gap: GapRecorder,
 ): boolean {
   const mod = emission.module;
@@ -819,7 +862,7 @@ function checkResourceDemand(
       "boundary-metadata",
       "numeric boundary absence must be preserved, not filled with all-other rows",
     );
-  if (referenceDemand(mod, native))
+  if (referenceDemand(mod, native && withLibrarySlots(native, library)))
     gap(
       "physical",
       "widening-demand",
@@ -852,12 +895,13 @@ function joinStartup(
     );
   const boundary = emittedModuleBoundary(emission);
   const adapterIndex = boundary?.startup;
+  const libraryStart = emittedLibraryStart(emission);
   if (Boolean(boundary?.guard) !== executable.some((row) => moduleEnforcesStartup(row.invocation)))
     gap("startup", "startup-guard", "start-up and exports are guarded exactly when the host calls start-up itself");
   if (preparedValidationEnabled() && boundary?.guard && !moduleGuardHolds(mod, boundary))
     gap("startup", "startup-guard", "the module state must be private, start fresh and be set only by start-up");
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
-  if (executable.length === 0) {
+  if (executable.length === 0 && libraryStart.length === 0) {
     if (
       adapterIndex !== undefined ||
       mod.startFuncIdx !== undefined ||
@@ -883,12 +927,13 @@ function joinStartup(
         return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
       const calls = adapter && startupAdapterCalls(mod, adapter, boundary?.guard);
+      slots.unshift(...libraryStart.map((index) => ({ space: "function" as const, index })));
       if (
         !signature ||
         signature.kind !== "func" ||
         signature.params.length ||
         signature.results.length ||
-        calls?.length !== unitIds.length ||
+        calls?.length !== slots.length ||
         calls.some((index, at) => slots[at]?.space !== "function" || index !== slots[at]?.index)
       )
         gap(
@@ -908,7 +953,12 @@ function joinStartup(
       executable.every((row) => row.invocation.kind === "wasm-start") &&
       mod.startFuncIdx === adapterIndex
     )
-      startup = Object.freeze({ kind: "wasm-start", hasTopLevelStatements: true, adapterIndex, unitIds });
+      startup = Object.freeze({
+        kind: "wasm-start",
+        hasTopLevelStatements: executable.length > 0,
+        adapterIndex,
+        unitIds,
+      });
     else if (
       input.deferTopLevelInit &&
       executable.every((row) => row.invocation.kind === "deferred-export") &&
@@ -959,7 +1009,10 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     callTargets && capture.backend.mapCallTargetSites && callTargets.sites.some((site) => site.kind === "unit")
       ? { ...capture.input, inlineProfile: { profile: callTargets, hashesByFile } }
       : capture.input;
-  const result = runIrProgramDriver(input, capture.backend);
+  const run = () => runIrProgramDriver(input, capture.backend, request.library);
+  const isReported = capture.context.options.performanceReport === true;
+  const isTraced = capture.backend.sourceMap || isReported;
+  const result = isTraced ? loweringTrace.record(run) : run();
   if (result.kind !== "emitted") return result;
   const { program, emission } = result;
   const mod = emission.module;
@@ -1002,7 +1055,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   }
   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
-  const detached = checkResourceDemand(program, emission, capture.backend, gap);
+  const detached = checkResourceDemand(program, emission, capture.backend, request.library, gap);
   if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
     gap(
       "options.standaloneAllocationOwnerExport",
@@ -1010,7 +1063,7 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       "allocation owner stamping rewrites the types a detached finalization has already planned",
     );
   const startup = joinStartup(program, emission, capture.input, gap);
-  if (!mod.functions.length !== !program.inventory.terminalUnits.length)
+  if (!request.library && !mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
   for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
     if (
@@ -1058,7 +1111,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
     const slots = runtime?.sourceObjects;
     const get = slots?.find((row) => row.feature === "js.object.get");
     const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
-    const receiverLayout = runtime?.receiverLayout;
+    const receiverLayout = runtime?.receiverLayout && {
+      ...runtime.receiverLayout,
+      ...(emittedPhysicalSetupPlan(emission).sealedClasses && {
+        sealedAllocations: sealedAllocations(program.ir.functions),
+      }),
+    };
     if (get) {
       // Numeric consumers need the read identity even when no compact allocation is possible.
       const probes = slots!
@@ -1070,19 +1128,28 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
             feature === "js.object.try-read-function-prototype-data",
         )
         .map(({ index }) => index);
-      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
+      const globalVariables = runtime?.globalVariables;
+      const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes, globalVariables };
       if (guard && normalize?.space === "function")
         registerPropertyReadSlots(mod.types, { ...reads, guard: guard.index, normalize: normalize.index });
       else if (
         probes.length ||
+        globalVariables ||
         (receiverLayout && (!receiverLayout.recordsOnly || receiverLayout.cursor || receiverLayout.hintedLookups))
       )
         registerPropertyReadSlots(mod.types, reads);
     }
   }
+  const { inventory, units, derivedUnits, abi } = program;
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
-    program,
+    program: Object.freeze({
+      inventory,
+      units,
+      derivedUnits,
+      abi,
+      ...(isReported && { sourceFunctions: reportedFunctions(program, capture.context.sourcesContent) }),
+    }),
     emission,
     output: Object.freeze({ ...capture.context, preparedStartup: startup }),
     startup,
@@ -1125,12 +1192,12 @@ function promiseContractMatches(
 function exportReaches(
   mod: WasmModule,
   guard: ModuleBoundaryReceipt["guard"],
-  exported: number,
+  { name, desc }: WasmModule["exports"][number],
   unit: number,
 ): boolean {
-  if (!guard) return exported === unit;
-  const entry = mod.functions[exported - importCount(mod, "func")];
-  return entry !== undefined && boundaryEntryTarget(mod, entry, guard) === unit;
+  if (!guard) return desc.index === unit;
+  const entry = mod.functions[desc.index - importCount(mod, "func")];
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard, opensAtStart(name)) === unit;
 }
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;

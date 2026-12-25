@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
+import { declareElementLocals } from "./element-locals.js";
+import { parseMisreadSyntax } from "./misread-syntax.js";
 
 /** What a parse keeps on a source file and `ts` does not declare. */
 interface ParsedModule {
@@ -29,7 +31,7 @@ function allowTopLevelAwait(node: ts.Node): void {
  * the second parse has already covered. (#9062) It may keep errors of the first parse too, which then mark no node.
  */
 export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>): ts.SourceFile {
-  const source = ts.createSourceFile(...args);
+  const source = parseMisreadSyntax(...args);
   let end = 0;
   const statements = source.statements.filter((statement) => {
     if (statement.pos < end) return false;
@@ -43,8 +45,14 @@ export function parseUserSource(...args: Parameters<typeof ts.createSourceFile>)
     if (parseDiagnostics?.length && !hasParseError(source)) Object.assign(source, { parseDiagnostics: [] });
     allowTopLevelAwait(source);
   }
+  declareElementLocals(source);
   return source;
 }
+
+/** TypeScript's own test of a parse whose caller gives none, which `ts` does not declare. */
+const { isFileProbablyExternalModule } = ts as unknown as {
+  isFileProbablyExternalModule(file: ts.SourceFile): ts.Node | undefined;
+};
 
 /** The options that parse a file as a Module where neither an import nor an export makes it one. */
 export function asModule(options: ts.ScriptTarget | ts.CreateSourceFileOptions): ts.CreateSourceFileOptions {
@@ -52,7 +60,9 @@ export function asModule(options: ts.ScriptTarget | ts.CreateSourceFileOptions):
   return {
     ...given,
     setExternalModuleIndicator(file) {
-      given.setExternalModuleIndicator?.(file);
+      // A parse by a bare language version (`withoutTypeHints`) keeps the export or import that makes the file a Module.
+      if (given.setExternalModuleIndicator) given.setExternalModuleIndicator(file);
+      else Object.assign(file, { externalModuleIndicator: isFileProbablyExternalModule(file) });
       Object.assign(file, {
         externalModuleIndicator: (file as ParsedModule).externalModuleIndicator ?? true,
       });

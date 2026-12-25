@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isNumberBox } from "../analysis/number-homes.js";
 import {
   collectTerminatorUses,
   directUses,
@@ -37,8 +38,7 @@ const regionOf = (place: Place): Place => place.region ?? place;
 function numberBoxes(fn: IrFunction): Map<IrValueId, Box> {
   const boxes = new Map<IrValueId, Box>();
   forEachBodyInstruction(fn, (instr) => {
-    if (instr.kind === "intrinsic" && instr.id === "js.number.box" && !instr.provider && instr.result !== null)
-      boxes.set(instr.result, { instr, usesLeft: 0 });
+    if (isNumberBox(instr)) boxes.set(instr.result!, { instr, usesLeft: 0 });
   });
   if (boxes.size === 0) return boxes;
   const count = (value: IrValueId) => {

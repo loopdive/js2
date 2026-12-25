@@ -173,46 +173,31 @@ function computeLiveValues(
   effects: Map<IrInstr, IrEffects>,
 ): Set<IrValueId> {
   const live = new Set<IrValueId>();
+  const defs = new Map<IrValueId, IrInstr>();
+  // The values whose definition is still to be asked for its operands. Each one is asked once, so that a chain of values
+  // costs its length and not its square (#9191).
+  const pending: IrValueId[] = [];
+  const markLive = (value: IrValueId): void => {
+    if (live.has(value)) return;
+    live.add(value);
+    pending.push(value);
+  };
+  // Deep: an instruction with nested buffers keeps what they use, also as a value that is live (an `if` with a result) or
+  // as a side effect (a loop, #1922).
+  const markUses = (instr: IrInstr): void => collectUses(instr, { deep: true }).forEach(markLive);
 
-  // Seed: terminator uses + operands of side-effecting instructions.
   for (const id of reachable) {
     const block = fn.blocks[id]!;
-    for (const v of collectTerminatorUses(block)) live.add(v);
+    collectTerminatorUses(block).forEach(markLive);
     for (const instr of block.instrs) {
-      if (isSideEffecting(instr, effects)) {
-        // Deep: a side-effecting control-flow instr (loop / try / for-of)
-        // executes its nested buffers, so values referenced only inside
-        // those buffers are live. (#1922 — the per-kind ad-hoc walkers used
-        // to miss while.loop/for.loop buffers, silently demoting the most
-        // ordinary loop shape off the IR path.)
-        for (const u of collectUses(instr, { deep: true })) live.add(u);
-      }
+      if (instr.result !== null) defs.set(instr.result, instr);
+      if (isSideEffecting(instr, effects)) markUses(instr);
     }
   }
-
-  // Propagate: if a live value is produced by an instr, its operands are
-  // also live. Iterate to fixpoint over the reachable blocks.
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const id of reachable) {
-      const block = fn.blocks[id]!;
-      for (const instr of block.instrs) {
-        if (instr.result !== null && live.has(instr.result)) {
-          // Deep: a live value-producing control-flow instr (e.g. an `if`
-          // used by optional-chain) keeps the values referenced inside its
-          // arm buffers live too.
-          for (const u of collectUses(instr, { deep: true })) {
-            if (!live.has(u)) {
-              live.add(u);
-              changed = true;
-            }
-          }
-        }
-      }
-    }
+  for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
+    const def = defs.get(value);
+    if (def) markUses(def);
   }
-
   return live;
 }
 

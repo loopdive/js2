@@ -2,18 +2,13 @@
 //
 // #7608 — `globalThis` as a value through the strict Prepared entry: the realm's global object, the value #7609 A1
 // gives script-level `this`. Its identity, `typeof` and truthiness answer as node's in a fresh realm. (#8414) A read of
-// a property it lacks answers undefined; of one it has without storing it, the read ends at the run-time abort. A
+// a property it lacks answers undefined, (#9345) of a built-in no source writes the built-in; of any other it has
+// without storing it, the read ends at the run-time abort. A
 // source that binds or writes the name keeps its binding. Each agreement also runs with a wrong answer, which must
 // throw.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -49,12 +44,21 @@ describe("#7608 — globalThis is the global object", () => {
     SLOW,
   );
 
-  it.each([
-    ["a function declaration", "function f() {} function read(g) { return g.f; } var v = read(globalThis);"],
-    ["a built-in", "var v = globalThis.Array;"],
-  ])(
-    "ends the read of %s, whose value it does not store (#8897: named beside no spelled object), at the run-time abort",
-    (_label, source) => abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+  it(
+    "ends the read of a function declaration, whose value it does not store (#8897: named beside no spelled object), at the run-time abort",
+    () =>
+      abortsAtRunTime(
+        "function f() {} function read(g) { return g.f; } var v = read(globalThis);",
+        runnerOptions(),
+        undefined,
+        (body) => runInNewContext(body, {}),
+      ),
+    SLOW,
+  );
+
+  it(
+    "answers a built-in no source writes there",
+    () => agreesWithNode("var out = String(globalThis.Array === Array);", true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 
@@ -83,10 +87,13 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "refuses a write of the name by name",
-    async () =>
-      expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
-        'assignment to undeclared identifier "globalThis"',
+    "(#9254) stores a write of the name on the object",
+    () =>
+      agreesWithNode(
+        "var before = globalThis; globalThis = 1; var out = typeof globalThis + typeof before;",
+        true,
+        runnerOptions(),
+        freshRealmOut,
       ),
     SLOW,
   );

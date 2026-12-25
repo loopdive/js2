@@ -37,3 +37,8 @@ export class PreparedIrProgramInvariantError extends Error {
     this.name = "PreparedIrProgramInvariantError";
   }
 }
+
+/** A body or a slot that an accepted program turns out not to have. */
+export function emissionFailed(detail: string): never {
+  throw new PreparedIrProgramInvariantError("emission-failed", `program emission: ${detail}`);
+}

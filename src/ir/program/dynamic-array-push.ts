@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   lengthOfArrayLike,
+  setGivenOrThrow,
   setLength,
-  setOrThrow,
   stringMutation,
   wherePositive,
 } from "./dynamic-array-like.js";
@@ -24,6 +25,7 @@ type PlaceOf = (b: ObjectStaticBuilders, object: IrValueId, length: IrValueId, c
 /** Sets each argument `given` visits on `object`, in order, at `start` plus its position in the call. */
 export const setArguments = (
   b: ObjectStaticBuilders,
+  instr: IrInstr,
   method: string,
   object: IrValueId,
   start: IrValueId,
@@ -31,7 +33,7 @@ export const setArguments = (
 ): IrInstr[] =>
   given.each((value, position) => {
     const index = b.fresh();
-    return [sum(start, position, index), ...setOrThrow(b, method, object, index, value)];
+    return [sum(start, position, index), ...setGivenOrThrow(b, instr, method, object, index, value)];
   });
 
 /**
@@ -63,7 +65,7 @@ export const insertArguments =
               const place = placeOf(b, object, length, count);
               return [
                 ...place.instrs,
-                ...setArguments(b, method, object, place.start, given),
+                ...setArguments(b, instr, method, object, place.start, given),
                 ...setLength(b, instr, method, object, read.key, end),
                 b.intrinsic(instr, "js.number.box", [end], s),
               ];
@@ -83,7 +85,7 @@ const pushOrdinary = insertArguments("push", (_b, _object, length) => ({ start: 
 export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { args, argumentVector } = call;
   const ordinary = (r: IrValueId) => pushOrdinary(b, call, r);
-  if (argumentVector !== undefined || args.length !== 1) return ordinary(result);
+  if (argumentVector !== undefined || args.length !== 1 || forcesMiss()) return ordinary(result);
   const [newLength, missed] = [b.fresh(), b.fresh()];
   return [
     realmCall("js.object.try-array-push-one", [call.receiver, args[0]!], newLength),

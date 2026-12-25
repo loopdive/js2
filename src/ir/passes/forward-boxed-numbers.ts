@@ -3,9 +3,8 @@
 import { verifyIrIntrinsicSignature } from "../analysis/intrinsics.js";
 import { irValueTypes } from "../analysis/value-types.js";
 import { irVal, mapArray, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../nodes.js";
-import { forEachBodyInstruction } from "../core/node-questions.js";
+import { forEachBodyInstruction, isPlainCarrier } from "../core/node-questions.js";
 import { renameDirectOperands, renameTerminatorOperands } from "./inline-small.js";
-import { isPlainCarrier } from "./project-conversion.js";
 
 const F64 = irVal({ kind: "f64" });
 

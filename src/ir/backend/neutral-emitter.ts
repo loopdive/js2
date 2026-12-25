@@ -18,6 +18,7 @@ import {
 } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
 import type { BlockType, ValType } from "../types.js";
+import type { RareArm } from "../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../try-table.js";
 import type { StringBuilderEmitter } from "./string-contract.js";
@@ -169,7 +170,9 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitElemGet(layout: IrVecLowering, out: LoweredInstr[], inBounds?: true): void {
-    out.push({ op: "sequence.get", type: layout.arrayTypeIdx, inBounds });
+    const { kind } = layout.elementValType;
+    const isPacked = kind === "i8" || kind === "i16";
+    out.push({ op: isPacked ? "sequence.get_unsigned" : "sequence.get", type: layout.arrayTypeIdx, inBounds });
   }
 
   emitElemSet(layout: IrVecLowering, _valueScratchLocal: number, out: LoweredInstr[], inBounds?: true): void {
@@ -240,7 +243,7 @@ export class NeutralEmitter implements BackendEmitter {
   // sequence in lower.ts and NEVER reach emitBinary, so the runtime value is
   // always a valid `Instr` -- the cast just states what the call site proves.
   emitBinary(op: IrBinop, out: LoweredInstr[]): void {
-    out.push({ op } as LoweredInstr); // computed-op
+    out.push((op === "ref.eq" ? { op: "object.same" } : { op }) as LoweredInstr); // computed-op
   }
 
   emitUnary(op: IrUnop, out: LoweredInstr[]): void {
@@ -295,8 +298,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "unreachable" });
   }
 
-  emitIf(blockType: BlockType, then: LoweredInstr[], els: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "if", blockType, then, else: els });
+  emitIf(blockType: BlockType, then: LoweredInstr[], els: LoweredInstr[], out: LoweredInstr[], rare?: RareArm): void {
+    out.push({ op: "if", blockType, then, else: els, ...(rare && { rare }) });
   }
 
   emitBr(depth: number, out: LoweredInstr[]): void {

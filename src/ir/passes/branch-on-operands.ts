@@ -4,6 +4,7 @@
  * an i32 out of both arms and tests that again, and the engine does all of it. Here each operand gets a test that goes
  * straight to where it decides the condition. This pass is the last one: others read the condition of a loop.
  */
+import { movableBranch, type IrEffects } from "../analysis/effects.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import {
   asLabelId,
@@ -13,6 +14,7 @@ import {
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
+  type IrInstrIf,
   type IrInstrIfStmt,
   type IrInstrWhileLoop,
   type IrLabelId,
@@ -32,6 +34,8 @@ interface Arm {
 
 /** A condition whose first operand decides it in one of two cases. */
 interface Split {
+  /** Computes the condition. */
+  readonly branch: IrInstrIf;
   readonly operand: IrValueId;
   /** Where `operand` is this, the condition is `outcome`. */
   readonly decidesWhen: boolean;
@@ -50,6 +54,7 @@ export function branchOnOperands(fn: IrFunction): IrFunction {
 class OperandBranches {
   private readonly useCounts: Map<IrValueId, number>;
   private readonly constants = new Map<IrValueId, boolean>();
+  private readonly effects = new Map<IrInstr, IrEffects>();
   private valueCount: number;
   private labelCount = 0;
 
@@ -101,7 +106,7 @@ class OperandBranches {
       out.push(statement);
       return;
     }
-    out.pop();
+    out.splice(out.lastIndexOf(split.branch), 1);
     const { operand, decidesWhen, outcome, decided, open } = split;
     if (decided.value === operand) this.useCounts.set(operand, this.useCounts.get(operand)! - 1);
     // Both arms can go on with `shared`, and only the open one with `own`.
@@ -122,22 +127,22 @@ class OperandBranches {
     out.push({ kind: "labeled.block", label, body: [out.pop()!, ...shared], ...NOTHING });
   }
 
-  /** How `condition`, the last thing that `buffer` computes and there for one use, follows from its first operand. */
+  /** How `condition`, which `buffer` computes for one use behind it, follows from its first operand. */
   private splitOf(condition: IrValueId, buffer: readonly IrInstr[]): Split | undefined {
-    const instr = buffer.at(-1);
-    if (instr?.kind !== "if" || instr.result !== condition || this.useCounts.get(condition) !== 1) return undefined;
-    const { cond: operand, thenValue, elseValue } = instr;
+    const branch = this.useCounts.get(condition) === 1 ? movableBranch(condition, buffer, this.effects) : undefined;
+    if (!branch) return undefined;
+    const { cond: operand, thenValue, elseValue } = branch;
     const whenTrue = thenValue === operand ? true : this.constants.get(thenValue);
     const whenFalse = elseValue === operand ? false : this.constants.get(elseValue);
     const outcome = whenFalse ?? whenTrue;
     if (outcome === undefined) return undefined;
     const [onTrue, onFalse] = [
-      { instrs: instr.then, value: thenValue },
-      { instrs: instr.else, value: elseValue },
+      { instrs: branch.then, value: thenValue },
+      { instrs: branch.else, value: elseValue },
     ];
     return whenFalse === undefined
-      ? { operand, decidesWhen: true, outcome, decided: onTrue, open: onFalse }
-      : { operand, decidesWhen: false, outcome, decided: onFalse, open: onTrue };
+      ? { branch, operand, decidesWhen: true, outcome, decided: onTrue, open: onFalse }
+      : { branch, operand, decidesWhen: false, outcome, decided: onFalse, open: onTrue };
   }
 }
 

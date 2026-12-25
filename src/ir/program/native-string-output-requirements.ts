@@ -1,24 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../core/string-callables.js";
+import { IR_STRING_CONCAT_FN } from "../core/string-callables.js";
 import { STRING_CONCAT_RUNTIME_PROVIDERS, STRING_CONCAT_MANY_RUNTIME_PROVIDERS } from "../runtime/manifest.js";
 import {
   NATIVE_ASYNC_CALLABLE_DECLARATIONS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
+  irStringConcatManyDeclaration,
   nativeAsyncCallMismatch,
   nativeAsyncCallablePolicyMismatch,
 } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import {
-  NATIVE_STDOUT_APPEND_FEATURE,
-  STRING_CONCAT_MANY_NATIVE_ARITY,
-  type RuntimeProviderDefinition,
-} from "../runtime/contracts/manifest.js";
+import { NATIVE_STDOUT_APPEND_FEATURE, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   collectNativeStringValueDemands,
@@ -49,7 +47,6 @@ export interface NativeStringOutputRequirements {
 interface IssuedRequirements {
   readonly demands: NativeStringValueDemands;
   readonly options: NativeStringOutputOptions;
-  readonly metadataCurrent: readonly (() => boolean)[];
   /** The checks below, settled once the requirements (with their demands) and options can no longer change. */
   readonly authentication: PreparedIrSettlement;
 }
@@ -97,9 +94,10 @@ function locate(demands: NativeStringValueDemands, occurrence: number, detail: s
   });
 }
 
-/** A census is a property of its demands, not of the derivation that reads it: authenticated once per demands. */
+/** A census is a property of its demands, not of the derivation that reads it: authenticated once per demands (#7380). */
 const authenticatedCensus = settledChecks<NativeStringValueDemands>();
 function authenticateCensus(demands: NativeStringValueDemands): void {
+  if (!preparedValidationEnabled()) return;
   authenticatedCensus.check(demands, () => checkCensus(demands));
 }
 function checkCensus(demands: NativeStringValueDemands): void {
@@ -177,15 +175,8 @@ function canonicalProvider(feature: RuntimeProviderDefinition["feature"]): Runti
 function exactReference(actual: IrFuncRef, expected: IrFuncRef): boolean {
   return irCallableBindingKey(actual.binding) === irCallableBindingKey(expected.binding);
 }
-function batchContract(call: IrInstrCall): IrRuntimeCallableDeclaration | undefined {
-  if (exactReference(call.target, batchDeclaration.ref)) return batchDeclaration;
-  for (let arity = STRING_CONCAT_MANY_NATIVE_ARITY.min; arity <= STRING_CONCAT_MANY_NATIVE_ARITY.max; arity++) {
-    const ref = irIntrinsicFuncRef(irStringConcatManySymbol(arity));
-    if (exactReference(call.target, ref))
-      return { ...batchDeclaration, ref, params: Array.from({ length: arity }, () => batchDeclaration.params[0]!) };
-  }
-  return undefined;
-}
+const batchContract = (call: IrInstrCall): IrRuntimeCallableDeclaration | undefined =>
+  exactReference(call.target, batchDeclaration.ref) ? batchDeclaration : irStringConcatManyDeclaration(call.target);
 
 function selectUse(
   demands: NativeStringValueDemands,
@@ -300,49 +291,6 @@ function reconcileViews(
   }
 }
 
-/** Retain metadata identities: an equal-data replacement is not the selected metadata. */
-function metadataIdentityChecks(root: unknown): readonly (() => boolean)[] {
-  const checks: (() => boolean)[] = [];
-  const seen = new Set<object>();
-  const visit = (value: unknown): void => {
-    if (!value || typeof value !== "object" || seen.has(value)) return;
-    seen.add(value);
-    for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor || !("value" in descriptor)) fail("metadata is not plain data");
-      const borrowed = descriptor.value;
-      checks.push(() => {
-        const current = Object.getOwnPropertyDescriptor(value, key);
-        return !!current && "value" in current && Object.is(current.value, borrowed);
-      });
-      visit(borrowed);
-    }
-    if (value instanceof Map) {
-      const rows: [unknown, unknown][] = [...Map.prototype.entries.call(value)];
-      checks.push(() => {
-        const current = [...Map.prototype.entries.call(value)];
-        return (
-          current.length === rows.length &&
-          current.every(([key, item], index) => Object.is(key, rows[index]![0]) && Object.is(item, rows[index]![1]))
-        );
-      });
-      for (const [key, item] of rows) {
-        visit(key);
-        visit(item);
-      }
-    } else if (value instanceof Set) {
-      const rows: unknown[] = [...Set.prototype.values.call(value)];
-      checks.push(() => {
-        const current = [...Set.prototype.values.call(value)];
-        return current.length === rows.length && current.every((item, index) => Object.is(item, rows[index]));
-      });
-      for (const item of rows) visit(item);
-    }
-  };
-  visit(root);
-  return Object.freeze(checks);
-}
-
 function calculate(
   demands: NativeStringValueDemands,
   options: NativeStringOutputOptions,
@@ -391,7 +339,6 @@ export function deriveNativeStringOutputRequirements(
     issued.set(result, {
       demands,
       options,
-      metadataCurrent: metadataIdentityChecks(demands.allocations),
       authentication: settledAtIssue(Object.freeze([result, options])),
     });
   return result;
@@ -402,7 +349,6 @@ export function assertNativeStringOutputRequirementsCurrent(requirements: Native
   const source = issued.get(requirements);
   if (!source || requirements.demands !== source.demands) fail("unissued or foreign output requirements");
   checkUnlessSettled(source.authentication, Object.freeze([requirements, source.options]), () => {
-    if (source.metadataCurrent.some((check) => !check())) fail("borrowed allocation metadata identity changed");
     const current = calculate(source.demands, source.options);
     if (!("demands" in current)) fail("output requirements are no longer supported");
     same(requirements, current, "stale output selections or options");

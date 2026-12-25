@@ -10,7 +10,7 @@
  */
 
 import * as nodeCrypto from "node:crypto";
-import { WasmEncoder } from "./emit/encoder.js";
+import { readCustomSections, withCustomSection } from "./emit/wasm-sections.js";
 import type { LinkedProviderMetadata } from "./index.js";
 import {
   canonicalProviderManifestJson,
@@ -52,44 +52,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readU32(bytes: Uint8Array, offset: number, label: string): { value: number; next: number } {
-  let value = 0;
-  let shift = 0;
-  let pos = offset;
-  for (let count = 0; count < 5; count++) {
-    if (pos >= bytes.length) throw new Error(`malformed Wasm ${label} length`);
-    const byte = bytes[pos++];
-    if (count === 4 && (byte & 0x7f) > 0x0f) throw new Error(`Wasm ${label} length overflows u32`);
-    value += (byte & 0x7f) * 2 ** shift;
-    if ((byte & 0x80) === 0) return { value, next: pos };
-    shift += 7;
-  }
-  throw new Error(`malformed Wasm ${label} length`);
-}
-
-function customSectionPayloads(binary: Uint8Array, wanted: string): Uint8Array[] {
-  if (binary.length < 8 || binary[0] !== 0 || binary[1] !== 0x61 || binary[2] !== 0x73 || binary[3] !== 0x6d) {
-    throw new Error("bundle artifact is not a Wasm binary");
-  }
-  const payloads: Uint8Array[] = [];
-  let offset = 8;
-  while (offset < binary.length) {
-    const id = binary[offset++];
-    const size = readU32(binary, offset, "section");
-    offset = size.next;
-    const end = offset + size.value;
-    if (end > binary.length) throw new Error("malformed Wasm section length");
-    if (id === 0) {
-      const nameLength = readU32(binary, offset, "custom section name");
-      const nameEnd = nameLength.next + nameLength.value;
-      if (nameEnd > end) throw new Error("malformed Wasm custom section name");
-      const name = UTF8_FATAL.decode(binary.subarray(nameLength.next, nameEnd));
-      if (name === wanted) payloads.push(binary.subarray(nameEnd, end));
-    }
-    offset = end;
-  }
-  return payloads;
-}
+const manifestSections = (binary: Uint8Array): Uint8Array[] =>
+  readCustomSections(binary, "bundle artifact")
+    .filter(({ name }) => name === BUNDLE_MANIFEST_SECTION_NAME)
+    .map(({ payload }) => payload);
 
 function validateBundleManifest(value: unknown): BundleManifestV1 {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("bundle manifest is not an object");
@@ -178,20 +144,15 @@ function validateBundleManifest(value: unknown): BundleManifestV1 {
 }
 
 export function appendBundleManifest(binary: Uint8Array, manifest: BundleManifestV1): Uint8Array {
-  if (customSectionPayloads(binary, BUNDLE_MANIFEST_SECTION_NAME).length !== 0) {
+  if (manifestSections(binary).length !== 0) {
     throw new Error("bundle artifact already contains a manifest custom section");
   }
-  const enc = new WasmEncoder();
-  enc.bytes(binary);
-  enc.section(0, (section) => {
-    section.name(BUNDLE_MANIFEST_SECTION_NAME);
-    section.bytes(UTF8.encode(canonicalProviderManifestJson(manifest)));
-  });
-  return enc.finish();
+  const json = canonicalProviderManifestJson(manifest);
+  return withCustomSection(binary, BUNDLE_MANIFEST_SECTION_NAME, UTF8.encode(json));
 }
 
 export function decodeBundleManifest(binary: Uint8Array): BundleManifestV1 {
-  const matching = customSectionPayloads(binary, BUNDLE_MANIFEST_SECTION_NAME);
+  const matching = manifestSections(binary);
   if (matching.length === 0) throw new Error("bundle artifact is missing its manifest custom section");
   if (matching.length !== 1) throw new Error("bundle artifact has duplicate manifest custom sections");
   let json: string;

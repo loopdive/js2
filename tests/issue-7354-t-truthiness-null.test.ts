@@ -190,16 +190,11 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
   // (tests/issue-7561-wrappers.test.ts), (#7697) `parseInt(v)` of a dynamic value
   // (tests/issue-7697-prepared-parse-number.test.ts).
 
-  // The catch binding is the dynamic value now (the carrier is the exception payload), so an assertion to a
-  // typed position is a flow without a conversion, like an `any` one.
-  // (#8049) Only an internal function's typed result: the exported entry's number signature converts with ToNumber.
-  it("refuses a caught value asserted into a typed result by name", async () => {
+  // (#9018) An assertion is a hint.
+  it("a caught value asserted into a typed result stays what it is", async () => {
     const source =
-      "function f(x: number): number { try { throw x * 2; } catch (e) { return e as number; } }\n" +
-      "export function main(): number { return f(1); }";
-    expect(await refusal(source, "standalone", "entry.ts")).toContain(
-      "a dynamic value flows into number without a conversion (ReturnStatement)",
-    );
+      "function f(x: any): number { try { throw x; } catch (e) { return e as number; } } if ((f('a') as any) !== 'a') throw 1;";
+    expect(await run(source, "entry.ts")).toBe("returned");
   });
 });
 
@@ -308,18 +303,13 @@ describe("#7354 T review round 2 — `&&` / `||` with a typed left and a dynamic
     // (#7687) An unannotated local an operand value is stored into lives on the carrier
     // (tests/issue-7687-local-storage-join.test.ts).
     // Should-fix (1): an unannotated result with no Prepared contract names its type, not a later void call.
-    [
-      "returning `n as unknown`",
-      "function f(n: number) { return n as unknown; }\nf(1);",
-      "function f returns unknown, which has no Prepared result contract",
-    ],
+    ["returning `n as unknown`", "function f(n: number) { return n as unknown; } if (f(1) !== 1) throw 1;"],
     [
       "returning `n as unknown as object`",
-      "function f(n: number) { return n as unknown as object; }\nf(1);",
-      "function f returns object, which has no Prepared result contract",
+      "function f(n: number) { return n as unknown as object; } if ((f(1) as any) !== 1) throw 1;",
     ],
-  ])("refuses an operand value %s by name", async (_, program, message) => {
-    expect(await refusal(program, "standalone", "entry.ts")).toContain(message);
+  ])("runs an operand value %s", async (_, program) => {
+    expect(await run(program, "entry.ts")).toBe("returned");
   });
 });
 

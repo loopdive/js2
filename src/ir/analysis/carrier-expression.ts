@@ -15,6 +15,7 @@
  */
 
 import { ts } from "../../ts-api.js";
+import { remembered } from "../dynamic/remembered-answers.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isCarrierAddition } from "./operand-admissibility.js";
 
@@ -27,8 +28,8 @@ export interface CarrierLeaves {
    * receiver's (the carrier's method call answers the carrier).
    */
   readonly call: (call: ts.CallExpression) => boolean | undefined;
-  /** A conditional whose arms are not both carriers but that still lowers to one. */
-  readonly conditional?: (conditional: ts.ConditionalExpression) => boolean;
+  /** A conditional whose arms are not both carriers but that still lowers to one; it asks the arms of these `leaves`. */
+  readonly conditional?: (conditional: ts.ConditionalExpression, leaves: CarrierLeaves) => boolean;
   /** A `+` operand that adds as the carrier though it is not one (a fresh wrapper's ToPrimitive). */
   readonly addsAsCarrier?: (operand: ts.Expression) => boolean;
   /** (#8369) A typed value that reaches its user boxed. */
@@ -72,7 +73,20 @@ function yieldsCarrier(expression: ts.Expression, leaves: CarrierLeaves, quantif
     }
     return isCarrierAddition(e, (operand) => carrier(operand) || leaves.addsAsCarrier?.(operand) === true);
   };
-  return yieldedValues(expression, leaf, quantifier, leaves.conditional);
+  return yieldedValues(expression, leaf, quantifier, (conditional) => conditionalYieldsCarrier(conditional, leaves));
+}
+
+const conditionalAnswers = new WeakMap<CarrierLeaves, (conditional: ts.ConditionalExpression) => boolean>();
+
+/**
+ * `leaves.conditional`, asked once per conditional (#9264): it walks the arms again, which would double the work with
+ * each nested `a ? b : c ? d : e`.
+ */
+function conditionalYieldsCarrier(conditional: ts.ConditionalExpression, leaves: CarrierLeaves): boolean {
+  const known = conditionalAnswers.get(leaves);
+  const answer = known ?? remembered((asked) => leaves.conditional?.(asked, leaves) === true);
+  if (!known) conditionalAnswers.set(leaves, answer);
+  return answer(conditional);
 }
 
 /**
@@ -125,13 +139,21 @@ export function yieldsOperandOrSum(e: ts.Expression): e is ts.BinaryExpression {
   return ts.isBinaryExpression(e) && OPERAND_OR_SUM.has(e.operatorToken.kind);
 }
 
-const OPERAND_OR_SUM: ReadonlySet<ts.SyntaxKind> = new Set([
+/** `&&`, `||`, `??` and their assignments: the value is one of the operands. */
+export function yieldsEitherOperand(e: ts.Expression): e is ts.BinaryExpression {
+  return ts.isBinaryExpression(e) && EITHER_OPERAND.has(e.operatorToken.kind);
+}
+
+const EITHER_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.BarBarToken,
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.QuestionQuestionToken,
   ts.SyntaxKind.BarBarEqualsToken,
   ts.SyntaxKind.AmpersandAmpersandEqualsToken,
   ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+const OPERAND_OR_SUM: ReadonlySet<ts.SyntaxKind> = new Set([
+  ...EITHER_OPERAND,
   ts.SyntaxKind.PlusToken,
   ts.SyntaxKind.PlusEqualsToken,
 ]);

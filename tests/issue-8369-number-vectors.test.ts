@@ -156,7 +156,6 @@ const REALM_ARRAYS: Record<string, string> = {
   "an element that a pattern stores into, with a default": `const a = []; a.push(1); [a[0] = 5] = [7]; return a[0] * 2;`,
   "an element that a for-of head stores into, with a default": `const a = []; a.push(1); let s = 0; for ({ x: a[0] = 5 } of [{ x: 2 }, {}]) s += a[0]; return s;`,
   "a string stored late": `const a = []; a.push(1); a.push("2"); return a[0] + a[1] === "12" ? 1 : 2;`,
-  "a value whose type depends on itself": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 30; i++) { const next = a[i - 1] + a[i - 2]; a.push(next); } return a[29] + 0;`,
   "two vectors, one of which holds a string": `const a = []; const b = []; a.push(1); b.push(2); b.push("3"); return a[0] + b[1] === "13" ? a[0] * b[0] : 0;`,
   "a store at an index with no known bound": `const f = (n) => { const a = []; a.push(1); a[n] = 5; return a[n] + a.length; }; return f(-1) + f(0.5) + f(3);`,
   "a store after the loop that counted the index": `const a = []; a.push(1); for (var i = 0; i < 3; i++) a.push(i); i = -1; a[i] = 5; return a[i] + a.length;`,

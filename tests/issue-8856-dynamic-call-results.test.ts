@@ -4,13 +4,8 @@
 // member of what `new` makes, a built-in's method, a global in its dynamic home. The local kept an f64 slot, from-ast
 // got the dynamic value for it, and the function aborted (`assignment to "c" (f64) got dynamic`).
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortBodies,
-  agreesWithNode,
-  preparedOptions,
-  runnerOptions,
-  slotTypes,
-} from "./helpers/prepared-node-agreement.js";
+import { dynamicLocals } from "./helpers/dynamic-locals.js";
+import { agreesWithNode, preparedOptions, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { modulesAgreeWithNode } from "./helpers/prepared-module-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -113,20 +108,19 @@ it(
       function m(s) { var d = 0; d = k; return d; }
       function r(s) { var e = 0; e = isNaN(s) ? 1 : 2; return e; }
       var out = f("1") + g("1") + h("1") + m("1") + r("1");`;
-    const locals = ["f.a", "g.b", "h.c", "m.d", "r.e"];
-    expect((await slotTypes(source, locals, script)).sort()).toEqual(locals.map((local) => `${local}:f64`));
+    const locals = ["a", "b", "c", "d", "e"];
+    expect(await dynamicLocals(source, locals, script)).toEqual([]);
   },
   SLOW,
 );
 
+// (#9018) The closure's types are hints, so its result is dynamic.
 it(
-  "keeps a TypeScript local stored an annotated closure's result typed",
+  "runs a TypeScript local stored an annotated closure's result",
   async () => {
-    const source = `export function run(): number { const h = (x: number): number => x * 2; let c = 0;
-      for (let i = 0; i < 5; i++) c = c * 0.5 + h(i); return c; }`;
-    const options = { ...preparedOptions(), fileName: "test.ts", allowJs: false };
-    expect(await slotTypes(source, ["run.c"], options)).toEqual(["run.c:f64"]);
-    expect(await abortBodies(source, options)).toEqual([]);
+    const source = `function run(): number { const h = (x: number): number => x * 2; let c = 0;
+      for (let i = 0; i < 5; i++) c = c * 0.5 + h(i); return c; } if (run() !== 12.25) throw 1;`;
+    expect(await runPrepared(source, { ...preparedOptions(), fileName: "test.ts", allowJs: false })).toBe("returned");
   },
   SLOW,
 );

@@ -52,6 +52,7 @@ import {
 } from "../nodes.js";
 import { useCountsOf } from "../analysis/function-uses.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { isWordOperator } from "../analysis/operator-ranges.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
 import { renameInstrOperands, renameTerminatorOperands } from "./inline-small.js";
 
@@ -159,26 +160,35 @@ function tryFoldInstr(
   constDefs: ReadonlyMap<IrValueId, IrConst>,
   stringDefs: ReadonlyMap<IrValueId, IrInstrStringConst>,
 ): IrInstr {
-  if (instr.kind === "binary") return tryFoldBinary(instr, constDefs);
-  if (instr.kind === "unary") return tryFoldUnary(instr, constDefs);
+  if (instr.kind === "binary" || instr.kind === "unary") {
+    const value = foldOperator(instr, (operand) => constDefs.get(operand));
+    return value
+      ? { kind: "const", value, result: instr.result, resultType: instr.resultType, site: instr.site }
+      : instr;
+  }
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
   return instr;
 }
 
-function tryFoldBinary(instr: IrInstrBinary, constDefs: ReadonlyMap<IrValueId, IrConst>): IrInstr {
-  const l = constDefs.get(instr.lhs);
-  const r = constDefs.get(instr.rhs);
-  if (!l || !r) return instr;
-  const folded = foldBinary(instr.op, l, r, instr.resultType);
-  if (!folded) return instr;
-  return {
-    kind: "const",
-    value: folded,
-    result: instr.result,
-    resultType: instr.resultType,
-    site: instr.site,
-  };
+/** What `operator` answers, where its constant operands decide it. */
+export function foldOperator(
+  operator: IrInstrBinary | IrInstrUnary,
+  constantOf: (operand: IrValueId) => IrConst | undefined,
+): IrConst | null {
+  if (operator.kind === "unary") {
+    const operand = constantOf(operator.rand);
+    return operand ? foldUnary(operator.op, operand) : null;
+  }
+  const { op, lhs, rhs, resultType } = operator;
+  const [left, right] = [constantOf(lhs), constantOf(rhs)];
+  // With NaN, arithmetic and comparisons of f64 answer the same whatever the other operand is.
+  const nan = isWordOperator(op) ? undefined : [left, right].find(isNaNConstant);
+  const [l, r] = [left ?? nan, right ?? nan];
+  return l && r ? foldBinary(op, l, r, resultType) : null;
 }
+
+const isNaNConstant = (constant: IrConst | undefined): boolean =>
+  constant?.kind === "f64" && Number.isNaN(constant.value);
 
 function tryFoldStringConcat(
   instr: IrInstrStringConcat,
@@ -197,20 +207,6 @@ function tryFoldStringConcat(
     // allocations. Keep the stable allocation identity so registry hygiene
     // and later ownership passes observe one continuous site.
     ...(instr.alloc === undefined ? {} : { alloc: instr.alloc }),
-  };
-}
-
-function tryFoldUnary(instr: IrInstrUnary, constDefs: ReadonlyMap<IrValueId, IrConst>): IrInstr {
-  const o = constDefs.get(instr.rand);
-  if (!o) return instr;
-  const folded = foldUnary(instr.op, o);
-  if (!folded) return instr;
-  return {
-    kind: "const",
-    value: folded,
-    result: instr.result,
-    resultType: instr.resultType,
-    site: instr.site,
   };
 }
 
@@ -295,7 +291,9 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   // i32 logical (bool && / bool ||, operands are 0|1).
   "i32.and": (l, r) => i32Bool(l, r, (a, b) => a !== 0 && b !== 0),
   "i32.or": (l, r) => i32Bool(l, r, (a, b) => a !== 0 || b !== 0),
-  "i64.eq": (l, r) => (l.kind === "i64" && r.kind === "i64" ? { kind: "bool", value: l.value === r.value } : null),
+  "i64.eq": (l, r) => i64Cmp(l, r, (a, b) => a === b),
+  "i64.lt_u": (l, r) => i64Cmp(l, r, (a, b) => BigInt.asUintN(64, a) < BigInt.asUintN(64, b)),
+  "i64.add": (l, r) => i64Arith(l, r, (a, b) => a + b),
   // (#3758) native i32 arithmetic — only ever emitted (see `ir/from-ast.ts`'s
   // `emitI32PureArithmetic`) for operands already proven int32-range under a
   // guard that keeps the true result f64-exact, so folding via plain JS
@@ -335,6 +333,8 @@ const BINARY_FOLD_TABLE: Readonly<Record<IrBinop, BinaryFolder>> = {
   // the lambda return to `number` ambiguously, and so the const f64 we
   // produce is the unsigned interpretation.
   "js.shr_u": (l, r, resultType) => jsBitwise(l, r, resultType, (a, b) => a >>> b),
+  // References are never constants.
+  "ref.eq": () => null,
 };
 
 function foldBinary(op: IrBinop, l: IrConst, r: IrConst, resultType: IrType | null): IrConst | null {
@@ -391,6 +391,16 @@ function f64Arith(l: IrConst, r: IrConst, fn: (a: number, b: number) => number):
 
 function f64Cmp(l: IrConst, r: IrConst, fn: (a: number, b: number) => boolean): IrConst | null {
   if (l.kind !== "f64" || r.kind !== "f64") return null;
+  return { kind: "bool", value: fn(l.value, r.value) };
+}
+
+function i64Arith(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => bigint): IrConst | null {
+  if (l.kind !== "i64" || r.kind !== "i64") return null;
+  return { kind: "i64", value: BigInt.asIntN(64, fn(l.value, r.value)) };
+}
+
+function i64Cmp(l: IrConst, r: IrConst, fn: (a: bigint, b: bigint) => boolean): IrConst | null {
+  if (l.kind !== "i64" || r.kind !== "i64") return null;
   return { kind: "bool", value: fn(l.value, r.value) };
 }
 

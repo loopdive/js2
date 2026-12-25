@@ -48,15 +48,12 @@ export const ERROR_STACK_SETTER_ID = `%set Error.prototype.${ERROR_STACK}%`;
  */
 export const ERROR_CAPTURE_STACK_TRACE = "captureStackTrace";
 export const ERROR_STACK_TRACE_LIMIT = "stackTraceLimit";
-export const ERROR_CAPTURE_STACK_TRACE_ID = `%Error.${ERROR_CAPTURE_STACK_TRACE}%`;
 /**
- * (#8686) The accessor functions whose algorithms only the program can run, by half: a [[Get]] or [[Set]] of the realm
- * calls one through the program's dispatcher, whose built-in caller answers it.
+ * (#9105) What a program sets on the Error constructor to form the `stack` of each error itself. V8's Error lacks it (Node
+ * adds a function of its own), so a program that set none reads undefined.
  */
-export const PROGRAM_ACCESSOR_HALVES: Readonly<Record<string, "get" | "set">> = {
-  [ERROR_STACK_GETTER_ID]: "get",
-  [ERROR_STACK_SETTER_ID]: "set",
-};
+export const ERROR_PREPARE_STACK_TRACE = "prepareStackTrace";
+export const ERROR_CAPTURE_STACK_TRACE_ID = `%Error.${ERROR_CAPTURE_STACK_TRACE}%`;
 /**
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.

@@ -23,7 +23,7 @@ import {
   preparedIrDataMismatch,
   preparedIrReadonlyMap,
 } from "../program/data.js";
-import { recordVerifiedRegExpLiteralTable } from "../program/regexp-literal-support.js";
+import { recordVerifiedRegExpLiteralTable, regExpLiteralConstructor } from "../program/regexp-literal-support.js";
 import { recordIssuedTypedIrProgram } from "../program/settled-verdict.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import { validatePreparedStage } from "../program/prepared-validator.js";
@@ -55,7 +55,7 @@ function assertCounters(counters: GvnCounters): void {
 }
 
 /**
- * Prepare `source` without writing to it; no frontend, environment, legacy telemetry or
+ * Prepare `source` without changing it, but for `ownsFunctions`; no frontend, environment, legacy telemetry or
  * observation. Uses the internal input contract on TypedIrProgramInput; this
  * does not relax compiler handling of invalid or adversarial JavaScript source.
  */
@@ -119,6 +119,8 @@ export function prepareTypedIrProgram(
   const entries = prepareIrProgramAbiEntries(finalSource, finalRuntime.declarations);
   // Freeze semantic data BEFORE runtime attachments authenticate exact identities.
   // Attached objects must never be cloned after authentication.
+  // A copy of the functions holds a type once per instruction that names it, beside the functions it was made of.
+  if (resolved.ownsFunctions) freezePreparedIrRuntimeValue(optimized.ir.functions);
   const semantic = freezePreparedIrValue({
     inventory: source.inventory,
     ...optimized,
@@ -155,6 +157,7 @@ export function prepareTypedIrProgram(
     schema: "prepared-ir-program-v1",
     ...semantic,
     units: preparedIrReadonlyMap(semantic.inventory.terminalUnits.map((unit) => [unit.id, unit])),
+    ...(resolved.wholeRuntime ? { wholeRuntime: true as const } : {}),
     runtime: Object.freeze(runtime),
     reconciliation: "complete",
     sealed: true,
@@ -166,7 +169,6 @@ export function prepareTypedIrProgram(
   return { kind: "prepared", program };
 }
 
-const createRegExp = irIntrinsicFuncRef("js.object.create-regexp");
 const i32 = { kind: "val", val: { kind: "i32" } } as const;
 
 /** Compile exact used literals once, then replace the source form with its ordinary realm call. */
@@ -207,7 +209,7 @@ export function realizeRegExpLiteralCalls(functions: readonly IrFunction[], allo
             },
             {
               kind: "call",
-              target: createRegExp,
+              target: regExpLiteralConstructor(instruction),
               result: instruction.result,
               resultType: instruction.resultType,
               args: [selector],

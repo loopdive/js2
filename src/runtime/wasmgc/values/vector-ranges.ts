@@ -69,6 +69,19 @@ export function vectorAppendBody(types: VectorTypeIndices): NeutralFunction {
   };
 }
 
+/** (#9091) `(length) -> vector`: that many zeros. */
+export function typedVectorBody(types: VectorTypeIndices): NeutralFunction {
+  return {
+    locals: [],
+    body: [
+      localGet(0),
+      localGet(0),
+      { op: "sequence.new_default", type: types.arrayTypeIndex },
+      { op: "record.new", type: types.carrierTypeIndex },
+    ],
+  };
+}
+
 /** `(vector, start, end) -> vector`: a new one of the elements in `[start, end)`; both lie in `[0, length]`. */
 export function vectorSliceBody(types: VectorTypeIndices): NeutralFunction {
   const [vector, start, end] = [0, 1, 2];

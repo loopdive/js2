@@ -10,8 +10,11 @@
  *    (`statements/for-of/dstr/array-elem-init-in.js`): `[x = 'x' in {}]`.
  *    Rewritten to `[x = ('x' in {})]`.
  *
+ * I  (#9180) the same `let` as a for-in target: `for (let in o)` becomes
+ *    `for ((let) in o)`.
+ *
  * The leaf cases pin the exact admission boundary (strict, class, escaped,
- * Module goal, `let x` / `let [` / for-in / for-of heads, invalid targets stay
+ * Module goal, `let x` / `let [` / for-of heads, invalid targets stay
  * untouched). The runtime cases run `--target standalone` and assert the
  * observable semantics, including that the bare `let` read really happens.
  */
@@ -30,6 +33,8 @@ describe("#6651 V9 · leaf: sloppy identifier `let` in a for head (L)", () => {
     ["for (let(1);;) break;", "for (0, let(1);;) break;"],
     ["for (let\n= 1;;) break;", "for (0, let\n= 1;;) break;"],
     ["for (/*c*/ let /*d*/ = 3;;) break;", "for (/*c*/ 0, let /*d*/ = 3;;) break;"],
+    ['`a`; "use strict"; for (let;;) break;', '`a`; "use strict"; for (0, let;;) break;'],
+    ["for (let in {}) ;", "for ((let) in {}) ;"],
     ["function f(){ for (let = function(){};;) break; }", "function f(){ for (0, let = function(){};;) break; }"],
   ])("rewrites %j", (src, out) => {
     expect(rewrite(src)).toBe(out);
@@ -41,12 +46,13 @@ describe("#6651 V9 · leaf: sloppy identifier `let` in a for head (L)", () => {
     "for (let\nx;;) break;",
     "for (let [a] = [];;) break;",
     "for (let {a} = {};;) break;",
-    "for (let in {}) ;",
     "for (let of []) ;",
     "for (\\u006cet;;) break;",
     "'use strict'; for (let;;) break;",
     "function f(){ 'use strict'; for (let;;) break; }",
     "class C { m(){ for (let;;) break; } }",
+    "var f = () => { 'use strict'; function g(){ for (let(1);;) break; } };",
+    "({ get x(){ 'use strict'; return function(){ for (let;;) break; }; } });",
   ])("leaves %j untouched", (src) => {
     expect(rewrite(src)).toBe(src);
   });

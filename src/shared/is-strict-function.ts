@@ -7,7 +7,7 @@ export function hasUseStrictPrologue(statements: readonly ts.Statement[]): boole
   for (const s of statements) {
     // A Directive Prologue is a leading run of ExpressionStatements whose
     // expression is a string literal. The first non-directive statement ends it.
-    if (ts.isExpressionStatement(s) && ts.isStringLiteralLike(s.expression)) {
+    if (ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression)) {
       // §11.2.2 matches the RAW token: a directive containing an EscapeSequence
       // or a LineContinuation is NOT a Use Strict Directive, however it cooks.
       if (isUseStrictDirectiveExpression(s.expression)) return true;
@@ -62,61 +62,23 @@ export function isStrictFunction(
   // Incremental parsing can reuse this node while reparenting it beneath a
   // changed directive prologue or module context. Node identity alone cannot
   // memoize inherited strictness; inspect the current enclosing scopes.
-
-  let result = false;
-
-  // 1. The function's own directive prologue.
-  if (fn.body && ts.isBlock(fn.body) && hasUseStrictPrologue(fn.body.statements)) {
-    result = true;
-  }
-
-  // 2. Walk enclosing scopes for a class context or an outer "use strict".
-  if (!result) {
-    for (let node: ts.Node | undefined = fn.parent; node; node = node.parent) {
-      if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-        result = true;
-        break;
-      }
-      if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isMethodDeclaration(node)) {
-        if (node.body && ts.isBlock(node.body) && hasUseStrictPrologue(node.body.statements)) {
-          result = true;
-          break;
-        }
-      }
-      if (ts.isSourceFile(node)) {
-        // (#2119) Module code is always strict. Key only on the genuine module
-        // signal (a real top-level import/export, or ESM impliedNodeFormat) —
-        // NOT scriptKind — so test262 sloppy `.js` cases compiled as `test.ts`
-        // (no import/export) stay sloppy/mapped.
-        if (hasUseStrictPrologue(node.statements) || (inferModuleStrict && isModuleSourceFile(node))) {
-          result = true;
-        }
-        break;
-      }
-    }
-  }
-
-  return result;
+  return isStrictContext(fn, inferModuleStrict);
 }
 
 /** Decide whether an arbitrary node is evaluated as strict-mode code. */
 export function isStrictContext(node: ts.Node, inferModuleStrict = true): boolean {
   for (let current: ts.Node | undefined = node; current; current = current.parent) {
-    if (
-      ts.isFunctionDeclaration(current) ||
-      ts.isFunctionExpression(current) ||
-      ts.isArrowFunction(current) ||
-      ts.isMethodDeclaration(current) ||
-      ts.isGetAccessorDeclaration(current) ||
-      ts.isSetAccessorDeclaration(current) ||
-      ts.isConstructorDeclaration(current)
-    ) {
-      return isStrictFunction(current, inferModuleStrict);
+    if (ts.isClassLike(current)) return true;
+    if (ts.isFunctionLike(current)) {
+      const { body } = current as ts.FunctionLikeDeclaration;
+      if (body && ts.isBlock(body) && hasUseStrictPrologue(body.statements)) return true;
     }
-    if (ts.isClassDeclaration(current) || ts.isClassExpression(current)) return true;
-    if (ts.isSourceFile(current)) {
+    // (#2119) Module code is always strict. Key only on the genuine module
+    // signal (a real top-level import/export, or ESM impliedNodeFormat) —
+    // NOT scriptKind — so test262 sloppy `.js` cases compiled as `test.ts`
+    // (no import/export) stay sloppy/mapped.
+    if (ts.isSourceFile(current))
       return hasUseStrictPrologue(current.statements) || (inferModuleStrict && isModuleSourceFile(current));
-    }
   }
   return false;
 }

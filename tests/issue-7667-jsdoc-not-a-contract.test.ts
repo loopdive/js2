@@ -5,13 +5,7 @@
 // for a `@param {PropertyDescriptor}` parameter, as test262's `verifyProperty` is called). Each program answers as
 // node does, also where a call contradicts the tag. A TypeScript annotation is still a contract.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  agreesWithNode,
-  preparedOptions,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, preparedOptions, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,13 +87,14 @@ describe("#7667 — a JSDoc tag is not a contract", () => {
     );
   });
 
-  it("keeps a TypeScript annotation a contract: a typed argument runs, a dynamic one refuses", async () => {
+  // (#9018)
+  it("takes a TypeScript annotation for a hint as well", async () => {
     const typescript = { ...preparedOptions(), fileName: "test.ts", allowJs: false };
-    const program = (argument: string, answer: number) =>
+    const program = (argument: string, answer: unknown) =>
       "function id(x: any): any { return x; }\nfunction k(x: number): number { return x + 1; }\n" +
-      `if (k(${argument}) !== ${answer}) throw 1;`;
+      `if (k(${argument}) !== ${JSON.stringify(answer)}) throw 1;`;
     expect(await runPrepared(program("2", 3), typescript)).toBe("returned");
     expect(await runPrepared(program("2", 4), typescript)).toBe("threw");
-    await refusal(program("id(2)", 3), typescript);
+    expect(await runPrepared(program("id('2')", "21"), typescript)).toBe("returned");
   });
 });

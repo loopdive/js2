@@ -20,15 +20,18 @@ export type Edit =
   | { readonly kind: "type"; readonly text: string }
   /** Another name for an identifier. */
   | { readonly kind: "name"; readonly text: string }
-  /** Takes an annotation away. */
+  /** Takes a node away. */
   | { readonly kind: "drop" }
   /** Statements that run first in the body of a function. */
   | { readonly kind: "entry"; readonly text: string };
 
-const keyOf = (node: ts.Node): string => `${node.kind}:${node.pos}:${node.end}`;
+/** Names a node of a parse in another parse of the same text. */
+export const keyOf = (node: ts.Node): string => `${node.kind}:${node.pos}:${node.end}`;
 
 export class SourceEdits {
   private readonly byNode = new Map<string, Edit[]>();
+  /** The annotations the edits put into the file. */
+  readonly types = new Set<ts.Node>();
 
   get size(): number {
     return this.byNode.size;
@@ -46,7 +49,10 @@ export class SourceEdits {
     const visit = (node: ts.Node): void => {
       forEachChild(node, visit);
       let current: ts.Node = node;
-      for (const edit of this.byNode.get(keyOf(node)) ?? []) current = applyEdit(current, edit);
+      for (const edit of this.byNode.get(keyOf(node)) ?? []) {
+        current = applyEdit(current, edit);
+        if (edit.kind === "type") this.types.add(current);
+      }
     };
     visit(file);
   }
@@ -117,7 +123,8 @@ function withEntry(body: ts.Block, text: string): ts.Block {
   return body;
 }
 
-function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.Node, next: T): T {
+/** Puts `next` in the place of `node` in `parent`, or takes it away. */
+export function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.Node, next: T): T {
   if (next) (next as { parent: ts.Node }).parent = parent;
   for (const [key, value] of Object.entries(parent)) {
     if (key === "parent") continue;
@@ -125,8 +132,8 @@ function replaceChild<T extends ts.Node | undefined>(parent: ts.Node, node: ts.N
       (parent as unknown as Record<string, unknown>)[key] = next;
       return next;
     }
-    if (next && Array.isArray(value) && value.includes(node)) {
-      const nodes = (value as ts.Node[]).map((child) => (child === node ? next : child));
+    if (Array.isArray(value) && value.includes(node)) {
+      const nodes = (value as ts.Node[]).flatMap((child) => (child !== node ? child : (next ?? [])));
       replaceNodes(parent as ts.Node & Record<string, ts.NodeArray<ts.Node>>, key, nodes);
       return next;
     }

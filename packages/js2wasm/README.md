@@ -32,7 +32,7 @@ console.log(instance.exports.add(2, 3)); // 5
 
 ```bash
 npx js2wasm input.ts -o output.wasm
-npx js2wasm input.ts --target wasi -o output.wasm
+npx js2wasm input.ts --no-ir --target wasi -o output.wasm
 npx js2wasm input.ts --optimize -o output.wasm
 ```
 

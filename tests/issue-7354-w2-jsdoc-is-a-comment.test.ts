@@ -62,11 +62,11 @@ describe("#7354 W2 — JSDoc is a comment on the Prepared path", () => {
     expect(await runTs(`${source}if (out !== "no") throw 1;`)).toEqual({ aborts: [], outcome: "threw" });
   });
 
-  it("still refuses a dynamic value flowing into a syntactically annotated parameter", async () => {
-    const { aborts } = await runTs(
-      "function k(x: number): number { return x + 1; }\n" +
-        "function call(v: any) { return k(v) === 3 ? 'ok' : 'no'; }\nvar out = call(2);",
-    );
-    expect(aborts).toEqual(["call: a dynamic value flows into number without a conversion (CallExpression)"]);
+  // (#9018) An annotation is a hint too.
+  it("passes a dynamic value to a syntactically annotated parameter", async () => {
+    const source =
+      "function k(x: number): number { return x + 1; }\nfunction call(v: any) { return k(v); }\n" +
+      "if ((call('2') as any) !== '21') throw 1;";
+    expect(await runTs(source)).toEqual({ aborts: [], outcome: "returned" });
   });
 });

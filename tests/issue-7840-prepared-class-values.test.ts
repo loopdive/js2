@@ -166,13 +166,10 @@ if (r === 7) throw 1;
     SLOW,
   );
 
-  it.each([
-    ["a direct eval", 'class C {}\neval("C()");'],
-    ["a Function site", 'class C {}\nvar f = Function("return C");\nf();'],
-  ])(
-    "refuses a class in a program with %s, whose text may read it",
-    async (_label, source) => {
-      expect(await refusal(source)).toContain(
+  it(
+    "refuses a class in a program with a Function site, whose text may read it",
+    async () => {
+      expect(await refusal('class C {}\nvar f = Function("return C");\nf();')).toContain(
         "class C is in a program with dynamic code, whose text may read it (#7842)",
       );
     },
@@ -180,8 +177,7 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
-    ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
+    ["an auto-accessor that holds a function", "class C { accessor x = () => {}; }\nnew C();", "has an auto-accessor"],
   ])(
     "refuses %s at select",
     async (_label, source, detail) => {

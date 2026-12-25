@@ -21,6 +21,9 @@ export interface Row {
   readonly error?: string;
 }
 
+/** Whether the call ended with another result than in Node, the one failure a program does not notice. */
+const isWrong = ({ ok, got }: Call): boolean => !ok && got !== undefined;
+
 const passes = ({ calls }: Row): boolean => calls !== undefined && calls.every(({ ok }) => ok);
 
 /** The first reason a package is not right. */
@@ -33,12 +36,14 @@ function reasonOf(row: Row): string {
 
 export function renderSummary(rows: readonly Row[]): string {
   const calls = rows.flatMap((row) => row.calls ?? []);
+  const wrongPackages = rows.filter((row) => row.calls?.some(isWrong));
   const reasons = new Map<string, string[]>();
   for (const row of rows.filter((candidate) => !passes(candidate)))
     reasons.set(reasonOf(row), [...(reasons.get(reasonOf(row)) ?? []), row.file]);
   return [
     `packages with every call right: ${rows.filter(passes).length}/${rows.length}`,
     `calls right:                    ${calls.filter(({ ok }) => ok).length}/${calls.length}`,
+    `wrong answers:                  ${calls.filter(isWrong).length} in ${wrongPackages.length} packages`,
     "",
     ...[...reasons]
       .sort((a, b) => b[1].length - a[1].length)
@@ -86,11 +91,26 @@ export function publishedPackages(
     .sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-/** The calls that `before` gets right and `after` does not. */
+/** The calls of `rows` for which `holds`, each with its package. */
+const callsWhere = (rows: readonly Row[], holds: (call: Call) => boolean): string[] =>
+  rows.flatMap((row) => (row.calls ?? []).filter(holds).map(({ call }) => `${row.file}: ${call}`));
+
+/** The calls of the packages both runs measured that `before` gets right and `after` does not. */
 export function lostCalls(before: readonly Row[], after: readonly Row[]): string[] {
-  const rightIn = (rows: readonly Row[]) =>
-    rows.flatMap((row) => (row.calls ?? []).filter(({ ok }) => ok).map(({ call }) => `${row.file}: ${call}`));
   const measured = new Set(after.map(({ file }) => file));
-  const right = new Set(rightIn(after));
-  return rightIn(before.filter(({ file }) => measured.has(file))).filter((call) => !right.has(call));
+  const right = new Set(callsWhere(after, ({ ok }) => ok));
+  return callsWhere(
+    before.filter(({ file }) => measured.has(file)),
+    ({ ok }) => ok,
+  ).filter((call) => !right.has(call));
+}
+
+/** The calls with a wrong answer in `after` that had none in `before`: right there, stopped or refused. */
+export function newWrongAnswers(before: readonly Row[], after: readonly Row[]): string[] {
+  const measured = new Set(before.map(({ file }) => file));
+  const known = new Set(callsWhere(before, isWrong));
+  return callsWhere(
+    after.filter(({ file }) => measured.has(file)),
+    isWrong,
+  ).filter((call) => !known.has(call));
 }

@@ -3,32 +3,26 @@
  * (#7350 B3e) §21.1.3.6 Number.prototype.toString(radix), after thisNumberValue: `js.object.wrapper-data` has answered
  * it, so a receiver that is no Number has thrown its TypeError before the radix is read. A constant radix is read at
  * compile time: its ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError; 10 is ToString; any other
- * is the native formatter's radix body behind a guard. (#7557) A radix known only at run time (the built-in caller's
- * argument) is `undefined` or 10 (ToString), or an integer 2–36 for an `x` no radix's guard refuses; any other is the
- * run-time abort (a shared helper that converts it is #7655).
- *
- * The guard: the radix body prints a fraction's digits up to a 100-digit cap and traps on an integer above 2^53 − 1
- * (#7653). In a power-of-2 radix 2^b a fraction's expansion is exact, and fits the cap where |x| ≥ 2^(52 − 100·b),
- * since a double's lowest bit lies at most 52 places below its top bit. In any other radix V8 prints the shortest
- * digits that read back, which the body does not. Each such value is a named abort. NaN and ±Infinity are the body's.
+ * is the native formatter's radix body, whose digits are V8's (#7653). (#7557) A radix known only at run time (the
+ * built-in caller's argument) converts there.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { constantOperandOf } from "./dynamic-member-access.js";
+import { truncatedNumber } from "./dynamic-number-steps.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 /** A call's radix argument: the ToNumber of a constant (`undefined` read as 10), or a value known only at run time. */
 export type RadixArgument = number | { readonly value: IrValueId };
 
-const MAX_SAFE_INTEGER = 2 ** 53 - 1;
+type RadixBuilders = ChainBuilders & Pick<ObjectStaticBuilders, "toNumber">;
+
 const RANGE_MESSAGE = "toString() radix argument must be between 2 and 36";
-const nonConstant = (method: string) => `${method} with a run-time radix that is no integer from 2 to 36`;
-const BEYOND_SAFE = "Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)";
-const UNPRINTABLE = "Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)";
 
 /** The value `definition` holds where it is a number, null or Boolean constant (ToNumber of it), or its negation. */
 function constantNumber(
@@ -57,95 +51,82 @@ export function radixArgument(definitions: ReadonlyMap<IrValueId, IrInstr>, valu
   return constantNumber(definitions, constant) ?? { value };
 }
 
-/** The smallest magnitude whose fraction the radix body prints exactly in `radix`, where `radix` is a power of 2. */
-function exactFractionFloor(radix: number): number | undefined {
-  return (radix & (radix - 1)) === 0 ? 2 ** (52 - 100 * (31 - Math.clz32(radix))) : undefined;
-}
-
 /**
  * (#7732) The radix classification `<method>(radix)` shares (Number.prototype.toString, BigInt.prototype.toString): a
  * constant's ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError, 10 is `decimal`, any other is
- * `format`; a radix known only at run time is `undefined` or 10 (`decimal`), an integer 2–36 (`format`), or the
- * run-time abort.
+ * `format`; (#8994) a radix known only at run time is classified the same way there.
  */
 export function radixToString(
-  b: ChainBuilders,
+  b: RadixBuilders,
   instr: IrInstr,
   radix: RadixArgument,
-  method: string,
   decimal: Arm,
   format: (radix: RadixArgument) => Arm,
 ): Arm {
-  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, method, decimal, format, r);
+  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, decimal, format, r);
   const radixMV = Math.trunc(radix);
   if (!(radixMV >= 2 && radixMV <= 36)) return (r) => rangeErrorAnswer(b, instr, RANGE_MESSAGE, r);
   return radixMV === 10 ? decimal : format(radixMV);
 }
 
 /**
- * The answer for the number `x` (a carrier value) and `radix`: the abort, the RangeError, ToString (`decimal`), or
- * the program's radix body behind the guard.
+ * The answer for the number `x` (a carrier value) and `radix`: the RangeError, ToString (`decimal`), or the
+ * program's radix body.
  */
 export function numberToStringRadix(
-  b: ChainBuilders,
+  b: RadixBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
   x: IrValueId,
   radix: RadixArgument,
   decimal: Arm,
 ): Arm {
-  return radixToString(b, instr, radix, "Number.prototype.toString", decimal, (formatRadix) => {
+  return radixToString(b, instr, radix, decimal, (formatRadix) => {
     const body = program.numberFormatRadix ?? gap("Number.prototype.toString(radix) outside a source program");
-    return (r) => guardedRadixBody(b, instr, x, formatRadix, body, r);
+    return (r) => radixBody(b, instr, x, formatRadix, body, r);
   });
 }
 
-/** The answer for the carrier value `radix`, by the kind it holds. */
+/** The answer for the carrier value `radix`: `undefined` is 10, any other value its ToIntegerOrInfinity. */
 function runTimeRadix(
-  b: ChainBuilders,
+  b: RadixBuilders,
   instr: IrInstr,
   radix: IrValueId,
-  method: string,
   decimal: Arm,
   format: (radix: RadixArgument) => Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const number = (r: IrValueId): IrInstr[] => {
-    const [value, ten, isTen, low, high, floor, atLeast, atMost, whole, ranged, integer] = Array.from(
-      { length: 11 },
-      b.fresh,
-    );
-    const other = (s: IrValueId): IrInstr[] => [
+  const converted: Arm = (r) => {
+    const [value, ten, isTen, low, high, atLeast, atMost, ranged] = Array.from({ length: 8 }, b.fresh);
+    const outOfRange: Arm = (s) => rangeErrorAnswer(b, instr, RANGE_MESSAGE, s);
+    const other: Arm = (s) => [
       numberConst(2, low),
       numberConst(36, high),
-      { kind: "unary", op: "f64.floor", rand: value, result: floor, resultType: F64 },
       booleanOf("f64.le", low, value, atLeast),
       booleanOf("f64.le", value, high, atMost),
-      booleanOf("f64.eq", value, floor, whole),
       booleanOf("i32.and", atLeast, atMost, ranged),
-      booleanOf("i32.and", ranged, whole, integer),
-      b.branch(integer, format({ value }), (t) => b.abort(instr, nonConstant(method), t), s, CARRIER),
+      b.branch(ranged, format({ value }), outOfRange, s, CARRIER),
     ];
     return [
-      b.intrinsic(instr, "js.number.unbox", [radix], value),
+      ...truncatedNumber(b, instr, radix, value),
       numberConst(10, ten),
       booleanOf("f64.eq", value, ten, isTen),
       b.branch(isTen, decimal, other, r, CARRIER),
     ];
   };
-  return b.kindChain(
+  return b.splitKinds(
     instr,
     radix,
+    (kind) => kind === "undefined",
+    decimal,
+    () => converted,
     result,
-    (kind, r) =>
-      kind === "undefined" ? decimal(r) : kind === "number" ? number(r) : b.abort(instr, nonConstant(method), r),
-    b.kinds.kindsOf(radix),
     CARRIER,
   );
 }
 
-/** `radix`: a constant, or an f64 value that holds an integer from 2 to 36, for which no fraction is printed. */
-function guardedRadixBody(
+/** The radix body's text of `x`; `radix`: a constant, or an f64 value that holds an integer from 2 to 36. */
+function radixBody(
   b: ChainBuilders,
   instr: IrInstr,
   x: IrValueId,
@@ -153,50 +134,12 @@ function guardedRadixBody(
   body: IrFuncRef,
   result: IrValueId,
 ): IrInstr[] {
-  const instrs: IrInstr[] = [];
-  const value = (op: IrInstr): IrValueId => {
-    instrs.push(op);
-    return op.result!;
-  };
-  const constant = (n: number) =>
-    value({ kind: "const", value: { kind: "f64", value: n }, result: b.fresh(), resultType: F64 });
-  const unary = (op: "f64.abs" | "f64.floor", rand: IrValueId) =>
-    value({ kind: "unary", op, rand, result: b.fresh(), resultType: F64 });
-  const binary = (op: "f64.sub" | "f64.gt" | "f64.le" | "f64.lt" | "i32.and", lhs: IrValueId, rhs: IrValueId) =>
-    value({ kind: "binary", op, lhs, rhs, result: b.fresh(), resultType: op === "f64.sub" ? F64 : BOOLEAN });
-  const number = value(b.intrinsic(instr, "js.number.unbox", [x], b.fresh()));
-  const magnitude = unary("f64.abs", number);
-  // Above 2^53 − 1 and finite (NaN and ±Infinity fail the bound).
-  const beyond = binary(
-    "i32.and",
-    binary("f64.gt", magnitude, constant(MAX_SAFE_INTEGER)),
-    binary("f64.le", magnitude, constant(Number.MAX_VALUE)),
-  );
-  // A fraction: `x − floor(x)` is positive for a finite non-integer, NaN for NaN and ±Infinity.
-  const fraction = binary("f64.gt", binary("f64.sub", number, unary("f64.floor", number)), constant(0));
-  const floor = typeof radix === "number" ? exactFractionFloor(radix) : undefined;
-  const unprintable =
-    floor === undefined ? fraction : binary("i32.and", fraction, binary("f64.lt", magnitude, constant(floor)));
-  const formatted = (r: IrValueId): IrInstr[] => {
-    const [radixValue, text] = [typeof radix === "number" ? b.fresh() : radix.value, b.fresh()];
-    const held: IrInstr[] =
-      typeof radix === "number"
-        ? [{ kind: "const", value: { kind: "f64", value: radix }, result: radixValue, resultType: F64 }]
-        : [];
-    return [
-      ...held,
-      { kind: "call", target: body, args: [number, radixValue], result: text, resultType: STRING },
-      carried(text, r),
-    ];
-  };
+  const [number, text] = [b.fresh(), b.fresh()];
+  const radixValue = typeof radix === "number" ? b.fresh() : radix.value;
   return [
-    ...instrs,
-    b.branch(
-      beyond,
-      (r) => b.abort(instr, BEYOND_SAFE, r),
-      (r) => [b.branch(unprintable, (s) => b.abort(instr, UNPRINTABLE, s), formatted, r, CARRIER)],
-      result,
-      CARRIER,
-    ),
+    b.intrinsic(instr, "js.number.unbox", [x], number),
+    ...(typeof radix === "number" ? [numberConst(radix, radixValue)] : []),
+    { kind: "call", target: body, args: [number, radixValue], result: text, resultType: STRING },
+    carried(text, result),
   ];
 }

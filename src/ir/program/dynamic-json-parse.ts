@@ -10,13 +10,13 @@ import { JSON_RECORD, JSON_RESULT } from "../../shared/contracts/json-parse-reco
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import { lengthOfArrayLike } from "./dynamic-array-like.js";
+import { dataPropertyAttributes } from "./dynamic-define-property.js";
 import { isArrayValue } from "./dynamic-array-species.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { indexKey } from "./dynamic-index-operations.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { ownPropertyKeys, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { newDataProperty } from "./dynamic-ordinary-set.js";
 import {
   attempt,
   callbackCall,
@@ -84,7 +84,7 @@ function storeRevived(
   const described = (define: (attributes: IrValueId) => Arm): Arm => {
     const attributes = b.fresh();
     b.kinds.learn(attributes, ["object"]);
-    return (r) => [...newDataProperty(b, instr, value, attributes), ...define(attributes)(r)];
+    return (r) => [...dataPropertyAttributes(b, instr, value, attributes), ...define(attributes)(r)];
   };
   // The realm's defines run no program code, so all one can throw is its refusal.
   const defined =

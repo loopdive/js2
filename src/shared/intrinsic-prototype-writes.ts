@@ -141,12 +141,17 @@ export function mayReadGlobalBindingWriter(name: string): boolean {
 
 const cache = new WeakMap<ts.SourceFile, PrototypeUse>();
 
+const afterUnseenCode = new WeakSet<ts.SourceFile>();
+/** (#8635) Code the program does not hold, a stored library's, has run in its realm: any prototype may be patched. */
+export const markRunsAfterUnseenCode = (sourceFile: ts.SourceFile): void => void afterUnseenCode.add(sourceFile);
+export const runsAfterUnseenCode = (sourceFile: ts.SourceFile): boolean => afterUnseenCode.has(sourceFile);
+
 export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
   return prototypeUse(sourceFile).writes.has(intrinsic);
 }
 
 export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
-  return prototypeUse(sourceFile).mayPatch.has(intrinsic);
+  return runsAfterUnseenCode(sourceFile) || prototypeUse(sourceFile).mayPatch.has(intrinsic);
 }
 
 /**
@@ -243,7 +248,7 @@ export function sourceMayWriteUnspelledMember(
   isNumber: (key: ts.Expression) => boolean = () => false,
 ): boolean {
   const { unspelledWrite, computedStoreKeys } = prototypeUse(sourceFile);
-  return unspelledWrite || !computedStoreKeys.every(isNumber);
+  return runsAfterUnseenCode(sourceFile) || unspelledWrite || !computedStoreKeys.every(isNumber);
 }
 
 /**
@@ -322,7 +327,9 @@ export function sourceMayReplaceArrayIterator(
     (use.objectIterationStatic && use.writtenNames.has("Object")) ||
     readsByKey(ARRAY_ITERATOR_METHODS);
   return (
-    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) || (next && use.reflective && reachesIterator())
+    runsAfterUnseenCode(sourceFile) ||
+    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) ||
+    (next && use.reflective && reachesIterator())
   );
 }
 
@@ -564,7 +571,7 @@ export function isInertIntrinsicUse(reference: ts.Expression): boolean {
 }
 
 /** A `typeof`, `instanceof` or equality operand. */
-function isOperandUse(user: ts.Node): boolean {
+export function isOperandUse(user: ts.Node): boolean {
   if (ts.isTypeOfExpression(user)) return true;
   return (
     ts.isBinaryExpression(user) &&
@@ -685,7 +692,7 @@ const DEFINE_NAMES: ReadonlySet<string> = new Set([...DEFINED_KEY.keys(), "defin
  *     reached other than as a direct call; (#8005) `Reflect` itself other than
  *     as the object of a member with a literal name or `typeof Reflect`;
  *   - a mention of a built-in that makes keys from data or an exotic object:
- *     `Proxy`, `fromEntries`, and `JSON` other than `typeof JSON` and
+ *     `Proxy`, `fromEntries`, (#9450) `getOwnPropertyDescriptors`, whose map `defineProperties` takes, and `JSON` other than `typeof JSON` and
  *     `JSON.stringify` (assert.js's value formatter).
  */
 function installsUnspelledMember(node: ts.Node): boolean {
@@ -697,7 +704,7 @@ function installsUnspelledMember(node: ts.Node): boolean {
     const member = memberOn(node);
     return !isTypeofOperand(node) && (member === undefined || referencedName(member) === undefined);
   }
-  if (name === "Proxy" || name === "fromEntries") return true;
+  if (name === "Proxy" || name === "fromEntries" || name === DESCRIPTORS_READ) return true;
   if (name !== "JSON") return false;
   const use = outermost(node as ts.Expression);
   const user = use.parent;

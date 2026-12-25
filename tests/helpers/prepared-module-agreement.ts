@@ -99,10 +99,10 @@ const instance = async (files: Readonly<Record<string, string>>, entry?: string)
   instanceOf(await compileModules(files, entry));
 
 /** The compiled program's instance, before its initializer ran, and whether that returns or throws. */
-function instanceOf(result: Awaited<ReturnType<typeof compileModules>>) {
+function instanceOf(result: Awaited<ReturnType<typeof compileModules>>, abortBodies: readonly string[] = []) {
   expect(result.errors.filter((error) => error.severity !== "warning").map((error) => error.message)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
-  expect(requiredPreparedAbortBodies(result)).toEqual([]);
+  expect(requiredPreparedAbortBodies(result).map(({ name }) => name)).toEqual(abortBodies);
   const module = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   const { exports } = instantiatePreparedArtifact(result).instance;
@@ -138,7 +138,20 @@ export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENT
   printsAs(node, await instance({ ...others, [entry]: text }, entry), ends);
 }
 
-function printsAs(node: SpawnSyncReturns<string>, { exports, run }: ReturnType<typeof instanceOf>, ends: boolean) {
+/** (#9323) The modules print `lines`, for what Node does not have. `abortBodies`: the functions that abort when called. */
+export async function modulesPrint(
+  files: ModuleFiles,
+  lines: readonly string[],
+  abortBodies: readonly string[] = [],
+): Promise<void> {
+  printsAs({ stdout: `${lines.join("\n")}\n` }, instanceOf(await compileModules(files), abortBodies), true);
+}
+
+function printsAs(
+  node: Pick<SpawnSyncReturns<string>, "stdout">,
+  { exports, run }: ReturnType<typeof instanceOf>,
+  ends: boolean,
+) {
   expect(run()).toBe(ends);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));
@@ -166,9 +179,18 @@ export async function scriptPrintsAsNode(entry: string, modules: Readonly<Record
   const script = "entry.cjs";
   const node = runInNode({ ...modules, [script]: entry }, script);
   expect(node.status, node.stderr).toBe(0);
-  const importableModules = supplied(modules);
-  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName: "entry.js", importableModules });
-  printsAs(node, instanceOf(result), true);
+  await scriptPrints(entry, supplied(modules), node.stdout);
+}
+
+/** (#9203) As {@link scriptPrintsAsNode}, where Node cannot say what: the Script `fileName` prints `stdout`. */
+export async function scriptPrints(
+  entry: string,
+  importableModules: Record<string, string>,
+  stdout: string,
+  fileName = "entry.js",
+): Promise<void> {
+  const result = await compileAfterRpc(entry, { ...runnerOptions(), fileName, importableModules });
+  printsAs({ stdout }, instanceOf(result), true);
 }
 
 /** The program's `out` equals Node's, and a program asserting a wrong `out` throws. */

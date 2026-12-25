@@ -43,6 +43,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
+import { errorText } from "./error-text.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
@@ -156,6 +157,28 @@ export const branded =
     return [...hasBrand(b, value, brand, test), b.branch(test, then, otherwise, r, type)];
   };
 
+/** {@link branded} of a `value` that may hold a kind without brands (a function): `otherwise` there. */
+export const whereBranded =
+  (
+    b: ChainBuilders,
+    instr: IrInstr,
+    value: IrValueId,
+    brand: RealmBrand,
+    then: Arm,
+    otherwise: Arm,
+    type: IrType = CARRIER,
+  ): Arm =>
+  (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      value,
+      isOrdinaryObject,
+      branded(b, value, brand, then, otherwise, type),
+      () => otherwise,
+      r,
+      type,
+    );
+
 /**
  * `whole` where `value` (of `kinds`) is an object carrying `brand`, else the TypeError `message`: RequireInternalSlot
  * (§10.1.15), into `result`.
@@ -263,13 +286,13 @@ function wrapperMethodTest(
 }
 
 /**
- * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: the realm's for an object; a TypeError for a primitive,
+ * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: its text for an object; a TypeError for a primitive,
  * which reaches it only where a program can write it to a wrapper prototype (`wrappers`) or (#7557) call it with any
  * `this` (a `detached` call).
  */
-function errorToString(b: ChainBuilders, call: ConversionCall, wrappers: boolean): Arm {
+function errorToString(b: BuiltinMethodBuilders, call: ConversionCall, wrappers: boolean): Arm {
   const { instr, receiver } = call;
-  const object: Arm = (r) => [realmCall("js.object.error-to-string", [receiver], r)];
+  const object: Arm = (r) => errorText(b, instr, receiver, r);
   if (!wrappers && call.detached !== true && !thisKinds(b, call).includes("proxy")) return object;
   return (r) =>
     b.kindChain(
@@ -389,7 +412,7 @@ export interface ConversionMethod {
  * Whether the realm holds its root with the conversion methods: the program names `Object`, or derives a class, whose
  * `super(…)` tests its parent for `Object` (`builtinSuperTests`).
  */
-export const holdsRealmRoot = (program: LegalizationProgram): boolean =>
+const holdsRealmRoot = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "object") || program.objects.derivedClasses === true;
 
 /**

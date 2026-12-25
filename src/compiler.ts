@@ -4,7 +4,8 @@ import { withParsedDataAsAny, withParsedDataAsAnyInFiles } from "./checker/parse
 import { publishPlainNumberExports } from "./value-bridge-exports.js";
 import { valueBridgePrelude } from "./value-bridge-prelude.js";
 import { ts } from "./ts-api.js";
-import { isLibrarySource } from "./ir/realm-library/program-parts.js";
+import { isLibrarySource, markOnCompiledLibrary } from "./ir/realm-library/program-parts.js";
+import { isImportExpression } from "./shared/import-calls.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -50,12 +51,17 @@ import {
   type PreparedPresentationFinalizationReceipt,
   type IrProgramPresentationResult,
   type IrProgramPresentationGap,
+  type IrProgramPresentationRequest,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
 import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
-import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
-import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
+import { compileIrLibrary } from "./compiler/ir-program-driver.js";
+import { emitOnLibrary, presentLibrary, type CompiledLibrary } from "./compiler/program-library.js";
+import {
+  preparedPipelineArtifacts,
+  preparedPresentationRequest,
+  type PreparedPipelineInput,
+} from "./compiler/prepared-pipeline-request.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
@@ -101,19 +107,23 @@ import {
   verifyRuntimeRecGroupBinary,
   type RuntimeGroupFingerprint,
 } from "./emit/canonical-recgroup.js";
-import { appendSourceMapUrl, generateSourceMap } from "./emit/sourcemap.js";
+import { appendSourceMapUrl, generateSourceMap, sourceMapUrl } from "./emit/sourcemap.js";
 import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
 import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
-import { applySourcePreludes } from "./compiler/source-preludes.js";
+import { applySourcePreludes, applySourcePreludesToFiles } from "./compiler/source-preludes.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
-import { applyConsolePreludeToFiles, needsConsolePrelude } from "./compiler/console-prelude.js";
-import { applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
-import { normalizeScriptHtmlLikeComments } from "./compiler/html-like-comments.js";
+import {
+  defersTopLevelInit,
+  preparedBackendTarget,
+  rejectRemovedOptions,
+  resolveCompileTargetProfile,
+} from "./target-profile.js";
+import { needsConsolePrelude } from "./compiler/console-prelude.js";
+import { lexScriptSource } from "./compiler/script-source.js";
 import { normalizeForHeadParserCompat } from "./compiler/for-head-parser-compat.js";
 import * as irIds from "./compiler/ir-outcome-inventory.js";
 import { buildLinearOptions } from "./compiler/linear-options.js";
@@ -659,9 +669,8 @@ export function entryHasRelativeImports(source: string): boolean {
     }
     // `require("./x")` (CJS) and dynamic `import("./x")`.
     if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const isRequire = ts.isIdentifier(callee) && callee.text === "require";
-      const isDynImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
+      const isDynImport = isImportExpression(node);
       if (
         (isRequire || isDynImport) &&
         node.arguments.length > 0 &&
@@ -800,6 +809,7 @@ export async function applyOptimize(
     ...requested,
     preserveNames: options.preserveDebugNames,
     wasmBranchProfile: options.wasmBranchProfile,
+    sourceMap: result.sourceMap === undefined ? undefined : { text: result.sourceMap, url: sourceMapUrl(options) },
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -813,6 +823,7 @@ export async function applyOptimize(
       );
     } else {
       result.binary = optResult.binary;
+      result.sourceMap = optResult.sourceMap;
     }
   }
   if (optResult.warning) warn(optResult.warning);
@@ -843,27 +854,8 @@ function buildCodegenOptions(
     dtsEntrypointSeeds?: import("./checker/dts-entrypoint-seeds.js").DtsEntrypointSeeds;
   },
 ): CodegenOptions {
-  // (#86) Measurement-integrity guard. The standalone / wasi codegen regime is
-  // derived ONLY from `options.target` (below). There is NO `standalone` /
-  // `wasi` boolean OPTION — a caller that passes `{ standalone: true }` (or
-  // `{ wasi: true }`) to `compile()` intends a standalone/wasi run but silently
-  // gets the default gc-host lane, i.e. VACUOUS standalone coverage (the entire
-  // point of #86). TypeScript's excess-property check catches the direct-literal
-  // form (the fields are typed `never` on CompileOptions), but callers that
-  // widen options to `Record<string, unknown>` erase that — so fail LOUDLY here
-  // too. Use `target: "standalone"` / `target: "wasi"`.
-  const strayRegime = (options as Record<string, unknown>).standalone ?? (options as Record<string, unknown>).wasi;
-  if (strayRegime !== undefined) {
-    const key = (options as Record<string, unknown>).standalone !== undefined ? "standalone" : "wasi";
-    throw new Error(
-      `Unknown compile option '${key}' — the ${key} codegen regime is selected via ` +
-        `target: "${key}", not a '${key}' boolean. Passing { ${key}: true } silently ran the ` +
-        `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
-    );
-  }
-  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
+  rejectRemovedOptions(options);
   const targetProfile = resolveCompileTargetProfile(options);
-  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
   if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
   }
@@ -1071,7 +1063,7 @@ function runPipeline(input: PipelineInput): CompileResult {
   const targetProfile = resolveCompileTargetProfile(options);
   const emitWatOutput = options.emitWat !== false;
 
-  const sourceFailure = validatePipelineSource(input);
+  const sourceFailure = preparedFrontendBoundary.validateOrdinary(input);
   if (sourceFailure) return sourceFailure;
 
   const emitSourceMap = options.sourceMap === true;
@@ -1143,6 +1135,7 @@ function runPipeline(input: PipelineInput): CompileResult {
           column: err.column,
           severity: isFatalCodegenDiagnostic(err) ? "error" : "warning",
           ...(err.file ? { file: err.file } : {}),
+          ...(err.code ? { code: err.code } : {}),
         });
       }
       // #1921 — gate on severity, not a "Codegen error:" message prefix.
@@ -1171,18 +1164,17 @@ function runPipeline(input: PipelineInput): CompileResult {
   });
 }
 
-/**
- * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
- * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
- */
-export function runPreparedIrPipelinePresentation(
-  input: PipelineInput &
-    Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources"> & {
-      /** (#8894) The modules an `import()` of a single-source program may load. */
-      readonly importableModules?: readonly ts.SourceFile[];
-    },
-  unlowerableBodies?: AbortBodies,
-): PreparedIrPipelinePresentationResult {
+/** The checks of the sources, and what the prepared driver is asked for if they pass. */
+function preparedPipelineRequest(
+  input: PreparedPipelineInput,
+  unlowerableBodies: AbortBodies | undefined,
+):
+  | Extract<PreparedIrPipelinePresentationResult, { kind: "output-failed" }>
+  | {
+      readonly kind: "request";
+      readonly request: IrProgramPresentationRequest;
+      readonly targetProfile: ReturnType<typeof resolveCompileTargetProfile>;
+    } {
   const snapshot = { ...input, options: freezePreparedIrValue(input.options) as CompileOptions };
   const { options, entryAst, multiAst, errors } = snapshot;
   const diagnostics = multiAst ?? {
@@ -1213,36 +1205,38 @@ export function runPreparedIrPipelinePresentation(
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
-  const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
-  const prepared = prepareIrProgramPresentation({
-    preparation: {
-      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names, the modules it may
-      // import and the sources of its literal dynamic-code sites.
-      sourceFiles: multiAst?.sourceFiles ?? [
-        entryAst.sourceFile,
-        ...snapshot.userSourceFiles.filter(isLibrarySource),
-        ...(snapshot.importableModules ?? []),
-        ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
-      ],
-      entrySource: entryAst.sourceFile,
-      checker: entryAst.checker,
-      policy: preparedPresentationPolicy(backendOptions.backend, target),
-      deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options, backendOptions, entryAst.sourceFile),
-      unlowerableBodies,
-      literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
-    },
-    backendOptions,
-    output: {
-      errors,
-      options,
-      entryAst,
-      diagnosticAnchor: snapshot.diagnosticAnchor,
-      sourcesContent: snapshot.sourcesContent,
-      codegenOptions: Object.freeze({ link: snapshot.codegenOptions.link }),
-    },
-  });
+  const request = preparedPresentationRequest(snapshot, targetProfile, unlowerableBodies);
+  return { kind: "request", request, targetProfile };
+}
+
+/** (#8635) Compile the sources as a library, which `runPreparedIrPipelinePresentation` takes. */
+export function compilePreparedLibrary(input: PreparedPipelineInput) {
+  const prepared = preparedPipelineRequest(input, undefined);
+  if (prepared.kind !== "request") return prepared;
+  const result = compileIrLibrary(prepared.request.preparation, prepared.request.backendOptions);
+  return result.kind === "library" ? { kind: "library" as const, library: presentLibrary(result) } : result;
+}
+
+/**
+ * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
+ * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions. (#8635) `library`: what the
+ * program is on top of.
+ */
+export function runPreparedIrPipelinePresentation(
+  input: PreparedPipelineInput,
+  unlowerableBodies?: AbortBodies,
+  library?: CompiledLibrary,
+): PreparedIrPipelinePresentationResult {
+  if (library)
+    for (const source of [...input.userSourceFiles, ...(input.importableModules ?? [])])
+      markOnCompiledLibrary(source, library.globals);
+  const requested = preparedPipelineRequest(input, unlowerableBodies);
+  if (requested.kind !== "request") return requested;
+  const { request, targetProfile } = requested;
+  const { options } = request.output;
+  if (library && options.emitWat !== false)
+    throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a program on a library has no text form");
+  const prepared = prepareIrProgramPresentation({ ...request, library: library?.prefix });
   if (prepared.kind !== "prepared-presentation") return prepared;
   const finalization: PreparedMixedFinalization | undefined = prepared.requiresDetachedFinalization
     ? { token: beginPreparedPresentationFinalization(prepared) }
@@ -1257,6 +1251,7 @@ export function runPreparedIrPipelinePresentation(
       emitWatOutput: options.emitWat !== false,
       emitSourceMap: options.sourceMap === true,
       relocatableObject: false,
+      library,
     },
     finalization,
     wit,
@@ -1276,37 +1271,6 @@ export function runPreparedIrPipelinePresentation(
     startup: prepared.startup,
     artifacts,
     ...(finalization ? { finalization: finalization.receipt! } : {}),
-  };
-}
-
-/** Preserve produced artifact fields without inventing legacy route telemetry. */
-function preparedPipelineArtifacts(
-  result: CompileResult,
-): Extract<PreparedIrPipelinePresentationResult, { kind: "artifacts" }>["artifacts"] {
-  return {
-    binary: result.binary,
-    wat: result.wat,
-    dts: result.dts,
-    importsHelper: result.importsHelper,
-    success: result.success,
-    errors: result.errors,
-    stringPool: result.stringPool,
-    sourceMap: result.sourceMap,
-    imports: result.imports,
-    runtimeRecGroupFingerprint: result.runtimeRecGroupFingerprint,
-    targetProfile: result.targetProfile,
-    hostImportInventory: result.hostImportInventory,
-    hostImportSummary: result.hostImportSummary,
-    capabilityRequirements: result.capabilityRequirements,
-    capabilityProviderDiagnostics: result.capabilityProviderDiagnostics,
-    cHeader: result.cHeader,
-    wit: result.wit,
-    hasMain: result.hasMain,
-    hasTopLevelStatements: result.hasTopLevelStatements,
-    exportSignatures: result.exportSignatures,
-    exportBoundaryPolicies: result.exportBoundaryPolicies,
-    adapterManifest: result.adapterManifest,
-    explanation: result.explanation,
   };
 }
 
@@ -1334,12 +1298,22 @@ function finalizePipelineModule(
     emitSourceMap: boolean;
     /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
     relocatableObject: boolean;
+    /** (#8635) The library the module is on top of. Its own module is finished, so the last rewriting is left out. */
+    library?: CompiledLibrary;
   },
   finalization?: PreparedMixedFinalization,
   wit?: PreparedWitFinalization,
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
-  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject } = output;
+  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject, library } = output;
+  const fail = (message: string): CompileResult => {
+    pushSourceAnchoredDiagnostic(errors, diagnosticAnchor, message, "error");
+    return failResult(errors, telemetry);
+  };
+  if (options.environment === "wasi" && targetProfile.target !== "wasi" && !input.preparedStartup)
+    return fail(
+      'Compile option environment: "wasi" needs the IR pipeline (#8920); the ordinary one has target: "wasi"',
+    );
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
@@ -1359,17 +1333,31 @@ function finalizePipelineModule(
     try {
       stampAllocationOwners(mod, options.standaloneAllocationOwnerExport);
     } catch (error) {
-      pushSourceAnchoredDiagnostic(
-        errors,
-        diagnosticAnchor,
-        `Allocation provenance: ${error instanceof Error ? error.message : String(error)}`,
-        "error",
-      );
-      return failResult(errors, telemetry);
+      return fail(`Allocation provenance: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   widenNonDefaultableTypes(mod);
   if (finalization) finalization.receipt = completePreparedPresentationFinalization(finalization.token);
+
+  const emitFailed = (e: unknown): CompileResult => {
+    if (isWasmException(e)) throw e;
+    return fail(`Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  };
+  /** What is encoded, with its imports: a Prepared module in the form of its backend and environment. */
+  let encodingModule = mod;
+  let startedWhileCompiling = false;
+  try {
+    if (input.preparedStartup)
+      ({ module: encodingModule, started: startedWhileCompiling } = lowerPreparedProgram(
+        mod,
+        targetProfile,
+        options,
+        relocatableObject,
+        library !== undefined,
+      ));
+  } catch (e) {
+    return emitFailed(e);
+  }
 
   // #4401/#6979 — The native semantic regime is the only ECMAScript
   // implementation, so no WasmGC profile publishes a module that recovered a
@@ -1379,20 +1367,21 @@ function finalizePipelineModule(
   // valid imports; everything else classifies `unknown` and is rejected here,
   // before binary/WAT/helper emission, so an unsupported construct is a compile
   // diagnostic rather than a module that depends on a retired runtime path.
-  const imports = buildImportManifest(mod);
-  const hostImportInventory = buildHostImportInventory(mod, imports, input.codegenOptions.link, targetEnvironment);
+  const imports = buildImportManifest(encodingModule);
+  const hostImportInventory = buildHostImportInventory(
+    encodingModule,
+    imports,
+    input.codegenOptions.link,
+    targetEnvironment,
+  );
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
       const details = forbidden.map((entry) => `${entry.module}::${entry.name} (${entry.reason})`).join(", ");
-      pushSourceAnchoredDiagnostic(
-        errors,
-        diagnosticAnchor,
+      return fail(
         `The host-semantic implementation was removed (#6979); this module would need retired host imports: ` +
           `${details}. The construct has no native lowering yet — a native regime gap belongs to #5385.`,
-        "error",
       );
-      return failResult(errors, telemetry);
     }
   }
 
@@ -1400,11 +1389,11 @@ function finalizePipelineModule(
   let preparedCapabilities: ReturnType<typeof buildCapabilityRequirements> | undefined;
   if (wit) {
     const view = preparedPresentationWitView(wit.presentation, emitted);
-    preparedCapabilities = buildCapabilityRequirements(mod, hostImportInventory, targetEnvironment);
+    preparedCapabilities = buildCapabilityRequirements(encodingModule, hostImportInventory, targetEnvironment);
     const rendered = renderPreparedWit(view, {
       ...(typeof options.wit === "object" ? options.wit : {}),
-      imports: mod.imports,
-      types: mod.types,
+      imports: encodingModule.imports,
+      types: encodingModule.types,
       capabilities: preparedCapabilities,
     });
     if (rendered.kind === "unsupported") {
@@ -1416,29 +1405,22 @@ function finalizePipelineModule(
 
   // Step 3: Emit binary (with source map collection if enabled).
   let binary: Uint8Array;
-  let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
-    if (relocatableObject) {
+    if (library) {
+      binary = profilePhase("emit-binary", () => emitOnLibrary(encodingModule, library));
+    } else if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
       sourceMapJson = JSON.stringify(sourceMap);
-      binary = appendSourceMapUrl(emitResult.binary, options.sourceMapUrl ?? "module.wasm.map");
+      binary = appendSourceMapUrl(emitResult.binary, sourceMapUrl(options));
     } else {
       binary = profilePhase("emit-binary", () => emitBinary(encodingModule));
     }
   } catch (e) {
-    if (isWasmException(e)) throw e;
-    pushSourceAnchoredDiagnostic(
-      errors,
-      diagnosticAnchor,
-      `Binary emit error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
-      "error",
-    );
-    return failResult(errors, telemetry);
+    return emitFailed(e);
   }
 
   // #2527 — retain a link-time proof for the frozen GC type ABI. This check
@@ -1450,22 +1432,10 @@ function finalizePipelineModule(
     runtimeRecGroupFingerprint = getRuntimeRecGroupFingerprint(mod);
     const drift = runtimeRecGroupDrift(binary, runtimeRecGroupFingerprint);
     if (drift) {
-      pushSourceAnchoredDiagnostic(
-        errors,
-        diagnosticAnchor,
-        `emitted WebAssembly does not contain the canonical runtime rec-group — ${drift}`,
-        "error",
-      );
-      return failResult(errors, telemetry);
+      return fail(`emitted WebAssembly does not contain the canonical runtime rec-group — ${drift}`);
     }
   } catch (e) {
-    pushSourceAnchoredDiagnostic(
-      errors,
-      diagnosticAnchor,
-      `runtime rec-group ABI verification failed: ${e instanceof Error ? e.message : String(e)}`,
-      "error",
-    );
-    return failResult(errors, telemetry);
+    return fail(`runtime rec-group ABI verification failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   // Step 3b: Optimize — applied by the async entry adapters via applyOptimize,
@@ -1496,7 +1466,7 @@ function finalizePipelineModule(
 
   const hostImportSummary = summarizeHostImportInventory(hostImportInventory);
   const capabilityRequirements =
-    preparedCapabilities ?? buildCapabilityRequirements(mod, hostImportInventory, targetEnvironment);
+    preparedCapabilities ?? buildCapabilityRequirements(encodingModule, hostImportInventory, targetEnvironment);
   const capabilityProviderDiagnostics = validatePlatformCapabilityRequirements(
     capabilityRequirements,
     targetEnvironment,
@@ -1516,8 +1486,8 @@ function finalizePipelineModule(
     const witOpts = typeof options.wit === "object" ? options.wit : undefined;
     witOutput = generateWit(entryAst, {
       ...witOpts,
-      imports: mod.imports,
-      types: mod.types,
+      imports: encodingModule.imports,
+      types: encodingModule.types,
       capabilities: capabilityRequirements,
     });
   }
@@ -1564,6 +1534,7 @@ function finalizePipelineModule(
     wit: witOutput,
     hasMain: mod.exports.some((e) => e.name === "main" && e.desc.kind === "func"),
     hasTopLevelStatements: input.preparedStartup?.hasTopLevelStatements ?? mod.hasTopLevelStatements === true,
+    startedWhileCompiling,
     exportSignatures: mod.exportSignatures,
     exportBoundaryPolicies,
     adapterManifest,
@@ -1659,11 +1630,6 @@ export async function compileSource(
   return applyOptimize(result, options);
 }
 
-/** Make Annex B HTML-like comments lexable before an explicit Script-goal compile. */
-function lexScriptSource(source: string, options: CompileOptions): string {
-  return options.inferModuleStrictArguments === false ? normalizeScriptHtmlLikeComments(source) : source;
-}
-
 /**
  * Synchronous compilation core (no Binaryen optimization).
  *
@@ -1724,9 +1690,8 @@ function compileSingleSource(
   // #1928 — each pre-parse rewrite returns a PositionMap (output → its input);
   // we compose them so diagnostics computed against `processedSource` can be
   // reported at the user's ORIGINAL line/column instead of the rewritten one.
-  const defineResult = options.define
-    ? applyDefineSubstitutionsWithMap(lexScriptSource(source, options), options.define)
-    : { source: lexScriptSource(source, options), positionMap: PositionMap.identity() };
+  const lexed = lexScriptSource(source, options);
+  const defineResult = applyDefineSubstitutionsWithMap(lexed.source, options.define ?? {});
   // #6836 — `for (let; ;)` / `for ([x = 'x' in o] of …)` heads TypeScript misparses.
   const forHeadResult = normalizeForHeadParserCompat(defineResult.source, {
     scriptGoal: options.inferModuleStrictArguments === false,
@@ -1763,13 +1728,14 @@ function compileSingleSource(
   const { rawWasi: wasiRawImports, memAccessors: wasiMemAccessors } = detectRawWasiImports(cjsRewritten);
   const preprocessed = preprocessImports(cjsRewritten2, { wasi: targetProfile.target === "wasi" });
   let processedSource = preprocessed.source;
-  // Compose imports → eval/super → CJS → preludes → for-head → define back to the original source.
+  // Compose imports → eval/super → CJS → preludes → for-head → define → script lexing back to the original source.
   const positionMap = preprocessed.positionMap
     .compose(evalResult.positionMap)
     .compose(cjsResult.positionMap)
     .compose(preludes.positionMap)
     .compose(forHeadResult.positionMap)
-    .compose(defineResult.positionMap);
+    .compose(defineResult.positionMap)
+    .compose(lexed.positionMap);
 
   // Step 1: Parse and type-check
   let isJsMode = options.allowJs === true || (options.fileName?.endsWith(".js") ?? false);
@@ -2007,11 +1973,9 @@ export async function compileMultiSource(
     Object.fromEntries(Object.entries(definedFiles).map(([k, v]) => [k, rewriteCjsRequire(v)])),
   );
   const multiTargetProfile = resolveCompileTargetProfile(options);
-  // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
-  const printingFiles = printsObjects ? applyConsolePreludeToFiles(listFormatFiles) : listFormatFiles;
+  const preludedFiles = applySourcePreludesToFiles(multiTargetProfile, rewrittenFiles, printsObjects);
   const processedFiles = profilePhase("ground-call-fold", () =>
-    foldGroundCallsInMulti(printingFiles, entryFile, options.optimize),
+    foldGroundCallsInMulti(preludedFiles, entryFile, options.optimize),
   );
   profileCount("input-files", Object.keys(processedFiles).length);
 

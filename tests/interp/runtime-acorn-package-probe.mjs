@@ -10,6 +10,7 @@
 // Test262 runner), so the artifact this probe validates and the artifact the
 // runner links are one and the same — they cannot drift.
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync } from "node:fs";
 
 import { compile } from "../../src/index.ts";

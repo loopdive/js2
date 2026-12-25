@@ -3,11 +3,10 @@
  * (#8070) %TypedArray.prototype%'s methods by the callee's identity (§23.2.3), beside the constructors
  * (`dynamic-typed-array.ts`): ValidateTypedArray of the receiver, the TypeError for any other `this`, then the
  * method's algorithm. Where the specification defines one as Array.prototype's with [[ArrayLength]] for the length,
- * it is Array.prototype's own over {@link typedArrayElements}; a method the realm does not model yet is the run-time
- * abort, after the validation.
+ * it is Array.prototype's own over {@link typedArrayElements}.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { ITERATION_KINDS, type TypedArrayMethod } from "./builtin-prototype-keys.js";
+import type { TypedArrayMethod } from "./builtin-prototype-keys.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
@@ -24,12 +23,19 @@ import {
 } from "./dynamic-array-like.js";
 import { arrayReduce } from "./dynamic-array-reduce.js";
 import { reverseOf } from "./dynamic-array-reverse.js";
-import { typedArraySort } from "./dynamic-array-sort.js";
+import { typedArraySort, typedArrayToSorted } from "./dynamic-array-sort.js";
 import { DOWN, indexLoop, UP } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { elementConversion } from "./dynamic-typed-array-content.js";
-import { typedArrayFilter, typedArrayMap, typedArraySlice, typedArraySubarray } from "./dynamic-typed-array-copies.js";
+import {
+  typedArrayFilter,
+  typedArrayMap,
+  typedArraySlice,
+  typedArraySubarray,
+  typedArrayToReversed,
+  typedArrayWith,
+} from "./dynamic-typed-array-copies.js";
 import { typedArrayCopyWithin, typedArraySet } from "./dynamic-typed-array-set.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { carried } from "./dynamic-value-types.js";
@@ -72,46 +78,43 @@ const validated = checked(validateTypedArray);
 /** (#8168) `set` and `subarray` test the bounds only after converting their arguments (§23.2.3.26, §23.2.3.30). */
 const required = checked(requireTypedArray);
 
-const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
-  ["at", arrayAt(typedArrayElements)],
-  ["copyWithin", validated("copyWithin", typedArrayCopyWithin)],
-  ["every", arrayCallback("every", typedArrayElements)],
-  ["fill", validated("fill", fill)],
-  ["filter", callbackMethod("filter", typedArrayFilter, typedArrayElements)],
-  ["find", arrayCallback("find", typedArrayElements)],
-  ["findIndex", arrayCallback("findIndex", typedArrayElements)],
-  ["findLast", arrayCallback("findLast", typedArrayElements)],
-  ["findLastIndex", arrayCallback("findLastIndex", typedArrayElements)],
-  ["forEach", arrayCallback("forEach", typedArrayElements)],
-  ["includes", arrayIncludes(typedArrayElements)],
-  ["indexOf", arrayIndexOf(typedArrayElements)],
-  ["join", arrayJoin(typedArrayElements)],
-  ["lastIndexOf", arrayLastIndexOf(typedArrayElements)],
-  ["map", callbackMethod("map", typedArrayMap, typedArrayElements)],
-  ["reduce", arrayReduce("reduce", UP)(typedArrayElements)],
-  ["reduceRight", arrayReduce("reduceRight", DOWN)(typedArrayElements)],
-  ["reverse", reverseOf(typedArrayElements)],
-  ["set", required("set", typedArraySet)],
-  ["slice", validated("slice", typedArraySlice)],
-  ["some", arrayCallback("some", typedArrayElements)],
-  ["sort", typedArraySort(typedArrayElements)],
-  ["subarray", required("subarray", typedArraySubarray)],
-  ["toLocaleString", elementsToLocaleString(typedArrayElements)],
-  ...ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
-    kind,
-    arrayIteratorMethod(kind, typedArrayElements),
-  ]),
-]);
+const ALGORITHMS: Readonly<Record<TypedArrayMethod, Algorithm>> = {
+  at: arrayAt(typedArrayElements),
+  copyWithin: validated("copyWithin", typedArrayCopyWithin),
+  every: arrayCallback("every", typedArrayElements),
+  fill: validated("fill", fill),
+  filter: callbackMethod("filter", typedArrayFilter, typedArrayElements),
+  find: arrayCallback("find", typedArrayElements),
+  findIndex: arrayCallback("findIndex", typedArrayElements),
+  findLast: arrayCallback("findLast", typedArrayElements),
+  findLastIndex: arrayCallback("findLastIndex", typedArrayElements),
+  forEach: arrayCallback("forEach", typedArrayElements),
+  includes: arrayIncludes(typedArrayElements),
+  indexOf: arrayIndexOf(typedArrayElements),
+  join: arrayJoin(typedArrayElements),
+  lastIndexOf: arrayLastIndexOf(typedArrayElements),
+  map: callbackMethod("map", typedArrayMap, typedArrayElements),
+  reduce: arrayReduce("reduce", UP)(typedArrayElements),
+  reduceRight: arrayReduce("reduceRight", DOWN)(typedArrayElements),
+  reverse: reverseOf(typedArrayElements),
+  set: required("set", typedArraySet),
+  slice: validated("slice", typedArraySlice),
+  some: arrayCallback("some", typedArrayElements),
+  sort: typedArraySort(typedArrayElements),
+  subarray: required("subarray", typedArraySubarray),
+  toLocaleString: elementsToLocaleString(typedArrayElements),
+  toReversed: typedArrayToReversed,
+  toSorted: typedArrayToSorted,
+  with: validated("with", typedArrayWith),
+  keys: arrayIteratorMethod("keys", typedArrayElements),
+  values: arrayIteratorMethod("values", typedArrayElements),
+  entries: arrayIteratorMethod("entries", typedArrayElements),
+};
 
 /** The %TypedArray.prototype% method `name` called on the receiver of `call`, into the carrier `result`. */
-export function typedArrayMethod(
+export const typedArrayMethod = (
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   name: TypedArrayMethod,
   result: IrValueId,
-): IrInstr[] {
-  const algorithm = ALGORITHMS.get(name);
-  if (algorithm) return algorithm(b, call, result);
-  const unmodelled: Arm = (r) => b.abort(call.instr, `%TypedArray%.prototype.${name} on a TypedArray`, r);
-  return validateTypedArray(b, call, name, unmodelled, result);
-}
+): IrInstr[] => ALGORITHMS[name](b, call, result);

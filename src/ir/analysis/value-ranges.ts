@@ -19,6 +19,7 @@ import {
   type IrInstrBinary,
   type IrInstrBufferGet,
   type IrInstrGlobalGet,
+  type IrInstrIf,
   type IrValueId,
 } from "../core/nodes.js";
 import { I32_MAX, lastCounterValue } from "./counter-bounds.js";
@@ -97,6 +98,7 @@ export class IntegerRanges {
       reaching: this.reaching,
       rangeOf: (value) => this.rangeOf(value),
       rangeOfDef: (def) => this.arriving(def) ?? undefined,
+      answersOf: (branch) => this.answersOf(branch),
     };
     for (let round = 0; round < NARROWING_ROUNDS && this.runRound(new LoopGrowth(known)); round++);
   }
@@ -110,6 +112,12 @@ export class IntegerRanges {
   constantOf(value: IrValueId): number | undefined {
     const range = this.rangeOf(value);
     return range && range.min === range.max ? range.min : undefined;
+  }
+
+  /** The values that a branch can answer. */
+  private answersOf({ cond, thenValue, elseValue }: IrInstrIf): readonly IrValueId[] {
+    const taken = [elseValue, thenValue][this.constantOf(cond) ?? -1];
+    return taken === undefined ? [thenValue, elseValue] : [taken];
   }
 
   /** Adds `def` and the places in front of it. A recursion would use up the stack in a long function. */
@@ -201,12 +209,8 @@ export class IntegerRanges {
           ) ?? null
         );
       }
-      case "if": {
-        const taken = [def.elseValue, def.thenValue][this.constantOf(def.cond) ?? -1];
-        return taken === undefined
-          ? unionOfFound([this.found(def.thenValue), this.found(def.elseValue)])
-          : this.found(taken);
-      }
+      case "if":
+        return unionOfFound(this.answersOf(def).map((answer) => this.found(answer)));
       case "select":
         return unionOfFound([this.found(def.whenTrue), this.found(def.whenFalse)]);
       case "slot.read":

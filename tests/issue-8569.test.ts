@@ -146,25 +146,21 @@ describe("#8569 top-level bindings of an importing module", { timeout: 240_000 }
     await typedModulesAnswer({ "types.ts": TYPES, "barrel.ts": barrel, "entry.ts": entry }, "1");
   });
 
-  it("refuses the bindings of a module on a cycle, and of a module reached from one", async () => {
-    const ring = `import { back } from "./entry.mjs"; import { d } from "./dep.mjs"; back(d());
-      export function a() { return 1; }`;
-    expect(
-      await modulesRefusal({
-        "a.mjs": ring,
-        "dep.mjs": `import { one } from "./one.mjs"; export function d() { return one(); }`,
-        "one.mjs": `export function one() { return 1; }`,
-        "entry.mjs": `import { a } from "./a.mjs"; export function back(x) { return typeof o + x; }
-          var o = { x: a() };`,
-      }),
-    ).toContain("module binding o has no exact typed storage: not-direct");
-    expect(
-      await modulesRefusal({
-        "a.mjs": ring,
-        "dep.mjs": `import { one } from "./one.mjs"; var o = { x: one() }; export function d() { return o.x; }`,
-        "one.mjs": `export function one() { return 1; }`,
-        "entry.mjs": `import { a } from "./a.mjs"; export function back(x) { return x; } a();`,
-      }),
-    ).toContain("module binding o has no exact typed storage: not-direct");
+  it("answers for the bindings of a module on a cycle, and of a module reached from one", async () => {
+    const ring = `import { back } from "./entry.mjs"; import { d } from "./dep.mjs"; export const seen = name(() => back(d()));
+      ${NAME} export function a() { return 1; }`;
+    await modulesAgreeWithNode({
+      "a.mjs": ring,
+      "dep.mjs": `import { one } from "./one.mjs"; export function d() { return one(); }`,
+      "one.mjs": `export function one() { return 1; }`,
+      "entry.mjs": `import { a, seen } from "./a.mjs"; export function back(x) { return typeof o + x; }
+        var o = { x: a() }; var out = seen + back(2);`,
+    });
+    await modulesAgreeWithNode({
+      "a.mjs": ring,
+      "dep.mjs": `import { one } from "./one.mjs"; var o = { x: one() }; export function d() { return o.x; }`,
+      "one.mjs": `export function one() { return 1; }`,
+      "entry.mjs": `import { a, seen } from "./a.mjs"; export function back(x) { return x; } var out = String(seen + a());`,
+    });
   });
 });

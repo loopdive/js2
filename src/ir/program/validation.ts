@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { isLiftedBodyRole } from "../../shared/contracts/identity-values.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
@@ -77,12 +78,12 @@ function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>):
   );
 }
 
-/** (#8679) Built-ins a source's global object cannot store or (#8213) leave out, or a bare read of one it does not store. */
+/** (#8679) Built-ins a source's global object cannot store, (#8213) leave out or (#9347) pin, or a bare read of one it does not store. */
 const invalidGlobalNames = ({
-  globalNames: { stored, live, unseeded } = { stored: [], live: [], unseeded: [] },
+  globalNames: { stored, live, unseeded, pinned } = { stored: [], live: [], unseeded: [], pinned: [] },
 }: IrModuleInitPlan): boolean =>
-  new Set([...stored, ...unseeded]).size !== stored.length + unseeded.length ||
-  !unseeded.every((name) => GLOBAL_FUNCTION_IDS.has(name)) ||
+  new Set([...stored, ...unseeded, ...pinned]).size !== stored.length + unseeded.length + pinned.length ||
+  ![...unseeded, ...pinned].every((name) => GLOBAL_FUNCTION_IDS.has(name)) ||
   live.some((name) => !stored.includes(name)) ||
   !stored.every((name) => HELD_GLOBALS.has(name));
 
@@ -660,7 +661,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
     if (
       binding.declarationOrdinal !== index ||
       span.start < end ||
-      !["var", "let", "const", "block-function"].includes(binding.declarationKind) ||
+      !["var", "let", "const"].includes(binding.declarationKind) ||
       binding.mutable !== (binding.declarationKind !== "const") ||
       binding.initialization !== (lexical ? "tdz" : "undefined-at-instantiation") ||
       binding.names.length !== 1 ||
@@ -1028,7 +1029,7 @@ function assertSourceMapDerivedSources(input: SourceMapInput): SourceMapDonorJoi
     const record = derived[0]!;
     const donor = originals[0]!;
     if (
-      record.role !== "lifted-closure" ||
+      !isLiftedBodyRole(record.role) ||
       !["arrow-function", "function-expression", "object-method", "object-getter", "object-setter"].includes(
         donor.kind,
       ) ||

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { classDefinitionParts, definitionParts } from "./class-syntax.js";
 import { ts } from "../ts-api.js";
 
 /**
@@ -19,9 +20,9 @@ export function isReceiverBindingFunction(node: ts.Node): node is ts.FunctionLik
   );
 }
 
-/** A direct `eval(…)` call (§13.3.6.1): the callee is the identifier `eval`, parentheses aside. */
+/** A direct `eval(…)` call (§13.3.6.1): the callee is the identifier `eval`, parentheses aside, and no `?.` follows. */
 export function isDirectEvalCall(node: ts.Node): node is ts.CallExpression {
-  if (!ts.isCallExpression(node)) return false;
+  if (!ts.isCallExpression(node) || node.questionDotToken) return false;
   let callee: ts.Expression = node.expression;
   while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
   return ts.isIdentifier(callee) && callee.text === "eval";
@@ -64,16 +65,9 @@ function forEachOwnThis<T>(node: ts.Node, visit: (use: ts.Expression) => T | und
   return forEachOwnScopeUse([node], isThisUse, visit);
 }
 
-/**
- * (#7713) The parts of a function or class its enclosing code evaluates, with the enclosing `this`: a method's or
- * accessor's computed name (§13.2.5.4), and a class's heritage clause and its members' computed names (§15.7.14).
- */
-function enclosingScopeParts(node: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration): readonly ts.Node[] {
-  const computedName = (member: ts.ClassElement | ts.FunctionLikeDeclaration): readonly ts.Node[] =>
-    member.name !== undefined && ts.isComputedPropertyName(member.name) ? [member.name] : [];
-  if (!ts.isClassLike(node)) return computedName(node);
-  return [...(node.heritageClauses ?? []), ...node.members.flatMap(computedName)];
-}
+/** (#7713) The parts of a function or class its enclosing code evaluates, with the enclosing `this`. */
+const enclosingScopeParts = (node: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration): readonly ts.Node[] =>
+  ts.isClassLike(node) ? classDefinitionParts(node) : definitionParts(node);
 
 /**
  * The inverse of {@link forEachOwnScopeUse}: the function, class (for a field's or a static block's code) or source file
@@ -128,10 +122,10 @@ export function bodyReferencesOwnThis(node: ts.Node): boolean {
 
 /**
  * (#7363 A4) The declaration's own `this`, in a parameter initializer or the body, or (#7713) a script's own, can leave
- * it as a value. A use stays inside only as the left operand of `instanceof`, or as the object of a static property
- * access whose name is not in `globalAliases` (`this.globalThis` is the object again) that is read or written, never
- * invoked: not the callee of a call, `new` or tagged template (`this.valueOf()` returns the receiver; `this.m()` hands
- * it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`,
+ * it as a value. A use stays inside only as the left operand of `instanceof`, the right one of `in`,
+ * or as the object of a static property access whose name is not in `globalAliases` (`this.globalThis` is the object
+ * again) that is read or written, never invoked: not the callee of a call, `new` or tagged template (`this.valueOf()`
+ * returns the receiver; `this.m()` hands it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`,
  * unless its text never runs (#8134) or its verified source cannot read the caller receiver (#8239).
  */
 export function ownThisEscapes(
@@ -165,16 +159,15 @@ export function scriptThisEscapes(source: ts.SourceFile, globalAliases: Readonly
 }
 
 export function receiverValueEscapes(use: ts.Expression, globalAliases: ReadonlySet<string>): boolean {
-  return !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
+  return !(isTestedObject(use) || isStaticMemberObject(use, globalAliases));
 }
 
-function isInstanceOfOperand(use: ts.Expression): boolean {
-  const parent = use.parent;
-  return (
-    ts.isBinaryExpression(parent) &&
-    parent.left === use &&
-    parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword
-  );
+/** The object `instanceof` or `in` tests, which neither hands on. */
+function isTestedObject(use: ts.Expression): boolean {
+  const { parent } = use;
+  if (!ts.isBinaryExpression(parent)) return false;
+  const operator = parent.operatorToken.kind;
+  return parent.left === use ? operator === ts.SyntaxKind.InstanceOfKeyword : operator === ts.SyntaxKind.InKeyword;
 }
 
 function isStaticMemberObject(use: ts.Expression, globalAliases: ReadonlySet<string>): boolean {

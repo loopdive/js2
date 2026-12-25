@@ -270,22 +270,12 @@ runs(
   "function f(n) { if (n) { k; } let k = 1; return k; } if (f(0) !== 1) throw 1;",
 );
 
-it.each([
-  "function f(): number { let k: number = 1; function inc(): number { k++; return k; } inc(); return k; }",
-  "function f(x: number): number { function g(): number { x++; return x; } let s: number = 0; { let x: number = 9; x++; s = g() + x; } return s; }",
-  "function f(x: number): number { let k: number = x; function h() { return k; } function g(): number { k = 5; return 1; } h(); g(); return 1; }",
-])(
-  "an annotated function that writes a captured binding refuses the function around it, not the program: %s",
-  async (source) => {
-    const options = { ...runnerOptions(), fileName: "test.ts" };
-    const result = await compileAfterRpc(`${source} if (1 + 1 !== 2) throw 1;`, options);
-    expect(result.success, result.errors.map(({ message }) => message).join()).toBe(true);
-    expect((requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail)).toEqual([
-      expect.stringContaining("an annotated nested function shares the written"),
-    ]);
-    expect(() => instantiatePreparedArtifact(result).instance.exports.__module_init()).not.toThrow();
-  },
-  SLOW,
+// (#9018) Their types are hints.
+runs(
+  "an annotated function writes a captured binding: %s",
+  "function f(): number { let k: number = 1; function inc(): number { k++; return k; } inc(); return k; } if (f() !== 2) throw 1;",
+  "function f(x: number): number { function g(): number { x++; return x; } let s: number = 0; { let x: number = 9; x++; s = g() + x; } return s; } if (f(1) !== 12) throw 1;",
+  "function f(x: number): number { let k: number = x; function h() { return k; } function g(): number { k = 5; return 1; } h(); g(); return k; } if (f(1) !== 5) throw 1;",
 );
 
 // Printing goes through closures, and test262's harness holds some: these programs hold none.

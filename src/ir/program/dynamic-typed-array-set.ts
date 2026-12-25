@@ -17,6 +17,7 @@ import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { copyElements, copyThroughClone, whereAny } from "./dynamic-typed-array-elements.js";
 import { moveWithin } from "./dynamic-typed-array-resize.js";
 import type { Arm } from "./dynamic-value-chains.js";
+import { isOrdinaryObject, toObjectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /**
@@ -48,24 +49,35 @@ export const typedArraySet =
           b.branch(past, outOfBounds, copied, s, CARRIER),
         ];
       };
-    const fromObject = (object: IrValueId): Arm =>
-      branded(
-        b,
-        object,
-        REALM_BRAND.typedArray,
-        fitting(
-          (length) => [
-            ...requireInBounds(b, object),
-            ...requireSameContentType(b, receiver, object),
-            arrayLength(object, length),
-          ],
-          (count) => copyThroughClone(b, instr, "set index", object, [zero, count], receiver, at),
-        ),
-        fitting(
-          (length) => lengthOfArrayLike(b, instr, object, length).instrs,
-          (count) => copyElements(b, instr, "set index", object, [zero, count], receiver, at),
-        ),
+    const fromTypedArray = (object: IrValueId): Arm =>
+      fitting(
+        (length) => [
+          ...requireInBounds(b, object),
+          ...requireSameContentType(b, receiver, object),
+          arrayLength(object, length),
+        ],
+        (count) => copyThroughClone(b, instr, "set index", object, [zero, count], receiver, at),
       );
+    const fromArrayLike = (object: IrValueId): Arm =>
+      fitting(
+        (length) => lengthOfArrayLike(b, instr, object, length).instrs,
+        (count) => copyElements(b, instr, "set index", object, [zero, count], receiver, at),
+      );
+    // (#9028) Only an ordinary object carries a brand: a function and a proxy, one of a TypedArray too, are array-likes.
+    const fromObject = (object: IrValueId, kinds: readonly CarrierKind[]): Arm => {
+      const ordinary = branded(b, object, REALM_BRAND.typedArray, fromTypedArray(object), fromArrayLike(object));
+      return (s) =>
+        b.answeringProxies.splitKinds(
+          instr,
+          object,
+          isOrdinaryObject,
+          ordinary,
+          () => fromArrayLike(object),
+          s,
+          CARRIER,
+          kinds,
+        );
+    };
     const fromSource: Arm = (s) => {
       if (source === undefined) return typeErrorAnswer(b, instr, TO_OBJECT, s);
       const object = b.fresh();
@@ -75,7 +87,7 @@ export const typedArraySet =
         // Before the source's `length`, whose getter may resize or detach the receiver's buffer (§23.2.3.26.2 step 3).
         arrayLength(receiver, targetLength),
         ...arrayLikeObject(b, instr, source, kinds, "%TypedArray%.prototype.set source", undefined, object),
-        ...fromObject(object)(s),
+        ...fromObject(object, toObjectKinds(kinds))(s),
       ];
     };
     // ToIntegerOrInfinity, not ToIndex: an offset past 2^53 - 1 is the RangeError only after the source's length is read.

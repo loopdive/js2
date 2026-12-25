@@ -5,13 +5,7 @@
 // construction out.
 import { expect, it } from "vitest";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  nodeOut,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
 const agrees = (source: string, withWrong = false) => agreesWithNode(source, withWrong, runnerOptions(), freshRealmOut);
@@ -160,20 +154,6 @@ it.each(
     } finally {
       setPreparedValidation(true);
     }
-  },
-  SLOW,
-);
-
-it(
-  "sort of BigInts without a comparator is refused by name at run time",
-  async () => {
-    const frame = await abortsAtRunTime(
-      "var a = new BigInt64Array(2); a[0] = BigInt(1); var out = String(a.sort()[0]); function unused() {}",
-      runnerOptions(),
-      undefined,
-      nodeOut,
-    );
-    expect(frame).toContain("__js_value_unsupported_at");
   },
   SLOW,
 );

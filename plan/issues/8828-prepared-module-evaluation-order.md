@@ -52,7 +52,7 @@ reached from a cycle and an entry on a cycle all differed, 10 of 10.
   in evaluation order there, so the checks above stay as they are, and a separate startup order is not needed. The
   ordinary pipeline does not set it and keeps its ids. `sourceDependencies` returns the requests in source order and the
   canonical order sorts them where it needs to.
-- **Requests.** `src/ir/modules/module-requests.ts`, new, is the one answer, for the order and for the import graph of
+- **Requests.** `src/shared/module-requests.ts`, new, is the one answer, for the order and for the import graph of
   `ModuleExports`. In a JavaScript file every `import` and `export … from` requests its module. In a TypeScript file the
   statements tsc emits by default do: a binding no code uses as a value is dropped, and a statement that loses its last
   binding with it (`import { B }` for a type, `import { type B }`, a default interface, a namespace used in types,

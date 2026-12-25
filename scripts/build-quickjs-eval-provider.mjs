@@ -35,6 +35,7 @@
 //                                                                verify only,
 //                                                                never build)
 
+import "./lib/direct-path.mjs";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";

@@ -14,11 +14,10 @@ import {
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { bindingWrites } from "../../shared/binding-write-index.js";
-import { isInitializerCode } from "../../shared/class-syntax.js";
-import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
+import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
+import { definitionParts, isInitializerCode } from "../../shared/class-syntax.js";
+import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import {
-  isStoringVarHeadList,
   isInWithBody,
   isVarDeclarationList,
   namesSimpleCatchParameter,
@@ -31,7 +30,7 @@ import {
   mappedArgumentNames,
   rebindsStableArguments,
 } from "../analysis/ast-scope.js";
-import { patternLeaves } from "../bindings/binding-pattern-plan.js";
+import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import type { InPlaceResolver } from "./in-place-callback.js";
@@ -39,23 +38,24 @@ import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-de
 import { isGlobalConstantVar } from "../modules/module-init-vars.js";
 import { sharesFunctionBinding } from "../modules/script-function-bindings.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
-import { areCaptures, sharedStorage } from "./shared-bindings.js";
+import { isRepeatedVarBinding } from "./function-local-var.js";
+import { areCaptures, mayBeWritten, sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
- * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
+ * The binding in `scope` that a `var` declarator or a leaf of its pattern writes where it stands: its function's var ({@link bodyVarBinding}), or
  * (#8299, B.3.5) the simple catch parameter of the same name around it, a slot no function body marks. Not for
  * `arguments`: its `var` names the function's arguments object, and that declaration keeps its refusal.
  */
 export function matchingVarBinding(
-  declaration: ts.VariableDeclaration,
+  declaration: ts.VariableDeclaration | BindingLeaf,
   scope: ReadonlyMap<string, ScopeBinding>,
 ): Extract<ScopeBinding, { kind: "local" | "slot" | "mappedParameter" }> | undefined {
-  const { name, parent } = declaration;
-  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
-    return undefined;
+  const { name } = declaration;
+  const list = bindingDeclarationList(declaration);
+  if (!ts.isIdentifier(name) || !list || !isVarDeclarationList(list)) return undefined;
   const binding = scope.get(name.text);
   return (
     bodyVarBinding(binding, enclosingFunctionBody(declaration)) ??
@@ -221,10 +221,10 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
 /**
  * The names `body` binds at entry besides its top-level function declarations: a `var` that a function inside the
  * body reads or writes (one cell per activation, wherever the function is created), or that code reaches outside the
- * statement declaring it or before its declaration (from-ast binds a declaration where it stands), and the var binding
- * of each Annex B function (B.3.3.1). A `for-in` or (#8115) `for-of` head, a pattern's leaves too, writes the hoisted
- * `var`, and (#8135) so does a `with` body's initializer, through the object Environment Records past which the
- * `var` is bound. Analysed once per body.
+ * statement declaring it or before its declaration (from-ast binds a declaration where it stands), or (#9101) whose
+ * name another declaration of the body has too, and the var binding of each Annex B function (B.3.3.1). A `for-in` or
+ * (#8115) `for-of` head, a pattern's leaves too, writes the hoisted `var`, and (#8135) so does a `with` body's
+ * initializer, through the object Environment Records past which the `var` is bound. Analysed once per body.
  */
 export function hoistedBodyNames(
   body: ts.Block,
@@ -281,6 +281,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
         (d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent) || isInWithBody(d),
       ) ||
       readByFunction.has(symbol) ||
+      declared.some((d) => isRepeatedVarBinding(d, symbol.name)) ||
       references.get(symbol)!.some((r) => declared.some((d) => outside(r, d)))
     )
       hoisted.add(symbol.name);
@@ -304,11 +305,10 @@ export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.Ty
   return hoisted.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
-/** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
+/** The names a `var` declarator of `body`'s function binds: its plain name, or the leaves of its pattern. */
 function bodyVarNames(node: ts.Node, body: ts.Block): readonly ts.Identifier[] {
   if (!isBodyVarDeclarator(node, body)) return [];
-  if (ts.isIdentifier(node.name)) return [node.name];
-  return isStoringVarHeadList(node.parent) ? [...patternLeaves(node.name)].map((leaf) => leaf.name) : [];
+  return ts.isIdentifier(node.name) ? [node.name] : [...patternLeaves(node.name)].map((leaf) => leaf.name);
 }
 
 /** A `var` declarator with a plain name whose function is `body`'s. */
@@ -349,73 +349,22 @@ function bindingContainer(declaration: ts.VariableDeclaration): ts.Node | undefi
 }
 
 /**
- * B.3.3.1: a function declaration in a block, a `case`/`default` clause or (B.3.4) an `if` arm of sloppy function code
- * also assigns a var binding of its name when it is evaluated, unless that `var` would be an early error (a
- * `let`/`const`/`class` or block function of the name in an enclosing scope, a `for` head or a destructuring catch
- * parameter; a plain catch parameter allows it, B.3.5) or the name is a parameter's.
+ * B.3.3.1: whether a block function of function code also assigns a var binding of its name when it is evaluated. Not
+ * for `arguments`, whose binding is the entry's own.
  */
 export function annexBApplies(declaration: ts.FunctionDeclaration): boolean {
   const body = enclosingFunctionBody(declaration);
-  const name = declaration.name?.text;
-  const { parent } = declaration;
-  if (
-    body === undefined ||
-    name === undefined ||
-    name === "arguments" ||
-    declaration.asteriskToken !== undefined ||
-    ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async ||
-    !(ts.isBlock(parent) || ts.isCaseClause(parent) || ts.isDefaultClause(parent) || ts.isIfStatement(parent)) ||
-    parent === body ||
-    isStrictContext(parent)
-  )
-    return false;
-  const parameters = (body.parent as ts.FunctionLikeDeclaration).parameters;
-  if (parameters.some((parameter) => bindsName(parameter.name, name))) return false;
-  for (let scope: ts.Node = parent; scope !== body.parent; scope = scope.parent)
-    if (lexicallyDeclares(scope, name, scope === blockFunctionScope(declaration), body)) return false;
-  return true;
+  return (
+    body !== undefined &&
+    declaration.name?.text !== "arguments" &&
+    annexBBlockFunctions(body.parent).some((entry) => entry.declaration === declaration && entry.writesVar)
+  );
 }
 
 /** The node whose entry binds a block function: its block, `if` arm, or the case block of its clause. */
 export function blockFunctionScope(declaration: ts.FunctionDeclaration): ts.Node {
   const { parent } = declaration;
   return ts.isCaseClause(parent) || ts.isDefaultClause(parent) ? parent.parent : parent;
-}
-
-/**
- * Whether `scope` binds `name` lexically. A block function of the name is lexical in an enclosing block, not in the
- * declaration's own one (B.3.3.4 lets sloppy blocks repeat a function); the function body's own functions are vars.
- */
-function lexicallyDeclares(scope: ts.Node, name: string, own: boolean, body: ts.Node): boolean {
-  if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
-    const head = scope.initializer;
-    return head !== undefined && ts.isVariableDeclarationList(head) && !isVarDeclarationList(head) && binds(head, name);
-  }
-  if (ts.isCatchClause(scope)) {
-    const parameter = scope.variableDeclaration?.name;
-    return parameter !== undefined && !ts.isIdentifier(parameter) && bindsName(parameter, name);
-  }
-  const statements = ts.isBlock(scope)
-    ? scope.statements
-    : ts.isCaseBlock(scope)
-      ? scope.clauses.flatMap((clause) => [...clause.statements])
-      : [];
-  return statements.some(
-    (statement) =>
-      (ts.isVariableStatement(statement) &&
-        !isVarDeclarationList(statement.declarationList) &&
-        binds(statement.declarationList, name)) ||
-      (ts.isClassDeclaration(statement) && statement.name?.text === name) ||
-      (ts.isFunctionDeclaration(statement) && statement.name?.text === name && !own && scope !== body),
-  );
-}
-
-function binds(list: ts.VariableDeclarationList, name: string): boolean {
-  return list.declarations.some((declaration) => bindsName(declaration.name, name));
-}
-
-function bindsName(binding: ts.BindingName, name: string): boolean {
-  return [...collectPatternBindingNames(binding)].includes(name);
 }
 
 /**
@@ -445,6 +394,9 @@ export function functionMutations(
         if (index < fn.parameters.length) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
     }
   }
+  // Without a checker every inner binding of the name counts.
+  const written = (parameter: ts.ParameterDeclaration): boolean =>
+    !options.checker || mayBeWritten(parameter, options.checker);
   const hoistedBody = onPreparedDynamicLane(options.resolver) && options.constructorInitClassShape === undefined;
   // A formal a sloppy arguments object maps lives in its cell (`entryArgumentsObject`), not in a slot.
   const objectMapped = options.unselected && options.functionCodeStrict === false && mappedArgumentNames(fn);
@@ -452,18 +404,11 @@ export function functionMutations(
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
       if (objectMapped && objectMapped.has(name)) return false;
-      if (!mapped.has(name) && !(mutatedLets.has(name) && mayBeWritten(parameter, options.checker))) return false;
+      if (!mapped.has(name) && !(mutatedLets.has(name) && written(parameter))) return false;
       const inCell = mapped.has(name) || hoistedBody;
       return !inCell || !options.checker || sharedStorage(parameter, options.checker, options.resolver) === undefined;
     },
   };
-}
-
-/** Whether a write reaches `parameter` itself, not an inner declaration of its name. */
-function mayBeWritten(parameter: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): boolean {
-  const symbol = checker?.getSymbolAtLocation(parameter.name);
-  if (!checker || symbol?.declarations?.length !== 1 || hasDynamicScope(parameter.parent)) return true;
-  return bindingWrites(checker, [parameter.getSourceFile()], symbol).length > 0;
 }
 
 /**
@@ -495,7 +440,7 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
  * that gives a formal a value.
  */
 export function collectMutatedLetNames(
-  body: ts.ConciseBody | undefined,
+  body: ts.Node | undefined,
   prepared = false,
   resolver?: InPlaceResolver,
   parameters: readonly ts.ParameterDeclaration[] = [],
@@ -509,8 +454,8 @@ export function collectMutatedLetNames(
       if (!resolver?.numberVectors?.isInPlace(node)) return;
     // (#8329) A class's constructor and accessors are closures as its methods are.
     if (ts.isMethodDeclaration(node) || (prepared && ts.isClassElement(node) && ts.isFunctionLike(node))) {
-      // (#8489) A computed key runs in this scope.
-      if (prepared && node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      // (#8489) A computed key runs in this scope, (#9161) and so does a decorator.
+      if (prepared) definitionParts(node).forEach(visit);
       return;
     }
     // (#8336) So is the code of an initializer.

@@ -87,6 +87,7 @@
 //
 // Budget: ~90 s per data point. This is deliberately NOT a vitest test.
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 

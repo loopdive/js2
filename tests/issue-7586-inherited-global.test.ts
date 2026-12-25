@@ -3,7 +3,7 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { ts } from "../src/ts-api.js";
 import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { expect, it } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("reads inherited global methods as the same function objects as ordinary inherited methods", async () => {
   await agreesWithNode(
@@ -25,16 +25,18 @@ it("resolves a shadowing parameter first", async () => {
   await agreesWithNode("function f(hasOwnProperty){return typeof hasOwnProperty;}var out=f(1);", true, runnerOptions());
 }, 60000);
 
-it("refuses the inherited constructor by name", async () => {
-  expect(await refusal("if(typeof constructor!=='function')throw 1;", runnerOptions())).toContain(
-    'identifier "constructor" is not in scope',
-  );
-});
+it("(#9254) reads the inherited constructor", async () => {
+  await agreesWithNode("var out=typeof constructor;", true, runnerOptions());
+}, 60000);
 
-it("leaves an inherited name unresolved when the program might shadow it by a computed key", async () => {
-  const source = "var out=typeof hasOwnProperty;function patch(o,k){o[k]=1;}patch(globalThis,'x');";
-  expect(await refusal(source, runnerOptions())).toContain('identifier "hasOwnProperty" is not in scope');
-});
+it("(#9254) reads an inherited name off the global object when a computed key may shadow it", async () => {
+  await agreesWithNode(
+    "var out=typeof hasOwnProperty;function patch(o,k){o[k]=1;}patch(globalThis,'hasOwn'+'Property');out+=typeof hasOwnProperty;",
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 60000);
 
 it("(#9254) reads the property a store to an inherited name creates", async () => {
   await agreesWithNode(
@@ -59,14 +61,14 @@ it.each([
     "object-prototype-property",
   ],
   ["function install(o,key){o[key]=1;}", "toString", "object-prototype-property"],
-  ["globalThis.__proto__={};", "toString", undefined],
-  ["function f(g){this['toString']=g;}", "toString", undefined],
-  ["function f(o,k){o[k]=1;}f(this.valueOf(),'x');", "toString", undefined],
-  ["function f(k){globalThis.__defineGetter__(k,f);}", "toString", undefined],
-  ["function f(o,k){o[k]=1;return globalThis instanceof o;}", "toString", undefined],
+  ["globalThis.__proto__={};", "toString", "global-object"],
+  ["function f(g){this['toString']=g;}", "toString", "global-object"],
+  ["function f(o,k){o[k]=1;}f(this.valueOf(),'x');", "toString", "global-object"],
+  ["function f(k){globalThis.__defineGetter__(k,f);}", "toString", "global-object"],
+  ["function f(o,k){o[k]=1;return globalThis instanceof o;}", "toString", "global-object"],
   ["function f(o,k){o[k]=1;return typeof globalThis;}", "toString", "object-prototype-property"],
-  ["function f(text){return Function(text);}", "toString", undefined],
-  ["function install(key){this[key]=1;}", "hasOwnProperty", undefined],
+  ["function f(text){return Function(text);}", "toString", "global-object"],
+  ["function install(key){this[key]=1;}", "hasOwnProperty", "global-object"],
   ["function f(){hasOwnProperty+='x';}", "hasOwnProperty", undefined],
   ["function f(){isPrototypeOf++;}", "hasOwnProperty", "object-prototype"],
   ["", "foo", "absent"],

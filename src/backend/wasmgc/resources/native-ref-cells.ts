@@ -38,7 +38,11 @@ export function reserveNativeRefCells(
   const types = description.map((row) =>
     Object.freeze({
       id: row.id,
-      type: tx.reserveType(key(requirements, row.inner), createRefCellType(row.id, structuredClone(row.inner))),
+      type: tx.reserveType(
+        key(requirements, row.inner),
+        createRefCellType(row.id, structuredClone(row.inner)),
+        "program",
+      ),
     }),
   );
   const result = Object.freeze({ requirements, types: Object.freeze(types) });

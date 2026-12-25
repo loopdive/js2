@@ -44,6 +44,7 @@ export interface NativeReceiverSlots {
     readonly construction?: {
       readonly constructible: number;
       readonly closureLayout?: number;
+      readonly isOrdinary?: number;
       readonly isFunction: number;
       readonly isUndefined: number;
       readonly primitive: ReadonlySet<number>;
@@ -55,9 +56,13 @@ export interface NativeReceiverSlots {
     readonly replace?: number;
     readonly fieldRead?: number;
     readonly set: number;
+    /** [[DefineOwnProperty]] of a data property, whose attributes are the last operand. */
+    readonly define?: number;
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;
+  /** (#9045) The places that make instances of sealed constructors, which are no records. */
+  readonly sealedAllocations?: number;
   readonly cursor?: {
     readonly functions: readonly number[];
     readonly wordDispatch?: number;

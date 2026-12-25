@@ -72,19 +72,19 @@ describe("#1512 dynamic import early SyntaxErrors", () => {
   describe("Stage 3 proposals rejected even in non-call positions", () => {
     it("rejects bare import.source (typeof operand)", async () => {
       const { errors } = await compileAndCollect(`let f = () => { typeof import.source; };\nexport {};\n`);
-      expect(hasError(errors, /SyntaxError: import\.source\(\.\.\.\) is not supported/)).toBe(true);
+      expect(hasError(errors, /SyntaxError: 'import\.source' is only valid as a call/)).toBe(true);
     });
 
     it("rejects bare import.defer (typeof operand)", async () => {
       const { errors } = await compileAndCollect(`let f = () => { typeof import.defer; };\nexport {};\n`);
-      expect(hasError(errors, /SyntaxError: import\.defer\(\.\.\.\) is not supported/)).toBe(true);
+      expect(hasError(errors, /SyntaxError: 'import\.defer' is only valid as a call/)).toBe(true);
     });
 
     it("rejects import.source.X chained property access", async () => {
       // The inner MetaProperty `import.source` is itself a SyntaxError;
       // the outer PropertyAccessExpression doesn't matter.
       const { errors } = await compileAndCollect(`let f = () => { typeof import.source.UNKNOWN; };\nexport {};\n`);
-      expect(hasError(errors, /SyntaxError: import\.source\(\.\.\.\) is not supported/)).toBe(true);
+      expect(hasError(errors, /SyntaxError: 'import\.source' is only valid as a call/)).toBe(true);
     });
 
     it("still rejects import.source(...) as a call target (#1315 regression)", async () => {

@@ -7,6 +7,7 @@
  */
 import { ts } from "../ts-api.js";
 import { identifierWritesOf, type IdentifierWrite } from "./binding-writes.js";
+import { perChecker } from "./per-checker.js";
 import { withBodyReferenceSymbol } from "./var-declaration-lists.js";
 
 /**
@@ -33,8 +34,6 @@ export function deAliasedSymbol(checker: ts.TypeChecker, symbol: ts.Symbol | und
 
 type WriteIndex = ReadonlyMap<ts.Symbol, readonly IdentifierWrite[]>;
 
-const indexes = new WeakMap<ts.TypeChecker, WeakMap<ts.SourceFile, WriteIndex>>();
-
 /** Every identifier write in `files` whose target resolves to `symbol` (de-aliased), in file and source order. */
 export function bindingWrites(
   checker: ts.TypeChecker,
@@ -46,15 +45,7 @@ export function bindingWrites(
   return files.flatMap((file) => writeIndex(checker, file).get(binding) ?? []);
 }
 
-function writeIndex(checker: ts.TypeChecker, file: ts.SourceFile): WriteIndex {
-  let byFile = indexes.get(checker);
-  if (!byFile) indexes.set(checker, (byFile = new WeakMap()));
-  let index = byFile.get(file);
-  if (!index) byFile.set(file, (index = buildWriteIndex(checker, file)));
-  return index;
-}
-
-function buildWriteIndex(checker: ts.TypeChecker, file: ts.SourceFile): WriteIndex {
+const writeIndex = perChecker((checker: ts.TypeChecker, file: ts.SourceFile): WriteIndex => {
   const index = new Map<ts.Symbol, IdentifierWrite[]>();
   const visit = (node: ts.Node): void => {
     for (const write of identifierWritesOf(node)) {
@@ -68,7 +59,7 @@ function buildWriteIndex(checker: ts.TypeChecker, file: ts.SourceFile): WriteInd
   };
   ts.forEachChild(file, visit);
   return index;
-}
+});
 
 /**
  * The symbol a write target stores into. A shorthand target (`({ f } = o)`) names its property; the binding is

@@ -169,7 +169,7 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 
 - Codegen: `src/codegen/expressions.ts`, `src/codegen/index.ts`, `src/codegen/statements.ts`, `src/codegen/type-coercion.ts`, `src/codegen/peephole.ts`
 - WIT generator: `src/wit-generator.ts` (TypeScript → WIT interface generation)
-- Optimizer: `src/optimize.ts` (Binaryen wasm-opt integration)
+- Optimizer: `src/optimize.ts` (Binaryen wasm-opt integration), `src/wasm-opt-path.ts` (which executable)
 - Tests: `tests/equivalence/` (main suite, a directory — gated by `scripts/equivalence-gate.mjs`), `tests/test262.test.ts` (conformance dashboard, non-failing)
 - Test262 runner: `tests/test262-runner.ts` — TEST_CATEGORIES list
 - Test262 runner (preferred): `pnpm run test:262` — vitest-based, auto-worktree, disk cache, default 3 forks. Use `TEST262_WORKERS=5` for solo runs (no dev agents).
@@ -391,8 +391,7 @@ passes (#6486 P3e, run 35178155322).
   complete list, not a historical one.** `shouldSkip` skips exactly:
   - `_FIXTURE.js` helper files
   - `HANGING_TESTS` (an explicit per-path set — compiler hangs)
-  - `language/import/import-defer/` (proposal, no harness)
-  - the 18-file `eval-script-code-host-resolves-module-code` family (#1696)
+  - `language/import/import-defer/` (proposal, no harness), off the IR path only (#9306)
   - anything `classifyTestScope` calls a **proposal**, unless `TEST262_INCLUDE_PROPOSALS=1`
   - one **feature** skip only: `IsHTMLDDA`. (`top-level-await` was listed here
     until 2026-08-15 but is NOT skipped — `shouldSkip` has no such branch;

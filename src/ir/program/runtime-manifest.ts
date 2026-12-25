@@ -22,10 +22,11 @@ import { locatedFailure, preparedIrProgramOwners } from "./owner.js";
 import { preparedIrReadonlyMap } from "./data.js";
 import type { PreparedIrProgramFailure, PreparedIrProgramProducerInput } from "./prepared-contracts.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
-import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
+import { programRuntimeCallables } from "./formatter-support.js";
 import {
   collectNativeAsyncCallableDemands,
   IrNativeAsyncCallableError,
+  NUMBER_TO_STRING_RUNTIME_FEATURE,
   type IrNativeAsyncCallableDemand,
 } from "../runtime/native-async-callables.js";
 import {
@@ -134,6 +135,8 @@ export function prepareWholeProgramRuntimeManifest(
   const requestOwners = new Map<RuntimeFeature, IrUnitId>();
   const builtinDemands: IrNativeAsyncCallableDemand[] = [];
   const vectorDemands: IrVectorCallableDemand[] = [];
+  const callableOf = programRuntimeCallables(input.inventory);
+  let numberFormatDemand = false;
   const ownerOf = preparedIrProgramOwners(input);
   for (const fn of input.ir.functions) {
     try {
@@ -169,8 +172,9 @@ export function prepareWholeProgramRuntimeManifest(
     forEachBodyInstruction(fn, (instr) => {
       if (instr.kind === "intrinsic" && INTRINSIC_DEFINITIONS[instr.id]) note(INTRINSIC_DEFINITIONS[instr.id].feature);
       if (instr.kind === "call" || instr.kind === "closure.new") {
-        const declaration = irRuntimeCallableDeclaration(instr.kind === "call" ? instr.target : instr.liftedFunc);
+        const declaration = callableOf(instr.kind === "call" ? instr.target : instr.liftedFunc);
         if (declaration) note(declaration.feature);
+        numberFormatDemand ||= declaration?.feature === NUMBER_TO_STRING_RUNTIME_FEATURE;
       }
     });
   }
@@ -189,6 +193,7 @@ export function prepareWholeProgramRuntimeManifest(
       builtinDemands: Object.freeze(builtinDemands),
       vectorDemands: Object.freeze(vectorDemands),
       ...mergeDemands([...input.demands.values()]),
+      numberFormatDemand,
     });
     for (const fn of runtime.functions) {
       if (!fn.asyncRuntime) continue;

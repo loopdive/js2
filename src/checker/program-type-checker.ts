@@ -10,7 +10,11 @@
  *
  * So such a member gets a parent without members before the first question, which is what a module's answers there.
  * TypeScript 7.0.2 does not crash: this module goes with TypeScript 5.
+ *
+ * (#9323) The checker knows the call `import.defer(x)` and fails an assertion when asked about its `import.defer`, where
+ * it answers `any` for the `import` of `import(x)`. It gets the same answers here.
  */
+import { isImportExpression } from "../shared/import-calls.js";
 import { ts } from "../ts-api.js";
 
 /** `ts.Symbol` with the binder's internal link to the symbol that contains it. */
@@ -22,9 +26,21 @@ const COMPUTED_NAME = "__computed";
 /** `program`'s checker. It binds every file, so the members to complete exist when it returns. */
 export function programTypeChecker(program: ts.Program): ts.TypeChecker {
   const checker = program.getTypeChecker();
-  for (const file of program.getSourceFiles())
-    if ((file.flags & ts.NodeFlags.JavaScriptFile) !== 0) completeComputedMembers(file);
+  const files = program.getSourceFiles();
+  for (const file of files) if ((file.flags & ts.NodeFlags.JavaScriptFile) !== 0) completeComputedMembers(file);
+  if (files.some((file) => !file.isDeclarationFile && /\bdefer\b/.test(file.text))) answerDeferCallees(checker);
   return checker;
+}
+
+/** Answers what `checker` fails on: the type, the symbol and the signature of an import call's callee. */
+function answerDeferCallees(checker: ts.TypeChecker): void {
+  const { getTypeAtLocation, getSymbolAtLocation, getResolvedSignature } = checker;
+  const isCallee = (node: ts.Node): boolean =>
+    ts.isMetaProperty(node) && isImportExpression(node.parent) && node.parent.expression === node;
+  checker.getTypeAtLocation = (node) => (isCallee(node) ? checker.getAnyType() : getTypeAtLocation(node));
+  checker.getSymbolAtLocation = (node) => (isCallee(node) ? undefined : getSymbolAtLocation(node));
+  checker.getResolvedSignature = (call, ...rest) =>
+    isCallee((call as ts.CallExpression).expression) ? undefined : getResolvedSignature(call, ...rest);
 }
 
 /** Gives every computed member of `file` that lacks a parent one, the same for all. No recursion: `a + b + …` is deep. */

@@ -12,7 +12,7 @@
 // receiver-type method dispatch. Moved verbatim: emitted Wasm is byte-identical.
 import { jsonReplacerSeesRoot, reserveJsonToJson } from "../json-stringify-carriers.js";
 import { ts } from "../../ts-api.js";
-import { tryEmitStandalonePerformanceNow } from "../standalone-unavailable-globals.js";
+import { tryEmitPerformanceNow } from "../standalone-unavailable-globals.js";
 import { isSymbolType } from "../../checker/type-mapper.js";
 import type { Instr, ValType } from "../../ir/types.js";
 import {
@@ -3203,24 +3203,10 @@ export function compileNamespaceStaticCall(
     }
   }
 
-  // (#6664) performance.now() in a host-free standalone module → the time origin.
+  // performance.now(): the WASI clock (#1483), or the time origin in a standalone module (#6664).
   {
-    const r = tryEmitStandalonePerformanceNow(ctx, fctx, propAccess, expr.arguments.length);
+    const r = tryEmitPerformanceNow(ctx, fctx, propAccess, expr.arguments.length);
     if (r !== undefined) return r;
-  }
-
-  // (#1483) performance.now() under --target wasi → clock_time_get
-  // (CLOCK_MONOTONIC). In JS-host mode we leave existing behaviour (declared
-  // global) alone so this branch only fires when a WASI helper exists.
-  if (
-    ts.isIdentifier(propAccess.expression) &&
-    propAccess.expression.text === "performance" &&
-    propAccess.name.text === "now" &&
-    ctx.wasi &&
-    ctx.funcMap.has("__wasi_performance_now")
-  ) {
-    fctx.body.push({ op: "call", funcIdx: ctx.funcMap.get("__wasi_performance_now")! });
-    return { kind: "f64" };
   }
 
   {

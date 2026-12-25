@@ -2,7 +2,7 @@
 //
 // (#8522) Array.prototype.flat and flatMap.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 const NESTED = `var a = [1, [2, [3, [4, [5]]]], [[]], 6];`;
@@ -83,10 +83,8 @@ it("flat and flatMap fill what a species constructor makes", async () => {
     var out = shown(a.flat()) + " " + shown(a.flatMap(function (x) { return x; }));`);
 }, 600000);
 
-it("aborts by name for a species constructor that answers a Proxy", async () => {
-  await abortsAtRunTime(
-    `var a = [[1]]; a.constructor = { [Symbol.species]: function () { return new Proxy([], {}); } }; var out = "" + a.flat();`,
-    runnerOptions(),
-    "ArraySpeciesCreate constructing a Proxy",
+it("(#9073) fills a Proxy that a species constructor makes", async () => {
+  await agrees(
+    `var a = [[1]]; a.constructor = { [Symbol.species]: function () { return new Proxy([], {}); } }; var f = a.flat(); var out = [f.length, f[0], Array.isArray(f)].join();`,
   );
 }, 600000);

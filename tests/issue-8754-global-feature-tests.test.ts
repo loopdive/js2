@@ -90,6 +90,7 @@ describe("#8754: a name code may write is not folded", () => {
 // (#8679) The global object stores a name spelled beside it, so the read finds what the write left.
 it.each([
   ["written under a computed key", `function w(o, k) { o[k] = 0; } w(globalThis, "Map");`],
+  ["written through an alias", `var g = globalThis; g.Map = 0;`],
   ["written through Reflect", `Reflect.set(globalThis, "Map", 0);`],
   ["written through an alias", `var g = globalThis; g.Map = 0;`],
   // (#8762) So does a name the program writes by its own spelling.

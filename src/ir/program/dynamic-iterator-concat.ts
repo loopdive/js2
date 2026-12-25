@@ -14,7 +14,7 @@ import { helperObject, openedPair, type HelperStep } from "./dynamic-iterator-he
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isIterable, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const CONCAT = "Iterator.concat";
@@ -26,11 +26,11 @@ function openMethod(b: ObjectStaticBuilders, instr: IrInstr, item: IrValueId, re
     const test = b.callable(instr, method);
     return (r) => [...test.instrs, b.branch(test.cond, (s) => [carried(method, s)], notIterable, r, CARRIER)];
   };
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (isIterable(kind)) return symbolMethodOf(b, instr, item, kind, CONCAT, "iterator", callable, notIterable)(r);
-    return IS_OBJECT[kind] ? b.abort(instr, `${CONCAT} over ${article(kind)}`, r) : notIterable(r);
-  };
-  return b.kindChain(instr, item, result, arm, b.kinds.kindsOf(item), CARRIER);
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    IS_OBJECT[kind]
+      ? symbolMethodOf(b, instr, item, kind, CONCAT, "iterator", callable, notIterable)(r)
+      : notIterable(r);
+  return b.answeringProxies.kindChain(instr, item, result, arm, b.kinds.kindsOf(item), CARRIER);
 }
 
 /** Iterator.concat: its arguments' methods are read in order, then its helper object is made. */
@@ -66,7 +66,7 @@ function openIterator(
 ): IrInstr[] {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     iterationByMethod(b, instr, iterable, kind, CONCAT, openedPair(b, iterable), method)(r);
-  return b.kindChain(instr, iterable, result, arm, b.kinds.kindsOf(iterable).filter(isIterable), CARRIER);
+  return b.answeringProxies.kindChain(instr, iterable, result, arm, objectKinds(b.kinds.kindsOf(iterable)), CARRIER);
 }
 
 /** What `concat`'s helper object does without an inner iterator: it opens the next of `list`, or is done. */

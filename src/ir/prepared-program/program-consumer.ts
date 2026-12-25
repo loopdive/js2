@@ -52,6 +52,7 @@ import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-n
 import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../../wasm/physical/function-types.js";
 import { fillNumberBuffers, reserveNumberBuffers } from "./program-number-buffers.js";
+import { reserveSealedClasses, type SealedClassTypes } from "./program-sealed-classes.js";
 import { fillF64Leaves, reserveF64LeafStorage } from "./program-f64-leaves.js";
 import { lowerLibraryFunction } from "../self-hosted-ir.js";
 import {
@@ -92,6 +93,7 @@ import {
   nativeNumberFormatReservationInventory,
   fillNativeNumberFormatResources,
   requireCompletedNativeNumberFormat,
+  numberToStringFunction,
   type NativeNumberFormatResourceRow,
 } from "../../backend/wasmgc/resources/native-number-format.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
@@ -107,9 +109,7 @@ import { compareNativeResourceDeclarationShape } from "../../backend/wasmgc/reso
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import {
   exportedThrough,
-  fillModuleBoundary,
   moduleBoundaryReceipt,
-  reserveModuleBoundary,
   type ModuleBoundary,
   type ModuleBoundaryReceipt,
 } from "../../backend/wasmgc/program/module-boundary.js";
@@ -130,13 +130,16 @@ import {
   type GlobalImportReservation,
   type TypeReservation,
 } from "../../wasm/physical/module-reservations.js";
+import type { PhysicalModulePrefix } from "../../wasm/physical/module-prefix.js";
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { verifyIrBackendLegality } from "../backend/legality.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
+import { emissionFailed } from "../program/errors.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
+import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import {
@@ -147,6 +150,13 @@ import {
   type PhysicalSignatureType,
 } from "./program-physical-plan.js";
 import {
+  fillProgramStart,
+  reserveProgramStart,
+  libraryRole,
+  type LibraryLink,
+  type ProgramStart,
+} from "./program-startup-adapter.js";
+import {
   locatedFailure,
   PreparedIrProgramInvariantError,
   type AcceptedPreparedIrProgram,
@@ -156,7 +166,7 @@ import {
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
-import { createEmptyModule, type ValType, type WasmFunction } from "../types.js";
+import { createEmptyModule, type ValType, type WasmFunction, type WasmModule } from "../types.js";
 import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
@@ -193,6 +203,7 @@ interface EmissionObservation {
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
   readonly boundary?: ModuleBoundaryReceipt;
+  readonly libraryStart: readonly number[];
   readonly bindings: ReadonlyMap<IrBindingId, ProgramAbiFinalIndex>;
 }
 /** Private completed-emission evidence; reservation capabilities never escape. */
@@ -419,6 +430,11 @@ export function emittedStartupAdapterIndex(emitted: EmittedPreparedIrProgram): n
   return emittedModuleBoundary(emitted)?.startup;
 }
 
+/** (#8635) What the startup adapter of a program on a library calls before the program's own units. */
+export function emittedLibraryStart(emitted: EmittedPreparedIrProgram): readonly number[] {
+  return startupAdapters.get(emitted)?.libraryStart ?? [];
+}
+
 /** Exact non-source helper bodies, authenticated against the completed module. */
 export function emittedSupportFunctionReceipts(
   emitted: EmittedPreparedIrProgram,
@@ -444,6 +460,13 @@ export function verifyEmittedLayout(emitted: EmittedPreparedIrProgram): void {
   const record = startupAdapters.get(emitted);
   if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
   record.reservations.verifyLayout();
+}
+
+/** (#8710) The module of this emission as the beginning of another. */
+export function emittedModulePrefix(emitted: EmittedPreparedIrProgram): PhysicalModulePrefix {
+  const record = startupAdapters.get(emitted);
+  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
+  return record.reservations.prefix();
 }
 
 /** (#7354 O1) The completed realm slots of an authenticated emission, or `undefined` when it has no realm. */
@@ -472,10 +495,6 @@ export function emittedProgramBindingIndex(
 // Emission — one argument, internal source-free physical setup
 // ---------------------------------------------------------------------------
 
-function emissionFailed(detail: string): never {
-  throw new PreparedIrProgramInvariantError("emission-failed", `program emission: ${detail}`);
-}
-
 /** A defined global's initial value. (#7354 H) The dynamic carrier's null is overwritten before any read. */
 const DEFAULT_INITS: Partial<Record<ValType["kind"], NeutralInstr>> = {
   i32: { op: "i32.const", value: 0 },
@@ -499,7 +518,10 @@ function defaultInit(type: ValType): NeutralInstr[] {
  * present in the module. A forged or cloned acceptance, a second emission, or
  * a body that fails after acceptance is an invariant and nothing is returned.
  */
-export function emitAcceptedIrProgram(accepted: AcceptedPreparedIrProgram): EmittedPreparedIrProgram {
+export function emitAcceptedIrProgram(
+  accepted: AcceptedPreparedIrProgram,
+  link?: LibraryLink,
+): EmittedPreparedIrProgram {
   const plan = acceptedPhysicalSetupPlan(accepted);
   if (emissions.has(accepted)) programInvariant("invalid-transaction-capability", "acceptance was already emitted");
   emissions.add(accepted);
@@ -508,7 +530,7 @@ export function emitAcceptedIrProgram(accepted: AcceptedPreparedIrProgram): Emit
   observePreparedIrProgram({ phase: "emission-started", program, backend, target: options.target });
   let result: EmittedPreparedIrProgram;
   try {
-    result = materializePhysicalProgram(accepted, plan);
+    result = materializePhysicalProgram(accepted, plan, link);
   } catch (error) {
     if (error instanceof PreparedIrProgramInvariantError) throw error;
     return emissionFailed(
@@ -676,9 +698,11 @@ function recordEmissionObservation(
   plan: PhysicalSetupPlan,
   abi: ProgramAbiMap,
   reservations: PhysicalModuleReservations,
-  boundary: ModuleBoundary | undefined,
+  { boundary, library, functions: startFunctions }: ProgramStart,
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
+  /** Functions of the library that this program has no use for. */
+  unusedFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
   vectors: NativeVectorTypeReservations,
 ): EmittedPreparedIrProgram {
@@ -687,7 +711,7 @@ function recordEmissionObservation(
     const index = abi.resolveFinalIndex(entry.id);
     if (index) bindings.push(Object.freeze([entry.id, Object.freeze({ ...index })] as const));
   }
-  const functions = [...sourceFunctions, ...supportFunctions, ...(boundary?.functions ?? [])];
+  const functions = [...sourceFunctions, ...supportFunctions, ...unusedFunctions, ...startFunctions];
   if (
     new Set(functions.map((token) => token.object)).size !== functions.length ||
     functions.length !== result.module.functions.length
@@ -701,6 +725,7 @@ function recordEmissionObservation(
     result,
     Object.freeze({
       ...(boundary ? { boundary: moduleBoundaryReceipt(reservations, boundary) } : {}),
+      libraryStart: library.map((token) => reservations.physicalIndex(token)),
       bindings: new Map(bindings),
       physical: plan,
       vectorTypes: nativeVectorTypeIndices(reservations, vectors),
@@ -718,6 +743,8 @@ function physicalSignatureConverter(
   stringTypes: NativeStringLiteralTypeReservations | undefined,
   formatterScratch: NonNullable<PhysicalSetupPlan["nativeStrings"]>["formatterScratch"],
   reservations: PhysicalModuleReservations,
+  /** The structs are reserved after the last type that another resource makes: asked only for a finished signature. */
+  structOf: SealedClassTypes["structOf"],
   sourceClosures?: NativeSourceClosureEmission,
 ) {
   const physicalSignature = (signature: {
@@ -726,6 +753,7 @@ function physicalSignatureConverter(
   }) => {
     const convert = (types: readonly PhysicalSignatureType[]): ValType[] =>
       types.map((type) => {
+        if (type.kind === "sealed-instance") return { kind: "ref_null", typeIdx: structOf(type.classId) };
         if (type.kind === "closure" || type.kind === "callable" || type.kind === "boxed") {
           const value = sourceClosures && nativeSourceClosureValueType(reservations, sourceClosures, type);
           if (!value) emissionFailed("logical callable signature has no accepted source type owner");
@@ -877,10 +905,12 @@ function reserveF64Leaves(
 ): ReturnType<typeof reserveF64LeafStorage> {
   const { reservations, functionsByKey, resourcesByBinding } = context;
   for (const resource of plan.f64Leaves) {
-    const token = reservations.reserveFunction(resource.entry.id, resource.symbol, {
-      params: [...resource.params],
-      results: [...resource.results],
-    });
+    const token = reservations.reserveFunction(
+      resource.entry.structuralReferenceKey,
+      resource.symbol,
+      { params: [...resource.params], results: [...resource.results] },
+      "program",
+    );
     if (functionsByKey.has(resource.entry.structuralReferenceKey) || resourcesByBinding.has(resource.entry.id))
       emissionFailed("f64 leaf has competing physical owners");
     functionsByKey.set(resource.entry.structuralReferenceKey, token);
@@ -896,9 +926,10 @@ function bindPhysicalAbi(
   context: NativeReconciliationContext & {
     readonly slots: ReadonlyMap<IrUnitId, FunctionReservation>;
     readonly vectorHelpers: ReturnType<typeof reserveNativeVectorHelpers>;
+    readonly classes: SealedClassTypes | undefined;
   },
 ): void {
-  const { reservations, functionsByKey, globalsByKey, resourcesByBinding, slots, vectorHelpers } = context;
+  const { reservations, functionsByKey, globalsByKey, resourcesByBinding, slots, vectorHelpers, classes } = context;
   const native = plan.nativeStrings;
   const formatter = plan.nativeNumberFormat;
   for (const imported of plan.importedFunctions) {
@@ -931,6 +962,7 @@ function bindPhysicalAbi(
       index: reservations.physicalIndex(globalsByKey.get(global.referenceKey)!),
     });
   }
+  for (const [bindingId, index] of classes?.indices ?? []) abi.bindFinalIndex(bindingId, { space: "type", index });
   if (native) {
     const bound = new Set<IrBindingId>();
     for (const binding of [...native.bindings, ...(formatter?.bindings ?? []), ...plannedNativeCallBindings(plan)]) {
@@ -986,6 +1018,7 @@ function physicalBodyResolver(
   stringTypes: NativeStringLiteralTypeReservations | undefined,
   exnTagIdx: number | undefined,
   sourceClosures: NativeSourceClosureEmission | undefined,
+  classes: SealedClassTypes | undefined,
 ): IrLowerResolver {
   const { functionsByKey, globalsByKey, typesByKey, reservations } = context;
   // Resource validation authenticates this exact shared two-field layout.
@@ -1002,7 +1035,9 @@ function physicalBodyResolver(
       if (!reserved) emissionFailed(`global ${ref.name} (${ref.binding.kind}) was not reserved`);
       return reservations.physicalIndex(reserved);
     },
+    ...(classes && { resolveClassRecord: classes.resolveClassRecord }),
     resolveType: (ref) => {
+      if (classes && ref.binding.kind === "class") return classes.structOf(ref.binding.classId);
       const reserved = typesByKey.get(irTypeBindingKey(ref.binding));
       if (!reserved) emissionFailed(`type ${ref.name} was not reserved`);
       return reservations.physicalIndex(reserved);
@@ -1032,7 +1067,7 @@ function reservePhysicalProgramSlots(
 ) {
   const { reservations, globalsByKey, resourcesByBinding, functionsByKey } = context;
   for (const global of plan.definedGlobals) {
-    const reserved = reservations.reserveGlobal(global.bindingId, global.name, global.type, global.mutable);
+    const reserved = reservations.reserveGlobal(global.bindingId, global.name, global.type, global.mutable, "program");
     globalsByKey.set(global.referenceKey, reserved);
     resourcesByBinding.set(global.bindingId, reserved);
   }
@@ -1040,37 +1075,18 @@ function reservePhysicalProgramSlots(
   const slots = new Map<IrUnitId, FunctionReservation>();
   const slotOwners = new Map<WasmFunction, IrUnitId>();
   for (const declared of plan.functions) {
-    const reserved = reservations.reserveFunction(declared.bindingId, declared.name, physicalSignature(declared));
+    const reserved = reservations.reserveFunction(
+      declared.bindingId,
+      declared.name,
+      physicalSignature(declared),
+      "program",
+    );
     slots.set(declared.unitId, reserved);
     slotOwners.set(reserved.object, declared.unitId);
     functionsByKey.set(irCallableBindingKey({ kind: "unit", unitId: declared.unitId }), reserved);
     resourcesByBinding.set(declared.bindingId, reserved);
   }
   return { slots, slotOwners };
-}
-
-/**
- * (#8016) The start-up function after every other slot and, in a module that keeps its life cycle, an entry for each
- * exported unit, reserved with the unit's own signature so that both share one function type.
- */
-function reserveProgramBoundary(
-  plan: PhysicalSetupPlan,
-  slots: ReadonlyMap<IrUnitId, FunctionReservation>,
-  physicalSignature: ReturnType<typeof physicalSignatureConverter>,
-  reservations: PhysicalModuleReservations,
-): ModuleBoundary | undefined {
-  const { units, adapter, guarded } = plan.startup;
-  if (adapter === "none") return units.length ? emissionFailed("startup units have no invocation adapter") : undefined;
-  const slot = (unitId: IrUnitId) => slots.get(unitId) ?? emissionFailed(`boundary unit ${unitId} has no slot`);
-  const declared = new Map(plan.functions.map((fn) => [fn.bindingId, fn] as const));
-  const exported = guarded
-    ? plan.exports.flatMap((row) => {
-        if (row.space !== "function") return [];
-        const fn = declared.get(row.canonicalBindingId) ?? emissionFailed(`export ${row.externalName} has no unit`);
-        return [{ unit: slot(fn.unitId), signature: physicalSignature(fn) }];
-      })
-    : undefined;
-  return reserveModuleBoundary(reservations, { startup: units.map(slot), invocation: adapter, exported });
 }
 
 /** Publish only the exact canonical reservations after their physical bodies are filled. */
@@ -1152,17 +1168,54 @@ function reconcileNativeCallBindings(
     }
 }
 
+/** What a program shows to its host. A library shows nothing: the program on it does. */
+function publishProgram(
+  plan: PhysicalSetupPlan,
+  abi: ProgramAbiMap,
+  context: NativeReconciliationContext,
+  boundary: ModuleBoundary | undefined,
+  nativePack: Parameters<typeof publishNativeStringValueOutput>[1] | undefined,
+): void {
+  publishPhysicalExports(plan, abi, context, boundary);
+  if (nativePack) publishNativeStringValueOutput(context.reservations, nativePack);
+}
+
+/** The units whose bodies `module` holds, in the order the plan reserved them. Any other function is `isSupport`. */
+function emittedUnits(
+  plan: PhysicalSetupPlan,
+  module: WasmModule,
+  slotOwners: ReadonlyMap<WasmFunction, IrUnitId>,
+  isSupport: (fn: WasmFunction) => boolean,
+): readonly IrUnitId[] {
+  const emitted: IrUnitId[] = [];
+  for (const fn of module.functions) {
+    const unitId = slotOwners.get(fn);
+    if (unitId !== undefined) emitted.push(unitId);
+    else if (!isSupport(fn)) emissionFailed(`module carries an unowned function ${fn.name}`);
+  }
+  if (emitted.length !== plan.functions.length)
+    emissionFailed(`module holds ${emitted.length} owned bodies but the plan reserved ${plan.functions.length}`);
+  if (emitted.some((unitId, index) => unitId !== plan.functions[index]!.unitId))
+    emissionFailed("module function ownership order contradicts the reserved program projection");
+  return emitted;
+}
+
 function materializePhysicalProgram(
   accepted: AcceptedPreparedIrProgram,
   plan: PhysicalSetupPlan,
+  link: LibraryLink | undefined,
 ): EmittedPreparedIrProgram {
   const { program, runtime } = accepted;
   const { record, native, abi: plannedAbi } = prepareNativeEmission(accepted, plan);
+  if ((link !== undefined) !== (program.wholeRuntime === true))
+    emissionFailed("only a library and a program on one hold the whole runtime");
+  const library = link === "library" ? undefined : link;
+  const role = libraryRole(link);
   let abi = plannedAbi;
 
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
-  const reservations = new PhysicalModuleReservations(module, "neutral");
+  const reservations = new PhysicalModuleReservations(module, "neutral", library);
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
   const resourcesByBinding = new Map<IrBindingId, ConsumerReservation>();
@@ -1205,6 +1258,7 @@ function materializePhysicalProgram(
     stringTypes,
     native?.formatterScratch,
     reservations,
+    (classId) => classes!.structOf(classId),
     sourceClosures,
   );
 
@@ -1271,6 +1325,13 @@ function materializePhysicalProgram(
       nativeFunctions.add(fn);
     }
   }
+  const classes = reserveSealedClasses(
+    reservations,
+    module.types,
+    plan.sealedClasses ?? [],
+    stringTypes && { kind: "ref", typeIdx: stringTypes.layout.anyStrTypeIdx },
+    (type) => vectorTypes && nativeVectorPhysicalType(vectorTypes, type),
+  );
   const { slots, slotOwners } = reservePhysicalProgramSlots(plan, reconciliation, physicalSignature);
   const invocationPack =
     record.nativeInvocation && sourceClosures && nativePack?.number && record.nativeStrings?.valueRequirements
@@ -1293,9 +1354,10 @@ function materializePhysicalProgram(
   const kernel =
     realm && reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
-  const inspection = accepted.options.exceptionKindExport
-    ? reserveExceptionReader(reservations, realm, kernel, exceptionTag)
-    : undefined;
+  const inspection =
+    accepted.options.exceptionKindExport && role !== "library"
+      ? reserveExceptionReader(reservations, realm, kernel, exceptionTag)
+      : undefined;
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows], nativeFunctions, [
     ...invocationFunctions,
     ...(realmInventory?.functions ?? []),
@@ -1310,8 +1372,9 @@ function materializePhysicalProgram(
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
-  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions);
-  const boundary = reserveProgramBoundary(plan, slots, physicalSignature, reservations);
+  const buffers = reserveNumberBuffers(reservations, runtime.prepared.functions, role);
+  const start = reserveProgramStart(plan, slots, physicalSignature, reservations, role);
+  const { boundary } = start;
 
   // 2. Freeze the index space: nothing below may add an import or a slot.
   reservations.freezeReservations();
@@ -1326,11 +1389,12 @@ function materializePhysicalProgram(
     for (const entry of program.abi.entries) abi.plan(entry.plan);
     abi.sealPlan();
   }
-  bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers });
+  bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers, classes });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction);
-  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
+  const toText = numberToStringFunction(reservations, formatterPack);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction, toText);
+  if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
@@ -1348,8 +1412,15 @@ function materializePhysicalProgram(
       module.invocationContext.booleanDemand = { check: check.handle, box: box.boxBoolean.handle };
   }
 
+  // (#8781) The functions that run in their callee's realm, where the program makes realms.
+  const routed = runtime.prepared.functions.flatMap(({ unitId, realmOfParameter: callee }) =>
+    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
+  );
+  if (realmInventory && record.nativeRealm)
+    module.realmCopies = realmCopySlots(reservations, realmInventory, record.nativeRealm.access.uses, routed);
+
   // 4. Lower every physical body into its reserved slot.
-  const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures);
+  const resolver = physicalBodyResolver(reconciliation, vectorTypes, stringTypes, exnTagIdx, sourceClosures, classes);
   resolver.resolveNumberBuffer = resolveNumberBuffer;
   resolver.constantRealmIntrinsic = bindRealmReads(plan.nativeSourceObjects, record.nativeRealm, realmValues);
   const bodies = new Map<IrUnitId, IrFunction>(runtime.prepared.functions.map((fn) => [fn.unitId, fn] as const));
@@ -1396,11 +1467,9 @@ function materializePhysicalProgram(
   }
 
   // 5. The module boundary and ABI export aliases (by their planned index space).
-  if (boundary) fillModuleBoundary(reservations, boundary);
-  publishPhysicalExports(plan, abi, reconciliation, boundary);
+  fillProgramStart(reservations, start, role);
+  if (role !== "library") publishProgram(plan, abi, reconciliation, boundary, nativePack);
   if (inspection) module.javaScriptExports = inspection.fill();
-
-  if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const slotsWithoutInspection = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
@@ -1411,36 +1480,27 @@ function materializePhysicalProgram(
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
 
   // 6. Receipts come from the module itself, never from the loop counter.
-  const emittedUnitIds: IrUnitId[] = [];
-  for (const fn of module.functions) {
-    const unitId = slotOwners.get(fn);
-    if (unitId === undefined) {
-      if (
-        !boundary?.functions.some((token) => token.object === fn) &&
-        fn !== formatterPack?.functions["radix-body"].object &&
-        !nativeFunctions.has(fn) &&
-        !supportFunctions.has(fn)
-      ) {
-        emissionFailed(`module carries an unowned function ${fn.name}`);
-      }
-      continue;
-    }
-    emittedUnitIds.push(unitId);
-  }
-  if (emittedUnitIds.length !== plan.functions.length) {
-    emissionFailed(`module holds ${emittedUnitIds.length} owned bodies but the plan reserved ${plan.functions.length}`);
-  }
-  if (emittedUnitIds.some((unitId, index) => unitId !== plan.functions[index]!.unitId)) {
-    emissionFailed("module function ownership order contradicts the reserved program projection");
-  }
+  const starts = new Set(start.functions.map(({ object }) => object));
+  const unusedFunctions = reservations
+    .libraryFunctions()
+    .filter(({ object }) => !supportFunctions.has(object) && !starts.has(object));
+  const unused = new Set(unusedFunctions.map(({ object }) => object));
+  const isSupport = (fn: WasmFunction): boolean =>
+    starts.has(fn) ||
+    fn === formatterPack?.functions["radix-body"].object ||
+    nativeFunctions.has(fn) ||
+    supportFunctions.has(fn) ||
+    unused.has(fn);
+  const emittedUnitIds = emittedUnits(plan, module, slotOwners, isSupport);
   return recordEmissionObservation(
     Object.freeze({ module, emittedUnitIds: Object.freeze(emittedUnitIds) }),
     plan,
     abi,
     reservations,
-    boundary,
+    start,
     [...slots.values()],
     [...supportFunctions.values()],
+    unusedFunctions,
     realmSlots,
     vectorTypes,
   );

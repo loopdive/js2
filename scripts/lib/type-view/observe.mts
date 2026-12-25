@@ -82,6 +82,8 @@ export function observeTypes(fileName: string, text: string, view?: CheckerView)
   const { source, checker, prepare } = prepareProgram(fileName, text, { view, unlowerableBodies });
   const nodes = new Map<string, readonly [ts.Node, HeldType]>();
   const result = loweringTrace.record(prepare, (node, type) => {
+    // The compiler's own library is lowered with the program: a position in it is none of the program's.
+    if (api.getOriginalNode(node as ts.Node).getSourceFile() !== source) return;
     nodes.set(keyOf(node as ts.Node), [node as ts.Node, heldType(type)]);
   });
   if (result.kind !== "prepared") throw new Error(`${fileName}: ${result.code}: ${result.detail}`);

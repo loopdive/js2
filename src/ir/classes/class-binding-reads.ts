@@ -5,76 +5,75 @@
  * - a module initializer that evaluates the definition, also where the source holds no other statement to run
  *   ({@link classesEvaluatedAlone});
  * - a TDZ slot, where a read may run before the definition did ({@link readBeforeDefinition}). A read in the class's own
- *   source is found by symbol. One in another source runs through an import, so it can only come first where the module
- *   imports itself or a reader may run before its imports (`ModuleExports.mayRunBeforeItsImports`).
+ *   source is found by symbol. One in another source runs through an import (`ModuleExports.importsMayReadEarly`).
  */
 import { ts } from "../../ts-api.js";
-import { identifierValueSymbol, isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isTypePosition } from "../../shared/binding-writes.js";
+import { referencesTo } from "../../shared/callee-name-index.js";
 import {
+  classDefinitionParts,
   classHeritage,
   evaluatedKey,
+  hasDecorators,
   isClassDefinition,
   isErasedField,
   isTopLevelClass,
 } from "../../shared/class-syntax.js";
+import { isDescendantOf } from "../../shared/identifier-positions.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { partOf } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers } from "../modules/module-init-plan.js";
 
 /**
- * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read of the
- * class, though the checker resolves it to the enclosing one.
+ * The reads of the binding `name` declares, under `root` in document order. A read bears the binding's own name (an alias
+ * is a symbol of its own), so the file's name index finds the candidates (#9174). The `target` of a `new.target` is no
+ * read of the class, though the checker resolves it to the enclosing one.
  */
-export function symbolReads(
-  checker: ts.TypeChecker,
-  symbol: ts.Symbol | undefined,
-  root: ts.Node,
-  exclude: ts.Identifier,
-): ts.Identifier[] {
-  const reads: ts.Identifier[] = [];
-  const visit = (child: ts.Node): void => {
-    if (
-      ts.isIdentifier(child) &&
-      child !== exclude &&
-      !isTypePosition(child) &&
-      !isNonReferenceName(child) &&
-      !isMetaPropertyName(child) &&
-      checker.getSymbolAtLocation(child) === symbol
-    )
-      reads.push(child);
-    ts.forEachChild(child, visit);
-  };
-  visit(root);
-  return reads;
+export function bindingReadsUnder(checker: ts.TypeChecker, name: ts.Identifier, root: ts.Node): ts.Identifier[] {
+  const symbol = checker.getSymbolAtLocation(name);
+  return referencesTo(name.text, name.getSourceFile()).filter(
+    (candidate) =>
+      candidate !== name &&
+      candidate.pos >= root.pos &&
+      candidate.end <= root.end &&
+      !isTypePosition(candidate) &&
+      !isMetaPropertyName(candidate) &&
+      checker.getSymbolAtLocation(candidate) === symbol,
+  );
 }
 
 /** The reads of a class declaration's binding in its own source, but through an import of itself. */
 export function declaredClassReads(checker: ts.TypeChecker, node: ts.ClassDeclaration): ts.Identifier[] {
-  const { name } = node;
-  return name ? symbolReads(checker, checker.getSymbolAtLocation(name), node.getSourceFile(), name) : [];
+  return node.name ? bindingReadsUnder(checker, node.name, node.getSourceFile()) : [];
 }
+
+/** The reads of a class's name inside the class. */
+export const innerNameReads = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ts.Identifier[] =>
+  node.name ? bindingReadsUnder(checker, node.name, node) : [];
 
 /**
  * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
- * only once the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition
- * itself evaluates. Outside the body (a top-level declaration's binding), a read does when it is in a later statement of
- * the script and not inside a function declaration, which hoisting may call earlier.
+ * only once the class exists) except (#8159) one in a computed key, (#8167) the heritage or (#9161) a decorator, which
+ * the definition itself evaluates. Outside the body (a top-level declaration's binding), a read does when it is in a
+ * later statement of the script and not inside a function declaration, which hoisting may call earlier.
  */
 export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
-  if (ts.findAncestor(read, (ancestor) => ancestor === definition))
-    return ![...definition.members.map((member) => member.name), ...(definition.heritageClauses ?? [])].some(
-      (evaluated) =>
-        evaluated &&
-        (ts.isComputedPropertyName(evaluated) || ts.isHeritageClause(evaluated)) &&
-        ts.findAncestor(read, (ancestor) => ancestor === evaluated),
-    );
+  if (isDescendantOf(read, definition))
+    return !classDefinitionParts(definition).some((part) => isDescendantOf(read, part));
   const hoisted = ts.findAncestor(
     read,
     (ancestor) => ancestor === definition.parent || ts.isFunctionDeclaration(ancestor),
   );
   return hoisted === definition.parent && read.pos >= definition.end;
 }
+
+/**
+ * (#9182) Whether code of the class may read its own name before the definition initialized it: a part the definition
+ * evaluates, or any code in a class with a decorator, which may call the elements it is given.
+ */
+export const namesItselfEarly = (checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): boolean =>
+  innerNameReads(checker, node).some((read) => hasDecorators(node) || !readsAfterDefinition(read, node));
 
 /**
  * Whether `read` reads the name of a top-level class from inside the class, once its definition evaluated the heritage
@@ -84,7 +83,7 @@ export function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDecl
 export function readsInnerClassName(checker: ts.TypeChecker, read: ts.Identifier, declaration: ts.Node): boolean {
   return (
     isTopLevelClass(declaration) &&
-    ts.findAncestor(read, (ancestor) => ancestor === declaration) !== undefined &&
+    isDescendantOf(read, declaration) &&
     readsAfterDefinition(read, declaration) &&
     !((identifierValueSymbol(checker, read)?.flags ?? 0) & ts.SymbolFlags.Alias)
   );
@@ -105,11 +104,12 @@ export function exportsClass(checker: ts.TypeChecker, node: ts.ClassLikeDeclarat
 }
 
 /**
- * Whether ClassDefinitionEvaluation runs a heritage or a key's expression. The inventory gives static elements their
- * module initializer itself.
+ * Whether ClassDefinitionEvaluation runs a heritage's, a decorator's or a key's expression. The inventory gives static
+ * elements their module initializer itself.
  */
 const evaluatesExpressions = (node: ts.ClassDeclaration): boolean =>
   classHeritage(node) !== undefined ||
+  hasDecorators(node) ||
   node.members.some(
     (member) =>
       member.name &&
@@ -146,8 +146,7 @@ export function readBeforeDefinition(
 ): boolean {
   const source = node.getSourceFile();
   return (
-    moduleExports.importsItself(source) ||
-    moduleExports.mayRunBeforeItsImports(source) ||
+    moduleExports.importsMayReadEarly(source) ||
     declaredClassReads(checker, node).some((read) => !readsAfterDefinition(read, node))
   );
 }

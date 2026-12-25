@@ -1,20 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import {
-  forEachNestedBuffer,
-  type AllocSiteId,
-  type IrInstr,
-  type IrInstrCall,
-  type IrInstrStringConst,
-} from "../core/nodes.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import type { AllocSiteId, IrInstr, IrInstrCall, IrInstrStringConst } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
-import { nativeAsyncCallablePolicyMismatch, nativeAsyncProviderMismatch } from "../runtime/native-async-callables.js";
+import {
+  nativeAsyncCallablePolicyMismatch,
+  nativeAsyncProviderMismatch,
+  NUMBER_TO_STRING_RUNTIME_FEATURE,
+} from "../runtime/native-async-callables.js";
 import { numberFormatEntries } from "./formatter-support.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
   collectNativeStringValueDemands,
+  forEachChildBuffer,
   type NativeStringValueBuffer,
   type NativeStringValuePresence,
 } from "./native-string-value-demands.js";
@@ -119,18 +119,16 @@ function supportEvidence(
           }),
         );
       }
-      let childBufferIndex = 0;
-      forEachNestedBuffer(instruction, (child) => {
-        const coordinate = Object.freeze({ instructionIndex, childBufferIndex: childBufferIndex++ });
-        visit(child, blockIndex, blockId, Object.freeze([...path, coordinate]));
-      });
+      forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) =>
+        visit(child, blockIndex, blockId, childPath),
+      );
     }
     active.delete(instructions);
   }
   for (let index = 0; index < body.blocks.length; index++) {
     const block = body.blocks[index];
     if (!Object.hasOwn(body.blocks, index) || !block) fail("sparse support block population");
-    visit(block.instrs, index, block.id, Object.freeze([]));
+    visit(block.instrs, index, block.id, undefined);
   }
   return { supportBuffers: Object.freeze(supportBuffers), literals: Object.freeze(literals) };
 }
@@ -174,9 +172,9 @@ export function deriveNativeNumberFormatRequirements(
   }
   if (typeof integerBeforeScratch !== "boolean") fail("formatter option must be explicitly resolved");
   const manifest = projection.prepared.manifest;
-  const policyMismatch = nativeAsyncCallablePolicyMismatch("async.native.number-to-string", manifest.policy);
+  const policyMismatch = nativeAsyncCallablePolicyMismatch(NUMBER_TO_STRING_RUNTIME_FEATURE, manifest.policy);
   if (policyMismatch !== undefined) fail(policyMismatch);
-  const providers = manifest.providers.filter((provider) => provider.feature === "async.native.number-to-string");
+  const providers = manifest.providers.filter((provider) => provider.feature === NUMBER_TO_STRING_RUNTIME_FEATURE);
   if (providers.length !== 1) fail("missing or duplicate formatter provider");
   const mismatch = nativeAsyncProviderMismatch(providers[0]!);
   if (mismatch !== undefined) fail(mismatch);
@@ -200,7 +198,7 @@ export function assertNativeNumberFormatRequirementsCurrent(
   if (input.integerBeforeScratch !== requirements.integerBeforeScratch) fail("stale formatter batch or option");
   // The re-derivation reads only the three input fields the requirements carry and equal, so it is a function of
   // the requirements alone.
-  currentRequirements.check(requirements, () => checkCurrent(requirements));
+  if (preparedValidationEnabled()) currentRequirements.check(requirements, () => checkCurrent(requirements));
 }
 const currentRequirements = settledChecks<NativeNumberFormatRequirements>();
 function checkCurrent(requirements: NativeNumberFormatRequirements): void {

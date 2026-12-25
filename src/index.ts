@@ -104,6 +104,9 @@ export type ImportIntent =
   | { type: "date_new" }
   | { type: "date_method"; method: string }
   | { type: "date_now" }
+  | { type: "page_exchange" }
+  | { type: "monotonic_now" }
+  | { type: "wake_after" }
   | { type: "declared_global"; name: string }
   | { type: "host_eq" }
   | { type: "host_loose_eq" }
@@ -335,6 +338,8 @@ export interface CompileResult {
   capabilityProviderDiagnostics?: readonly import("./capability-registry.js").CapabilityProviderDiagnostic[];
   /** Stable provider/capability/value-boundary explanation derived from the frozen compile plan (#4382/#4398). */
   explanation?: import("./compile-explain.js").CompileExplanationV1;
+  /** (#9476) What the compiler could not prove and what that costs, by function. Only from the IR path. */
+  performanceReport?: import("./ir/text/performance-report.js").PerformanceReport;
   /** C header file content (only present when abi: "c") */
   cHeader?: string;
   /** WIT interface definition (only present when wit option is enabled) */
@@ -343,6 +348,8 @@ export interface CompileResult {
   hasMain: boolean;
   /** Whether the source has top-level executable statements (module init code) */
   hasTopLevelStatements: boolean;
+  /** (#9024) Whether the top-level code ran to its end while compiling, so that instantiating only restores its state. */
+  startedWhileCompiling?: boolean;
   /**
    * Per-export boundary classifications (#1700/#4399). Surfaced so
    * {@link wrapExports} can marshal typed arrays and native strings across the
@@ -455,7 +462,8 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"host-import-leak"` / `"missing-node-module"` (the
+   *  module imports something, or a part of Node, that only a JavaScript embedder can provide). */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -495,12 +503,12 @@ export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-
 export type { WasmBranchProfile } from "./emit/branch-hints.js";
 
 /**
- * Options controlling a compile: target backend, string representation,
- * optimization, diagnostics, host/platform surface, and output artifacts.
- * Every field is optional; the defaults produce a browser-oriented WasmGC
- * module.
+ * Options controlling a compile: target backend, string representation, optimization, diagnostics, host/platform
+ * surface, and output artifacts. Every field is optional; the default is a standalone WasmGC module.
  */
 export interface CompileOptions extends PreparedProfileOptions {
+  /** (#8920) Makes an IR program a WASI command, as `target: "wasi"` does. The ordinary pipeline refuses it. */
+  environment?: "wasi";
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
@@ -527,6 +535,8 @@ export interface CompileOptions extends PreparedProfileOptions {
   moduleName?: string;
   /** Generate source map (default: false) */
   sourceMap?: boolean;
+  /** Set `false` to leave out {@link CompileResult.performanceReport}. */
+  performanceReport?: boolean;
   /** Preserve the Wasm name section through optimization for profiling. */
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
@@ -538,11 +548,19 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
-   * (#8980) Compile on the IR path (default: false). It gives JavaScript's answer where the default path is known to be
-   * wrong, and refuses a program that it does not support. Code it cannot compile is a warning, and throws an
-   * Error with the reason when it is reached. See docs/cli.md for what it does not do yet.
+   * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
+   * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
+   * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
+   * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
    */
   ir?: boolean;
+  /**
+   * (#9314) On the IR path with target `standalone`: copy each string that JavaScript passes or gets in one call, through
+   * the engine's `wasm:js-string` functions (default: false). It pays for long strings. The module then runs only in an
+   * engine that has them, instantiated with `{ builtins: ["js-string"] }` as the third argument; `instantiateWasm` passes
+   * it. With `ir: false` the option does nothing.
+   */
+  jsStringBuiltins?: boolean;
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
@@ -918,13 +936,13 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  packageName/worldName options. */
   wit?: boolean | { packageName?: string; worldName?: string };
   /** Run Binaryen wasm-opt post-processing on the output binary (default: false).
-   *  Requires either the 'binaryen' npm package or wasm-opt on PATH.
+   *  Needs a `wasm-opt`: the native one npm installs with js2, one on PATH, or the 'binaryen' npm package.
    *  Set to true for -O3 defaults, or pass a number (1-4) for a specific level. */
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**
    * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
-   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
-   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, without loops that run four iterations at
+   * once. Both turn `optimize` on, unless that is `false`. (#9354) `"quick-build"` runs no optimizer. None changes a result.
    */
   prefer?: BuildPreference;
   /**
@@ -1012,12 +1030,12 @@ export interface CompileOptions extends PreparedProfileOptions {
    */
   deferTopLevelInit?: boolean;
   /**
-   * (#7453) Harness opt-in, like `hostBridge: "always"`: also export
-   * `__exn_render_kind(payload, slot) -> i32`: the thrown payload's `name`
-   * (slot 0) or `constructor.name` (slot 1), written to the buffer
-   * `__exn_render_char` reads, or -1 when that slot has no string answer. The
-   * test262 runner's runtime-negative verdict reads it. Default false →
-   * byte-identical output.
+   * (#7453) Harness opt-in, like `hostBridge: "always"`; always on with
+   * `ir: true` (#9181). Also export `__exn_render_kind(payload, slot) -> i32`:
+   * a text of the thrown payload (its slots: `thrown-value-abi.ts`), written to
+   * the buffer `__exn_render_char` reads, or -1 when that slot has no string
+   * answer. The test262 runner's runtime-negative verdict reads it. Default
+   * false → byte-identical output.
    */
   exceptionKindExport?: boolean;
   /**
@@ -1214,14 +1232,15 @@ export interface CompileOptions extends PreparedProfileOptions {
   linearHeapAllocator?: "bump" | "malloc-v1";
 }
 
-import * as path from "path";
 import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
-import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
+import { failResult } from "./compiler/output.js";
+import { type ResolvedProject, resolveProject } from "./project-resolution.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import type { IrPathProgram } from "./ir-option/compile.js";
+import { usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1243,17 +1262,20 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  * ```
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
-  if (options?.ir) {
-    const entry = options.fileName ?? "input.ts";
-    return compileIr({ files: { [entry]: source }, entry }, options);
-  }
-  return withImportObject(await compileSource(source, options));
+  const entry = options?.fileName ?? "input.ts";
+  return onChosenPath({ files: { [entry]: source }, entry }, options, () => compileSource(source, options));
 }
 
-/** Loaded on demand: the default path needs nothing of it. */
-async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
+/** (#9177) The IR path, or `direct` where the caller chose it. */
+async function onChosenPath(
+  program: IrPathProgram,
+  options: CompileOptions | undefined,
+  direct: () => CompileResult | Promise<CompileResult>,
+): Promise<CompileResult> {
+  if (!usesIrPath(options)) return withImportObject(await direct());
+  // Loaded on demand: the legacy compiler needs nothing of it.
   const { compileOnIrPath } = await import("./ir-option/compile.js");
-  return withImportObject(await compileOnIrPath(program, options));
+  return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 
 /**
@@ -1370,8 +1392,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
-  if (options?.ir) return compileIr({ files, entry: entryFile }, options);
-  return withImportObject(await compileMultiSource(files, entryFile, options));
+  return onChosenPath({ files, entry: entryFile }, options, () => compileMultiSource(files, entryFile, options));
 }
 
 /**
@@ -1392,7 +1413,7 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
-  if (options?.ir) return compileProject(entryPath, options);
+  if (usesIrPath(options)) return compileProject(entryPath, options);
   return withImportObject(await compileFilesSource(entryPath, options));
 }
 
@@ -1420,51 +1441,24 @@ export function compileToObject(source: string, options?: CompileOptions) {
  * @param options - Compile options including resolve and externals settings
  */
 export async function compileProject(entryFile: string, options?: CompileOptions): Promise<CompileResult> {
-  const logicalEntry = path.resolve(entryFile);
-  const logicalRootDir = path.dirname(logicalEntry);
+  const project = resolveProject(entryFile, options);
+  if (project.failures.length > 0)
+    return withImportObject(failResult(project.failures.map((failure) => ({ ...failure }))));
+  return onChosenPath(project.program, project.options, () => compileProjectDirectly(project));
+}
 
-  // Auto-enable allowJs when entry file is .js/.mjs (#1107)
-  const isJs = /\.[cm]?js$/.test(logicalEntry);
-  const effectiveOptions = isJs && !options?.allowJs ? { ...options, allowJs: true } : options;
-
-  // Create resolver
-  const resolver = new ModuleResolver(logicalRootDir, effectiveOptions);
-  const resolvedEntry = resolver.canonicalize(logicalEntry);
-  const rootDir = path.dirname(resolvedEntry);
-
-  // Resolve all imports recursively
-  const allFiles = resolveAllImports(resolvedEntry, resolver);
-  const resolutionDiagnostics = resolver.getDiagnostics();
-  if (resolutionDiagnostics.length > 0) {
-    return withImportObject({
-      binary: new Uint8Array(0),
-      wat: "",
-      dts: "",
-      importsHelper: "",
-      success: false,
-      errors: resolutionDiagnostics.map((diagnostic) => ({ ...diagnostic })),
-      stringPool: [],
-      imports: [],
-      hasMain: false,
-      hasTopLevelStatements: false,
-    });
-  }
-
-  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
-  const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-
-  if (effectiveOptions?.ir) {
-    return compileIr({ files, entry: entryKey, resolutions: projectResolutions }, effectiveOptions);
-  }
-
+/** The direct path's project compile: packages as modules of their own where that works, else one module. */
+async function compileProjectDirectly(project: ResolvedProject): Promise<CompileResult> {
+  const { fileKeys, resolvedEntry, rootDir, options } = project;
+  const { files, entry: entryKey, resolutions: projectResolutions } = project.program;
   const linkedAttempt = await compileLinkedProject({
-    allFiles,
+    allFiles: new Map([...fileKeys].map(([filePath, key]) => [filePath, files[key]!])),
     fileKeys,
     entryKey,
     resolvedEntry,
     rootDir,
     projectResolutions,
-    options: withIrCompileRoute(effectiveOptions, "compileProject"),
+    options: withIrCompileRoute(options, "compileProject"),
   });
   if (linkedAttempt.kind === "separate") {
     // A strict separate-module attempt can return the consumer's authoritative
@@ -1472,12 +1466,12 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     // instantiate provider artifacts when there is no consumer binary.
     if (!linkedAttempt.result.success) {
       linkedAttempt.result.linkPlan = linkedAttempt.plan;
-      return withImportObject(linkedAttempt.result);
+      return linkedAttempt.result;
     }
-    if (effectiveOptions?.packageLinking === "merge") {
+    if (options?.packageLinking === "merge") {
       const merged = mergePackageProviders(linkedAttempt.result, linkedAttempt.artifacts, {
-        optimize: effectiveOptions.optimize,
-        prefer: effectiveOptions.prefer,
+        optimize: options.optimize,
+        prefer: options.prefer,
       });
       if (merged.kind === "merged") {
         linkedAttempt.result.binary = merged.bundle.binary;
@@ -1487,25 +1481,25 @@ export async function compileProject(entryFile: string, options?: CompileOptions
         linkedAttempt.result.stringPool = merged.bundle.manifest.hostMetadata.stringPool;
         linkedAttempt.result.runtimeRecGroupFingerprint = undefined;
         linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mode: "merged" };
-        return withImportObject(linkedAttempt.result);
+        return linkedAttempt.result;
       }
       linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
       linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mergeFallbackReason: merged.reason };
-      return withImportObject(linkedAttempt.result);
+      return linkedAttempt.result;
     }
     linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
     linkedAttempt.result.linkPlan = linkedAttempt.plan;
-    return withImportObject(linkedAttempt.result);
+    return linkedAttempt.result;
   }
   const bundled = await compileMultiSource(
     files,
     entryKey,
-    withIrCompileRoute(effectiveOptions, "compileProject"),
+    withIrCompileRoute(options, "compileProject"),
     undefined,
     projectResolutions,
   );
   if (linkedAttempt.kind === "fallback") bundled.linkPlan = linkedAttempt.plan;
-  return withImportObject(bundled);
+  return bundled;
 }
 
 /**

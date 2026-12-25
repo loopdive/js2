@@ -50,6 +50,8 @@ import type {
 } from "./realm/ambient-global-function-call.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
+import type { SealedSites } from "./classes/sealed-instances.js";
+import type { SealedProgram } from "./classes/sealed-program.js";
 import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import type { VectorMethodResolver } from "./arrays/vector-method-lowering.js";
 import type { NumberBufferResolver } from "./arrays/number-buffer-lowering.js";
@@ -120,10 +122,10 @@ export interface IrDirectCallSignature extends IrClosureSignature {
   readonly leadingFunctionObject?: true;
   /**
    * (#8167) A derived class's constructor takes its frame as leading parameters before `params`: the heritage, the
-   * object `new` made, its `new.target` and the record of its `this` binding (`derived-constructors.ts`). Only its
-   * trampoline calls it.
+   * object `new` made, its `new.target` and, where it has one, the record of its `this` binding
+   * (`derived-constructors.ts`): this many. Only its trampoline calls it.
    */
-  readonly leadingDerivedFrame?: true;
+  readonly leadingDerivedFrame?: number;
   /**
    * (#8385) A class member whose code refers to a private name, or a derived constructor that runs an initializer unit,
    * takes its class's record as a leading parameter before `params` (`class-record.ts`). Only its trampoline calls it.
@@ -601,8 +603,6 @@ export interface IrFromAstResolver
   sourceClosureCallableParameter?(node: ts.FunctionTypeNode): boolean;
   /** (#7106 A2c) The runtime-eval function a certified global eval calls; absent: no provider (#7363, Prepared). */
   globalEvalTarget?(call: ts.CallExpression): IrFuncRef | null;
-  /** A verified global eval binds this function only in the entered block. */
-  isLexicalEvalBlockFunction?(node: ts.FunctionDeclaration): boolean;
   /** Exact pre-scanned sparse constructor sites. */
   isHoleyArrayConstructor?(expr: ts.NewExpression): boolean;
   /** Exact direct filter consumers of those sparse constructors. */
@@ -747,9 +747,11 @@ export interface IrFromAstResolver
    * snapshot of a receiver, its length and element, and per-visit liveness.
    * Every plan shares one externref/i32 ABI and preserves the #2964 snapshot
    * ordering. The ordinary pipeline binds runtime symbols; (#7377) the
-   * Prepared producer binds the realm's `js.object.*` contracts.
+   * Prepared producer binds the realm's `js.object.*` contracts. (#9343)
+   * `object` makes the object to walk of a receiver that may be a string.
    */
-  dynamicForInPlan?(): {
+  dynamicForInPlan?(receiver: ts.Expression): {
+    readonly object?: IrFuncRef;
     readonly keys: IrFuncRef;
     readonly len: IrFuncRef;
     readonly get: IrFuncRef;
@@ -949,8 +951,10 @@ export interface IrFromAstResolver
   readsScriptVarProperty?(node: ts.Identifier): boolean;
   /** (#7372 slice 3) The script property `node` reads exists only after a sloppy write: absent, a read throws. */
   scriptPropertyMayBeAbsent?(node: ts.Identifier): boolean;
-  /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
-  annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
+  /** (#7372 2a) What the evaluation of a block function of global code writes (`annexb-block-function-values.ts`). */
+  scriptBlockFunctionVar?(declaration: ts.FunctionDeclaration): annexB.ScriptVarTarget | undefined;
+  /** (#8955) The global that holds a tagged template's object (`template-homes.ts`). */
+  templateHome?(site: ts.TaggedTemplateExpression): IrGlobalRef | undefined;
   /**
    * #3791, #7106 lever R — the host-free `.test` / `.exec` bridge, over the
    * in-module carrier helpers' canonical receiver-first externref ABI.
@@ -1047,9 +1051,12 @@ export interface IrFromAstResolver
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   createsFunctionObjects?(): boolean; // (#7354 F1b) closures are function values with properties
   createsFunctionValues?(): boolean; // (#8004) a call through a value has a dispatcher (`ProgramObjects.functions`)
+  changesPrototypes?(): boolean; // (#9189) a [[Prototype]] may change (`ProgramObjects.setsPrototypeOf`)
   iteratesByProtocol?(): boolean; // (#8109) a dynamic for-of and array pattern run `dynamic-iteration.ts`'s steps
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-program-facts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
+  readonly sealedSites?: SealedSites; // (#8948) `classes/sealed-instances.ts`, where the program has sealed constructors
+  readonly sealedBodiesOf?: SealedProgram["bodiesOf"];
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   readonly mayBeBigInt?: MayBeBigInt; // (#8378) where it does: whether an operand may be a BigInt

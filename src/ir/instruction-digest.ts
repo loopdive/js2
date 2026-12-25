@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { IrInstr } from "./nodes.js";
 
 /**
@@ -46,11 +47,5 @@ function canonicalDigestValue(value: unknown, references = new Map<object, numbe
 
 /** Stable 64-bit FNV-1a digest of a final instruction sequence. */
 export function digestIrInstructions(instructions: readonly IrInstr[]): string {
-  const input = canonicalDigestValue(instructions);
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < input.length; index++) {
-    hash ^= BigInt(input.charCodeAt(index));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return hash.toString(16).padStart(16, "0");
+  return fnv1a64(canonicalDigestValue(instructions));
 }

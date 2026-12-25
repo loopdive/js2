@@ -2,7 +2,8 @@
 import {
   buildOrdinaryDataGroup,
   buildOrdinaryFourCopies,
-  buildOrdinaryOwnDataRead,
+  buildOrdinaryOwnDataAccess,
+  OWN_DATA_MISS,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { buildSourceClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
 import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
@@ -18,6 +19,7 @@ import type {
 } from "./native-source-objects.js";
 import { DESCRIPTOR_RECORD_LITERALS } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
 import {
+  buildDefineElementDataDefinition,
   buildDescriptorDefineDefinition,
   buildReflectArrayLength,
   buildDescriptorsDefineDefinition,
@@ -27,8 +29,9 @@ import {
 
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
+const F64 = { kind: "f64" } as const;
 
-/** These adapters share the realm's ToPropertyDescriptor helper. */
+/** The defines of `Object`'s statics and of class elements. Most share the realm's ToPropertyDescriptor helper. */
 export function descriptorReaders(
   objectStaticOperands: (
     dependencies: NativeSourceObjectDependencies,
@@ -37,6 +40,7 @@ export function descriptorReaders(
 ): Record<
   | "js.object.reflect-array-length"
   | "js.object.descriptor-define"
+  | "js.object.define-element-data"
   | "js.object.descriptors-define"
   | "js.object.descriptor-fields",
   NativeSourceObjectRow
@@ -57,6 +61,10 @@ export function descriptorReaders(
       literals: DESCRIPTOR_RECORD_LITERALS,
       body: (dependencies, tx, helpers) =>
         buildDescriptorDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+    },
+    "js.object.define-element-data": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, F64], results: [] },
+      body: (dependencies, tx) => buildDefineElementDataDefinition(objectStaticOperands(dependencies, tx)),
     },
     "js.object.descriptors-define": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [] },
@@ -94,18 +102,42 @@ const STRING_PROTOTYPE_DATA: NativeSourceObjectOperation = {
   },
 };
 
+type LiteralKey = (
+  tx: PhysicalModuleReservations,
+  dependencies: NativeSourceObjectDependencies,
+) => (text: string) => NeutralInstr[];
+
+/** The access of a computed key the receiver itself holds; the names the realm left out go through the whole one. */
+const ownDataAccess =
+  (literalKey: LiteralKey, access: "read" | "write"): NativeSourceObjectOperation["body"] =>
+  (dependencies, tx) => {
+    const { kernel, unheld, flatten } = dependencies;
+    if (!unheld) return { locals: [], body: [OWN_DATA_MISS[access]] };
+    const literal = literalKey(tx, dependencies);
+    const excluded = new Map<number, (readonly NeutralInstr[])[]>();
+    for (const name of unheld.error) {
+      const keys = excluded.get(name.length) ?? [];
+      keys.push(literal(name));
+      excluded.set(name.length, keys);
+    }
+    return buildOrdinaryOwnDataAccess(
+      nativeBuiltinFunctionOperands(tx, kernel),
+      flatten.stringPack.layout.anyStrTypeIdx,
+      excluded,
+      access,
+    );
+  };
+
 /** Guarded data-property operations, including the String method probe shared with cursor advancement. */
 export function guardedDataRows(
-  literalKey: (
-    tx: PhysicalModuleReservations,
-    dependencies: NativeSourceObjectDependencies,
-  ) => (text: string) => NeutralInstr[],
+  literalKey: LiteralKey,
   substring: NativeSourceObjectOperation,
 ): Record<
   | "js.object.try-read-string-prototype-data"
   | "js.object.try-cursor-slice-advance"
   | "js.object.try-read-function-prototype-data"
   | "js.object.try-read-own-data"
+  | "js.object.try-write-own-data"
   | "js.object.try-copy-own-data"
   | "js.object.try-copy-four-own-data"
   | "js.object.try-replace-data-pair",
@@ -145,22 +177,11 @@ export function guardedDataRows(
     },
     "js.object.try-read-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-      body: (dependencies, tx) => {
-        const { kernel, unheld, flatten } = dependencies;
-        if (!unheld) return { locals: [], body: [{ op: "value.null" }] };
-        const literal = literalKey(tx, dependencies);
-        const excluded = new Map<number, (readonly NeutralInstr[])[]>();
-        for (const name of unheld.error) {
-          const keys = excluded.get(name.length) ?? [];
-          keys.push(literal(name));
-          excluded.set(name.length, keys);
-        }
-        return buildOrdinaryOwnDataRead(
-          nativeBuiltinFunctionOperands(tx, kernel),
-          flatten.stringPack.layout.anyStrTypeIdx,
-          excluded,
-        );
-      },
+      body: ownDataAccess(literalKey, "read"),
+    },
+    "js.object.try-write-own-data": {
+      signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+      body: ownDataAccess(literalKey, "write"),
     },
     "js.object.try-copy-own-data": {
       signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },

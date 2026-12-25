@@ -9,7 +9,7 @@
  * The dispatcher supplies undefined for a bare name call and restores its own call state. (#8532) So does a call whose
  * arguments are counted at run time (`hasCountedArguments`); without a home its lowering refuses in the calling unit.
  */
-import { isInitializerElement } from "../../shared/class-syntax.js";
+import { definitionParts, isInitializerElement } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
 import { hasCountedArguments } from "../functions/counted-arguments.js";
@@ -32,6 +32,7 @@ import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "
 import type { IrModuleInitPlan } from "../program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
+import { functionObjectContract } from "../functions/arguments-object.js";
 import { newTargetContract } from "../functions/this-binding.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
@@ -47,7 +48,8 @@ export function sourceCallSignature(
     funcKind === "generator"
       ? irDynamic()
       : (preparedIrProgramCallableResults({ funcKind, resultTypes: bodyResult ? [bodyResult] : [] })[0] ?? null);
-  const newTarget = newTargetContract(declaration, onPreparedDynamicLane(resolver));
+  const lane = onPreparedDynamicLane(resolver);
+  const leading = { ...newTargetContract(declaration, lane), ...(lane && functionObjectContract(declaration)) };
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
@@ -55,8 +57,8 @@ export function sourceCallSignature(
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
-    return { params, returnType, returnsImplicitUndefined: true, ...newTarget };
-  return { params, returnType, ...newTarget };
+    return { params, returnType, returnsImplicitUndefined: true, ...leading };
+  return { params, returnType, ...leading };
 }
 
 function unsupported(detail: string): never {
@@ -66,7 +68,8 @@ function unsupported(detail: string): never {
 /**
  * Every direct call of the program: the call graph's `uses`, then every call of a top-level function by name in
  * top-level code, in the closures of every unit and (#7840) in a class member's body, under the terminal unit that
- * lowers it (`diagnostic.active` names the unit being planned).
+ * lowers it (`diagnostic.active` names the unit being planned). `startupSources` run in this order, the `deferred`
+ * modules after them.
  */
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
@@ -79,6 +82,8 @@ export function prepareSourceDirectCalls(
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
   contracts: Pick<ProgramDynamicContracts, "codeStrictness" | "declarationValues" | "declaresGlobalProperty">,
   diagnostic: IrPlanningDiagnosticOwner,
+  startupSources: readonly ts.SourceFile[],
+  deferred: ReadonlySet<ts.SourceFile>,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
   const { codeStrictness } = contracts;
@@ -109,12 +114,20 @@ export function prepareSourceDirectCalls(
     });
   }
   const callableResolver = makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identity);
+  // (#9203) A Script makes its functions when it starts (§16.1.7), so code that may run before has no such name.
+  const earlierScriptFunction = (callee: ts.Identifier) => {
+    const target = callableResolver.resolveScriptFunctionTarget(callee);
+    const holder = target ? startupSources.indexOf(target.declaration.getSourceFile()) : -1;
+    const caller = callee.getSourceFile();
+    return holder >= 0 && (deferred.has(caller) || startupSources.indexOf(caller) > holder) ? target : undefined;
+  };
   const plan = (ownerUnitId: IrUnitId, call: ts.CallExpression): void => {
     if (directCalls.has(call) || call.questionDotToken) return;
     const callee = call.expression;
     const target = ts.isIdentifier(callee)
       ? (callableResolver.resolveImportedFunctionTarget(callee) ??
-        callableResolver.resolveTopLevelFunctionValueTarget(callee))
+        callableResolver.resolveTopLevelFunctionValueTarget(callee) ??
+        earlierScriptFunction(callee))
       : ts.isPropertyAccessExpression(callee)
         ? resolveNamespaceMemberFunctionTarget(moduleExports, identity, callee)
         : undefined;
@@ -132,12 +145,12 @@ export function prepareSourceDirectCalls(
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
     // (#7961) The code of a class element that another terminal unit runs, a member (its own), (#8336) a field's
     // initializer or (#8760) a static block, is planned under that unit (below), not the code its class is defined in;
-    // (#8159) its computed key is that code's, which evaluates it.
+    // (#8159) its computed key and (#9161) its decorators are that code's, which evaluates them.
     if (isClassMemberDeclaration(node) || isInitializerElement(node)) {
       const codeUnitId = identity.unitIdByDeclaration.get(node);
       const owner = codeUnitId && identity.unitByUnitId.get(codeUnitId)!.terminalOwnerId;
       if (owner && owner !== ownerUnitId) {
-        if (node.name && ts.isComputedPropertyName(node.name)) visit(ownerUnitId, node.name, inClosure);
+        for (const part of definitionParts(node)) visit(ownerUnitId, part, inClosure);
         return;
       }
     }

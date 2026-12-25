@@ -69,10 +69,11 @@ describe("Test262 strict prepared entry", () => {
       expect(presentation).toHaveBeenCalledOnce();
       const input = presentation.mock.calls[0]![0];
       const ast = analysis.mock.results[0]!.value as ReturnType<typeof frontend.analyzeMultiSource>;
-      expect(input.multiAst).toBe(ast);
+      expect(input.multiAst!.sourceFiles).toBe(ast.sourceFiles);
       expect(input.entryAst.program).toBe(ast.program);
       expect(input.entryAst.checker).toBe(ast.checker);
-      expect(input.userSourceFiles).toBe(ast.sourceFiles);
+      expect(input.userSourceFiles).toHaveLength(ast.sourceFiles.length);
+      ast.sourceFiles.forEach((source, index) => expect(input.userSourceFiles[index]).toBe(source));
       expect(ast.syntacticDiagnostics).toEqual([]);
       expect(ast.diagnostics).toEqual([]);
       expect(input.sourcesContent.size).toBe(3);
@@ -126,8 +127,8 @@ describe("Test262 strict prepared entry", () => {
   });
 
   it.each([
-    ["closure", "export function make(x: number): () => number { return () => x; }"],
-    ["class", "export class Value { read(): number { return 3; } }"],
+    ["enum", "export enum Value { A, B }"],
+    ["class", "export class Value { constructor(readonly x: number) {} }"],
   ])("keeps %s refusal separate from a frontend syntax rejection", async (_name, source) => {
     const forbidden = forbidDirectGenerators();
     const analysis = vi.spyOn(frontend, "analyzeMultiSource");
@@ -198,20 +199,20 @@ describe("Test262 strict prepared entry", () => {
     for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
-  it("preserves the real WASI startup refusal rather than inventing a start adapter", async () => {
+  it("starts a WASI program from `_start`, without a direct generator (#8920)", async () => {
     const forbidden = forbidDirectGenerators();
     const result = await compile("let value = 1; export function read(): number { return value; }", {
       ...options(),
       target: "wasi",
       backend: "wasmgc",
     });
-    expect(result.success).toBe(false);
-    const failure = requiredPreparedFailure(result);
-    expect(failure?.kind).toBe("unsupported");
-    if (failure?.kind !== "unsupported") throw new Error("mandatory located WASI startup refusal absent");
-    expect(failure.phase).toBe("acceptance");
-    expect(failure.failure.detail).toContain("startup adapter wasi-start-export is not materializable");
-    expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
+    expect(result.success, JSON.stringify(result.errors)).toBe(true);
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    // The host's calls of a command that ends well: none.
+    const imports = WebAssembly.Module.imports(module).map(({ name }) => [name, () => expect.unreachable(name)]);
+    const { exports } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: Object.fromEntries(imports) });
+    (exports._start as () => void)();
+    expect((exports.read as () => number)()).toBe(1);
     for (const spy of forbidden) expect(spy).not.toHaveBeenCalled();
   });
 
@@ -228,9 +229,15 @@ describe("Test262 strict prepared entry", () => {
     expect(analysis).not.toHaveBeenCalled();
   });
 
-  it.each(["sourceMap", "optimize"] as const)("refuses %s:true rather than overriding it", async (field) => {
+  it("answers the source map a caller asks for", async () => {
+    const result = await compile("export function value(): number { return 1; }", { ...options(), sourceMap: true });
+    expect(result.success).toBe(true);
+    expect(JSON.parse(result.sourceMap!).version).toBe(3);
+  });
+
+  it("refuses optimize:true rather than overriding it", async () => {
     const forbidden = forbidDirectGenerators();
-    const result = await compile("export function value(): number { return 1; }", { ...options(), [field]: true });
+    const result = await compile("export function value(): number { return 1; }", { ...options(), optimize: true });
     expect(result.success).toBe(false);
     expect(result.errors.some((error) => error.code === "unproved-output-option")).toBe(true);
     expect(requiredPreparedEmission(result)).toBeUndefined();
@@ -517,7 +524,7 @@ describe("Test262 strict prepared entry", () => {
 
   it("freezes detached located IR refusal metadata", async () => {
     const presentation = vi.spyOn(compiler, "runPreparedIrPipelinePresentation");
-    const result = await compile("export function make(x: number): () => number { return () => x; }", options());
+    const result = await compile("export enum Value { A, B }", options());
     expect(result.success).toBe(false);
     const raw = presentation.mock.results[0]!.value as ReturnType<typeof compiler.runPreparedIrPipelinePresentation>;
     const failure = requiredPreparedFailure(result);

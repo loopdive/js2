@@ -22,10 +22,10 @@ export function vectorCensus(
   const served = new Set<string>(helpers.map(({ callable }) => VECTOR_CALLABLE_DECLARATIONS[callable].feature));
   if (selected.length !== served.size || !selected.every((row) => served.has(row.feature))) return undefined;
   const rows: SupportCensus["rows"][number][] = [];
-  for (const { bindingId } of helpers) {
+  for (const { bindingId, referenceKey } of helpers) {
     const slot = completedFunctionSlot(emission, bindingId);
     if (!slot) return undefined;
-    rows.push({ bindingId, key: bindingId, params: slot.params, results: slot.results });
+    rows.push({ bindingId, key: referenceKey, params: slot.params, results: slot.results });
   }
   return { providers: selected, rows, types: new Set(emittedVectorTypeIndices(emission)) };
 }

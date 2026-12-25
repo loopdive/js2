@@ -4,17 +4,20 @@
  * (TypedArraySpeciesCreate, `dynamic-typed-array-species.ts`), beside the others (`dynamic-typed-array-methods.ts`):
  * map and filter (callback methods over Array.prototype's visits, `dynamic-array-callback.ts`), slice and subarray
  * (after ValidateTypedArray of the receiver). Each element is written by Set, ToNumber first
- * (`setTypedArrayElement`).
+ * (`setTypedArrayElement`). (#9198) toReversed and with answer a copy of the receiver's own element type, whatever its
+ * species (TypedArrayCreateSameType, §23.2.4.3), as toSorted does beside sort (`dynamic-array-sort.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { selectInto, type Iteration } from "./dynamic-array-callback.js";
-import { requireInBounds } from "./dynamic-array-like.js";
+import { type CopyTarget, toReversedOf } from "./dynamic-array-copies.js";
+import { arrayLength, requireInBounds, typedArrayElements } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
-import { relativeRange } from "./dynamic-number-steps.js";
+import { relativePosition, relativeRange, withinLength as liesWithin } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
-import { copyElements, setTypedArrayElement, whereAny } from "./dynamic-typed-array-elements.js";
+import { rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
+import { elementConversion } from "./dynamic-typed-array-content.js";
+import { allocated, copyElements, ofSameType, setTypedArrayElement, whereAny } from "./dynamic-typed-array-elements.js";
 import { unlessFollowing, withinLength } from "./dynamic-typed-array-resize.js";
 import { typedArraySpeciesCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -109,5 +112,53 @@ export const typedArraySubarray =
         following: (s) => typedArraySpeciesCreate(b, instr, receiver, [buffer, boxedOffset], s),
         counted: (s) => typedArraySpeciesCreate(b, instr, receiver, [buffer, boxedOffset, boxedCount], s),
       })(r),
+    ];
+  };
+
+const SAME_TYPE_COPY: CopyTarget = {
+  create: (b, object, length) => ofSameType(b, object, allocated(length)),
+  put: setTypedArrayElement,
+};
+
+/** %TypedArray%.prototype.toReversed (§23.2.3.32): Array.prototype's into a TypedArray. */
+export const typedArrayToReversed = toReversedOf(typedArrayElements, SAME_TYPE_COPY);
+
+/**
+ * %TypedArray%.prototype.with (§23.2.3.36) of the validated receiver: the relative index and the element's value, both
+ * converted before the RangeError of an index outside what the receiver holds by then, then the copy with that element.
+ */
+export const typedArrayWith =
+  (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
+  (r) => {
+    const {
+      instr,
+      receiver,
+      args: [index, value],
+    } = call;
+    const [length, position, current, within] = Array.from({ length: 4 }, b.fresh);
+    const element = elementConversion(b, instr, receiver, value);
+    const replaced: Arm = (copy) => {
+      const [made, zero] = [b.fresh(), b.fresh()];
+      return [
+        ...ofSameType(b, receiver, allocated(length))(made),
+        numberConst(0, zero),
+        ...copyElements(b, instr, "with index", receiver, [zero, length], made, zero),
+        element.write(position, made),
+        carried(made, copy),
+      ];
+    };
+    return [
+      arrayLength(receiver, length),
+      ...relativePosition(b, instr, index, length, position),
+      ...element.instrs,
+      arrayLength(receiver, current),
+      ...liesWithin(b, position, current, within),
+      b.branch(
+        within,
+        replaced,
+        (s) => rangeErrorAnswer(b, instr, "%TypedArray%.prototype.with of an index outside the TypedArray", s),
+        r,
+        CARRIER,
+      ),
     ];
   };

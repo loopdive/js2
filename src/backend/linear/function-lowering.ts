@@ -3,7 +3,14 @@
 // (#8381) Lowering of one function body: control flow, variables and calls. The walk keeps the declared type of every
 // operand, because the same object operation becomes different code for a `JSValue` and for an address.
 
-import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
+import {
+  type BlockType,
+  type Instr,
+  type LocalDef,
+  SOURCE_POS,
+  type TryTableCatch,
+  type ValType,
+} from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
@@ -12,7 +19,9 @@ import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
-import type { PassLocals } from "./memory-regions.js";
+import { type FieldOfLocal, keyOfField, type LoopFields } from "./loop-fields.js";
+import { PAGE_SIZE } from "./memory-image.js";
+import type { PassVariables } from "./memory-regions.js";
 import {
   type CoreKind,
   type FunctionLocals,
@@ -21,6 +30,7 @@ import {
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack, type Proof } from "./operand-stack.js";
+import { type FieldLayout, load } from "./record-layout.js";
 import { canonicalNan, hostNumber } from "./value-code.js";
 
 export interface LoweredGlobal {
@@ -34,6 +44,7 @@ export interface LoweredGlobal {
 /** What one module's functions share. */
 export interface FunctionModule extends ObjectModule {
   readonly allocating: AllocatingCode;
+  readonly loopFields: LoopFields;
   global(index: number): LoweredGlobal;
   /** The index a call names, and the declared signature of its function. */
   callee(handle: number): { readonly index: number; readonly signature: FuncTypeDef };
@@ -56,7 +67,7 @@ interface Label {
   /** The facts of every branch to it. */
   readonly states: State[];
   /** (#8531) For a loop whose passes give back what they allocate. */
-  readonly region?: PassLocals;
+  readonly region?: PassVariables;
 }
 export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
   /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
@@ -76,6 +87,8 @@ class FunctionLowering implements FunctionLocals {
   readonly #objects: ObjectLowering;
   /** The innermost label last. */
   readonly #labels: Label[];
+  /** The variables with the fields that the loops around keep. */
+  readonly #kept = new Map<string, number>();
   #live: ReturnType<typeof liveAtLoops> | undefined;
 
   constructor(module: FunctionModule, fn: NeutralBody) {
@@ -134,6 +147,7 @@ class FunctionLowering implements FunctionLocals {
 
   /** Whether control goes on behind the instruction. */
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
+    stack.position = instr[SOURCE_POS] ?? stack.position;
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
     else if (instr.op === "function.call")
@@ -151,7 +165,10 @@ class FunctionLowering implements FunctionLocals {
     if (instr.op === "loop") {
       this.facts.forgetAssigned(instr.body);
       const allocates = instr.ofProgram && this.#module.allocating.has(instr.body);
+      const fields = this.#fieldsToKeep(instr);
+      stack.emit(this.#keep(fields));
       stack.emit(allocates ? this.#region(instr, blockType, results) : [this.#loop(instr, blockType, results)]);
+      for (const field of fields) this.#kept.delete(keyOfField(field));
     } else if (instr.op === "if") {
       const { whenTrue, whenFalse } = this.#objects.popAs(stack, I32).outcome;
       const before = this.facts.snapshot();
@@ -173,12 +190,39 @@ class FunctionLowering implements FunctionLocals {
     if (states.length) this.facts.join([...states, this.facts.snapshot()]);
     for (const type of results) stack.push(type);
   }
+  /** (#9379) The reads that move in front of a loop. A string or a number has no address to read from. */
+  #fieldsToKeep(loop: Loop<NeutralInstr>): readonly FieldOfLocal[] {
+    const { types, loopFields } = this.#module;
+    return loopFields
+      .constant(loop.body)
+      .filter(
+        (field) =>
+          !this.#kept.has(keyOfField(field)) &&
+          !types.isValue(this.#locals[field.local]!) &&
+          this.#layout(field).offset + 8 <= PAGE_SIZE,
+      );
+  }
+  /** The variable may be null: its address is zero, and the first page is always there. The loop's reads still trap. */
+  #keep(fields: readonly FieldOfLocal[]): Instr[] {
+    const { types } = this.#module;
+    return fields.flatMap((field) => {
+      const kept = this.fresh(types.carrier(types.record(field.type).fields[field.field]!.type).kind as CoreKind);
+      this.#kept.set(keyOfField(field), kept);
+      return [get(field.local), ...load(this.#layout(field)), set(kept)];
+    });
+  }
+  #layout({ type, field }: FieldOfLocal): FieldLayout {
+    return this.#module.layouts.record(type).fields[field]!;
+  }
+  kept(field: FieldOfLocal): number | undefined {
+    return this.#kept.get(keyOfField(field));
+  }
   /** A branch to a loop repeats it and carries nothing. `head` runs before each pass. */
   #loop(
     loop: Loop<NeutralInstr>,
     blockType: BlockType,
     results: readonly ValType[],
-    region?: PassLocals,
+    region?: PassVariables,
     head: Instr[] = [],
   ): Instr {
     const body = this.#labelled(loop.body, results, { types: [], states: [], region });
@@ -187,7 +231,7 @@ class FunctionLowering implements FunctionLocals {
   /** (#8531) Each pass gives back what it allocated. */
   #region(loop: Loop<NeutralInstr>, blockType: BlockType, results: readonly ValType[]): Instr[] {
     const { regions, types } = this.#module;
-    const region = { region: this.fresh("i32"), mark: this.fresh("i32") };
+    const region = regions.passVariables(() => this.fresh("i32"));
     const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
     this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
     const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));

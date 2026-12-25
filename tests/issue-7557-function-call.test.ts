@@ -9,13 +9,7 @@
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { runInNewContext } from "node:vm";
 import { describe, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function () { return 1; }; k();";
@@ -228,14 +222,11 @@ var out = String(Object.prototype.hasOwnProperty.call(o, "x")) + String(h.call(o
       `var w = new Number(3); var o = { a: 1 };
 var out = String(w.valueOf()) + String(o.hasOwnProperty("a")) + w.toString();`,
     ],
+    [
+      "a call of a value that is not callable where no value is a function",
+      "var n = {}, out = ''; n.valueOf = 7; try { n.valueOf(); } catch (e) { out += e instanceof TypeError; }",
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
-
-  it("refuses a call of a value that is not callable where no value is a function", async () => {
-    await refusal(
-      "var n = {}, r; n.valueOf = 7; try { n.valueOf(); } catch (e) { r = e instanceof TypeError; }",
-      runnerOptions(),
-    );
-  });
 });
 
 // On the #7580 base that holds #7574's rule for a function's ToPrimitive, #7350's radix and the literal `Function`.
@@ -326,10 +317,6 @@ var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.con
 
 describe("#7557 — what ends at the run-time abort", () => {
   it.each([
-    [
-      "a run-time radix outside 2 to 36",
-      "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
-    ],
     // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     [
       "the object tag through a replaced Function.prototype.call",

@@ -3,7 +3,7 @@
 // #8752 — on the Prepared path ToObject of a Symbol or a BigInt is an object, wherever a program can reach it. Each
 // program computes `out`; node evaluates the same source for the answer.
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -94,15 +94,16 @@ out = out.join();`,
   SLOW,
 );
 
-it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]", "(o[Symbol.toPrimitive] = thrown, o)"])(
-  "ToPrimitive of a Symbol object is the run-time abort of the realm's @@toPrimitive, which has no algorithm: %s",
-  async (use) => {
-    await abortsAtRunTime(
+// (#8994) The realm's @@toPrimitive has its algorithm.
+it.each(["o == s", "({})[o]", "thrown(function () { String(o); })", "(o[Symbol.toPrimitive] = thrown, o == s)"])(
+  "ToPrimitive of a Symbol object calls Symbol.prototype's @@toPrimitive: %s",
+  (use) =>
+    agreesWithNode(
       `${THROWN}var s = Symbol("k"), o = Object(s); var out = String(${use});`,
+      true,
       runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
-    );
-  },
+      freshRealmOut,
+    ),
   SLOW,
 );
 

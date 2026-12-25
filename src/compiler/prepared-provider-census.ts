@@ -37,12 +37,13 @@ import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
-import { irNativeStringDemands } from "../ir/program/runtime-demands.js";
+import { irNativeStringDemands, irStringConcatManyDemand } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
 import {
   NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_RUNTIME_FEATURES,
   STRING_CONCAT_RUNTIME_FEATURES,
   STRING_CONST_RUNTIME_FEATURES,
   STRING_EQ_RUNTIME_FEATURES,
@@ -57,6 +58,7 @@ import { irVectorCallableDeclaration } from "../ir/runtime/vector-callables.js";
 import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
+import type { StructTypeDef } from "../wasm/model/module-records.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type {
   NativeDeclaredValType,
@@ -91,6 +93,7 @@ export function preparedPresentationPolicy(
         stringEq: { eq: "native" },
         stringLen: { len: "native" },
         stringConcat: { concat: "native" },
+        stringConcatMany: { batch: "native" },
       }
     : { backend, target };
 }
@@ -154,16 +157,19 @@ function supportPopulationJoins(
 /**
  * (#7354 O1) The callables the program's `js.object.*` call rows answer: each row's completed slot and bound key are
  * exactly one realm function serving a contract (none twice, none missing), which answers that contract's callable.
+ * (#8635) A realm that holds the whole runtime also serves contracts the program does not call.
  */
 function sourceObjectCallables(
+  program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   realm: EmittedNativeRealmSlots | undefined,
 ): ReturnType<typeof runtimeCallable>[] | undefined {
-  const served = realm?.sourceObjects ?? [];
   const bound = (emittedPhysicalSetupPlan(emission).nativeSourceObjects?.bindings ?? []).map((row) => [
     completedFunctionSlot(emission, row.entry.id)?.index ?? null,
     row.resourceKey,
   ]);
+  const called = new Set(bound.map(([, key]) => key));
+  const served = (realm?.sourceObjects ?? []).filter(({ key }) => !program.wholeRuntime || called.has(key));
   if (
     !samePopulation(
       bound,
@@ -200,7 +206,12 @@ function f64LeafRows(
     return undefined;
   return leaves.map(({ ref, arity }) => {
     const bindingId = preparedIrRuntimeCallableBindingId(program.inventory, ref);
-    return { bindingId, key: bindingId, params: Array.from({ length: arity }, () => F64), results: [F64] };
+    return {
+      bindingId,
+      key: irCallableBindingKey(ref.binding),
+      params: Array.from({ length: arity }, () => F64),
+      results: [F64],
+    };
   });
 }
 
@@ -287,6 +298,7 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
   ...STRING_CONCAT_RUNTIME_FEATURES,
+  ...STRING_CONCAT_MANY_RUNTIME_FEATURES,
   NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
@@ -295,7 +307,7 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
  * validator relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
-  const { constant, eq, len, concat, stdoutAppend } = irNativeStringDemands(functions);
+  const { constant, eq, len, concat, concatMany, stdoutAppend } = irNativeStringDemands(functions);
   const demanded: [boolean, RuntimeFeature][] = [
     [constant.literal, STRING_CONST_RUNTIME_FEATURES[0]],
     [constant.utf16, STRING_CONST_RUNTIME_FEATURES[1]],
@@ -303,6 +315,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
     [len, STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [concatMany.arities.length > 0, STRING_CONCAT_MANY_RUNTIME_FEATURES[0]],
     [stdoutAppend, NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
@@ -400,7 +413,8 @@ function literalUsesJoin(
  * what implements it in the native setup:
  * - the literal storage: `literalUsesJoin`;
  * - the length field: exactly one string carrier type (the canonical provider names its field);
- * - a by-instruction callable: exactly one setup function of the provider's role, named by the provider's symbol.
+ * - a by-instruction callable: exactly one setup function of the provider's role, named by the provider's symbol;
+ * - the joins of several strings: exactly one setup function per number of strings the calls join.
  * Every role read here is the one its completed slot was reserved under (`nativeSlots`); the only intrinsic-bound
  * setup function is such a callable.
  */
@@ -421,17 +435,33 @@ function stringProvidersJoin(
   )
     return false;
   const roled = stringRoleLookup(slots);
-  const owners = providers.flatMap(({ feature }) => roled(STRING_PROVIDER_ROLES[feature] ?? []));
+  const rolesOf = (feature: string): readonly (readonly string[])[] => {
+    if (feature === STRING_CONCAT_MANY_RUNTIME_FEATURES[0])
+      return irStringConcatManyDemand(projection.prepared.functions).arities.map((arity) => [
+        "output",
+        "batch",
+        String(arity),
+      ]);
+    const role = STRING_PROVIDER_ROLES[feature];
+    return role ? [role] : [];
+  };
+  const ownersOf = (feature: string) => rolesOf(feature).flatMap(roled);
+  const owners = providers.flatMap(({ feature }) => ownersOf(feature));
   if (!slots.every((slot) => slot.binding.reference.binding.kind !== "intrinsic" || owners.includes(slot)))
     return false;
   return providers.every(({ feature, implementation }) => {
     if (implementation.kind === "native-global") return literalUsesJoin(projection, program, setup, roled, utf8Storage);
     if (implementation.kind === "carrier-field") return roled(["string-type", "any"]).length === 1;
-    // The remaining canonical string providers are the by-instruction callables.
-    const named = roled(STRING_PROVIDER_ROLES[feature] ?? []).map(({ declaration }) =>
+    // The remaining canonical string providers are callables: one, or one per number of joined strings.
+    const named = ownersOf(feature).map(({ declaration }) =>
       runtimeCallable(declaration.space === "function" ? declaration.name : ""),
     );
-    return samePopulation(named, [implementation]);
+    return samePopulation(
+      named,
+      implementation.kind === "runtime-callable-family"
+        ? rolesOf(feature).map(([, , arity]) => runtimeCallable(implementation.symbolPrefix + arity))
+        : [implementation],
+    );
   });
 }
 /**
@@ -505,6 +535,18 @@ function nativeRows(
 }
 const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefinition) =>
   kind === "backend-op" || kind === "backend-sequence" || kind === "backend-composite";
+/** (#8948) The sealed classes, whose slots the ABI bound, and (#9151) the copies that the structs of some of them extend. */
+function sealedClassTypes(emission: EmittedPreparedIrProgram): ReadonlySet<number> {
+  const found = new Set<number>();
+  for (const { bindingId } of emittedPhysicalSetupPlan(emission).sealedClasses ?? []) {
+    let at = emittedProgramBindingIndex(emission, bindingId)!.index;
+    while (at >= 0 && !found.has(at)) {
+      found.add(at);
+      at = (emission.module.types[at] as StructTypeDef).superTypeIdx ?? -1;
+    }
+  }
+  return found;
+}
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
  * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a
@@ -532,7 +574,7 @@ export function runtimeCensus(
   const setup = plan.nativeStrings;
   const projection = program.runtime.find((row) => row.backend === backend.backend && row.target === backend.target);
   const realm = emittedNativeRealmSlots(emission);
-  const realmCallables = sourceObjectCallables(emission, realm);
+  const realmCallables = sourceObjectCallables(program, emission, realm);
   if (!realmCallables) return undefined;
   const native =
     setup && projection && ownsNativeStrings(backend)
@@ -548,11 +590,12 @@ export function runtimeCensus(
       ? { native: { types: vectors.types, globals: new Set() } }
       : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
+  const classes = sealedClassTypes(emission);
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);
   return {
     native: {
-      types: union(union(union(native.slots.types, realm?.types), frames.types), vectors.types),
+      types: union(union(union(union(native.slots.types, realm?.types), frames.types), vectors.types), classes),
       globals: union(native.slots.globals, realm?.globals),
     },
   };

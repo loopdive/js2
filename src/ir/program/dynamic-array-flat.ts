@@ -4,13 +4,13 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { callbackMethod, type Iteration } from "./dynamic-array-callback.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
-  STRING_ELEMENTS,
   appendAt,
   arrayLikeElements,
   arrayLikeReceiver,
   emptyArray,
   lengthOfArrayLike,
   presentElement,
+  speciesElement,
 } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
@@ -46,7 +46,7 @@ export function arrayFlat(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         ...flattenInto(b, instr, { object, length, depth, zero }, out),
       ];
     };
-  return arrayLikeReceiver(b, call, METHOD, STRING_ELEMENTS, build, result);
+  return arrayLikeReceiver(b, call, METHOD, undefined, build, result);
 }
 
 /** Steps 3-4: 1 without an argument or for `undefined`, else its integer; NaN, like a negative one, is no level. */
@@ -106,7 +106,11 @@ function flattenInto(
           opens,
           BOOLEAN,
         ),
-        statementIf(opens, enter(element, from, after, at), appendAt(b, next, target, element)),
+        statementIf(
+          opens,
+          enter(element, from, after, at),
+          appendAt(b, next, target, element, speciesElement(b, instr)),
+        ),
       ];
     };
     return [
@@ -181,7 +185,7 @@ function flattenInto(
 const flatMapped: Iteration = (b, instr, v, length, result) => {
   const isArray = b.fresh();
   const next = b.slot("flatMap result index", INDEX);
-  const append = (value: IrValueId): IrInstr[] => appendAt(b, next, result, value);
+  const append = (value: IrValueId): IrInstr[] => appendAt(b, next, result, value, speciesElement(b, instr));
   const appendElements = (source: IrValueId): IrInstr[] => {
     const count = b.fresh();
     return [

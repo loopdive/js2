@@ -14,16 +14,18 @@
 // or an exception may leave one without a word. That only delays giving back: whoever ends a region first ends the ones
 // that are still open inside it, and until then writes are compared with a start that is too high, which finds more of
 // them, not fewer.
+//
+// (#9183) While a loop has a region, the writes of its passes into anything older take the long way. A loop that builds
+// something would pay that for nothing, so it closes a region that had to stay, and tries again only after twice as many
+// bytes. They count from one run of the loop to the next: otherwise short runs would never get that far.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
 import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
-import { CALL_REGION } from "./static-image.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 
 /** A global or a local variable that can refer to an object. */
@@ -32,29 +34,38 @@ export interface Root {
   readonly read: Instr;
 }
 
-/** The locals of a loop whose passes give back what they allocate. */
-export interface PassLocals {
-  /** The region of the passes, or 0 as long as they have none. */
+/** The variables of a loop whose passes give back what they allocate. */
+export interface PassVariables {
+  /** The local with the region of the passes, or 0 while they have none. */
   readonly region: number;
-  /** The top of the heap when the loop last looked at its memory. */
-  readonly mark: number;
+  /** The local with the address behind which the loop looks at its memory. */
+  readonly limit: number;
+  /** The global with the bytes the loop lets the heap grow before it tries a region again. */
+  readonly patience: number;
+  /** The global with the address behind which it does, also in its next run. */
+  readonly due: number;
 }
 
 /** The words of a region's block. */
 const WORDS = {
   /** The region around it, or 0. */
   parent: 0,
-  /** Everything allocated since it began, or since the last pass that had to stay, lies from here on. */
+  /** Everything allocated since it began lies from here on. */
   start: 4,
   /** The oldest object that got a reference to something at or behind `start`; `NOTHING` when none did. */
   oldest: 8,
 } as const;
-const BLOCK_SIZE = 12;
+export const BLOCK_SIZE = 12;
 const NOTHING = -1;
-/** A loop looks at its memory each time it has allocated this many bytes: after each pass, the test would cost more than it brings. */
+/** A loop with a region looks at it each time it has allocated this many bytes: after each pass would cost more than it brings. */
 const BATCH = 1 << 14;
+/** The most bytes a loop lets the heap grow without trying a region. */
+const MAX_PATIENCE = 1 << 28;
 /** So many regions are searched for the one a write matters to, then one that is too far inside counts. */
 const SEARCHED = 8;
+
+const readGlobal = (index: number): Instr => ({ op: "global.get", index });
+const writeGlobal = (index: number): Instr => ({ op: "global.set", index });
 
 type Variable = "innermost" | "start" | "newestInGlobal";
 
@@ -81,10 +92,10 @@ export class MemoryRegions {
     return index;
   }
   #read(variable: Variable): Instr {
-    return { op: "global.get", index: this.#variable(variable) };
+    return readGlobal(this.#variable(variable));
   }
   #write(variable: Variable): Instr {
-    return { op: "global.set", index: this.#variable(variable) };
+    return writeGlobal(this.#variable(variable));
   }
 
   /** Whether an element of the sequence can be the address of an object. */
@@ -119,37 +130,42 @@ export class MemoryRegions {
     return [...this.#address(global), call(this.#sink.helper("__note_global", [I32], [], [], body))];
   }
 
+  /** `[] -> []`: no region is open any more, and what they hold stays. */
+  abandon(): Instr[] {
+    return [i32(0), this.#write("innermost")];
+  }
   /** `[] -> []`: a region begins, in the block the local `region` names. */
-  #begin(region: number): Instr[] {
+  begin(region: number): Instr[] {
     return [
       ...put(region, "parent", [this.#read("innermost")]),
       ...put(region, "oldest", [i32(NOTHING)]),
       get(region),
       this.#write("innermost"),
-      ...this.#startAtTop(region),
+      ...put(region, "start", [this.#allocator.top]),
+      this.#allocator.top,
+      this.#write("start"),
     ];
-  }
-  #startAtTop(region: number): Instr[] {
-    const { top } = this.#allocator;
-    return [...put(region, "start", [top]), top, this.#write("start")];
   }
 
   /** `[] -> [i32]`: the newest address among the variables. */
-  #newest(variables: readonly Root[]): Instr[] {
+  newest(variables: readonly Root[]): Instr[] {
+    return [i32(0), ...variables.flatMap((variable) => [...this.#address(variable), this.#newer()])];
+  }
+  /** `[address, address] -> [address]`: the higher one. */
+  #newer(): Instr {
     const [left, right] = [0, 1];
     const body = (): Instr[] => [get(left), get(right), get(left), get(right), op("i32.gt_u"), op("select")];
-    const newer = (): Instr => call(this.#sink.helper("__newer", [I32, I32], [I32], [], body));
-    return [i32(0), ...variables.flatMap((variable) => [...this.#address(variable), newer()])];
+    return call(this.#sink.helper("__newer", [I32, I32], [I32], [], body));
   }
   /**
-   * `[region, newest address that is still in use] -> []`: give back what was allocated since the region began, unless
-   * something refers to it, and begin again.
+   * `[region, newest address that is still in use] -> [i32]`: give back what was allocated since the region began, unless
+   * something refers to it. Answers whether it is gone.
    */
-  #restart(): Instr {
+  giveBack(): Instr {
     const [region, newest] = [0, 1];
     const start = word(region, "start");
     const body = (): Instr[] => [
-      ...this.#closeInner(region),
+      ...this.closeInner(region),
       get(newest),
       ...start,
       op("i32.ge_u"),
@@ -159,19 +175,16 @@ export class MemoryRegions {
       op("i32.or"),
       ...this.#isInGlobal(start),
       op("i32.or"),
-      when(
-        [...this.#tellParent(region), ...put(region, "oldest", [i32(NOTHING)]), ...this.#startAtTop(region)],
-        [
-          ...this.#allocator.release(start),
-          // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
-          this.#read("newestInGlobal"),
-          ...start,
-          op("i32.gt_u"),
-          when([...start, this.#write("newestInGlobal")]),
-        ],
-      ),
+      when([i32(0), op("return")]),
+      ...this.#allocator.release(start),
+      // No global refers to what is gone. An object at `start` or behind it has a higher address: its header comes first.
+      this.#read("newestInGlobal"),
+      ...start,
+      op("i32.gt_u"),
+      when([...start, this.#write("newestInGlobal")]),
+      i32(1),
     ];
-    return call(this.#sink.helper("__region_restart", [I32, I32], [], [], body));
+    return call(this.#sink.helper("__region_give_back", [I32, I32], [I32], [], body));
   }
   /** `[] -> [i32]`: whether a global refers to something at or behind the address `start` pushes. */
   #isInGlobal(start: Instr[]): Instr[] {
@@ -186,36 +199,87 @@ export class MemoryRegions {
     return [...start, call(this.#sink.helper("__is_in_global", [I32], [I32], [], body))];
   }
 
-  /** `[] -> []`: a loop begins. It gets a region once it has allocated `BATCH` bytes. */
-  beforePasses({ region, mark }: PassLocals): Instr[] {
-    return [i32(0), set(region), this.#allocator.top, set(mark)];
+  /** The variables of one more loop. */
+  passVariables(fresh: () => number): PassVariables {
+    const global = (name: string, init: number): number =>
+      this.#sink.addGlobal({ name, type: I32, mutable: true, init: [i32(init)] });
+    return {
+      region: fresh(),
+      limit: fresh(),
+      patience: global("__region_patience", BATCH),
+      due: global("__region_due", 0),
+    };
+  }
+  /** `[] -> []`: a loop begins. */
+  beforePasses({ region, limit, patience, due }: PassVariables): Instr[] {
+    return [i32(0), set(region), readGlobal(due), readGlobal(patience), this.#firstLimit(), set(limit)];
+  }
+  /**
+   * `[due, patience] -> [i32]`: the limit of a run. It is `due`, but a run that allocates less than a batch never looks,
+   * and `due` is too far away when the heap has shrunk since.
+   */
+  #firstLimit(): Instr {
+    const { top } = this.#allocator;
+    const [due, farthest] = [0, 1];
+    const body = (): Instr[] => [
+      ...[top, get(farthest), op("i32.add"), set(farthest)],
+      ...[get(due), get(farthest), get(due), get(farthest), op("i32.lt_u"), op("select")],
+      ...[...this.#afterBatch(), this.#newer()],
+    ];
+    return call(this.#sink.helper("__region_first_limit", [I32, I32], [I32], [], body));
+  }
+  /** `[] -> [address]`: a batch behind the top of the heap. */
+  #afterBatch(): Instr[] {
+    return [this.#allocator.top, i32(BATCH), op("i32.add")];
   }
   /** `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. */
-  pass({ region, mark }: PassLocals, live: readonly Root[]): Instr[] {
-    const { top, allocate } = this.#allocator;
-    const [current, newest] = [0, 1];
-    const body = (): Instr[] => [
-      get(current),
-      when(
-        [get(current), get(newest), this.#restart()],
-        [i32(BLOCK_SIZE), call(allocate), set(current), ...this.#begin(current)],
-      ),
-      get(current),
+  pass({ region, limit, patience, due }: PassVariables, live: readonly Root[]): Instr[] {
+    return [
+      ...[this.#allocator.top, get(limit), op("i32.gt_u")],
+      when([
+        ...[get(region), ...this.newest(live), readGlobal(patience), this.#look()],
+        ...[writeGlobal(patience), writeGlobal(due), set(limit), set(region)],
+      ]),
     ];
-    const next = call(this.#sink.helper("__region_pass", [I32, I32], [I32], [], body));
-    const isDue = [top, get(mark), op("i32.sub"), i32(BATCH), op("i32.gt_u")];
-    return [...isDue, when([get(region), ...this.#newest(live), next, set(region), top, set(mark)])];
+  }
+  /**
+   * `[region or 0, newest live address, patience] -> [region or 0, limit, due, patience]`: begins a region or tries to
+   * give it back.
+   */
+  #look(): Instr {
+    const { top, allocate } = this.#allocator;
+    const [region, newest, patience, due] = [0, 1, 2, 3];
+    const hadToStay = (): Instr[] => [
+      ...this.leave(region),
+      ...[i32(0), set(region)],
+      ...[get(patience), i32(MAX_PATIENCE), op("i32.lt_u")],
+      when([get(patience), i32(1), op("i32.shl"), set(patience)]),
+    ];
+    const body = (): Instr[] => [
+      get(region),
+      when(
+        [get(region), get(newest), this.giveBack(), when([i32(BATCH), set(patience)], hadToStay())],
+        [i32(BLOCK_SIZE), call(allocate), set(region), ...this.begin(region)],
+      ),
+      get(region),
+      // Until a region has shown whether the memory stays, the next run tries at once: a short one ends before that.
+      ...[top, get(region), when([i32(0)], [get(patience)], I32), op("i32.add"), set(due)],
+      ...[get(due), ...this.#afterBatch(), this.#newer()],
+      get(due),
+      get(patience),
+    ];
+    return call(this.#sink.helper("__region_look", [I32, I32, I32], [I32, I32, I32, I32], [I32], body));
   }
   /** `[] -> []`: control leaves the loop. */
-  afterPasses({ region }: PassLocals): Instr[] {
-    return [get(region), when(this.#leave(region))];
+  afterPasses({ region }: PassVariables): Instr[] {
+    return [get(region), when(this.leave(region))];
   }
 
   /** `[] -> []`: the region ends, and what it still holds belongs to the one around it. */
-  #leave(region: number): Instr[] {
+  leave(region: number): Instr[] {
     const parent = 1;
     const body = (): Instr[] => [
-      ...this.#closeInner(0),
+      ...this.closeInner(0),
       ...this.#tellParent(0),
       ...word(0, "parent"),
       tee(parent),
@@ -233,8 +297,11 @@ export class MemoryRegions {
     ];
     return [get(region), call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
   }
-  /** `[] -> []`: end every region that is still open inside `region`. */
-  #closeInner(region: number): Instr[] {
+  /**
+   * `[] -> []`: end every region that is still open inside `region`. When the host called the program meanwhile, `region`
+   * is not open any more (`host-regions.ts`). Nobody has told it since what was written, so it has to stay.
+   */
+  closeInner(region: number): Instr[] {
     const inner = 1;
     const body = (): Instr[] => [
       loop([
@@ -243,6 +310,9 @@ export class MemoryRegions {
         get(0),
         op("i32.eq"),
         { op: "br_if", depth: 1 },
+        get(inner),
+        op("i32.eqz"),
+        when([...put(0, "oldest", [i32(0)]), get(0), this.#write("innermost"), { op: "br", depth: 2 }]),
         ...this.#tellParent(inner),
         ...word(inner, "parent"),
         this.#write("innermost"),
@@ -305,35 +375,10 @@ export class MemoryRegions {
     ];
     return call(this.#sink.helper("__region_note_write", [I32, I32], [], [I32, I32], body));
   }
-
-  /** The function a host calls instead of `callee`. The program itself calls `callee`, so no such call is inside another. */
-  entry(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
-    const { params, results } = callee.signature;
-    const held = results.map((type, index) => ({ type, read: get(params.length + index) }));
-    const region = params.length + results.length;
-    const locals = [...results.map((type) => this.#types.carrier(type)), I32];
-    const { top } = this.#allocator;
-    return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
-      // An exception may have ended the last call.
-      i32(0),
-      this.#write("innermost"),
-      i32(CALL_REGION),
-      set(region),
-      ...this.#begin(region),
-      ...params.map((_, index) => get(index)),
-      call(callee.index),
-      ...results.map((_, index) => set(params.length + index)).reverse(),
-      top,
-      ...word(region, "start"),
-      op("i32.ne"),
-      when([get(region), ...this.#newest(held.filter(({ type }) => this.#types.isReference(type))), this.#restart()]),
-      ...held.map(({ read }) => read),
-    ]);
-  }
 }
 
 /** `[] -> [i32]`: a word of the region the local names. */
-const word = (region: number, name: keyof typeof WORDS): Instr[] => [
+export const word = (region: number, name: keyof typeof WORDS): Instr[] => [
   get(region),
   ...load({ storage: "i32", offset: WORDS[name] }),
 ];

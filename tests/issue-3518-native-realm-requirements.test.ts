@@ -99,6 +99,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#9155) the functions of its accessor property
+      "%get Object.prototype.__proto__%",
+      "%set Object.prototype.__proto__%",
       // (#8725) its legacy accessor methods
       "%Object.prototype.__defineGetter__%",
       "%Object.prototype.__defineSetter__%",
@@ -143,8 +146,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.indexOf%",
       "%String.prototype.isWellFormed%",
       "%String.prototype.lastIndexOf%",
+      "%String.prototype.localeCompare%",
       "%String.prototype.match%",
       "%String.prototype.matchAll%",
+      "%String.prototype.normalize%",
       "%String.prototype.padEnd%",
       "%String.prototype.padStart%",
       "%String.prototype.repeat%",
@@ -197,6 +202,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean%",
       "%Boolean.prototype.toString%",
       "%Boolean.prototype.valueOf%",
+      // (#9162) the global number predicates
+      "%parseInt%",
+      "%parseFloat%",
+      "%isNaN%",
+      "%isFinite%",
       "%Array%",
       // (#8083) Array.from and Array.of, in §23.1.2 order
       "%Array.from%",
@@ -247,6 +257,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.values%",
       "%Array.prototype.with%",
       "%Date%",
+      "%Date.parse%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
       "%Date.prototype.valueOf%",
@@ -269,9 +280,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toDateString%",
       "%Date.prototype.toISOString%",
       // (#8297) ToDateString's method, which ToPrimitive of a Date calls
       "%Date.prototype.toString%",
+      "%Date.prototype.toTimeString%",
+      "%Date.prototype.toUTCString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -287,6 +301,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setUTCMinutes%",
       "%Date.prototype.setHours%",
       "%Date.prototype.setUTCHours%",
+      "%Date.prototype.toJSON%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       // (#8402) the Math members whose intrinsic is exact, and random
@@ -294,6 +309,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.sqrt%",
       "%Math.floor%",
       "%Math.fround%",
+      "%Math.f16round%",
       "%Math.ceil%",
       "%Math.clz32%",
       "%Math.imul%",
@@ -323,6 +339,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.log2%",
       "%Math.pow%",
       "%Math.atan2%",
+      // (#9126) Math.hypot
+      "%Math.hypot%",
       "%Math.random%",
       // (#8359) Math.sumPrecise
       "%Math.sumPrecise%",
@@ -358,6 +376,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
+      "%Date.prototype[@@toPrimitive]%",
       // (#8040) Promise: the constructor's TypeErrors
       "%Promise%",
       // (#8091) the statics over NewPromiseCapability
@@ -409,6 +428,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp.prototype.source%",
       // (#7933) the keyed collections: each constructor, its modelled methods and, unless weak, its `size` getter
       "%Map%",
+      // (#9201) Map.groupBy
+      "%Map.groupBy%",
       "%Map.prototype.delete%",
       "%Map.prototype.has%",
       "%Map.prototype.clear%",
@@ -451,7 +472,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
-      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and the two accessors' getters
+      // (#8358, #8371) Iterator.prototype's helpers, %Iterator%'s statics and (#9249) the two accessors
       "%IteratorPrototype.chunks%",
       "%IteratorPrototype.drop%",
       "%IteratorPrototype.every%",
@@ -470,7 +491,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Iterator.from%",
       "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
+      "%set IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
+      "%set IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame

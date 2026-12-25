@@ -4,12 +4,13 @@
  * ever reads and stores by index. The buffer is no value: an instruction names it, and the backend lays it out at
  * compile time.
  */
+import { asVal, type IrType } from "./types.js";
 
 /** What an element is, named like the JavaScript array with such elements. */
 export type NumberBufferElement = "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32" | "float32" | "float64";
 
 export interface IrNumberBuffer {
-  /** One per program: its declaration's place. */
+  /** Unique in the program: where the array is declared or its literal stands. */
   readonly id: string;
   readonly name: string;
   readonly element: NumberBufferElement;
@@ -40,6 +41,13 @@ export const BUFFER_LAYOUTS: Readonly<Record<NumberBufferElement, BufferElementL
   float64: { storage: "f64", bytes: 8, value: "f64" },
 };
 
-export function holdsIntegers({ element }: IrNumberBuffer): boolean {
+export function holdsIntegers({ element }: Pick<IrNumberBuffer, "element">): boolean {
   return BUFFER_LAYOUTS[element].value === "i32";
+}
+
+/** (#9091) `value` is what an element of a typed array that is a vector is outside of it: an i8 an i32, a float32 an f64. */
+export function isUnpackedElement(value: IrType, element: IrType): boolean {
+  const stored = asVal(element)?.kind;
+  const unpacked = stored === "i8" || stored === "i16" ? "i32" : stored === "f32" ? "f64" : undefined;
+  return unpacked !== undefined && asVal(value)?.kind === unpacked;
 }

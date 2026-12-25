@@ -6,9 +6,28 @@
  * are no facts about the program's code.
  */
 import type { ts } from "../../ts-api.js";
+import { markRunsAfterUnseenCode } from "../../shared/intrinsic-prototype-writes.js";
 import type { RealmLibrary } from "./demand.js";
 
 const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
+
+const compiledGlobals = new WeakMap<ts.SourceFile, readonly string[]>();
+const builtinSources = new WeakSet<ts.SourceFile>();
+
+/**
+ * (#8635) `source` runs on a compiled library, which defines the `globals` and may have changed any built-in. The second
+ * half is a mark of its own because its readers in `src/shared` and `src/frontend` cannot ask the IR.
+ */
+export function markOnCompiledLibrary(source: ts.SourceFile, globals: readonly string[] = []): void {
+  compiledGlobals.set(source, globals);
+  markRunsAfterUnseenCode(source);
+}
+
+/** (#8759) `source` is compiled as a library whose functions are built-ins to every program. */
+export const markBuiltinSource = (source: ts.SourceFile): void => void builtinSources.add(source);
+
+/** Whether the functions of `source` are built-ins to the program. */
+export const holdsBuiltins = (source: ts.SourceFile): boolean => builtinSources.has(source) || isLibrarySource(source);
 
 /** Every question below answers `source` as `library`'s from here on. */
 export const markLibrarySource = (source: ts.SourceFile, library: RealmLibrary): void =>
@@ -17,8 +36,9 @@ export const markLibrarySource = (source: ts.SourceFile, library: RealmLibrary):
 export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
 
 /** The names the libraries among `sources` define on the global object before the program runs. */
-export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] =>
-  sources.flatMap((source) => librarySources.get(source)?.globals ?? []);
+export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] => [
+  ...new Set(sources.flatMap((source) => librarySources.get(source)?.globals ?? compiledGlobals.get(source) ?? [])),
+];
 
 type Sources = readonly ts.SourceFile[];
 const partsOf = new WeakMap<Sources, readonly Sources[]>();

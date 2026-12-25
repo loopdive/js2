@@ -6,12 +6,13 @@
 //
 // Code that throws, traps or takes too long keeps its place at run time, where its failure belongs.
 
+import { FIRST_ADDRESS } from "../../shared/contracts/linear-memory-layout.js";
 import { constant } from "../../wasm/model/constants.js";
 import type { WasmExport } from "../../wasm/model/module-records.js";
+import { withoutFinishedSetups } from "../../wasm/physical/finished-setups.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { LiveCode, roomIn, type StartModule, withStepLimit } from "../../wasm/physical/started-module.js";
 import { nonZeroSegments, pagesOf } from "./memory-image.js";
-import { FIRST_ADDRESS } from "./static-image.js";
 
 /** What a program that has started needs to go on: the start of its memory, and the globals that changed. */
 export interface ProgramState {
@@ -36,14 +37,11 @@ export function evaluateStartup<M extends PhysicalModuleStorage>(
   const started = start(observable(module));
   if (!started) return module;
   const { exports, size } = started;
-  const state = program.state(
-    (exports[MEMORY] as WebAssembly.Memory).buffer,
-    (index) => (exports[globalExport(index)] as WebAssembly.Global).value,
-    roomIn(size),
-  );
+  const globalValue = (index: number) => (exports[globalExport(index)] as WebAssembly.Global | undefined)?.value;
+  const state = program.state((exports[MEMORY] as WebAssembly.Memory).buffer, globalValue, roomIn(size));
   if (!state) return module;
   return withoutUnreachableCode({
-    ...module,
+    ...withoutFinishedSetups(module, globalValue),
     startFuncIdx: undefined,
     memories: [{ min: pagesOf(state.image.length) }],
     dataSegments: nonZeroSegments(state.image, FIRST_ADDRESS),
