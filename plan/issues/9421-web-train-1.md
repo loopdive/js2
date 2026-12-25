@@ -45,3 +45,11 @@ merge-queue round and a conflict each.
 | 9223 | errors of the checker and the substitution of `define` | both error lists go through the one function that maps a place back |
 | 9219 | `import()` of a computed name and main's import phases | one `isComputed` that asks the checker |
 | main | Node's modules (PR 9130) join the files of a program | they join before the page is looked for |
+
+Two mechanisms broke only together, and the train repairs them:
+
+- 9219 types the tests of a value as `boolean`. A program that reads a `DataView` with and without `littleEndian` then
+  called one runtime function with two signatures, and the precompiled realm library holds every such call. The
+  parameter is a `boolean` in the contract now (`tests/issue-9421-data-view-endianness.test.ts`).
+- The page was looked for in Node's library too. The page and the program's needs read one list of the program's own
+  sources (`ownSources`).
