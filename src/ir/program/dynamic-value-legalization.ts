@@ -536,7 +536,7 @@ export function legalizeDynamicValues(
   const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
   const forwarded = forwardedArguments(fn, program, definitions, useCounts);
-  const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
+  const kinds = knownKinds(fn, types, definitions, program, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");

@@ -11,7 +11,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
-import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  OBJECT_TAG,
+  article,
+  type CarrierKind,
+  holdsFamily,
+  madeObjectKinds,
+} from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
@@ -337,7 +344,7 @@ export function argumentArray(
 /** `__ir_argument_array(vector, from)`: {@link argumentArray}, an Array, into the call's result. */
 export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const [vector, from] = instr.args as readonly [IrValueId, IrValueId];
-  b.kinds.learn(instr.result!, ["object"]);
+  b.kinds.learn(instr.result!, madeObjectKinds(b.program));
   return argumentArray(b, vector, from, instr.result!);
 }
 

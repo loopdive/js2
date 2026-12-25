@@ -20,7 +20,11 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+  type ProxyLinkReservations,
+} from "./native-builtin-functions.js";
 import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeRealmWrappers } from "./native-realm-wrappers.js";
@@ -31,7 +35,7 @@ const I32 = { kind: "i32" } as const;
 
 /** Whether a realm that uses `features` holds proxies: it calls one of the proxy contracts. */
 const usesProxies = (features: readonly string[]): boolean =>
-  features.some((feature) => feature === "js.object.is-proxy" || feature.startsWith("js.object.proxy-"));
+  features.some((feature) => /^js\.object\.(is-proxy|link-proxy|proxy-)/.test(feature));
 
 export interface RealmKernel {
   readonly kernel: NativeBuiltinFunctionReservations;
@@ -54,12 +58,15 @@ export const reserveNativeRealmProxies = (
   key: string,
   layouts: NativeObjectLayoutReservations,
   features: readonly string[],
-): ProxyCarrier & { readonly proxyLink?: TypeReservation } => ({
+): ProxyCarrier & { readonly proxyLink?: ProxyLinkReservations } => ({
   ...(usesProxies(features) && {
     proxies: tx.reserveType(key + ":proxies", createProxyCarrierType(hasOptionalFields(layouts))),
   }),
   ...(features.includes(LINK_PROXY) && {
-    proxyLink: reserveOrdinarySlotSubtype(tx, key, layouts.object, "proxy-link"),
+    proxyLink: {
+      type: reserveOrdinarySlotSubtype(tx, key, layouts.object, "proxy-link"),
+      linked: tx.reserveGlobal(key + ":proxy-linked", "__proxy_linked", I32, true),
+    },
   }),
 });
 

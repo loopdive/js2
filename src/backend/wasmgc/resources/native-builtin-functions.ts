@@ -111,6 +111,12 @@ import { withOwnElement } from "../../../runtime/wasmgc/values/realm-typed-array
 import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
+/** (#9401) What stands for a proxy in the link of an ordinary object, and whether one does yet (`proxy-link-bodies.ts`). */
+export interface ProxyLinkReservations {
+  readonly type: TypeReservation;
+  readonly linked: GlobalReservation;
+}
+
 export interface NativeBuiltinFunctionDependencies {
   /** (#7350 B3c) The realm's index-key formatter, where an own-key list or a String object's keys format indices. */
   readonly indexKey?: FunctionReservation;
@@ -145,8 +151,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly derivedConstructor?: TypeReservation;
   /** (#9317) Where the program links an ordinary object to %Function.prototype%. */
   readonly functionHeirs?: true;
-  /** (#9401) Where the program links an ordinary object to a proxy: what stands for it (`proxy-link-bodies.ts`). */
-  readonly proxyLink?: TypeReservation;
+  /** (#9401) Where the program links an ordinary object to a proxy. */
+  readonly proxyLink?: ProxyLinkReservations;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -903,7 +909,8 @@ function operands(
     ...(owner.dependencies.proxyLink && {
       proxyLink: {
         objectTypeIdx: lookup.layouts.object.typeIndex,
-        linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink),
+        linkTypeIdx: tx.physicalIndex(owner.dependencies.proxyLink.type),
+        linked: tx.physicalIndex(owner.dependencies.proxyLink.linked),
         slot: firstSlot(lookup.layouts.object),
       },
     }),
@@ -1003,6 +1010,7 @@ export function fillNativeBuiltinFunctionResources(
   tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
+  if (owner.dependencies.proxyLink) tx.fillGlobal(owner.dependencies.proxyLink.linked, [{ op: "i32.const", value: 0 }]);
   for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "value.null" }]);
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });

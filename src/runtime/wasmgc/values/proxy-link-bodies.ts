@@ -20,6 +20,8 @@ export interface ProxyLinkOperands {
   readonly linkTypeIdx: number;
   /** The field of the stand-in that holds the proxy: the one after an ordinary object's. */
   readonly slot: number;
+  /** The global that is 1 once an object was linked to a proxy: `is-proxy` walks no prototypes before. */
+  readonly linked: number;
 }
 
 const get = (index: number): NeutralInstr => ({ op: "local.get", index });
@@ -102,6 +104,8 @@ export function buildLinkProxyDefinition(
       { op: "i32.const", value: ~nullPrototype },
       { op: "i32.and" },
       { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
+      { op: "i32.const", value: 1 },
+      { op: "global.set", index: d.linked },
       ...answer(1),
     ],
   };
@@ -111,6 +115,9 @@ export function buildLinkProxyDefinition(
 export function inheritsFromProxy(d: ProxyLinkOperands, value: number, cursor: number): NeutralInstr[] {
   const start: NeutralInstr[] = [get(value), { op: "value.to_object" }];
   return [
+    { op: "global.get", index: d.linked },
+    { op: "i32.eqz" },
+    when(answer(0)),
     ...start,
     { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },

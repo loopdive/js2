@@ -87,6 +87,29 @@ add("no function", [typeof plain, name(function () { return plain(); }), name(fu
   ],
 ] as const)("agrees with node on %s", (_label, body) => agreesWithNode(TRACED + body, true, runnerOptions()), 240_000);
 
+// Such a value is known to be made as an ordinary object, and becomes one of the proxy kind.
+it(
+  "agrees with node on objects that a function made and keeps in local variables",
+  () =>
+    agreesWithNode(
+      `var out = "", far = new Proxy({ far: 5, value: 3, toString: function () { return "S"; }, m: function () { return 9; } }, {});
+var list = function () { return new Proxy(Array.prototype, {}); };
+class Point { constructor() { this.x = 1; } m() { return this.x; } }
+[
+  function () { var o = { enumerable: true }, q = {}; Object.setPrototypeOf(o, far); return Object.defineProperty(q, "x", o).x; },
+  function () { var o = { a: 1 }; Object.setPrototypeOf(o, far); return [o instanceof Object, o.far, "far" in o, "a" in o, o + "", Object.keys(o), typeof o]; },
+  function () { var a = {}, b = { b: 1 }, d = { d: 1 }; Object.setPrototypeOf(b, far); Object.setPrototypeOf(a, b); Object.setPrototypeOf(d, a); return [a.b, d.b + d.far]; },
+  function () { var a = [1, 2]; Object.setPrototypeOf(a, list()); var [x, y] = a; a.push(4); a[4] = 5; return [x + y, a[1], a.length, a.indexOf(4), a.join("-")]; },
+  function () { var p = new Point(); Object.setPrototypeOf(p, far); return [p.m(), p.x, p.far, p instanceof Point]; },
+  function () { var o = { a: 1 }, n = 0; for (var i = 0; i < 3; i++) { n += o.a + ("far" in o ? 10 : 0); if (i === 0) Object.setPrototypeOf(o, far); } return n; }
+].forEach(function (run) { out += run() + ";"; });
+(function (...rest) { Object.setPrototypeOf(rest, list()); var [x, y] = rest; out += [x + y, rest.length, rest[0]]; })(1, 2);`,
+      true,
+      runnerOptions(),
+    ),
+  240_000,
+);
+
 it(
   "agrees with node where `__proto__` takes the proxy",
   () =>

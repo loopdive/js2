@@ -30,7 +30,7 @@ export const linkedObject =
     ];
   };
 
-/** `linked` of the prototype of `proxy` where it is an object with a link else `unlinked`. */
+/** `linked` of the prototype of `proxy` where it is an object with a link, else `unlinked`. */
 export function byLink(
   b: ObjectStaticBuilders,
   proxy: IrValueId,

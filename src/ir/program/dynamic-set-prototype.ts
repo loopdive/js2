@@ -127,6 +127,7 @@ export function ordinarySetPrototype(
       guard(inherits, [proto, target], denied, write),
     );
     const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
+    if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
     // (#9401) The search for a cycle ends at a proxy (step 8.c.i), so an object whose prototypes end at one closes none.
     // A link of `create-linked`, which no ordinary object can hold, may lead back to the target.
     const linkProxy = byLink(
@@ -136,7 +137,6 @@ export function ordinarySetPrototype(
       guard("js.object.link-proxy", [target, proto], answer(true), unsupported),
       BOOLEAN,
     );
-    if (holdsFunction) return whereKind(proto, "null", write, whereKind(proto, "function", acyclic, object));
     return withProxies(
       b,
       instr,
