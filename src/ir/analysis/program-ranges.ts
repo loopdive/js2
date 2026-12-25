@@ -24,7 +24,7 @@ import {
 import { BUFFER_LAYOUTS, type IrNumberBuffer } from "../core/number-buffers.js";
 import { asVal } from "../core/types.js";
 import { int32Range, uint32Range, withoutNaN, type IntegerRange } from "./integer-range.js";
-import { functionsWithKnownCallers } from "./known-callers.js";
+import { functionsWithKnownCallers, ofCallee } from "./known-callers.js";
 import { INT32 } from "./operator-ranges.js";
 import { RangeJoin, unionOfFound, type Found } from "./range-join.js";
 import { IntegerRanges, type ProgramPlaces } from "./value-ranges.js";
@@ -121,7 +121,7 @@ export class ProgramRanges {
     return {
       stored: (read) => heldBy(this.storageOf(read)),
       parameter: (index) => heldBy(own?.parameters[index]),
-      result: (call) => heldBy(this.calledBy(call)?.result),
+      result: (call) => heldBy(ofCallee(this.calls, call)?.result),
     };
   }
 
@@ -144,7 +144,7 @@ export class ProgramRanges {
       } else if (instr.kind === "buffer.set") {
         write(this.storageOf(instr), instr.newValue);
       } else if (instr.kind === "call") {
-        const callee = this.calledBy(instr);
+        const callee = ofCallee(this.calls, instr);
         callee?.result?.readers.add(ranges);
         for (const [index, arg] of instr.args.entries()) write(callee?.parameters[index], arg);
       } else if (instr.kind === "early.return" && instr.value !== null) {
@@ -157,10 +157,6 @@ export class ProgramRanges {
     for (const place of own?.parameters ?? []) place?.readers.add(ranges);
     this.functions.set(fn, ranges);
     this.written.set(ranges, written);
-  }
-
-  private calledBy({ target }: IrInstrCall): CallPlaces | undefined {
-    return target.binding.kind === "unit" ? this.calls.get(target.binding.unitId) : undefined;
   }
 
   private storageOf(access: StorageAccess): Place | undefined {
