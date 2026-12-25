@@ -927,13 +927,11 @@ function errorCreateOperands(d: BuiltinFunctionPrototypeOperands): ErrorCreateOp
 }
 const globalObjectProperties = ({ objects = [] }: NativeBuiltinFunctionRequirements) =>
   objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.properties;
-/** The built-ins on the global object that some code takes for unchanged: (#8679) all but the live ones, (#9347) and the pinned. */
-const heldGlobalNames = (requirements: NativeBuiltinFunctionRequirements): readonly string[] => {
-  const { live, pinned } = requirements.globalKeys!;
-  return globalObjectProperties(requirements).flatMap(({ key, writable }) =>
-    writable && typeof key === "string" && (!live.includes(key) || pinned.includes(key)) ? [key] : [],
+/** The built-ins on the global object the front end reads by their bare name without asking it: all but the live ones (#8679). */
+const heldGlobalNames = (requirements: NativeBuiltinFunctionRequirements): readonly string[] =>
+  globalObjectProperties(requirements).flatMap(({ key, writable }) =>
+    writable && typeof key === "string" && !requirements.globalKeys!.live.includes(key) ? [key] : [],
   );
-};
 function fillGlobalKeys(
   tx: PhysicalModuleReservations,
   { requests }: NativeBuiltinFunctionReservations,

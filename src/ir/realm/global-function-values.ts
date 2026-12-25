@@ -19,12 +19,12 @@ export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
   return !call || !ts.isCallExpression(call) || exactGlobalEvalCall(call)?.evalIdentifier !== expr;
 }
 
-/** The global functions whose property does not go with every read of the name (`IrModuleInitPlan.globalNames`). */
+/** The global functions whose property and bare name could disagree (`IrModuleInitPlan.globalNames`). */
 export interface DetachedGlobalFunctions {
   /** A source declares the name at its top level, whose value the property would not hold: an access of it aborts. */
   readonly unseeded: readonly string[];
   /**
-   * A direct call of the name keeps the built-in's own plan although code may write or delete the property: that write
+   * A call that spells the name keeps the built-in's own plan although code may write or delete the property: that write
    * aborts. A direct call of `eval` checks this at its own site (`eval/literal-dynamic-code.ts`).
    */
   readonly pinned: readonly string[];

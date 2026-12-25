@@ -86,8 +86,8 @@ var out = typeof f + ":" + f.name + ":" + f.length;`,
   120000,
 );
 
-// The realm leaves out the property of a name that a script declares, and (#9347) lets no code change the one of a name
-// that a script calls, so either access aborts by name.
+// The realm leaves out the property of a name that a script declares, and (#9347) keeps the one of a name that a script
+// calls where code may write it: the write or delete aborts by name.
 it.each([
   `var isNaN = 4; out = globalThis.isNaN;`,
   `var eval = 1; g.eval = 6; out = eval;`,
@@ -96,6 +96,10 @@ it.each([
   `delete g.isNaN; try { out = isNaN(1); } catch (e) { out = e.name; }`,
   `Object.defineProperty(g, "isNaN", { value: function () { return "mine"; } }); out = isNaN(1);`,
   `g["parse" + "Float"] = function () { return "mine"; }; out = parseFloat("1");`,
+  // (#9347) The value read keeps the property there.
+  `var c = parseInt; g["parse" + "Int"] = function () { return "mine"; }; out = parseInt("5");`,
+  `var c = parseInt; delete g["parse" + "Int"]; try { out = parseInt("5"); } catch (e) { out = e.name; }`,
+  `var c = parseInt; Object.defineProperty(g, "parse" + "Int", { value: c.bind(null, "7") }); out = parseInt("5");`,
   // Number's complete row holds the same functions for `Number.parseInt` and `Number.parseFloat`.
   `Object.assign(g, { parseInt: function () { return "mine"; } }); out = parseInt("5");`,
   `g.parseInt = function () { return "mine"; }; Object.getOwnPropertyNames(Number); out = parseInt("5");`,

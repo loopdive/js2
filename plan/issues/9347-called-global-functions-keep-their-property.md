@@ -39,3 +39,7 @@ called function still aborts; no program outside these changes its bytes.
 ## Result
 
 `tests/issue-8213-global-function-values.test.ts` has the new case, which stops with a trap on main.
+Three more programs replace or delete a called name by a computed key while the property is there, and abort.
+
+- 805 + 57 programs of the byte-identity lists compile to the same bytes as main 1778ad72df.
+- `heldGlobalNames` is unchanged: the names a call pins are simply none of the replaceable ones (`GlobalObjectKeys.live`).
