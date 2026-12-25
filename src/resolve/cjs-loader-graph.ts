@@ -23,7 +23,8 @@ import {
 } from "../cjs-module-loader.js";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
 import { wrapperNames } from "../cjs-wrapper-names.js";
-import { isPythonFile } from "../compiler/python-modules.js";
+import { isPythonFile } from "../compiler/python-files.js";
+import { pythonSpecifiers } from "../compiler/python-imports.js";
 import { getDefaultEnvironment } from "../env.js";
 import { shippedModule } from "../node-library/shipped-modules.js";
 import type { ModuleResolver } from "../resolve.js";
@@ -111,11 +112,20 @@ class CjsLoaderGraph {
     );
   }
 
-  /** (#9504) A Python file, which loads nothing of the graph. */
+  /** (#9504) A Python file, with the TypeScript files it imports. */
   private addPython(filePath: string): string | undefined {
+    if (this.files.has(filePath)) return filePath;
     const text = readText(filePath);
-    if (text !== undefined) this.files.set(filePath, text);
-    return text === undefined ? undefined : filePath;
+    if (text === undefined) return undefined;
+    this.files.set(filePath, text);
+    const imports = new Map<string, string>();
+    this.imports.set(filePath, imports);
+    for (const specifier of pythonSpecifiers(text)) {
+      const target = this.resolver.resolve(specifier, filePath);
+      const module = target === null ? undefined : this.importTarget(target);
+      if (module !== undefined) imports.set(specifier, module);
+    }
+    return filePath;
   }
 
   /** The module whose loader `require` of the file calls. */
