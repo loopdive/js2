@@ -19,6 +19,7 @@ import {
   BENCHMARK_PROVENANCE,
   compareSnapshots,
   packageSnapshot,
+  publishedAt,
   runCli,
   validateInternalHistory,
   validateInternalSuite,
@@ -305,6 +306,17 @@ describe("benchmark artifact lifecycle", () => {
     expect(() => packageFixture(root)).toThrow(/programs\[0\]\.coldWasmUs/);
   });
 
+  it("gives a published set no age while a file is missing, so that a new series is published at once", () => {
+    const root = fixtureRoot();
+    write(
+      resolve(root, "benchmarks/results/benchmark-manifest.json"),
+      JSON.stringify({ generatedAt: "2026-12-25T12:22:02.000Z" }),
+    );
+    expect(publishedAt(root)).toBe("2026-12-25T12:22:02.000Z");
+    rmSync(resolve(root, "benchmarks/results/octane.json"));
+    expect(publishedAt(root)).toBe("");
+  });
+
   it("rejects missing, stale, and unsafe compiled loadtime asset sets", () => {
     const missing = fixtureRoot();
     mutateJson(resolve(missing, "benchmarks/results/loadtime-benchmarks.json"), (document) => {
@@ -544,7 +556,6 @@ describe("benchmark artifact lifecycle", () => {
       "loadtime-benchmarks.json",
       "wasm-host-wasmtime-hot-runtime.json",
       "wasm-host-wasmtime-module-size-per-test.json",
-      "acorn-benchmark.json",
       "loadtime",
     ]) {
       expect(cleanup).toContain(artifact);

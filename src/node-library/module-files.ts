@@ -3,6 +3,7 @@
  * Joins Node's modules to a program that imports them: one file with Node's library for all of them, so that they share
  * what they load, and a file for each module that exports its members.
  */
+import { LOADER_EXPORT } from "../shared/contracts/cjs-loader-abi.js";
 import {
   normalizeMultiFileName,
   type ProjectModuleResolutions,
@@ -11,6 +12,14 @@ import {
 import { ts } from "../ts-api.js";
 import { MEMBERS } from "./generated/node-files.js";
 import { libraryText } from "./library-text.js";
+import {
+  elementMember,
+  isModuleStatement,
+  type ModuleStatement,
+  namedElements,
+  takesNamespace,
+} from "./module-statements.js";
+import { addUse, type ModuleUses, moduleUsesOf } from "./outline.js";
 import { MODULE_TYPES } from "./module-types.js";
 import { SHIPPED_LIBRARY } from "./shipped-library.js";
 import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
@@ -18,8 +27,12 @@ import { LIBRARY_FILE, moduleFile, shippedModule } from "./shipped-modules.js";
 interface NodeImport {
   readonly specifier: ts.StringLiteral;
   readonly id: string;
-  /** The members it takes by name. */
+  /** What the file takes of the module, by all its imports of that name. */
+  readonly members: ReadonlySet<string> | "all";
+  /** The members it exports to the file by name. */
   readonly names: readonly string[];
+  /** Whether it takes a namespace and uses it as a value. */
+  readonly whole: boolean;
   /** Whether it is erased, as `import type` is, so that nothing of the module runs for it. */
   readonly typeOnly: boolean;
 }
@@ -27,6 +40,8 @@ interface NodeImport {
 /** What a program takes of one module. */
 interface TakenModule {
   readonly names: ReadonlySet<string>;
+  /** Whether a namespace of it is used as a value. */
+  readonly whole: boolean;
   readonly typeOnly: boolean;
 }
 
@@ -37,21 +52,11 @@ export interface ProgramFiles {
   readonly resolutions?: ProjectModuleResolutions;
 }
 
-type ModuleStatement = ts.ImportDeclaration | ts.ExportDeclaration;
-
-const namedElements = (statement: ModuleStatement): readonly (ts.ImportSpecifier | ts.ExportSpecifier)[] => {
-  const names = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
-  return names && (ts.isNamedImports(names) || ts.isNamedExports(names)) ? names.elements : [];
-};
-
-/** The members of the module `id` that `statement` takes: every one for a namespace, none for the default alone. */
-function takenNames(statement: ModuleStatement, id: string): readonly string[] {
-  const namespace = ts.isImportDeclaration(statement)
-    ? statement.importClause?.namedBindings && ts.isNamespaceImport(statement.importClause.namedBindings)
-    : !statement.exportClause || ts.isNamespaceExport(statement.exportClause);
-  if (namespace) return MEMBERS[id]!;
+/** The members that `statement` takes by name; a namespace takes those that are read of it. */
+function takenNames(statement: ModuleStatement, members: NodeImport["members"]): readonly string[] {
+  if (takesNamespace(statement)) return members === "all" ? [] : [...members];
   return namedElements(statement)
-    .map(({ propertyName, name }) => (propertyName ?? name).text)
+    .map(elementMember)
     .filter((name) => name !== "default");
 }
 
@@ -70,31 +75,49 @@ function nodeImports(name: string, { files, resolutions }: ProgramFiles): NodeIm
       ? specifier in (resolutions[name] ?? {})
       : Object.keys(files).some((file) => stripMultiFileExtension(normalizeMultiFileName(file)) === specifier);
   const source = ts.createSourceFile(name, files[name]!, ts.ScriptTarget.Latest, false);
+  let uses: ModuleUses | undefined;
   return source.statements.flatMap((statement) => {
-    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
+    if (!isModuleStatement(statement)) return [];
     const { moduleSpecifier: specifier } = statement;
     if (!specifier || !ts.isStringLiteral(specifier) || answered(specifier.text)) return [];
     const id = shippedModule(specifier.text);
     if (id === undefined) return [];
-    return [{ specifier, id, names: takenNames(statement, id), typeOnly: isTypeOnly(statement) }];
+    uses ??= moduleUsesOf(name, files[name]!);
+    const members = uses.get(specifier.text)!;
+    return [
+      {
+        specifier,
+        id,
+        members,
+        names: takenNames(statement, members),
+        whole: members === "all" && takesNamespace(statement),
+        typeOnly: isTypeOnly(statement),
+      },
+    ];
   });
 }
 
-const moduleText = (id: string, { names, typeOnly }: TakenModule): string =>
-  [
+function moduleText(id: string, { names, whole, typeOnly }: TakenModule): string {
+  const members = MEMBERS[id]!.flatMap((name): [string, string][] => {
+    if (names.has(name)) return [[name, `nodeModule.${name}`]];
+    return whole ? [[name, `memberOf("${name}")`]] : [];
+  });
+  return [
     "// @ts-nocheck",
     ...(typeOnly ? [] : [`import { load } from ${JSON.stringify(LIBRARY_FILE)};`]),
     MODULE_TYPES[id] ?? "/** @typedef {any} Module */",
     `const nodeModule = /** @type {Module} */ (${typeOnly ? "{}" : `load(${JSON.stringify(id)})`});`,
     "export default nodeModule;",
-    ...[...names]
-      .filter((name) => MEMBERS[id]!.includes(name))
-      .flatMap((name, index) => [
-        `const member${index} = nodeModule.${name};`,
-        `export { member${index} as ${name} };`,
-      ]),
+    ...(names.has(LOADER_EXPORT) ? [`export const ${LOADER_EXPORT} = () => nodeModule;`] : []),
+    // A namespace reads every member, also one that the program names nowhere and whose module it therefore lacks.
+    ...(whole ? ["const memberOf = (name) => { try { return nodeModule[name]; } catch { return undefined; } };"] : []),
+    ...members.flatMap(([name, value], index) => [
+      `const member${index} = ${value};`,
+      `export { member${index} as ${name} };`,
+    ]),
     "",
   ].join("\n");
+}
 
 /**
  * The checker takes `node:` in a text for a program that runs in Node, so that an import says `node|path`: a name of the
@@ -105,13 +128,16 @@ const withoutScheme = (specifier: string): string => specifier.replace(/^node:/,
 /** `program`, whose imports of Node's modules now mean the files that stand for them, with those files. */
 export function joinNodeModules(program: ProgramFiles): ProgramFiles {
   const taken = new Map<string, TakenModule>();
+  const uses: ModuleUses = new Map();
   const files = { ...program.files };
   const resolutions = { ...program.resolutions };
   for (const [name, text] of Object.entries(program.files))
-    for (const { specifier, id, names, typeOnly } of nodeImports(name, program)) {
+    for (const { specifier, id, members, names, whole, typeOnly } of nodeImports(name, program)) {
+      if (!typeOnly) addUse(uses, id, members);
       const known = taken.get(id);
       taken.set(id, {
         names: new Set([...(known?.names ?? []), ...names]),
+        whole: whole || known?.whole === true,
         typeOnly: typeOnly && known?.typeOnly !== false,
       });
       const start = specifier.end - specifier.text.length - 1;
@@ -120,10 +146,9 @@ export function joinNodeModules(program: ProgramFiles): ProgramFiles {
     }
   if (taken.size === 0) return program;
   for (const [id, module] of taken) files[moduleFile(id)] = moduleText(id, module);
-  const loaded = [...taken].flatMap(([id, { typeOnly }]) => (typeOnly ? [] : [id]));
-  if (loaded.length > 0) {
+  if (uses.size > 0) {
     const words = new Set(Object.values(program.files).flatMap((text) => text.match(/[\w$]+/g) ?? []));
-    const library = libraryText(SHIPPED_LIBRARY, loaded, (name) => words.has(name));
+    const library = libraryText(SHIPPED_LIBRARY, uses, (name) => words.has(name));
     files[LIBRARY_FILE] = `// @ts-nocheck\nconst load = (${library})([], "/");\nexport { load };\n`;
   }
   return { files, resolutions };
