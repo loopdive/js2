@@ -42,6 +42,8 @@ remainder, whose result has no range, and everything computed from it stays an f
    The storage of a `var` keeps its 0.
 3. `src/ir/analysis/operator-ranges.ts`: `i32.eqz` answers what a comparison with 0 does. A remainder by a variable asks for the one quotient that
    does not fit an i64, behind an `i32.eqz`, and so stayed undecided.
+4. `src/ir/analysis/value-ranges.ts`: an `if` whose condition has not been reached yet has no range yet. A global that starts with nothing is
+   read before anything is known of it, and the arm that never runs (`__fmod`) then stayed in the range for good.
 
 Acceptance: a remainder by such a variable is an `i32.rem_s`; one by a variable that can become 0, or by a `var`, answers as before; a read in
 front of the first write still throws; no second way to find the flag of a binding.

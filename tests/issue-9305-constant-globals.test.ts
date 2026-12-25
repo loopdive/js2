@@ -12,6 +12,10 @@ const INTEGER: Record<string, ProgramWithFunctions> = {
     "let modulus = 1009; function next() { modulus = 997; }",
     `next(); ${checksum("modulus")}`,
   ],
+  "a checksum in a variable of the module": [
+    "let sum = 1;",
+    "sum = 1; for (let i = 0; i < 40; i++) sum = (sum * 31 + (i & 15)) % 65521; return sum;",
+  ],
   "a remainder by a const that is computed": ["const HALF = 505; const WHOLE = HALF * 2 - 1;", checksum("WHOLE")],
 };
 

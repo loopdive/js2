@@ -41,6 +41,10 @@ const PROGRAMS: Record<string, string | ProgramWithFunctions> = {
     "function quot(a, b) { return Math.trunc(a / b); } function rem(a, b) { return a % b; }",
     `let n = 0; ${loop("n = n + quot(i, 3) + rem(i, 5);")} return n + quot(7.5, 2) + rem(7.5, 2) + 1 / quot(-1, 3) + 1 / rem(-4, 2);`,
   ],
+  "a function that returns a magnitude": [
+    "let sum = 1; function size(a) { if (a !== 0) sum = (sum + 100 % a) % 1009; return Math.abs(a); }",
+    `sum = 1; ${loop("sum += size(i - 2);", 9)} return sum;`,
+  ],
   "a divisor of 1": `let n = 0; ${loop("n += i % 1 + Math.trunc(i / 1) + Math.floor(i / 1) + ((i / 1) | 0);")} return n;`,
   "a dividend below the divisor": `let n = 0; ${loop("n += i % 1000 + Math.trunc(i / 1000) + i % 4294967296;")} return n;`,
   "the bounds of int32": `let n = 0; for (let i = 2147483600; i < 2147483647; i++) n = (n + i % 2147483647 + Math.trunc(i / 2147483647) + i % 65537 + Math.floor((i + 1) / 2)) % 9973; return n;`,
