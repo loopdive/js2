@@ -384,6 +384,10 @@ export interface ProgramObjects {
   readonly schedulesAgents?: true;
   /** (#9327) The source names the entry that sets the watcher of rejections (`dynamic-host-callbacks.ts`). */
   readonly tracksRejections?: true;
+  /** (#9157) The program runs as a command of its host, which it ends with an error status (`dynamic-command-failures.ts`). */
+  readonly isCommand?: true;
+  /** (#9257) The program may have a timer that its host waits for: it returns to the host, which enters it again. */
+  readonly yieldsToHost?: true;
   /** (#9225) The source says that its agent's [[CanBlock]] is false: `Atomics.wait` throws. */
   readonly cannotBlock?: true;
 }
@@ -403,8 +407,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
- * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
+ * `Promise`, whose resolving functions the program calls as values, or (#8347) may build an argument list from an array-like
  * (`argumentLists`), which the dispatcher's list loop reads through the caller, (#8361) makes a lazy iterator, whose
  * `next` only the caller runs, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]] and (#8254) a revocation
  * function.
@@ -416,7 +419,6 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   holdsDisposableStacks(objects.realmFamilies) ||
-  objects.realmFamilies.has("intl") ||
   objects.realmFamilies.has("proxy") ||
   objects.realmFamilies.has("lazyIterator") ||
   objects.argumentLists === true;
@@ -605,7 +607,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
  * `js.object.create-default` or (#8463) `create-null` answered (the latter whatever its tag: a function-local one's member
- * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
+ * access boxes the externref it holds without one) and (#9209) a new promise, (L0a) the carrier the realm's
+ * `js.object.get` or a promise's result answered, (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
  * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
@@ -636,12 +639,14 @@ export function carrierKindOf(
   if (
     feature === "js.object.create-default" ||
     feature === "js.object.create-null" ||
-    feature === "js.object.create-error"
+    feature === "js.object.create-error" ||
+    feature === "js.object.create-promise"
   )
     return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.promise-result" ||
     feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||

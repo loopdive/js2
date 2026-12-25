@@ -121,11 +121,11 @@ for (const name of names) {
 }
 ```
 
-With `--no-ir --target wasi` the program prints through WASI, the system interface that
+With `--target wasi` the program prints through WASI, the system interface that
 WebAssembly runtimes such as Wasmtime provide:
 
 ```bash
-js2wasm hello.ts --no-ir --target wasi
+js2wasm hello.ts --target wasi
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 
@@ -165,7 +165,7 @@ Install the package in your project for this: `npm install @loopdive/js2`.
 |------|--------------|
 | `-o, --out <dir>` | Output directory. It must exist; the default is the current directory. |
 | `--target standalone` | Pure WebAssembly GC with no imports from JavaScript. |
-| `--target wasi` | A program for WASI runtimes such as Wasmtime. Needs `--no-ir` for now. |
+| `--target wasi` | A program for WASI runtimes such as Wasmtime. |
 | `--target linear` | Linear memory instead of WebAssembly GC. |
 | `-O1` .. `-O4` | Optimizer level. The default is `-O3`. See the note on `binaryen` in step 1. |
 | `--no-optimize` | Skip the optimizer. |

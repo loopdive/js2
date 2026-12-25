@@ -60,8 +60,8 @@ export const isErasedField = (field: ts.PropertyDeclaration): boolean =>
 
 /**
  * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. An
- * auto-accessor without an initializer is none until it has a lowering: a class that uses one is refused at select, and
- * in a class nothing reads it defines nothing that can be observed.
+ * auto-accessor without an initializer that `auto-accessor-text.ts` left is none: a class that uses one is refused at
+ * select, and in a class nothing reads it defines nothing that can be observed.
  */
 export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlacement): ts.PropertyDeclaration[] {
   return node.members.filter(

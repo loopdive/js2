@@ -120,6 +120,9 @@ function checkerInferredCallableResult(
   const type = checker.getReturnTypeOfSignature(signature);
   const parts = type.isUnionOrIntersection() ? type.types : [type];
   if (!parts.some((part) => checker.getSignaturesOfType(part, ts.SignatureKind.Call).length)) return undefined;
+  // (#9289) A built-in (`return Array;`, `return encodeURI;`) is the realm's object, not a callable of the program.
+  const [called] = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
+  if (called?.declaration?.getSourceFile().isDeclarationFile) return undefined;
   if (type.isUnionOrIntersection()) unsupported(`inferred callable result in ${where} has an ambiguous contract`);
   const result = checkerCallableType(checker, type, where);
   if (result?.kind !== "callable") unsupported(`inferred callable result in ${where} lost its checker contract`);
