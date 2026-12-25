@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { argumentArray } from "./dynamic-array-like.js";
-import { constructOr, whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
+import {
+  constructOr,
+  constructValue,
+  whereConstructor,
+  constructList,
+  getPrototype,
+} from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -156,22 +162,48 @@ export function constructThroughProxies(
 }
 
 /**
- * (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy, which
- * the program's shared construction (`CONSTRUCT_HELPER`) constructs where it has one.
+ * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
+ * (`CONSTRUCT_HELPER`) where it has one, else in place ({@link constructThroughProxies}). `notConstructor` answers a
+ * proxy of no constructor, the TypeError where left out.
  */
+function constructSharing(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  construct: (callee: IrValueId) => Arm,
+  notConstructor?: Arm,
+): Arm {
+  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
+    return constructThroughProxies(b, instr, callee, args, construct, notConstructor);
+  const shared = (proxy: IrValueId): Arm => {
+    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
+    return notConstructor === undefined ? call : whereBaseConstructs(b, instr, proxy, call, notConstructor);
+  };
+  return byProxy(b, instr, callee, shared, construct, CARRIER);
+}
+
+/** (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy. */
 export const constructAnyOr = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
   otherwise: Arm,
-): Arm => {
-  const construct = (ordinary: IrValueId) => constructOr(b.functionOperations, instr, ordinary, args, otherwise);
-  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
-    return constructThroughProxies(b, instr, callee, args, construct, otherwise);
-  const shared = (proxy: IrValueId): Arm => {
-    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
-    return whereBaseConstructs(b, instr, proxy, call, otherwise);
-  };
-  return byProxy(b, instr, callee, shared, construct, CARRIER);
-};
+): Arm =>
+  constructSharing(
+    b,
+    instr,
+    callee,
+    args,
+    (ordinary) => constructOr(b.functionOperations, instr, ordinary, args, otherwise),
+    otherwise,
+  );
+
+/** (#9073) Construct(`species`, `args`) of a species constructor (ArraySpeciesCreate, a RegExp's species copy). */
+export const constructSpecies = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  species: IrValueId,
+  args: readonly IrValueId[],
+): Arm => constructSharing(b, instr, species, args, (ctor) => constructValue(b.functionOperations, instr, ctor, args));
