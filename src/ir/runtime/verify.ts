@@ -65,6 +65,7 @@ import { verifyIrAsyncPlan } from "../analysis/async-plan.js";
 import { PLAN_FUNC_KIND } from "../core/async-plan.js";
 import { BUFFER_LAYOUTS, isUnpackedElement } from "../core/number-buffers.js";
 import { NUMBER_OPERATORS } from "../core/number-operators.js";
+import { memoryOperandMismatches } from "./verify-memory.js";
 import { irFnctorShapeEquals, validateIrFnctorShape } from "../core/fnctor-abi.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
@@ -1723,6 +1724,10 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "buffer.get": "checked",
   "buffer.set": "checked",
   "buffer.matches": "checked",
+  "memory.load": "checked",
+  "memory.store": "checked",
+  "memory.bulk": "checked",
+  "memory.grow": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
   // `verifyInstrStructure` owns these: it needs the structural operand
@@ -2736,6 +2741,14 @@ function verifyInstrTypeRules(
         const kinds = [valKindOf(typeOf, instr.index), valKindOf(typeOf, instr.value)];
         if (BUFFER_LAYOUTS[instr.buffer.element].storage !== "i32" || kinds.some((kind) => kind && kind !== "i32"))
           errors.push({ message: `buffer.matches compares i32 elements`, func: func.name, block: blockId });
+        break;
+      }
+      case "memory.load":
+      case "memory.store":
+      case "memory.bulk":
+      case "memory.grow": {
+        for (const message of memoryOperandMismatches(instr, (value) => valKindOf(typeOf, value)))
+          errors.push({ message, func: func.name, block: blockId });
         break;
       }
       case "vec.set_length": {

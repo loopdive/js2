@@ -40,6 +40,7 @@
 // generalisation is the #1715 deliverable, not a Phase-1 blocker.
 
 import type { IrBackendKind } from "./legality.js";
+import type { IrMemoryInstr } from "../core/nodes.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
 import type { OrderRelation } from "../../shared/contracts/number-comparisons.js";
 import type { RareArm } from "../../wasm/model/instructions.js";
@@ -136,6 +137,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitBufferSet?(array: number, out: S): void;
   /** (#9110) The array of a number buffer + i32 index + i32 value on stack -> count of `sequence.matches`. */
   emitBufferMatches?(array: number, relation: OrderRelation, direction: 1 | -1, out: S): void;
+  /** The operands of a `memory.*` instruction on stack -> its result. Only a backend with a memory to address has it. */
+  emitMemory?(instr: IrMemoryInstr, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
   emitVecSetLength(layout: VecLayout, out: S): void;
   /**

@@ -13,7 +13,7 @@ import {
 } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
-import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
+import { memorySignature, numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import type { AllocatingCode } from "./allocating-code.js";
 import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
@@ -316,6 +316,13 @@ class FunctionLowering implements FunctionLocals {
       const outcomes = [...numeric.params].reverse().map((type) => this.#objects.popAs(stack, type).outcome);
       stack.emit(this.#numeric(instr));
       stack.push(numeric.result, { outcome: outcomeOf(instr.op, outcomes) });
+      return true;
+    }
+    const memory = memorySignature(instr.op);
+    if (memory) {
+      this.#popAll(stack, memory.params);
+      stack.emit([instr]);
+      if (memory.result) stack.push(memory.result);
       return true;
     }
     switch (instr.op) {

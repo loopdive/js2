@@ -107,3 +107,8 @@ The branch stands on `claude/train-second`, `claude/train-builtins-second` and `
 - **#9478, #9414 and #9476**: `keyPathReaches` of #9478 is in `unmodelled-keys.ts` now. #9414 and #9469 both added the role `cache`; it is
   one role with both rules. #9414 knew arrays only: of a record it empties the references and leaves the numbers.
 - **#9504 with #9424**: Python modules are read after `ses` is provided, and both rules for the types of a JavaScript form apply.
+- **#9535 with #9373**: the operators of numbers with a width are rows of `NUMBER_OPERATORS` too, made from
+  `machine-operators.ts`; `runtime/operator-kinds.ts` said the same a second time and is gone. An operator that both had stands
+  in `machine-operators.ts` alone, with its folding in `fold-machine-operators.ts`.
+- **#9205 with #9471**: a function object is made at the first read and stays, and with it the memory of the first call from the
+  host, once. The memory test starts with a small call.
