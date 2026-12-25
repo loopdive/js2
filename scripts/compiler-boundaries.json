@@ -2870,6 +2870,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/ir/realm-library/absent-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Which host globals no source of the program makes; moves with demand.ts."
+    },
+    {
       "path": "src/isolate/bridge.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
