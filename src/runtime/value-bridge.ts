@@ -5,6 +5,7 @@
  * which copies the arguments into the module and the result out of it.
  */
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
+import { hostError } from "./thrown-value.js";
 import {
   isValueBridgeName,
   TYPED_ARRAY_NAMES,
@@ -279,12 +280,7 @@ class ValueBridge {
 
   private error(handle: Handle, remember: (value: Error) => Error, seen: Map<Handle, unknown>): Error {
     const name = String(this.read(handle, "name", seen));
-    const Native = (globalThis as Exports)[name];
-    const known = typeof Native === "function" && (Native === Error || Native.prototype instanceof Error);
-    const error = remember(
-      new (known && name !== "AggregateError" ? Native : Error)(this.read(handle, "message", seen)),
-    );
-    if (error.name !== name) Object.defineProperty(error, "name", { value: name, configurable: true, writable: true });
+    const error = remember(hostError(name, this.read(handle, "message", seen) as string));
     return this.properties(handle, error, seen);
   }
 

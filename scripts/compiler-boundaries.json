@@ -33,6 +33,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/value-bridge-abi.ts",
+        "src/shared/contracts/thrown-value-abi.ts",
         "src/shared/contracts/prepared-validation.ts",
         "src/shared/contracts/prepared-call-profile.ts",
         "src/shared/contracts/native-slots.ts",
@@ -20560,6 +20561,11 @@
       "layer": "legacy-host"
     },
     {
+      "path": "src/runtime/thrown-value.ts",
+      "state": "unmigrated",
+      "layer": "legacy-host"
+    },
+    {
       "path": "src/value-bridge-handles.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20617,6 +20623,11 @@
     },
     {
       "path": "src/shared/contracts/value-bridge-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/thrown-value-abi.ts",
       "state": "clean",
       "layer": "foundation"
     },

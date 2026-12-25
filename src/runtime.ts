@@ -169,6 +169,7 @@ import {
 import { _crossModuleCallbackState, _hostToPrimitive, _wasmDateToPrimitive } from "./runtime/host-to-primitive.js";
 import { _marshalWasmDateForHost, _wasmToPlain } from "./runtime/host-plain-copy.js";
 import { wrapWithDomContainment } from "./runtime/dom-containment.js";
+import { hostError, readThrownValue } from "./runtime/thrown-value.js";
 import { splitValueBridge } from "./runtime/value-bridge.js";
 export { buildWasiPolyfill } from "./runtime/wasi-polyfill.js";
 
@@ -2407,23 +2408,7 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
     const convertedMessage = _nativeStringToHost(rawMessage, exports);
     const name = convertedName === _MISS ? "Error" : String(convertedName);
     const message = convertedMessage === _MISS ? undefined : String(convertedMessage);
-    const constructors: Record<string, new (message?: string) => Error> = {
-      Error,
-      EvalError,
-      RangeError,
-      ReferenceError,
-      SyntaxError,
-      TypeError,
-      URIError,
-    };
-    let result: Error;
-    if (name === "AggregateError" && typeof AggregateError === "function") {
-      result = message === undefined ? new AggregateError([]) : new AggregateError([], message);
-    } else {
-      const ErrorCtor = constructors[name] ?? Error;
-      result = message === undefined ? new ErrorCtor() : new ErrorCtor(message);
-      if (!(name in constructors)) result.name = name;
-    }
+    const result = hostError(name, message);
     _nativeErrorHostCache.set(value, result);
     _hostProxyReverse.set(result, value);
     return result;
@@ -2436,7 +2421,9 @@ function _nativeErrorToHost(value: any, exports: Record<string, Function> | unde
 export function moduleExceptionToHost(error: unknown, exports: Record<string, Function>): unknown {
   const payload = normalizeModuleCallbackException(error, { getExports: () => exports }, "module-tag-payload");
   const translated = _nativeErrorToHost(payload, exports);
-  return translated === _MISS ? payload : translated;
+  if (translated !== _MISS) return translated;
+  const isOwnObject = payload !== error && _isWasmStruct(payload);
+  return (isOwnObject ? readThrownValue(payload, exports) : undefined) ?? payload;
 }
 
 function _isNativeOpenObject(value: any, exports: Record<string, Function> | undefined): boolean {
