@@ -111,7 +111,7 @@ function copyIn(context: Context | undefined, item: object): object {
 }
 
 /** Start-up code: at the top of the file or in a function that is called where it is written, and in no loop. */
-function runsOnce(node: ts.Node): boolean {
+export function runsOnce(node: ts.Node): boolean {
   for (let at = node; at.parent; at = at.parent) {
     if (api.isIterationStatement(at, false)) return false;
     if (runsApart(at) && !isCalledInPlace(at)) return false;

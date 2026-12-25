@@ -31,10 +31,10 @@ literals with four fields, `js2 --prefer fast`, `c3e50126fd`, 2026-12-25).
 
 ## Implementation Plan
 
-- `sealed-program.ts`: `mayHaveSealed` also says yes for a plain literal with properties in code that can run again, which is inside a
-  function or a loop. `isPlainLiteral` of `sealed-layouts.ts` is the one rule for what a plain literal is.
+- `sealed-program.ts`: `mayHaveSealed` also says yes for a plain literal in code that is no start-up code. `isPlainLiteral` of
+  `sealed-layouts.ts` is the one rule for what a plain literal is, `runsOnce` of `contexts.ts` the one for start-up code.
 - A build without optimizers (#9354) does not look for literals. It keeps looking for constructors as before.
-- No other place changes: what may be a struct, and whether structs are worth it, is decided where it was.
+- What may be a struct, and whether structs are worth it, is decided where it was.
 
 Acceptance: a program without constructors gets the structs of the same program with one, answers stay those of node, and compiling
 real files does not take longer beyond the noise. Quality: one condition in one function, no second rule for literals.
@@ -50,7 +50,7 @@ The `js2` executable built from `c3e50126fd` and with this change, 4-core box, o
 | two fields read from objects of four shapes | 540 | 265 |
 | `literals.js` of the Porffor comparison | 338 | 58 |
 
-Compile time, two runs each:
+Compile time, two runs each. None of the files runs a constructor of its own, so none was analysed before:
 
 | File | before | after |
 | --- | --: | --: |
@@ -62,4 +62,14 @@ Compile time, two runs each:
 | `closures.js` | 920 / 1,011 | 1,042 / 1,046 |
 | three fields read (5 lines, one run) | 839 | 1,112 |
 
-A program of a few lines pays up to 0.3 s in a fresh process. A test262 file does not change: its harness has a constructor.
+A program of a few lines pays up to 0.3 s in a fresh process. A test262 file with the usual harness was analysed before too, for the
+constructor `Test262Error`. The runs of one file differ by up to 14 %, so a smaller cost would not show.
+
+**Found on the way:** an object with its own `then` that a promise gets without an `await` (`return mk()` in an async function, the
+argument of `resolve`, a `yield` of an async generator) became a struct, and settling looked `then` up in it and ended in the run-time
+abort. #9433 has the fault too, beside a constructor. `thenables` in `program-flow.ts` counts it as a general use, as `iterators` does.
+
+**Independent review** (agent with fresh context, 252 programs of its own): found that abort, a second copy of the rule for start-up
+code and the condition on empty literals; all three are fixed. 263 random programs with literals (all nine sampled ones got
+structs) answer as in node. An assignment pattern `({ a } = p)` counts as a literal for the question whether to analyse; that costs
+compile time only.

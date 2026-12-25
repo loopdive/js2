@@ -13,6 +13,7 @@ import type {
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
 import { ts as api } from "../../ts-api.js";
+import { runsOnce } from "../analysis/object-flow/contexts.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
 import { isPlainLiteral, whileLayoutsArePossible } from "../analysis/object-flow/sealed-layouts.js";
@@ -91,12 +92,9 @@ function mayHaveSealed(
   return contains(source, (node) =>
     api.isNewExpression(node)
       ? !isGlobalName(node.expression, source, checker)
-      : optimizes && isPlainLiteral(node) && node.properties.length > 0 && canRunAgain(node),
+      : optimizes && isPlainLiteral(node) && !runsOnce(node),
   );
 }
-
-const canRunAgain = (node: ts.Node): boolean =>
-  api.findAncestor(node, (above) => api.isFunctionLike(above) || api.isIterationStatement(above, false)) !== undefined;
 
 const contains = (node: ts.Node, isWanted: (node: ts.Node) => boolean): boolean =>
   isWanted(node) || api.forEachChild(node, (child) => contains(child, isWanted)) === true;

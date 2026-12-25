@@ -9,7 +9,7 @@ import { ts as api } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { PROMISE } from "../analysis/object-flow/built-ins/calls.js";
 import type { KnownTypes } from "../analysis/object-flow/known-types.js";
-import { isPrimitive, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
+import { isPrimitive, join, type Known, objectsOf, only } from "../analysis/object-flow/known.js";
 import { type AbstractObject, canNameSlot, SYMBOL } from "../analysis/object-flow/objects.js";
 import { codeAround } from "../analysis/object-flow/start-up.js";
 
@@ -95,7 +95,7 @@ class Uses {
       this.#add(object.prototypes);
       if (object.name === PROMISE || object.name === "AsyncGenerator") this.#add(object.held());
     }
-    this.#add(flow.iterators);
+    this.#add(join(flow.iterators, flow.thenables));
     this.#add(only(...flow.conversions.reached((object) => canBeSealed(object, flow))));
   }
 
