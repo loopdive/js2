@@ -85,7 +85,7 @@ Options:
   --ir, --no-ir     Insist on the IR path (#8980) or on the older direct path.
                     Default (#9177): the IR path, or the direct path where the
                     request needs what the IR path lacks (--target wasi or linear,
-                    --link, --wit, --utf8-storage, the web page, a clock, timers).
+                    --link, --wit, --utf8-storage, the web page, timers).
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies

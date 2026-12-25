@@ -12,15 +12,6 @@ import {
 } from "../shared/contracts/provided-global-name.js";
 import { ts } from "../ts-api.js";
 
-/** `Date.now()`, `new Date()` and `Date()`: the IR path has no clock and answers 0. */
-function readsClock(name: ts.Identifier): boolean {
-  if (name.text !== "Date") return false;
-  const use = name.parent;
-  if (ts.isPropertyAccessExpression(use)) return use.expression === name && use.name.text === "now";
-  if (ts.isNewExpression(use)) return use.expression === name && !use.arguments?.length;
-  return ts.isCallExpression(use) && use.expression === name;
-}
-
 /** The names the program declares without a value: a `declare function` and its like. */
 function ambientNames(files: readonly ts.SourceFile[]): Set<string> {
   const names = new Set<string>();
@@ -46,57 +37,84 @@ function isHostGlobal(name: string, checker: ts.TypeChecker): boolean {
 function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | "none" | undefined {
   const { parent } = name;
   if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
-  const isMember = ts.isPropertyAccessExpression(parent) && parent.name === name;
-  const isDeclared = (parent as Partial<ts.NamedDeclaration>).name === name;
-  return isMember || isDeclared || ts.isPartOfTypeNode(name) ? "none" : checker.getSymbolAtLocation(name);
+  if (ts.isPropertyAccessExpression(parent) && parent.name === name) {
+    const ofGlobalObject = ts.isIdentifier(parent.expression) && parent.expression.text === "globalThis";
+    return ofGlobalObject ? undefined : "none";
+  }
+  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name)) return "none";
+  const symbol = checker.getSymbolAtLocation(name);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
-/** Imports whose module is not part of the program, but for those of types alone. */
+const SHORT_CIRCUITS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+]);
+
+const asksFor = (node: ts.Node, name: string): boolean =>
+  (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) ||
+  ts.forEachChild(node, (child) => asksFor(child, name)) === true;
+
+/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
+function isGuarded(name: ts.Identifier): boolean {
+  if (ts.isTypeOfExpression(name.parent)) return true;
+  for (let node: ts.Node = name; node.parent; node = node.parent) {
+    const { parent } = node;
+    const question = ts.isIfStatement(parent)
+      ? parent.expression
+      : ts.isConditionalExpression(parent)
+        ? parent.condition
+        : ts.isBinaryExpression(parent) && SHORT_CIRCUITS.has(parent.operatorToken.kind)
+          ? parent.left
+          : node;
+    if (question !== node && asksFor(question, name.text)) return true;
+  }
+  return false;
+}
+
+/** Imports and re-exports whose module is not part of the program, but for those of types alone. */
 function missingModules(file: ts.SourceFile, checker: ts.TypeChecker): string[] {
-  return file.statements.flatMap((statement) =>
-    ts.isImportDeclaration(statement) &&
-    statement.importClause &&
-    !statement.importClause.isTypeOnly &&
-    !checker.getSymbolAtLocation(statement.moduleSpecifier)
-      ? [`the import of ${statement.moduleSpecifier.getText(file)}`]
-      : [],
-  );
+  return file.statements.flatMap((statement) => {
+    const names = ts.isImportDeclaration(statement) ? statement.importClause : statement;
+    if (names === undefined || !(ts.isImportClause(names) || ts.isExportDeclaration(names)) || names.isTypeOnly)
+      return [];
+    const { moduleSpecifier } = statement as ts.ImportDeclaration | ts.ExportDeclaration;
+    if (!moduleSpecifier) return [];
+    // A module that is only declared, as the checker declares Node's, has no code here.
+    const module = checker.getSymbolAtLocation(moduleSpecifier);
+    const inProgram = module?.declarations?.some((declaration) => ts.isSourceFile(declaration));
+    return inProgram ? [] : [`the module ${moduleSpecifier.getText(file)}`];
+  });
 }
 
-/** The needs in words, each once. A global the program asks for by `typeof` is none: it runs without it. */
+/** The needs in words, each once. */
 export function hostNeeds({ sourceFiles, checker }: MultiTypedAST): string[] {
   const own = new Set(sourceFiles);
   const ambient = ambientNames(sourceFiles);
+  const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
+    symbol?.declarations?.some(
+      (declaration) =>
+        own.has(declaration.getSourceFile()) &&
+        !(ts.getCombinedModifierFlags(declaration as ts.Declaration) & ts.ModifierFlags.Ambient),
+    ) === true;
   const candidates = new Map<string, boolean>();
   const isCandidate = (name: string): boolean => {
     let known = candidates.get(name);
     if (known === undefined) candidates.set(name, (known = ambient.has(name) || isHostGlobal(name, checker)));
     return known;
   };
-  const comesFromProgram = (symbol: ts.Symbol | undefined): boolean =>
-    symbol?.declarations?.some(
-      (declaration) =>
-        own.has(declaration.getSourceFile()) && !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient),
-    ) === true;
   const needs = new Set<string>();
-  const used = new Set<string>();
-  const tested = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
-      const clock = readsClock(node);
-      const symbol = clock || isCandidate(node.text) ? valueSymbol(node, checker) : "none";
-      if (symbol !== "none" && !comesFromProgram(symbol)) {
-        if (clock) needs.add("the clock (Date)");
-        else (ts.isTypeOfExpression(node.parent) ? tested : used).add(node.text);
-      }
+    if (ts.isIdentifier(node) && isCandidate(node.text)) {
+      const symbol = valueSymbol(node, checker);
+      if (symbol !== "none" && !comesFromProgram(symbol) && !isGuarded(node)) needs.add(`'${node.text}'`);
     }
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
     if (file.isDeclarationFile) continue;
-    for (const need of missingModules(file, checker)) needs.add(need);
+    for (const module of missingModules(file, checker)) needs.add(module);
     visit(file);
   }
-  for (const name of used) if (!tested.has(name)) needs.add(`'${name}'`);
   return [...needs];
 }

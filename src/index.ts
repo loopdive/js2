@@ -1435,15 +1435,13 @@ function resolveProject(entryFile: string, requested: CompileOptions | undefined
   const resolvedEntry = resolver.canonicalize(logicalEntry);
   const rootDir = path.dirname(resolvedEntry);
   const allFiles = resolveAllImports(resolvedEntry, resolver);
-  const diagnostics = resolver.getDiagnostics();
+  const failures = resolver.getDiagnostics();
+  const failed =
+    failures.length > 0 ? withImportObject(failResult(failures.map((failure) => ({ ...failure })))) : undefined;
   const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
   const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-  const program: IrPathProgram = { files, entry: entryKey, resolutions: projectResolutions };
-  const failed =
-    diagnostics.length > 0
-      ? withImportObject(failResult(diagnostics.map((diagnostic) => ({ ...diagnostic }))))
-      : undefined;
-  return { options, program, failed, allFiles, files, fileKeys, entryKey, resolvedEntry, rootDir, projectResolutions };
+  const program = { files, entry: entryKey, resolutions: projectResolutions };
+  return { options, program, failed, allFiles, fileKeys, resolvedEntry, rootDir };
 }
 
 type ResolvedProject = ReturnType<typeof resolveProject>;
@@ -1463,8 +1461,8 @@ export async function compileProject(entryFile: string, options?: CompileOptions
 
 /** The direct path's project compile: packages as modules of their own where that works, else one module. */
 async function compileProjectDirectly(project: ResolvedProject): Promise<CompileResult> {
-  const { allFiles, files, fileKeys, entryKey, resolvedEntry, rootDir, projectResolutions } = project;
-  const effectiveOptions = project.options;
+  const { allFiles, fileKeys, resolvedEntry, rootDir, options } = project;
+  const { files, entry: entryKey, resolutions: projectResolutions } = project.program;
   const linkedAttempt = await compileLinkedProject({
     allFiles,
     fileKeys,
@@ -1472,7 +1470,7 @@ async function compileProjectDirectly(project: ResolvedProject): Promise<Compile
     resolvedEntry,
     rootDir,
     projectResolutions,
-    options: withIrCompileRoute(effectiveOptions, "compileProject"),
+    options: withIrCompileRoute(options, "compileProject"),
   });
   if (linkedAttempt.kind === "separate") {
     // A strict separate-module attempt can return the consumer's authoritative
@@ -1482,10 +1480,10 @@ async function compileProjectDirectly(project: ResolvedProject): Promise<Compile
       linkedAttempt.result.linkPlan = linkedAttempt.plan;
       return linkedAttempt.result;
     }
-    if (effectiveOptions?.packageLinking === "merge") {
+    if (options?.packageLinking === "merge") {
       const merged = mergePackageProviders(linkedAttempt.result, linkedAttempt.artifacts, {
-        optimize: effectiveOptions.optimize,
-        prefer: effectiveOptions.prefer,
+        optimize: options.optimize,
+        prefer: options.prefer,
       });
       if (merged.kind === "merged") {
         linkedAttempt.result.binary = merged.bundle.binary;
@@ -1508,7 +1506,7 @@ async function compileProjectDirectly(project: ResolvedProject): Promise<Compile
   const bundled = await compileMultiSource(
     files,
     entryKey,
-    withIrCompileRoute(effectiveOptions, "compileProject"),
+    withIrCompileRoute(options, "compileProject"),
     undefined,
     projectResolutions,
   );

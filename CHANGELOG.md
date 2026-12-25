@@ -9,13 +9,13 @@
   direct path 42,796. `ir: false` or `--no-ir` keeps the direct path of 0.72.0.
 - **What the IR path lacks stays on the direct path by itself**: `--target wasi` and
   `linear`, source maps, WIT, `--link`, `--utf8-storage`, and programs that use the web
-  page, timers, a clock or functions of the host. The command line prints a note, and
+  page, timers, Node's modules or functions of the host. The command line prints a note, and
   `result.irPathLacks` gives the reasons. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has
   the list.
 - **What gets worse.** About 1,300 test262 files pass only on the direct path (estimated
   from a sample of 600):
-  - about 740 run a text through `eval` or `new Function`. A text made at run time
-    throws on the IR path;
+  - about 740 run a text through `eval` or `new Function`, which throws on the IR
+    path, also for a literal text;
   - about 300 use a second realm, an environment of its own inside the test;
   - about 260 are single cases, among them module features, iterator helpers and dates.
   - Modules are larger, about 3 times on nine playground examples, and take 2.4 times

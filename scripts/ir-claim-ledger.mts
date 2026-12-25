@@ -458,10 +458,7 @@ function finishOrigin(tally: OriginTally): OriginTally {
 
 function finishWrapped(
   population: Population,
-): Pick<
-  Population,
-  "skipped" | "skippedReasons" | "byOrigin" | "fileRows" | "zeroLegacyFiles" | "legacyUnitHistogram"
-> {
+): Pick<Population, "skipped" | "skippedReasons" | "byOrigin" | "fileRows" | "zeroLegacyFiles" | "legacyUnitHistogram"> {
   const { harness, test } = population.byOrigin!;
   const fileRows = [...population.fileRows!].sort((a, b) => a.file.localeCompare(b.file));
   return {

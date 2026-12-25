@@ -8,6 +8,7 @@
  *   3. Assemble the literal upstream harness and untouched test body
  *   4. Compile with allowJs, instantiate, and run top-level initialization
  */
+import "../scripts/lib/direct-path.mjs";
 import { readFileSync } from "fs";
 import { join, relative } from "path";
 import { createHash } from "crypto";

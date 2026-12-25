@@ -181,8 +181,8 @@ the direct path. The command line prints a note and the result lists the reasons
 `irPathLacks`. That holds for:
 
 - `--target wasi` and `--target linear`, and the options in the list below;
-- a program that uses the web page (`document`, `window`), timers, `Date.now()`,
-  `new Date()`, `performance` or `process`, unless it asks with `typeof` first;
+- a program that uses the web page (`document`, `window`), timers, `performance` or
+  `process`, unless a `typeof` test guards the use;
 - a `declare function` the program calls, and an import of a module that is not
   part of the program;
 - an exported function that takes or returns something other than data, such as a
@@ -226,7 +226,8 @@ What it does not do yet:
   path.
 - `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
   direct path.
-- `eval` and `new Function` of a text made at run time throw.
+- `eval` and `new Function` throw, also with a literal text.
+- `Date.now()` and `new Date()` answer 0, as on the direct path without WASI.
 
 ### `--utf8-storage`
 

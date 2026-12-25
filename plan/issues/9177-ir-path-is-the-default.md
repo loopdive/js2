@@ -38,7 +38,7 @@ not part of it.
 - **Which path:** `ir: true` insists on the IR path, `ir: false` on the direct one. Left out, `compileOnIrPath` gets the
   request and answers `lacks` where it needs what that path does not have; then the direct path compiles it.
 - **What counts as a lack** is asked before the compile and never read from an error: options (`options.ts`, #9142), the
-  targets, and what the checked program takes from its host (`host-needs.ts`): the page, clock, timers, `declare`d
+  targets, and what the checked program takes from its host (`host-needs.ts`): the page, timers, `declare`d
   functions, modules outside the program, exports that carry no data.
 - **One place decides:** `onChosenPath` in `src/index.ts`, for all four entry points. `compileFiles` and `compileProject`
   share the reading of the project (`resolveProject`).

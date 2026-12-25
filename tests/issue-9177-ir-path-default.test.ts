@@ -82,8 +82,26 @@ describe("#9177 the IR path is the default", () => {
     ],
     ["a shorthand property", "export function f(): object { return { window }; }", "'window'"],
     ["timers", "export function f(): void { setTimeout(() => {}, 1); }", "'setTimeout'"],
-    ["Date.now", "export function f(): number { return Date.now(); }", "the clock (Date)"],
-    ["new Date", "export function f(): number { return new Date().getTime(); }", "the clock (Date)"],
+    [
+      "a module of Node",
+      `import { join } from "node:path"; export const f = (): string => join("a", "b");`,
+      `the module "node:path"`,
+    ],
+    [
+      "a re-export",
+      `export { x } from "elsewhere"; export function f(): number { return 1; }`,
+      `the module "elsewhere"`,
+    ],
+    [
+      "a property of globalThis",
+      "export function f(): number { return globalThis.setTimeout ? 1 : 2; }",
+      "'setTimeout'",
+    ],
+    [
+      "a use its `typeof` does not guard",
+      "const has = typeof queueMicrotask; export function f(): string { queueMicrotask(() => {}); return has; }",
+      "'queueMicrotask'",
+    ],
     ["performance", "export function f(): number { return performance.now(); }", "'performance'"],
     [
       "a declared function",
@@ -93,7 +111,7 @@ describe("#9177 the IR path is the default", () => {
     [
       "a module not in the program",
       `import { x } from "elsewhere"; export function f(): number { return x(1); }`,
-      `the import of "elsewhere"`,
+      `the module "elsewhere"`,
     ],
     [
       "an export that takes a callback",
@@ -112,7 +130,7 @@ describe("#9177 the IR path is the default", () => {
       "a name asked for first",
       `export function f(): number { return typeof window === "undefined" ? 1 : window.length; }`,
     ],
-    ["a date with a value", "export function f(): number { return new Date(5).getTime(); }"],
+    ["a date, whose clock stands still on both paths", "export function f(): number { return new Date().getTime(); }"],
     [
       "an own Date",
       "class Date { static now(): number { return 3; } } export function f(): number { return Date.now(); }",
