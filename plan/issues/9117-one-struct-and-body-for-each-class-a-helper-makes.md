@@ -97,6 +97,31 @@ a function expression runs F's typed body directly, and instances copy what the 
 A program without sealed constructors keeps its bytes: all 805 programs of `scripts/prepared-byte-identity.mts` give the
 same lines as before.
 
+### Independent review (2026-12-24)
+
+A reviewer with fresh context wrote about 110 small programs and a generator of random ones (classes from six helpers, twelve
+ways to inherit, `apply` with too few, too many and changed arguments, recursion through `apply`, `toString` and `valueOf`
+replaced, prototype fields changed after the first instance, constructors that return objects).
+
+- **Fixed, the compiler ended with an internal error.** A program that never runs the helper compiled before:
+
+  ```js
+  var make = function () { debugger; return function (a) { this.a = a; }; };
+  function P(a) { this.a = a; } var n = new P(3).a;
+  if (n > 5) { const K = make(); n = new K(1).a; }
+  ```
+
+  The compiler refuses `debugger`, so `make` gets a body that aborts, and nothing lowered the function in it. The body for
+  direct calls was then missing ("references missing body"). Now the unit gets it as one that aborts
+  (`withUnreached` in `sealed-program.ts`): nothing can make the function, so no call gets there.
+- **Fixed on [9083](9083-prototypes-that-a-helper-sets.md) and merged here:** an inherited method that a later store hid.
+- **Fixed, quality:** `describe` and `hasPlainBody` (`sealed-callables.ts`) each spelled the rule for `this`; it is one
+  function now, since an instance in `+` needs both to agree.
+- **Rebutted:** `lowerSealedCall` is asked twice in `from-ast.ts`. A discarded method call as a statement enters
+  `lowerMethodCallWithSourcePlan` directly and not through `lowerCall`.
+- **Rebutted:** `isStoredAsPrototype` knows the name `prototype`. That is the language's name, and no name of a program.
+- **Verdict: ready.**
+
 ### Not proven, so left generic
 
 - What `for (k in from) to[k] = from[k]` stores is never certain. A class extended so has a struct, but its methods can
