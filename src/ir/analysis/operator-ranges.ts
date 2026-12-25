@@ -159,7 +159,6 @@ const negated = (answer: boolean | undefined): boolean | undefined => (answer ==
 
 export const HOLDS: IntegerRange = { min: 1, max: 1 };
 const ZERO: IntegerRange = { min: 0, max: 0 };
-const FAILS = ZERO;
 
 function comparisonRange(op: IrBinop, left: Range, right: Range): Range {
   const comparison = numberComparisonOf(op);
@@ -167,7 +166,7 @@ function comparisonRange(op: IrBinop, left: Range, right: Range): Range {
   const isReadAsIs = left && right && (comparison.operands !== "uint32" || (isNatural(left) && isNatural(right)));
   const answer = isReadAsIs ? decided(comparison.relation, left, right) : undefined;
   if (answer === undefined) return TRUTH;
-  return answer ? HOLDS : FAILS;
+  return answer ? HOLDS : ZERO;
 }
 
 export function binaryRange(

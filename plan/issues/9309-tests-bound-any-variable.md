@@ -64,4 +64,6 @@ in the JS engine, on both backends; one place knows which comparisons say someth
 ## Not in this issue
 
 - The bound of a loop says nothing about a variable that never changes: `while (i < n)` leaves `n` as it is.
+- A test that ends a function in front of the rest of it (`if (d === 0) return 1;`, outside of a loop) is a branch between blocks, which bounds
+  nothing yet.
 - A counter that starts over (`if (i === n) i = 0`) has no upper bound yet, because the ranges widen past `n` first.

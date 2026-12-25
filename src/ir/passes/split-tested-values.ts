@@ -42,32 +42,67 @@ export function splitTestedValues(fn: IrFunction): IrFunction {
   if (suspendsFunction(fn)) return fn;
   const defs = definitionsOf(fn);
   const slots = slotsOfTestedValues(fn, defs);
-  if (slots.size === 0 || !slotSsaOf(fn)) return fn;
-  const fresh = new FreshValues(fn.valueCount);
+  return slots.size > 0 && slotSsaOf(fn) ? new TestedValues(fn, defs, slots).split() : fn;
+}
+
+class TestedValues {
+  private readonly fresh: FreshValues;
+
+  constructor(
+    private readonly fn: IrFunction,
+    private readonly defs: IrDefinitions,
+    private readonly slots: ReadonlyMap<IrValueId, IrSlotDef>,
+  ) {
+    this.fresh = new FreshValues(fn.valueCount);
+  }
+
+  split(): IrFunction {
+    const { fn, slots } = this;
+    const blocks = fn.blocks.map((block, index) => {
+      const reads: Reads = new Map();
+      const instrs: IrInstr[] = [];
+      if (index === 0) for (const { value } of fn.params) this.store(value, reads, instrs);
+      this.rewrite(block.instrs, reads, instrs);
+      return { ...block, instrs, terminator: renameTerminatorOperands(block.terminator, reads) };
+    });
+    return { ...fn, blocks, slots: [...(fn.slots ?? []), ...slots.values()], valueCount: this.fresh.count };
+  }
 
   /** Emits a read of the slot of `value`, for what follows. */
-  const read = (value: IrValueId, reads: Reads, out: IrInstr[]): void => {
-    const slot = slots.get(value);
+  private read(value: IrValueId, reads: Reads, out: IrInstr[]): void {
+    const slot = this.slots.get(value);
     if (!slot) return;
-    const result = fresh.next();
+    const result = this.fresh.next();
     out.push({ kind: "slot.read", slotIndex: slot.index, result, resultType: { kind: "val", val: slot.type } });
     reads.set(value, result);
-  };
-  const store = (value: IrValueId, reads: Reads, out: IrInstr[]): void => {
-    const slot = slots.get(value);
+  }
+
+  private store(value: IrValueId, reads: Reads, out: IrInstr[]): void {
+    const slot = this.slots.get(value);
     if (!slot) return;
     out.push({ kind: "slot.write", slotIndex: slot.index, value, result: null, resultType: null });
-    read(value, reads, out);
-  };
+    this.read(value, reads, out);
+  }
 
-  const rewriteBranch = (branch: Branch, reads: Reads, out: IrInstr[]): void => {
-    const armOf = (holds: boolean): { reads: Reads; instrs: IrInstr[] } => {
-      const arm = { reads: new Map(reads), instrs: [] };
-      for (const value of testedBy(branch, holds, defs)) read(value, arm.reads, arm.instrs);
-      rewrite(holds ? branch.then : branch.else, arm.reads, arm.instrs);
-      return arm;
-    };
-    const [then, otherwise] = [armOf(true), armOf(false)];
+  private rewrite(buffer: readonly IrInstr[], reads: Reads, out: IrInstr[]): void {
+    for (const instr of buffer) {
+      if (isBranch(instr)) this.rewriteBranch(instr, reads, out);
+      else out.push(this.withNestedBuffers(renameDirectOperands(instr, reads), reads));
+      if (instr.result !== null) this.store(instr.result, reads, out);
+    }
+  }
+
+  private withNestedBuffers(instr: IrInstr, reads: Reads): IrInstr {
+    return mapNestedBuffers(instr, (buffer) => {
+      const out: IrInstr[] = [];
+      this.rewrite(buffer, new Map(reads), out);
+      return out;
+    });
+  }
+
+  private rewriteBranch(branch: Branch, reads: Reads, out: IrInstr[]): void {
+    const then = this.armOf(branch, true, reads);
+    const otherwise = this.armOf(branch, false, reads);
     const arms = { cond: reads.get(branch.cond) ?? branch.cond, then: then.instrs, else: otherwise.instrs };
     if (branch.kind === "if") {
       const thenValue = then.reads.get(branch.thenValue) ?? branch.thenValue;
@@ -78,33 +113,19 @@ export function splitTestedValues(fn: IrFunction): IrFunction {
     out.push({ ...branch, ...arms });
     // Only one way may lead here.
     for (const holds of [true, false])
-      if (isLeft(holds ? branch.else : branch.then))
-        for (const value of testedBy(branch, holds, defs)) read(value, reads, out);
-  };
+      if (isLeft(holds ? branch.else : branch.then)) this.readTested(branch, holds, reads, out);
+  }
 
-  const rewrite = (buffer: readonly IrInstr[], reads: Reads, out: IrInstr[]): void => {
-    for (const instr of buffer) {
-      if (isBranch(instr)) rewriteBranch(instr, reads, out);
-      else
-        out.push(mapNestedBuffers(renameDirectOperands(instr, reads), (nested) => rewritten(nested, new Map(reads))));
-      if (instr.result !== null) store(instr.result, reads, out);
-    }
-  };
-  const rewritten = (buffer: readonly IrInstr[], reads: Reads): readonly IrInstr[] => {
-    const out: IrInstr[] = [];
-    rewrite(buffer, reads, out);
-    return out;
-  };
+  private armOf(branch: Branch, holds: boolean, reads: Reads): { reads: Reads; instrs: IrInstr[] } {
+    const arm = { reads: new Map(reads), instrs: [] };
+    this.readTested(branch, holds, arm.reads, arm.instrs);
+    this.rewrite(holds ? branch.then : branch.else, arm.reads, arm.instrs);
+    return arm;
+  }
 
-  const entry: IrInstr[] = [];
-  const parameters: Reads = new Map();
-  for (const { value } of fn.params) store(value, parameters, entry);
-  const blocks = fn.blocks.map((block, index) => {
-    const reads: Reads = new Map(index === 0 ? parameters : []);
-    const instrs = [...(index === 0 ? entry : []), ...rewritten(block.instrs, reads)];
-    return { ...block, instrs, terminator: renameTerminatorOperands(block.terminator, reads) };
-  });
-  return { ...fn, blocks, slots: [...(fn.slots ?? []), ...slots.values()], valueCount: fresh.count };
+  private readTested(branch: Branch, holds: boolean, reads: Reads, out: IrInstr[]): void {
+    for (const value of testedBy(branch, holds, this.defs)) this.read(value, reads, out);
+  }
 }
 
 /** A slot for each number that a branch tests and that something else uses too. */
