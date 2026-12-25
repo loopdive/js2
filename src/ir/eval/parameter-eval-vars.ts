@@ -126,7 +126,8 @@ function listElements(
 
 /** Whether the parameters from `parameter` on may stand in one pattern, which reads an object where they read a list. */
 function mayBeOnePattern(owner: ts.FunctionLikeDeclaration, parameter: ts.ParameterDeclaration): boolean {
-  if (ts.isAccessor(owner) || owner.parameters.indexOf(parameter) < firstDefault(owner)) return false;
+  const first = firstDefault(owner);
+  if (ts.isAccessor(owner) || first < 0 || owner.parameters.indexOf(parameter) < first) return false;
   if (owner.parameters.some(({ type, questionToken, modifiers }) => type || questionToken || modifiers)) return false;
   const takesOne = (element: ts.ParameterDeclaration | ts.ArrayBindingElement) =>
     !ts.isOmittedExpression(element) && !element.dotDotDotToken;

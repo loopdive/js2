@@ -69,6 +69,8 @@ describe("#9221 a var that an eval in a parameter's default declares", () => {
       var x = "out", s = "x"; function f(a = eval("var x = 1; 2"), b = eval(s)) { return b + "" + x; } print(f());`,
     "a function would show the name it was given": `
       var x = "out"; function f(a = eval("var x = function () {}")) { return x.name; } print(f());`,
+    "it stands in a pattern of a list without defaults": `
+      var x = "out"; function f({ a = eval("var x = 1; 2") }) { return a + x; } print(f({}));`,
     "a missing argument may be found on a prototype": `
       Array.prototype[1] = 8; var x = "out"; function f(a = eval("var x = 1; x"), b) { return a + x + b; } print(f() + "");`,
   });
