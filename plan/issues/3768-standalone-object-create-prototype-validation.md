@@ -1,10 +1,11 @@
 ---
 id: 3768
 title: "standalone Object.create accepts primitive prototype arguments"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: current
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-25
 priority: high
 horizon: s
 complexity: S
@@ -65,3 +66,7 @@ On the same compiler SHA and with the same authoritative runner:
 - status changes: exactly the four targeted fail-to-pass transitions
 - regressions: zero pass-to-fail transitions and zero residual
   error-signature changes in either target
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with PR 3862 (`5885955428`, 2026-07-30); 4 of the 4 test262 files it names pass in the standalone baseline of 2026-12-25.

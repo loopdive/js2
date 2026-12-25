@@ -1,10 +1,11 @@
 ---
 id: 7326
 title: "Standalone: `Object.setPrototypeOf` on a function-local closed struct literal is not recorded"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-25
 priority: medium
 horizon: m
 feasibility: medium
@@ -63,3 +64,7 @@ model a replaced prototype for closed objects; find why this literal does not
 reach them. A closed literal that may be the target of `setPrototypeOf` could
 also be promoted to `$Object`. Then let the `in` helpers'
 `fillInHelperBuiltinTerminal` ask that record.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7326.js` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

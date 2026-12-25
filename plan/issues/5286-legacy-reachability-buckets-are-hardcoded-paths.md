@@ -1,9 +1,10 @@
 ---
 id: 5286
 title: "R10's deletion scope is set by hardcoded file paths, not by the reachability analysis it reports alongside"
-status: in-review
+status: done
+completed: 2026-12-25
 created: 2026-09-03
-updated: 2026-09-03
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: s
@@ -221,3 +222,7 @@ to enable.
 plan that specifies a measurement without specifying the artifact that survives
 it has not specified acceptance. The gate encodes that rule; I wrote the plan
 without it and the gate caught me.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the bucket audit is on main (`tests/issue-5286-audit-bucket-provenance.test.ts`).

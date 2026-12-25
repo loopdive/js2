@@ -1,10 +1,11 @@
 ---
 id: 7939
 title: "WASI/standalone: `JSON.parse(s).a.b` throws TypeError when the member chain starts on the call; the same access through a local works"
-status: ready
+status: done
+completed: 2026-12-25
 sprint: Backlog
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-25
 priority: high
 horizon: m
 feasibility: medium
@@ -63,3 +64,7 @@ WAT of `JSON.parse(s).a.b` and `const v: any = JSON.parse(s); v.a.b`.
 
 - All rows of the table match node on `--target wasi` and `--target standalone`.
 - No test262 regression on the current edition.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, its repro `tests/fixtures/closed-issue-repros/7939.ts` agrees with Node on standalone (`tests/issue-9516-closed-issue-repros-2.test.ts`).

@@ -1,7 +1,9 @@
 ---
 id: 4276
 title: "fix(codegen): `x instanceof Object` / `instanceof Function` answer a hard `false` in standalone"
-status: in-progress
+status: done
+completed: 2026-12-25
+updated: 2026-12-25
 sprint: current
 priority: high
 horizon: m
@@ -302,3 +304,7 @@ the risk to zero for that lane.
       its real cause and the arm that unmasked it reverted
 
 Tests: `tests/issue-4276-instanceof-object-family.test.ts`.
+
+## Status check 2026-12-25 (#9516)
+
+Closed. On main 552b9ba5a3, the work is on main with `05c1cc6baa` (2026-08-09); the test262 file it names passes in the standalone baseline of 2026-12-25.
