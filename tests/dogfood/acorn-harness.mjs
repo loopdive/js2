@@ -24,6 +24,7 @@
 //
 // This file does NOT fix any compiler bug — pure tooling (acceptance #5).
 
+import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, writeFileSync, readdirSync, mkdirSync } from "node:fs";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

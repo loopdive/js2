@@ -64,7 +64,7 @@ memory; the bespoke `js2wasm:node-process` shim was retired.)
 Compile the user module:
 
 ```sh
-npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi --link node:fs -o out
+npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi --link node:fs -o out
 ```
 
 The emitted `out/nm_js2wasm_node_fs.wasm` imports only `node:fs` (memory + `readSync` +

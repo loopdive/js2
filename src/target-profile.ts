@@ -47,6 +47,25 @@ export function jsHostModeRemovedError(spelling: string): Error {
   );
 }
 
+/**
+ * (#86, #8110) Throws for a compile option that no path has: the `standalone` / `wasi` booleans, which never selected a
+ * target (their types forbid them, but a caller can widen its options), and what only the JS host mode had.
+ */
+export function rejectRemovedOptions(
+  options: Readonly<Partial<Record<"standalone" | "wasi" | "allowFs" | "directEval", unknown>>>,
+): void {
+  const key = (["standalone", "wasi"] as const).find((name) => options[name] !== undefined);
+  if (key !== undefined) {
+    throw new Error(
+      `Unknown compile option '${key}' — the ${key} codegen regime is selected via ` +
+        `target: "${key}", not a '${key}' boolean. Passing { ${key}: true } silently ran the ` +
+        `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
+    );
+  }
+  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
+  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
+}
+
 /** (#8089) The target `options` asks for, with the default applied: read this, never `options.target` raw. */
 export function requestedCompileTarget(options: { readonly target?: CompileTarget } | undefined): CompileTarget {
   return options?.target ?? DEFAULT_COMPILE_TARGET;

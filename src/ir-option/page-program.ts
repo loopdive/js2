@@ -5,9 +5,13 @@ import { CALL_BACK } from "../shared/contracts/page-abi.js";
 import { VALUE_BRIDGE_PREFIX } from "../shared/contracts/value-bridge-abi.js";
 import { ts } from "../ts-api.js";
 import type { JavaScriptProgram } from "./javascript-program.js";
+import { isGuarded, valueSymbol } from "./name-reads.js";
 import { type MemberKind, PAGE_NAMES, pageLibrary } from "./page-library.js";
 
 const LIBRARY = `${VALUE_BRIDGE_PREFIX}page.js`;
+
+/** The names a program gets from its page. */
+export const PAGE_GLOBALS: ReadonlySet<string> = new Set(["document"]);
 
 export interface PageUse {
   /** The files that read `document`. */
@@ -51,21 +55,22 @@ function namesEntry(node: ts.Node, checker: ts.TypeChecker): boolean {
   return type.getStringIndexType() !== undefined && type.symbol?.declarations?.some(isDomDeclaration) === true;
 }
 
-/** What the program uses of its page, or nothing when it does not read the page's `document`. */
-export function pageUse({ sourceFiles, checker }: MultiTypedAST): PageUse | undefined {
+/**
+ * What the program uses of its page, or nothing when it does not read the page's `document`. One that asks for it first
+ * (`typeof document`) runs without a page, unless it is compiled for one.
+ */
+export function pageUse({ sourceFiles, checker }: MultiTypedAST, forPage: boolean): PageUse | undefined {
   const own = sourceFiles.filter(({ isDeclarationFile }) => !isDeclarationFile);
   const document = checker.resolveName("document", undefined, ts.SymbolFlags.Value, false);
   const ofPage = document?.declarations?.find(isDomDeclaration);
   // A script's own declaration joins the library's.
   if (!ofPage || !document!.declarations!.every(isAmbient)) return undefined;
-  const isDocument = (node: ts.Node): boolean =>
-    ts.isIdentifier(node) &&
-    node.text === "document" &&
-    (ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node)) === document;
   const reads = (node: ts.Node): boolean =>
-    (isDocument(node) && !ts.isTypeOfExpression(node.parent)) || ts.forEachChild(node, reads) === true;
+    (ts.isIdentifier(node) &&
+      node.text === "document" &&
+      valueSymbol(node, checker) === document &&
+      (forPage ? !ts.isTypeOfExpression(node.parent) : !isGuarded(node))) ||
+    ts.forEachChild(node, reads) === true;
   const files = own.filter(reads);
   if (files.length === 0) return undefined;
 

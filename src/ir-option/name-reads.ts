@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#9168, #9177) What a name in the source stands for, for names whose value the host may have. */
+import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { ts } from "../ts-api.js";
+
+/** Whether `name` stands in a type such as `typeof fetch`. */
+function isInTypeQuery(name: ts.Identifier): boolean {
+  let { parent }: ts.Node = name;
+  while (ts.isQualifiedName(parent)) parent = parent.parent;
+  return ts.isTypeQueryNode(parent);
+}
+
+/** What the identifier reads, or nothing where it only names a type, a member or a declaration. */
+export function valueSymbol(name: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | "none" | undefined {
+  const { parent } = name;
+  if (ts.isShorthandPropertyAssignment(parent)) return checker.getShorthandAssignmentValueSymbol(parent);
+  if (ts.isPropertyAccessExpression(parent) && parent.name === name) {
+    const object = skipOuterExpressions(parent.expression);
+    return ts.isIdentifier(object) && object.text === "globalThis" ? undefined : "none";
+  }
+  if ((parent as Partial<ts.NamedDeclaration>).name === name || ts.isPartOfTypeNode(name) || isInTypeQuery(name))
+    return "none";
+  if (ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) return "none";
+  const symbol = checker.getSymbolAtLocation(name);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+const SHORT_CIRCUITS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+]);
+
+const asksFor = (node: ts.Node, name: string): boolean =>
+  (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) ||
+  ts.forEachChild(node, (child) => asksFor(child, name)) === true;
+
+/** Whether an `if` in front of the statement asks for `name` and leaves. */
+function followsGuard(statement: ts.Node, name: string): boolean {
+  const { parent } = statement;
+  if (!ts.isBlock(parent) && !ts.isSourceFile(parent)) return false;
+  const leaves = (branch: ts.Statement): boolean => {
+    const last = ts.isBlock(branch) ? branch.statements.at(-1) : branch;
+    return last !== undefined && (ts.isReturnStatement(last) || ts.isThrowStatement(last));
+  };
+  return parent.statements
+    .slice(0, parent.statements.indexOf(statement as ts.Statement))
+    .some((before) => ts.isIfStatement(before) && leaves(before.thenStatement) && asksFor(before.expression, name));
+}
+
+/** Whether `name` is only asked for by `typeof`, or read where such a question decided: the program runs without it. */
+export function isGuarded(name: ts.Identifier): boolean {
+  if (ts.isTypeOfExpression(name.parent)) return true;
+  for (let node: ts.Node = name; node.parent; node = node.parent) {
+    const { parent } = node;
+    const question = ts.isIfStatement(parent)
+      ? parent.expression
+      : ts.isConditionalExpression(parent)
+        ? parent.condition
+        : ts.isBinaryExpression(parent) && SHORT_CIRCUITS.has(parent.operatorToken.kind)
+          ? parent.left
+          : node;
+    if (question !== node && asksFor(question, name.text)) return true;
+    if (followsGuard(node, name.text)) return true;
+  }
+  return false;
+}
