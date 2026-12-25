@@ -17,15 +17,20 @@ export function surePushes(
   array: LocalArray,
   completesNormally: (code: ts.Node) => boolean,
 ): number {
-  const list = array.allocation.parent as ts.VariableDeclarationList;
-  if (!ts.isBlock(list.parent.parent)) return 0;
-  const { statements } = list.parent.parent;
-  const behind = [
-    ...list.declarations.slice(list.declarations.indexOf(array.allocation) + 1),
-    ...statements.slice(statements.indexOf(list.parent as ts.Statement) + 1),
-  ];
+  const behind = codeBehind(array.allocation);
   const end = behind.findIndex((code) => !completesNormally(code));
   return leastPushes(ctx, array, end < 0 ? behind : behind.slice(0, end));
+}
+
+/** The declarations and statements that run after `variable` gets its first value, up to the end of its block. */
+export function codeBehind(variable: ts.VariableDeclaration): readonly ts.Node[] {
+  const list = variable.parent as ts.VariableDeclarationList;
+  if (!ts.isBlock(list.parent.parent)) return [];
+  const { statements } = list.parent.parent;
+  return [
+    ...list.declarations.slice(list.declarations.indexOf(variable) + 1),
+    ...statements.slice(statements.indexOf(list.parent as ts.Statement) + 1),
+  ];
 }
 
 /** How many elements `statements` push if all of them complete normally. */

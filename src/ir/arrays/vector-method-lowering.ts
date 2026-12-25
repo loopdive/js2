@@ -87,7 +87,7 @@ const lowerPush: Lowering = ({ b, vector, args, number, fitsRoom }) => {
   if (fitsRoom()) {
     emitPushInRoom(b, vector, b.emitVecLenI32(vector), value);
   } else {
-    const isFull = b.emitUnary("i32.eqz", callHelper("append", [vector, value], I32, b)!, I32);
+    const isFull = b.emitUnary("i32.eqz", callVectorHelper("append", [vector, value], I32, b)!, I32);
     when(b, isFull, () =>
       b.emitCall(irIntrinsicFuncRef(irVecElemSetSymbol(F64)), [vector, b.emitVecLenI32(vector), value], null),
     );
@@ -109,12 +109,12 @@ const lowerSlice: Lowering = (call) => slice(call, ...bounds(call, call.args));
 
 const lowerFill: Lowering = (call) => {
   const value = call.number(call.args[0]!);
-  callHelper("fill", [call.vector, value, ...bounds(call, call.args.slice(1))], null, call.b);
+  callVectorHelper("fill", [call.vector, value, ...bounds(call, call.args.slice(1))], null, call.b);
   return call.vector;
 };
 
 const lowerReverse: Lowering = ({ b, vector }) => {
-  callHelper("reverse", [vector], null, b);
+  callVectorHelper("reverse", [vector], null, b);
   return vector;
 };
 
@@ -266,14 +266,15 @@ function bounds(
 }
 
 function slice({ b, vector }: VectorCall, start: IrValueId, end: IrValueId): IrValueId {
-  return callHelper("slice", [vector, start, end], NUMBERS, b)!;
+  return callVectorHelper("slice", [vector, start, end], NUMBERS, b)!;
 }
 
 function copy(call: VectorCall): IrValueId {
   return slice(call, i32(call.b, 0), call.b.emitVecLenI32(call.vector));
 }
 
-function callHelper(
+/** Calls the helper for `operation` on vectors of f64. */
+export function callVectorHelper(
   operation: IrVectorOperation,
   operands: readonly IrValueId[],
   result: IrType | null,

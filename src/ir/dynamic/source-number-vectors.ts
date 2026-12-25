@@ -39,7 +39,7 @@ import {
   inferArrayElementTypes,
   type ProvenVectorUses,
 } from "../arrays/array-element-inference.js";
-import { isFilledArray, type SizedArray } from "../../shared/filled-arrays.js";
+import { isSizedArray, type SizedArray } from "../../shared/sized-arrays.js";
 import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -135,7 +135,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
 
-  const isAllocation = (node: ts.Node): node is SizedArray => isFilledArray(node) && isPristineGlobal(node.expression);
+  const isAllocation = (node: ts.Node): node is SizedArray => isSizedArray(node) && isPristineGlobal(node.expression);
   const provenUses: ProvenVectorUses = {
     methodOf: vectorMethodCall,
     isInPlace: (fn) => inPlaceCall(fn) !== undefined,
@@ -200,7 +200,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isPristineGlobal,
     calls,
   });
-  const { namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
+  const { isWorthItsMemory, namesElement, findsElement, hasElement, isGapless, roomOf } = elements;
 
   const isVector = (expression: ts.Expression): boolean => {
     const group = groupOf(expression);
@@ -286,7 +286,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   /** What `use`, a name of the vector or what allocates it, does with it. */
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.every(isNumber) && initializesName(use);
-    if (isAllocation(use) && !isNumber(use.arguments![0]!)) return false;
+    if (isAllocation(use) && !(isNumber(use.arguments![0]!) && isWorthItsMemory(use))) return false;
     const made = vectorMethodCall(use);
     if (made && !isVector(made.receiver)) return false;
     const member = use.parent;

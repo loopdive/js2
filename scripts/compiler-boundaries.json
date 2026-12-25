@@ -22314,12 +22314,20 @@
       "nextBoundary": "Names that stand for the expression they were declared with, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
     },
     {
-      "path": "src/shared/filled-arrays.ts",
+      "path": "src/ir/dynamic/sized-vectors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9393",
+      "nextBoundary": "When `new Array(n)` may be a vector (#9393); pure AST analysis, moves with the proof of number vectors."
+    },
+    {
+      "path": "src/shared/sized-arrays.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "9377",
-      "nextBoundary": "The shape `new Array(n).fill(value)` (#9377); pure AST analysis that the checker and the IR ask, moves with the frontend."
+      "nextBoundary": "The shapes `new Array(n)` and `new Array(n).fill(value)` (#9377, #9393); pure AST analysis that the checker and the IR ask, moves with the frontend."
     },
     {
       "path": "src/ir/analysis/index-bounds/tables.ts",

@@ -16,7 +16,7 @@ import { isNumberCompoundAssignOperator } from "../analysis/operand-admissibilit
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import { leastPushes } from "../arrays/array-length-proof.js";
 import { stepOf } from "../analysis/update-step.js";
-import { isFilledArray } from "../../shared/filled-arrays.js";
+import { isSizedArray } from "../../shared/sized-arrays.js";
 import { sameVector, vectorMethodCall } from "../arrays/vector-methods.js";
 import { type CallsInSight, passedArguments } from "../functions/calls-in-sight.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
@@ -37,6 +37,16 @@ export interface VectorIndexProof {
   readonly isWithin: (access: ts.ElementAccessExpression, slack: number) => boolean;
   /** It is an integer from 0 to `most`. */
   readonly isUpTo: (access: ts.ElementAccessExpression, most: number) => boolean;
+  /**
+   * (#9393) Whenever `code` has completed normally, the vector that `allocation` declares has at most `slack` elements
+   * more than the number in `counter`, or than none.
+   */
+  readonly isShortAfter: (
+    code: ts.Node,
+    allocation: ts.VariableDeclaration,
+    counter: ts.VariableDeclaration | undefined,
+    slack: number,
+  ) => boolean;
 }
 
 export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof {
@@ -110,9 +120,12 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
     },
   });
   const lengthOf = (array: ts.Expression): Length | undefined => {
-    const declaration = allocationOf(array);
-    if (declaration && !lengths.has(declaration)) lengths.set(declaration, { kind: "length", declaration });
-    return declaration && lengths.get(declaration);
+    const allocation = allocationOf(array);
+    return allocation && lengthBehind(allocation);
+  };
+  const lengthBehind = (declaration: ts.VariableDeclaration): Length => {
+    if (!lengths.has(declaration)) lengths.set(declaration, { kind: "length", declaration });
+    return lengths.get(declaration)!;
   };
   return {
     isWithin: (access, slack) => {
@@ -123,6 +136,8 @@ export function vectorIndexProof(program: VectorIndexProgram): VectorIndexProof 
       const length = lengthOf(access.expression);
       return length !== undefined && proof.isWithin(access, length, ZERO, most);
     },
+    isShortAfter: (code, allocation, counter, slack) =>
+      proof.isShortAfter(code, lengthBehind(allocation), counter ? variable(counter) : ZERO, slack),
   };
 }
 
@@ -138,7 +153,7 @@ function sizeOf(
   | Pick<Change & { kind: "allocates" }, "kind" | "least" | "most">
   | Pick<Change & { kind: "measures" }, "kind" | "size"> {
   const node = sameVector(value);
-  if (isFilledArray(node)) return { kind: "measures", size: node.arguments![0]! };
+  if (isSizedArray(node)) return { kind: "measures", size: node.arguments![0]! };
   const count = ts.isArrayLiteralExpression(node) ? node.elements.length : undefined;
   return { kind: "allocates", least: count ?? 0, most: count ?? GREATEST_LENGTH };
 }

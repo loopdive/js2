@@ -51,6 +51,8 @@ export interface IndexProof {
    * long, is evaluated.
    */
   readonly isWithin: IsWithin;
+  /** (#9393) Whenever `code` has completed normally, the array that is `length` long has at most `most + slack` elements. */
+  readonly isShortAfter: (code: ts.Node, length: Length, most: Quantity, slack: number) => boolean;
 }
 
 /** How many places one proof may look at. */
@@ -66,11 +68,13 @@ export function indexProof(program: IndexProgram): IndexProof {
   const changesOf = changesOfProducts(program.changesOf);
   const isQuantityChangedIn = changedIn(changesOf);
   const proofs = new Map<Length, ReturnType<typeof proofFor>>();
+  const proofOf = (length: Length): ReturnType<typeof proofFor> => {
+    if (!proofs.has(length)) proofs.set(length, proofFor({ ...program, changesOf }, isQuantityChangedIn, length));
+    return proofs.get(length)!;
+  };
   return {
-    isWithin(access, length, greatest, slack) {
-      if (!proofs.has(length)) proofs.set(length, proofFor({ ...program, changesOf }, isQuantityChangedIn, length));
-      return proofs.get(length)!(access, greatest, slack);
-    },
+    isWithin: (access, length, greatest, slack) => proofOf(length).isWithin(access, greatest, slack),
+    isShortAfter: (code, length, most, slack) => proofOf(length).isShortAfter(code, most, slack),
   };
 }
 
@@ -79,7 +83,10 @@ function proofFor(
   program: IndexProgram,
   isQuantityChangedIn: ReturnType<typeof changedIn>,
   length: Length,
-): (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean {
+): {
+  readonly isWithin: (access: ts.ElementAccessExpression, greatest: Quantity, slack: number) => boolean;
+  readonly isShortAfter: (code: ts.Node, most: Quantity, slack: number) => boolean;
+} {
   const { argumentsOf, changesOf, leastGrowth, usesOf } = program;
   const linears = linearValues(usesOf(length), program.quantityOf, changesOf);
   const values = valueClaims(program, linears, length, () => ++valueClaimsAsked <= MOST_VALUES);
@@ -141,12 +148,27 @@ function proofFor(
     const statements: readonly ts.Node[] = block.statements;
     for (let at = statements.indexOf(node) - 1; at >= 0; at--) {
       const before = statements[at]!;
+      if (isMeasuredBy(before, claim)) return true;
       if (isChangedIn(before, claim) || (ts.isIfStatement(before) && leavesInArm(before)))
         return holdsAfter(before, claim);
     }
     if (ts.isBlock(block)) return holdsBefore(block, claim);
     const choice = block.parent.parent;
     return !isChangedIn(choice, claim) && holdsBefore(choice, claim);
+  };
+
+  /** (#9393) `new Array(n)` throws unless `n` is an integer, and not negative. */
+  const isMeasuredBy = (statement: ts.Node, claim: Claim): boolean => {
+    if (!ts.isVariableStatement(statement) || !isInside(length.declaration, statement)) return false;
+    const measured = changesOf(length)?.find((change) => change.kind === "measures");
+    if (!measured || isChangedIn(statement, claim)) return false;
+    if (claim.kind === "integer") return program.quantityOf(measured.size) === claim.variable;
+    const { least, greatest, slack } = claim;
+    const { holds } = operandOf(measured.size, measured.node);
+    return (
+      least === ZERO &&
+      linears.linearsOf(measured.size, holds).some(({ quantity, offset }) => quantity === greatest && offset <= slack)
+    );
   };
 
   /** Something in `node` may make the array shorter. */
@@ -316,7 +338,7 @@ function proofFor(
         const index = operandOf(change.index, node);
         return greatest === changed
           ? isAtLeast(index, least, slack + 1) || holdsAfterParts(node, claim)
-          : isAtMost(index, greatest, slack - 1) && holdsAfterParts(node, claim);
+          : (isAtMost(index, greatest, slack - 1) || isAtMost(index, changed, -0.5)) && holdsAfterParts(node, claim);
       }
     }
   };
@@ -335,7 +357,7 @@ function proofFor(
     refuted.clear();
     return asked();
   };
-  return (access, greatest, slack) => {
+  const isWithin = (access: ts.ElementAccessExpression, greatest: Quantity, slack: number): boolean => {
     const store = isStoreTarget(access) ? outermostParenthesized(access).parent : access;
     // The value to store is evaluated after the index.
     if (isShortenedIn(store)) return false;
@@ -346,4 +368,7 @@ function proofFor(
       answers(() => isInteger(index))
     );
   };
+  const isShortAfter = (code: ts.Node, most: Quantity, slack: number): boolean =>
+    answers(() => holdsAfter(code, { kind: "order", least: length, greatest: most, slack }));
+  return { isWithin, isShortAfter };
 }
