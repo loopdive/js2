@@ -7391,6 +7391,14 @@
       "nextBoundary": "Names that stand for the expression they were declared with, for the index proof (#9337); pure AST analysis, moves with the frontend analyses of `src/ir/analysis/`."
     },
     {
+      "path": "src/shared/filled-arrays.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9377",
+      "nextBoundary": "The shape `new Array(n).fill(value)` (#9377); pure AST analysis that the checker and the IR ask, moves with the frontend."
+    },
+    {
       "path": "src/ir/analysis/index-bounds/tables.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7525,6 +7533,14 @@
       "destination": "frontend-ts",
       "owner": "9091",
       "nextBoundary": "The elements of a number buffer or of a typed array that is a vector (#9091); moves with number-buffer-lowering.ts."
+    },
+    {
+      "path": "src/ir/arrays/sized-vector-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "9377",
+      "nextBoundary": "The IR of `new Array(n).fill(value)` as a vector of numbers (#9377); moves with `src/ir/arrays/vector-method-lowering.ts`."
     },
     {
       "path": "src/ir/arrays/typed-array-allocation-lowering.ts",

@@ -55,6 +55,7 @@ import {
   type ElementKey,
   type NumberBufferLoweringHost,
 } from "./arrays/number-buffer-lowering.js";
+import { lowerSizedVector } from "./arrays/sized-vector-lowering.js";
 import { lowerTypedArrayAllocation } from "./arrays/typed-array-allocation-lowering.js";
 import { vectorNumberForUser } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
@@ -4607,8 +4608,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return lowerConditional(expr, cx, hint);
   }
   if (ts.isCallExpression(expr)) {
-    const hostDateGetter = lowerHostDateGetterCall(expr, cx);
-    if (hostDateGetter !== undefined) return hostDateGetter;
+    const own = lowerHostDateGetterCall(expr, cx) ?? lowerSizedVector(expr, cx, IN_PLACE_HOST);
+    if (own !== undefined) return own;
     const callResult = lowerCall(expr, cx);
     if (callResult === null) {
       // Unreachable: expression position (statementPosition=false) throws
@@ -4617,15 +4618,12 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     }
     return callResult;
   }
-  // Slice 4 (#1169d): class instantiation. Lookup must succeed against
-  // the class registry seeded from `ctx.classShapes`; if not, the
-  // function falls back to legacy.
-  // Slice 10 (#1169i): extends to host extern classes — `new RegExp(...)`,
-  // `new Uint8Array(N)`, etc. Dispatch happens inside `lowerNewExpression`
-  // by checking the resolver's `getExternClassInfo` before the slice-4
-  // class-shape lookup.
+  // `lowerNewExpression` asks for a host class (`getExternClassInfo`) before a class of `ctx.classShapes`.
   if (ts.isNewExpression(expr)) {
-    const own = lowerHostDateSnapshotExpression(expr, cx) ?? lowerTypedArrayAllocation(expr, numberBufferHost(cx));
+    const own =
+      lowerHostDateSnapshotExpression(expr, cx) ??
+      lowerTypedArrayAllocation(expr, numberBufferHost(cx)) ??
+      lowerSizedVector(expr, cx, IN_PLACE_HOST);
     return own ?? lowerNewExpression(expr, cx);
   }
   // (#7364) Lowering uses the same literal plan as selection.
