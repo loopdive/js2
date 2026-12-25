@@ -41,3 +41,7 @@ Acceptance: without the setting every byte stays; with it every program computes
   and output for all, 159 of them exit with 0. Time for all, three at once: 1,524 s without, 1,232 s with (19 % less).
 - Seconds per file, one at a time: small 2.0 and 1.8; typed arrays 7.0 and 5.8; a Temporal file 8.9 and 7.1; one with
   `temporalHelpers.js` 22.8 and 16.7.
+- After the merge with main `f57984a02` (with #9187, which made both builds faster), a quick build verifies its finished
+  functions like every other build. 61 files (every 900th) agree again: 339 s without, 289 s with (15 % less). Compiling
+  one at a time: 5.2 and 4.4 s with `propertyHelper.js`, 7.2 and 5.7 s for a Temporal file, 21.3 and 16.0 s with
+  `temporalHelpers.js`.
