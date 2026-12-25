@@ -88,7 +88,9 @@ export function optimizePreparedIrProgramIr(
     return fn;
   };
   // The finished functions are always verified. The states between the passes are this pipeline's own (#7380).
-  const validateStep = preparedValidationEnabled() || controls.verifyIntermediateAllocations ? validate : undefined;
+  const validatesSteps =
+    preparedValidationEnabled() || controls.verifyIntermediateAllocations || controls.verifyDominanceNaive;
+  const validateStep = (fn: IrFunction): IrFunction => (validatesSteps ? validate(fn) : fn);
   const { jamsLoops } = buildLimits(controls.prefer);
   const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
@@ -109,7 +111,7 @@ export function optimizePreparedIrProgramIr(
       ? forwardBoxedNumbers(splitNumberJoins(projectConversion(fn, "js.number.unbox")))
       : fn;
     const clean = hygiene(standalone ? projectConversion(forwarded, "js.value.to_boolean", nativeBoolean) : forwarded);
-    return validateStep?.(clean) ?? clean;
+    return validateStep(clean);
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
@@ -129,7 +131,7 @@ export function optimizePreparedIrProgramIr(
       ...inlined,
       functions: inlined.functions.map((fn, index) => {
         const next = hygiene(withoutLocalRecords(fn));
-        return next === hygienic[index] ? next : (validateStep?.(next) ?? next);
+        return next === hygienic[index] ? next : validateStep(next);
       }),
     },
     allocations,

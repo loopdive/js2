@@ -107,11 +107,11 @@ export function hostUnicodeClassRanges(
 }
 
 const generalCategoryTables = new WeakMap<readonly string[], readonly number[]>();
-/** The General_Category partition as `start << 5 | category`, sorted. */
+/** The General_Category partition as `start << 5 | category`, sorted. Each code point is in one of `categories`. */
 export function generalCategorySpans(categories: readonly string[]): readonly number[] {
   const prior = generalCategoryTables.get(categories);
   if (prior !== undefined) return prior;
-  // One pass over all categories: a scan per category costs twenty times as much.
+  // One pass over all categories: a scan per category costs about ten times as much.
   const runs = new RegExp(categories.map((short) => `(\\p{${short}}+)`).join("|"), "gu");
   const packed: number[] = [];
   for (const [run, ...groups] of getAllCodePointsString().matchAll(runs))

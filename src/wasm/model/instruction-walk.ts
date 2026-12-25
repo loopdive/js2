@@ -13,7 +13,7 @@ import type { NeutralInstr } from "./neutral-instructions.js";
 export type AnyInstr = Instr | NeutralInstr;
 
 /** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
-type VisitedArrays<I> = Pick<Set<readonly I[]>, "has" | "add"> | WeakSet<readonly I[]>;
+type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
 
 /**
  * Walk all instructions in `instrs`, calling `visitor` on each one.

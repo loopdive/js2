@@ -45,15 +45,15 @@ Each change stays in the module that owns the work. No cache is added.
 | `object-flow/outside.ts`, `program-flow.ts` | `passTo` collects what a call hands over only for an audit |
 | `wasm/physical/module-reservations.ts` | one `#audited`, read once: a ledger without an audit takes no snapshots |
 | `prepared-program/program-middleend-ir.ts` | states between the passes are verified behind the switch, the finished ones always |
-| `program/native-realm.ts` | the same for the comparison with a fresh plan; the identity checks stay |
+| `program/native-realm.ts` | the same for the parts that the realm reserved itself; the owner, the requirements and the input are checked always |
 | `regexp-unicode-ranges.ts` | one pass with one alternative per category |
 | `prepare-object-create.ts`, `regexp-literal-support.ts` | look for the operation first, then prove or index |
 | `native-primitive-boundary-abi.ts` | the demands indexed once by operation in place of a `filter` for each |
-| `instruction-walk.ts`, `receiver-helper-sites.ts` | no frame per instruction array without children; `Set` for a walk that ends with the call |
+| `instruction-walk.ts`, `receiver-helper-sites.ts` | the frame on top is kept in variables, not on the stack; `Set` for a walk that ends with the call |
 | `local-reference-facts.ts` | a state that the caller gives up is changed in place, not copied |
 
-Acceptance: equal module bytes on the proving programs, with the self-checks on and off; no longer module, no new
-helper beside an existing one.
+Acceptance: equal module bytes on the proving programs, with the self-checks on and off; no new helper beside
+an existing one.
 
 ## Result
 
@@ -63,6 +63,9 @@ helper beside an existing one.
 | --- | --: | --: | --- |
 | Acorn as a single file, WasmGC | 62.2 s | 34.4 s | 1,309,965 bytes, equal |
 | Acorn plus driver, WasmGC | 41.7 s | 38.2 s | 1,738,671 bytes, equal |
+
+The 805 proving programs (`scripts/prepared-byte-identity.mts`) give the same bytes as main `28c6ba0ef`, with
+`JS2WASM_VALIDATE_PREPARED` unset and with 1.
 
 `tests/issue-9187-compile-only-what-is-read.test.ts`: the audit data and the snapshots exist only where something reads
 them, and the category table is the one that a test of every code point gives.

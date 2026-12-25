@@ -345,7 +345,7 @@ function current(tx: PhysicalModuleReservations, pack: NativeRealmReservations):
   assertNativeRealmRequirementsIssued(pack.requirements);
   assertNativeStringValueReservationInput(owner.input);
   if (owner.input.realmRequirements !== pack.requirements) fail("substituted realm input identity");
-  // The rest derives the plans of this compile's own reservations again (#7380).
+  // The rest asks again about the parts that this compile reserved itself (#7380).
   if (!preparedValidationEnabled()) return owner;
   assertFoundationVectors(owner.input, owner.vectorPlan);
   requireNativeVectorTypeReservations(tx, owner.vectors, owner.vectorPlan);
