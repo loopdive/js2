@@ -12,7 +12,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import { IN_BOUNDS, type IrValueId } from "../core/nodes.js";
-import { irDynamic, irVal, type IrType } from "../core/types.js";
+import { irDynamic, type IrType } from "../core/types.js";
 import { irVecElemSetSymbol, irVecOperationSymbol } from "../core/vector-runtime.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
@@ -20,7 +20,7 @@ import { type ArrayElements, arrayElements } from "./proven-array-elements.js";
 import type { SealedCallSource } from "./sealed-calls.js";
 import type { SealedArray, SealedArrays } from "./sealed-facts.js";
 import type { MemberSite } from "./sealed-members.js";
-import { ELEMENTS_SLOT, F64, I32, OPTIONAL_NUMBER, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
+import { CARRIER, ELEMENTS_SLOT, F64, I32, OPTIONAL_NUMBER, OTHERS_SLOT, type SealedShapes } from "./sealed-shapes.js";
 import {
   boxed,
   emptyContent,
@@ -34,8 +34,6 @@ import {
 
 /** Longer arrays keep the elements behind this index in the second array: 64 MiB of holes are the most a write makes. */
 const VECTOR_LIMIT = 1 << 23;
-
-const OBJECT = irVal({ kind: "externref" });
 
 const word = (builder: IrFunctionBuilder, value: number): IrValueId => builder.emitConst({ kind: "i32", value }, I32);
 
@@ -104,7 +102,7 @@ class ProvenArray {
     return this.builder.emitUnary("i32.eqz", this.builder.emitRefIsNull(this.#readOthers()), I32);
   }
 
-  #readOthers = (): IrValueId => this.builder.emitClassGet(this.array, OTHERS_SLOT, OBJECT);
+  #readOthers = (): IrValueId => this.builder.emitClassGet(this.array, OTHERS_SLOT, CARRIER);
 
   /** What the second array answers, or `none` where there is none. */
   #ofOthers(type: IrType, read: (others: IrValueId) => IrValueId, none: () => IrValueId): IrValueId {
@@ -207,30 +205,27 @@ class ProvenArray {
   /** Appends the elements, and gives the length. */
   push(contents: readonly IrValueId[]): IrValueId {
     const { builder, elements } = this;
-    let after: IrValueId | undefined;
-    for (const content of contents) {
-      const length = builder.emitVecLenI32(this.#vector);
-      const isFull = builder.emitBinary("i32.ge_u", length, word(builder, VECTOR_LIMIT), I32);
-      const slowly = () => {
-        const end = this.length();
-        this.write(numberKey(builder, end), content);
-        // It throws where the array gets too long.
-        const next = builder.emitBinary("f64.add", end, number(builder, 1), F64);
-        this.setLength(next);
-        return next;
-      };
-      const quickly = () => {
-        setElement(builder, elements, this.#vector, length, content);
-        return builder.emitUnary(
-          "f64.convert_i32_s",
-          builder.emitBinary("i32.add", length, word(builder, 1), I32),
-          F64,
-        );
-      };
-      const isSlow = builder.emitBinary("i32.or", isFull, this.#hasOthers(), I32);
-      after = builder.emitIfElseValue(isSlow, slowly, quickly, F64);
-    }
-    return after ?? this.length();
+    const { length: count } = contents;
+    if (count === 0) return this.length();
+    const length = builder.emitVecLenI32(this.#vector);
+    const slowly = () => {
+      const end = this.length();
+      const after = (index: number) => builder.emitBinary("f64.add", end, number(builder, index), F64);
+      contents.forEach((content, index) => this.write(numberKey(builder, index ? after(index) : end), content));
+      const next = after(count);
+      // It throws where the array gets too long.
+      this.setLength(next);
+      return next;
+    };
+    const quickly = () => {
+      const after = (index: number) => builder.emitBinary("i32.add", length, word(builder, index), I32);
+      contents.forEach((content, index) =>
+        setElement(builder, elements, this.#vector, index ? after(index) : length, content),
+      );
+      return builder.emitUnary("f64.convert_i32_s", after(count), F64);
+    };
+    const isFull = builder.emitBinary("i32.ge_u", length, word(builder, VECTOR_LIMIT - count + 1), I32);
+    return builder.emitIfElseValue(builder.emitBinary("i32.or", isFull, this.#hasOthers(), I32), slowly, quickly, F64);
   }
 
   /** Takes the last element away, and gives its content. */
@@ -366,7 +361,7 @@ export function makeProvenArray(
     const prototype = builder.emitCoerceToExternref(builder.emitDynUndefined());
     return builder.emitBox(builder.emitClassNew(shape, [prototype, made, others(made)]), irDynamic());
   };
-  const noOthers = () => emptyContent(builder, { kind: "object", type: OBJECT });
+  const noOthers = () => emptyContent(builder, { kind: "object", type: CARRIER });
   if (ts.isArrayLiteralExpression(node)) {
     const each = (element: ts.Expression) => (ts.isOmittedExpression(element) ? hole() : into(source.lower(element)));
     return make(node.elements.map(each), noOthers);
@@ -384,6 +379,6 @@ export function makeProvenArray(
       when(builder, index, () => setElement(builder, elements, made, last, hole()));
       return noOthers();
     };
-    return builder.emitIfElseValue(isBelow, fill, ordinary, OBJECT);
+    return builder.emitIfElseValue(isBelow, fill, ordinary, CARRIER);
   });
 }

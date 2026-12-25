@@ -83,3 +83,9 @@ So modules with globals and results that are references are not excluded, as the
 While a call still runs, a loop of the program gives back what its passes allocated, by the same comparison. It looks each
 time it has allocated 16 KB, and it also keeps the memory when a variable that is read again refers to something new. Regions
 lie inside each other; the call from the host is the outermost. Freeing a single object stays deferred.
+
+## Amendment 2026-12-25 (#9183): a loop that builds something stops looking
+
+A loop whose memory had to stay closes its region and opens the next one only after twice as many bytes as before, 16 KB at
+first and 256 MB at most. Bytes count from one run of the loop to the next. A region that gives something back brings the
+wait down to 16 KB again.

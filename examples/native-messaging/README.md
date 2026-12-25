@@ -155,11 +155,11 @@ From the repo root (works immediately after `pnpm install`, no build step):
 ```bash
 mkdir -p examples/native-messaging/out
 # Standalone, runs directly under wasmtime — imports ONLY wasi_snapshot_preview1:
-npx tsx src/cli.ts examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi -o examples/native-messaging/out
+npx tsx src/cli.ts examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi -o examples/native-messaging/out
 ```
 
 (Once the package is built — `pnpm run build` — or installed from npm, you can
-use the `js2wasm` bin directly: `npx js2wasm nm_js2wasm_node_fs.ts --target wasi -o out`.)
+use the `js2wasm` bin directly: `npx js2wasm nm_js2wasm_node_fs.ts --no-ir --target wasi -o out`.)
 
 This produces `out/nm_js2wasm_node_fs.wasm`, a self-contained WASI Preview-1 command
 module: the `node:fs` `readSync`/`writeSync` calls lower **inline** to
@@ -173,7 +173,7 @@ module: the `node:fs` `readSync`/`writeSync` calls lower **inline** to
 syscalls:
 
 ```bash
-npx tsx src/cli.ts examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi --link node:fs -o examples/native-messaging/out
+npx tsx src/cli.ts examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi --link node:fs -o examples/native-messaging/out
 ```
 
 The result declares **what** host API it needs (`node:fs`), not how it's
@@ -353,7 +353,7 @@ the `wasmtime` and `bun` paths; the manual commands for all three runners follow
 
 ```bash
 mkdir -p out
-npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --target wasi -o out
+npx js2wasm examples/native-messaging/nm_js2wasm_node_fs.ts --no-ir --target wasi -o out
 # → out/nm_js2wasm_node_fs.wasm  (self-contained WASI P1 command module)
 ```
 

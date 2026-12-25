@@ -13,6 +13,7 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
 import { objectToLocaleString, type BuiltinCall } from "./builtin-method-algorithms.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
@@ -42,6 +43,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
+import { errorText } from "./error-text.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
@@ -262,14 +264,14 @@ function wrapperMethodTest(
 }
 
 /**
- * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: the realm's for an object; a TypeError for a primitive,
+ * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: its text for an object; a TypeError for a primitive,
  * which reaches it only where a program can write it to a wrapper prototype (`wrappers`) or (#7557) call it with any
  * `this` (a `detached` call).
  */
-function errorToString(b: ChainBuilders, call: ConversionCall, wrappers: boolean): Arm {
+function errorToString(b: BuiltinMethodBuilders, call: ConversionCall, wrappers: boolean): Arm {
   const { instr, receiver } = call;
-  const object: Arm = (r) => [realmCall("js.object.error-to-string", [receiver], r)];
-  if (!wrappers && call.detached !== true) return object;
+  const object: Arm = (r) => errorText(b, instr, receiver, r);
+  if (!wrappers && call.detached !== true && !thisKinds(b, call).includes("proxy")) return object;
   return (r) =>
     b.kindChain(
       instr,
@@ -334,7 +336,7 @@ function objectPrototypeMethodTest(
     name === "toString"
       ? receiverTagAnswer(b, program, instr, receiver, thisKinds(b, call))
       : (r) =>
-          b.kindChain(
+          b.answeringProxies.kindChain(
             instr,
             receiver,
             r,
@@ -362,7 +364,7 @@ export interface ConversionCall {
   readonly radix?: RadixArgument;
   readonly detached?: boolean;
   /** (#7746) OrdinaryToPrimitive's call: `this` is the object it converts, of this kind alone. */
-  readonly converting?: "object" | "function";
+  readonly converting?: ToPrimitiveVariant["receiver"];
 }
 /**
  * The kinds a method test reads `call`'s receiver as. By default that is every kind the receiver's value may hold
@@ -385,10 +387,17 @@ export interface ConversionMethod {
 }
 
 /**
+ * Whether the realm holds its root with the conversion methods: the program names `Object`, or derives a class, whose
+ * `super(…)` tests its parent for `Object` (`builtinSuperTests`).
+ */
+const holdsRealmRoot = (program: LegalizationProgram): boolean =>
+  holdsFamily(program, "object") || program.objects.derivedClasses === true;
+
+/**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
  * may be a wrapper, (#7732, #7934, #8297) a family's prototype's where a value may be a BigInt, a Symbol or a Date,
- * (#7574) Object.prototype's where the program can obtain the root, (#8424) RegExp.prototype.toString where a value may
+ * (#7574) Object.prototype's where the root may hold them, (#8424) RegExp.prototype.toString where a value may
  * be a RegExp. The one list OrdinaryToPrimitive, P1's call, the object tag and (#7557) the built-in caller share.
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
@@ -459,7 +468,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
           },
         ]
       : []),
-    ...(holdsFamily(program, "object")
+    ...(holdsRealmRoot(program)
       ? [
           {
             ids: [objectPrototypeMethodId(name)],

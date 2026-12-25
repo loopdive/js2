@@ -11,6 +11,7 @@ import {
   buildRegExpRunBody,
   regExpVmSignatures,
 } from "../../../runtime/wasmgc/values/regexp-vm-bodies.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 
@@ -19,6 +20,10 @@ import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
 } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
+import { literalPattern, type NativeRegExpLiteralProgram } from "../../../runtime/contracts/regexp-bytecode.js";
+import { directPatternSteps } from "../../../runtime/wasmgc/values/regexp-direct/program-flow.js";
+import { reserveDirectRegExpMatchers } from "./native-regexp-direct.js";
+import { reserveNativeRegExpLinearSearch } from "./native-regexp-linear-search.js";
 import {
   executeNativeResourceRecipe,
   freezeNativeResourceRecipe,
@@ -30,6 +35,7 @@ export function declareNativeRegExpVmResources(
   key: string,
   stringDataKey: string,
   borrowedWordsKey?: string,
+  searchKey = key + ":search",
 ): NativeResourceRecipe {
   const wordKey = borrowedWordsKey ?? key + ":words";
   const frameKey = key + ":frame";
@@ -78,7 +84,7 @@ export function declareNativeRegExpVmResources(
     },
     { key: key + ":run", role: ["regexp-vm", "run"], space: "function", name: "__regex_run", signature: run },
     {
-      key: key + ":search",
+      key: searchKey,
       role: ["regexp-vm", "search"],
       space: "function",
       name: "__regex_search",
@@ -95,19 +101,29 @@ export function declareNativeRegExpVmResources(
   });
 }
 
-/** Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception. */
+/** (#8640, #8988) The search calls the function of a literal by its number in this table, so its key says which. */
+const regExpSearchKey = (key: string, literals: readonly NativeRegExpLiteralProgram[]) =>
+  literals.some(directPatternSteps) ? `${key}:search:${JSON.stringify(literals.map(literalPattern))}` : `${key}:search`;
+
+/**
+ * Reserve the one backtracking VM for statically compiled patterns. The caller owns its language-level exception.
+ * (#9140) With `linearSearch`, a search that exhausts its step budget goes on with the linear search.
+ */
 export function reserveNativeStaticRegExpVm(
   tx: PhysicalModuleReservations,
   key: string,
   stringData: TypeReservation,
   borrowedWords?: TypeReservation,
+  literals: readonly NativeRegExpLiteralProgram[] = [],
+  linearSearch = false,
 ) {
   tx.assertTypeReservation(stringData);
   const { object: data } = stringData;
   if (data.kind !== "array" || data.element.kind !== "i16" || !data.mutable) {
     throw new Error("native RegExp VM requires the mutable UTF-16 array type");
   }
-  const recipe = declareNativeRegExpVmResources(key, stringData.key, borrowedWords?.key);
+  const searchKey = regExpSearchKey(key, literals);
+  const recipe = declareNativeRegExpVmResources(key, stringData.key, borrowedWords?.key, searchKey);
   const types = new Map([[stringData.key, stringData]]);
   if (borrowedWords) types.set(borrowedWords.key, borrowedWords);
   const records = executeNativeResourceRecipe(tx, recipe, types);
@@ -118,9 +134,13 @@ export function reserveNativeStaticRegExpVm(
   const emptyCaptures = requireNativeDeclaredReservation(records, key + ":empty-captures", "global");
   const classMatch = requireNativeDeclaredReservation(records, key + ":class-match", "function");
   const run = requireNativeDeclaredReservation(records, key + ":run", "function");
-  const search = requireNativeDeclaredReservation(records, key + ":search", "function");
+  const search = requireNativeDeclaredReservation(records, searchKey, "function");
+  const linear = linearSearch
+    ? reserveNativeRegExpLinearSearch(tx, key + ":linear", { words, stringData, frames })
+    : undefined;
+  const direct = reserveDirectRegExpMatchers(tx, key + ":direct", { words, stringData }, literals, linear?.search);
 
-  function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false): void {
+  function fill(stepCapThrow: readonly NeutralInstr[], indexedWords = false, indexedTest?: FuncHandle): void {
     const i32ArrayTypeIdx = words.typeIndex;
     const strDataTypeIdx = stringData.typeIndex;
     const stackPoolGlobalIdx = tx.physicalIndex(stack);
@@ -131,37 +151,43 @@ export function reserveNativeStaticRegExpVm(
       { op: "sequence.new_default", type: i32ArrayTypeIdx },
     ]);
     tx.fillFunction(classMatch, buildRegExpClassMatchBody({ i32ArrayTypeIdx }));
+    const shared = {
+      i32ArrayTypeIdx,
+      strDataTypeIdx,
+      frameTypeIdx: frame.typeIndex,
+      frameArrayTypeIdx: frames.typeIndex,
+      classMatchFuncIdx: classMatch.handle,
+    };
+    linear?.fill(shared);
     tx.fillFunction(
       run,
       buildRegExpRunBody({
-        i32ArrayTypeIdx,
-        strDataTypeIdx,
-        frameTypeIdx: frame.typeIndex,
-        frameArrayTypeIdx: frames.typeIndex,
-        classMatchFuncIdx: classMatch.handle,
+        ...shared,
         runFuncIdx: run.handle,
         stackPoolGlobalIdx,
         capsDummyGlobalIdx,
         reuseFrames: true,
         typedLocalJoins: true,
-        linearSafeFuncIdx: undefined,
+        linearSafeFuncIdx: linear?.safe.handle,
         stepCapThrow,
       }),
     );
+    const indexed = indexedWords
+      ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true, indexedTest)
+      : { locals: [], body: [] };
     tx.fillFunction(
       search,
       buildRegExpSearchBody({
         i32ArrayTypeIdx,
         strDataTypeIdx,
         runFuncIdx: run.handle,
-        linearSearchFuncIdx: undefined,
+        linearSearchFuncIdx: linear?.search.handle,
         // Poison and indexed alternatives belong to the dynamic pattern compiler.
         poisonThrow: [{ op: "unreachable" }],
-        indexedLiteralAlt: indexedWords
-          ? buildIndexedAnchoredLiteralAltSearch(i32ArrayTypeIdx, strDataTypeIdx, true)
-          : { locals: [], body: [] },
+        head: { locals: indexed.locals, body: [...(direct?.dispatch ?? []), ...indexed.body] },
       }),
     );
+    direct?.fill(stepCapThrow);
   }
 
   return Object.freeze({
@@ -170,7 +196,7 @@ export function reserveNativeStaticRegExpVm(
     emptyCaptures,
     fill,
     types: Object.freeze([...(borrowedWords ? [] : [words]), frame, frames]),
-    globals: Object.freeze([stack, emptyCaptures]),
-    functions: Object.freeze([classMatch, run, search]),
+    globals: Object.freeze([stack, emptyCaptures, ...(direct?.globals ?? [])]),
+    functions: Object.freeze([classMatch, run, search, ...(linear?.functions ?? []), ...(direct?.functions ?? [])]),
   });
 }

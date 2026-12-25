@@ -2,8 +2,64 @@
 
 ## Unreleased
 
-Draft of the notes for v0.72.0. Turn this section into `## v0.72.0 - YYYY-MM-DD` **before** running
-`node scripts/release.mjs 0.72.0`: the script refuses to cut a version that has no entry here.
+### Changed: the new compiler core is the default
+
+- **`compile()` and the command line use the IR path**, the compiler core that 0.72.0
+  offered as `ir: true`. It passes 46,429 of 48,735 test262 files in our full list, the
+  legacy compiler 42,796.
+- **`ir: false` or `--no-ir` chooses the legacy compiler of 0.72.0.** It runs only when
+  you ask for it.
+- **What the IR path does not support yet is an error** that names it, its place in the
+  source and `--no-ir`: `--target wasi`, source maps, WIT, `--link`, `--utf8-storage`, and
+  programs that use the web page, timers, Node's modules, functions of the host or a
+  generator function at the top of a module. A build that uses one of these needs
+  `--no-ir` now. [`docs/cli.md`](docs/cli.md#--ir---no-ir) has the list.
+- **What gets worse.** 1,229 test262 files pass only on the legacy compiler:
+  - about 670 run a text through `eval` or `new Function`, which throws on the IR
+    path, also for a literal text;
+  - about 100 use a second realm, an environment of its own inside the test;
+  - about 460 are single cases, among them module features, iterator helpers and dates.
+  - Modules are larger, about 3 times on nine playground examples, and take 2.4 times
+    as long to compile.
+  - Typed number code is slower: a loop over a `Float64Array` took 18 times as long in our
+    test, a recursive number function 4 times. `ir: false` keeps its speed.
+  - An error thrown by a function that takes and returns only numbers, or by the top
+    level, reaches JavaScript as a `WebAssembly.Exception` without its text.
+  - `instance.exports` holds only functions of numbers. Use `wrapExports` for strings,
+    arrays and objects.
+
+### Added
+
+- `prefer: "fast" | "compact"` and `--prefer` choose between speed and size. On 20
+  small programs `compact` made modules 6 % (WasmGC) to 9 % (linear memory) smaller
+  and slower, `fast` made them 4 % to 7 % faster. It also works with `ir: true`.
+
+### Changed
+
+- The command line refuses a program that needs a Node module js2 does not have, such as
+  `node:crypto`, and names the module. It wrote a module that could not start.
+  `--allow-host-imports` still writes it, for JavaScript code that provides the imports.
+- For other imports that something has to provide, the command line lists them.
+- The folder of `-o` is created if it does not exist.
+
+### Fixed: wrong results
+
+- With `ir: true`, `setTimeout` and `setInterval` work. Timers run in the right order, but no real time passes.
+- Parsed JSON typed with an `interface` behaves as in JavaScript: a missing number is
+  `undefined`, `null` stays `null`, and a callback with a typed parameter works
+  (default path).
+- `console.log` prints objects, arrays, maps, sets, dates and `%s` / `%d` formats as
+  Node does, on both paths. It printed `[object Object]`, or `[object]` under WASI. A
+  program that prints such values grows by about 340 KB (240 KB with `-O3`) and takes
+  some seconds longer to compile. Classes, typed arrays, error stacks and symbol keys
+  are still shortened on the default path.
+- Under WASI, `console.log("caught: " + e.message)` and other text that is known only
+  at run time print the text instead of `[object]`.
+- Under WASI, `new Promise((r) => setTimeout(r, ms))` settles, `await` at top level
+  waits, and an unhandled rejection prints its error and ends the program with exit
+  code 1. The program went on or ended silently.
+
+## v0.72.0 - 2026-12-24
 
 **This release has breaking changes.** The compiler now only produces modules
 that run without a JavaScript host. If you compile for the browser or Node.js
@@ -34,6 +90,19 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
   the engine and returns `success: false`. Turn it off with `validate: false`.
   `CompileError.code` can now be a string.
 
+### New: the IR path as an option
+
+- **`compile(source, { ir: true })`, or `js2wasm --ir`, uses the new compiler
+  core.** It gives JavaScript's answer for 26 of 28 everyday programs that the
+  default path still gets wrong (see "Known limits"), and stops with an error on
+  the other two. It works with `standalone` and `linear`. It refuses some
+  programs, its modules are larger, and typed arrays and recursive number
+  functions run 8 to 9 times slower than on the default path.
+  [`docs/cli.md`](docs/cli.md) lists what it does not do yet.
+- **Code that path cannot compile throws a clear error** with the reason and the
+  place in your source when it is reached, and the compile lists it as a warning.
+  [`docs/cli.md`](docs/cli.md) names the cases where the message does not arrive.
+
 ### Fixed: wrong results
 
 - 0.71.0 computed a **wrong SHA-256** for a program that keeps its state in a
@@ -45,23 +114,26 @@ and call host APIs from the compiled code, stay on 0.71.0 or use the branch
 - `Math.pow`, `**`, `Math.sin`, `Math.cos` and `Math.tan` follow V8's algorithms.
 - An optional number that is missing is `undefined` with `-O2` and `-O3` too. In
   some programs it became `NaN`.
-- Parsed JSON read through an `interface` has its values. Arrays of objects
+- Parsed JSON read through an `interface` answers as in JavaScript, also where the
+  type is wrong: a missing member is `undefined`, `null` stays `null`, and
+  `JSON.stringify` keeps members that the type does not name. Arrays of objects
   trapped, and optional numbers were `NaN`.
-
 - `Object.keys`, `for…in` and spread see the properties of an object that is typed
   with an `interface` and passed on as `any`.
 
 ### Test262
 
-| Standalone | v0.71.0 | now | Change |
+| Standalone | v0.71.0 | v0.72.0 | Change |
 | --- | ---: | ---: | ---: |
-| Official tests | 33,687 / 48,232 (69.8 %) | **42,506 / 48,232 (88.1 %)** | **+8,819** |
+| Official tests, default path | 33,687 / 48,232 (69.8 %) | **42,560 / 48,232 (88.2 %)** | **+8,873** |
+| Official tests, `ir: true` | | **45,609 / 48,232 (94.6 %)** | |
 
-ES5 passes completely (8,987 of 8,987), ES2015 11,594 of 11,729 (98.8 %).
+On the default path ES5 passes completely (8,987 of 8,987) and ES2015 passes 11,594 of 11,729
+(98.8 %).
 
-Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figure from the
-full run of 2026-12-24 at `cbb0964c`
-(`benchmarks/results/test262-standalone-current.json`).
+Sources: v0.71.0 from its release notes (snapshot `35d7edf5`), the new figures from the
+[full run of 2026-12-24](https://github.com/loopdive/js2/actions/runs/51630333097) at
+`d554daa4`.
 
 ### New
 
@@ -82,14 +154,44 @@ full run of 2026-12-24 at `cbb0964c`
   with 0.71.0 are affected
   ([issue 7172](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7172-wasi-console-log-join-object)).
   Assigning the text to a `const` first avoids it in this example.
-- **`array.push(...other)` loses elements** of a number array: `[1, 2, 3]` with
-  `push(...[4, 5])` gives `1, 2, 3, NaN`. 0.71.0 does the same.
+- **The default path still gives wrong answers for some everyday programs**, and
+  `ir: true` gets them right:
+  - `list.push(...more)` on an array of numbers loses elements, and on an array of
+    strings it traps (*).
+  - Linked objects: reversing a linked list of class instances traps (*), and a
+    `null` property that gets an object in a loop can stay `null`.
+  - `join` on an array with mixed values and a `null` (*).
+  - `o[k]++` with a computed key changes nothing.
+  - A string stored in a number array becomes `NaN`. Reading past its end, and
+    `find` without a match, give `NaN` instead of `undefined`. Past the
+    end of a typed array it is `0` (*).
+  - `join` on a `Uint32Array` writes values from 2^31 on as negative numbers (*).
+  - `JSON.stringify` writes an `undefined` property as `null`.
+  - Data typed with an `interface`: a missing optional number is right in
+    comparisons and with `??`, but prints as `NaN`, and a `null` in a `number`
+    property reads as `0`. A callback with a typed parameter on untyped parsed
+    JSON traps, as in `data.lines.filter((l: Line) => …)`
+    ([issue 8916](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8916-parsed-json-read-through-a-declared-type)).
+  - `++` on an `Int32Array` element does not wrap around.
+
+  0.71.0 fails on all of them too with `target: "standalone"`. **Those with (*) worked with
+  its default target**, so check them when you upgrade.
+  [Issue 8937](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8937-ordinary-pipeline-wrong-results)
+  has the whole list. Tagged templates with your own function, and
+  `JSON.stringify` of a `Date` inside an object, work on neither path.
 - **`eval` and `new Function` with a string built at run time** need a provider
   module that the package does not contain. Such a module does not instantiate
   with `{}`.
-- `Intl` is limited to `Intl.ListFormat`. `setTimeout` still needs a host import.
-- `--target linear` supports a small part of the language. The faster linear
-  memory backend in the repository is not part of the package yet.
+- `Intl` is limited to `Intl.ListFormat`.
+- **Timers do not work.** With `standalone`, `setTimeout` needs a host import. With
+  `wasi`, a program that waits for `new Promise((r) => setTimeout(r, ms))` ends
+  without an error and without the rest of its output
+  ([issue 8917](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8917-wasi-timer-with-promise-resolver)).
+  With `ir: true`, `setTimeout` is not defined.
+- With `--target wasi` a module is a program: its exports do not take or return
+  strings, arrays or objects.
+- `--target linear` supports a small part of the language on the default path. With
+  `--ir` it runs the same programs as `standalone`, without input or output.
 
 ## Historical sprint tags
 

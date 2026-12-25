@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { rowsByKey } from "../../../shared/contracts/rows-by-key.js";
 import { irCallableBindingKey, irRuntimeFuncRef } from "../../../ir/core/callable-bindings.js";
 import { INTRINSIC_DEFINITIONS } from "../../../ir/core/intrinsics.js";
 import type { IrType } from "../../../ir/core/types.js";
@@ -11,6 +12,7 @@ import type {
   IntrinsicId,
 } from "../../../ir/core/intrinsic-vocabulary.js";
 import { preparedIrCallableSignature } from "../../../ir/program/abi-signatures.js";
+import { abiEntryIndex } from "../../../shared/contracts/abi-entry-index.js";
 import type { ProgramAbiMap, ProgramAbiPlanEntry } from "../../../ir/program/abi.js";
 import {
   preparedIrRuntimeAbiAnchor,
@@ -40,12 +42,14 @@ function fail(detail: string): never {
 function same(actual: unknown, expected: unknown, detail: string): void {
   if (preparedIrDataMismatch(actual, expected) !== undefined) fail(detail);
 }
-function intrinsicDemands(demands: NativeStringValueDemands, id: IntrinsicId) {
-  return demands.intrinsics.filter(
-    (row) =>
-      row.instruction.id === id &&
-      demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection",
+/** The projection's uses of each intrinsic. */
+function intrinsicDemands(demands: NativeStringValueDemands) {
+  const rows = rowsByKey(demands.intrinsics, (row) =>
+    demands.buffers[demands.occurrences[row.occurrence]!.bufferIndex]!.view === "projection"
+      ? row.instruction.id
+      : undefined,
   );
+  return (id: IntrinsicId) => rows.get(id) ?? [];
 }
 
 /** Actual keyed Get proof is required before the permissive payload reader is selected. */
@@ -61,7 +65,8 @@ export function selectNativeBooleans(
     )
       fail("different invocation/string demand owner");
   }
-  const unboxes = intrinsicDemands(demands, "js.boolean.unbox");
+  const usesOf = intrinsicDemands(demands);
+  const unboxes = usesOf("js.boolean.unbox");
   for (const row of unboxes) {
     const proof = invocation?.objectResults;
     if (
@@ -83,17 +88,17 @@ export function selectNativeBooleans(
         detail: "selected Boolean getter result requires explicit native Boolean boxing policy",
       },
     };
+  const whole = demands.program.wholeRuntime === true;
   const box =
+    whole ||
     getterBox ||
     (demands.projection.prepared.manifest.policy.booleanBoundary.box === "native" &&
-      intrinsicDemands(demands, "js.boolean.box").length > 0);
+      usesOf("js.boolean.box").length > 0);
   // (#7354 D1) Dynamic strict equality calls the same predicate and payload
   // reader a proven extraction does; (#7354 Ty) the Boolean `typeof` test is
   // that predicate.
   const readers =
-    unboxes.length > 0 ||
-    intrinsicDemands(demands, "js.value.strict_eq").length > 0 ||
-    intrinsicDemands(demands, "js.value.is_boolean").length > 0;
+    whole || unboxes.length > 0 || usesOf("js.value.strict_eq").length > 0 || usesOf("js.value.is_boolean").length > 0;
   return box || readers
     ? { selection: Object.freeze({ ...(box ? { boxMode: "interned" as const } : {}), unbox: readers }) }
     : {};
@@ -144,6 +149,7 @@ function nativeIntrinsicRows(input: NativeStringValueReservationInput): readonly
     canonicalRow("js.value.strict_eq", "strict-eq", true),
     canonicalRow("js.value.string_compare", "string-compare", true),
     canonicalRow("js.value.to_boolean", "to-boolean", true),
+    canonicalRow("js.value.try_i31_difference", "i31-difference", true),
     canonicalRow("js.value.undefined", "undefined-value", true),
     canonicalRow("js.value.unsupported", "unsupported", true),
     canonicalRow("js.value.unsupported_at", "unsupported-at", true),
@@ -154,8 +160,9 @@ function nativeIntrinsicRows(input: NativeStringValueReservationInput): readonly
 export function nativeIntrinsicAbiBindings(input: NativeStringValueReservationInput, baseOrder: number) {
   const { program, projection } = input.demands;
   const manifest = projection.prepared.manifest;
+  const usesOf = intrinsicDemands(input.demands);
   return nativeIntrinsicRows(input).flatMap(({ feature, provider, role, admitted }) => {
-    const uses = intrinsicDemands(input.demands, feature);
+    const uses = usesOf(feature);
     // A policy that does not admit the native arm selected another authority
     // (the host import), which is not a native resource binding.
     if (!uses.length || !admitted) return [];
@@ -172,11 +179,9 @@ export function nativeIntrinsicAbiBindings(input: NativeStringValueReservationIn
       same(instruction.provider.target.binding, reference.binding, "attachment target differs");
       same(instruction.resultType, provider.signature.result, "attachment logical result differs");
     }
-    const matches = input.plan.declarations.filter((row) => preparedIrDataMismatch(row.role, role) === undefined);
-    if (matches.length !== 1) fail("nonunique actual " + feature + " declaration");
-    const index = input.plan.declarations.indexOf(matches[0]!);
-    const declaration = input.plan.declarations[index];
-    if (!declaration || declaration.space !== "function") fail("missing actual " + feature + " declaration");
+    const declaration = declarationForRole(input.plan, role);
+    const index = input.plan.declarations.indexOf(declaration);
+    if (declaration.space !== "function") fail("missing actual " + feature + " declaration");
     same(
       declaration.signature,
       {
@@ -196,7 +201,7 @@ export function nativeIntrinsicAbiBindings(input: NativeStringValueReservationIn
       slotSpace: "function",
       intent: { kind: "callable", origin: "runtime", signature },
     };
-    const previous = program.abi.entries.find((row) => row.plan.id === id);
+    const previous = abiEntryIndex(program.abi.entries).byId.get(id);
     if (previous) {
       same(
         previous.plan,
@@ -242,10 +247,21 @@ function nativeInvalid(detail: string): never {
 function nativeSame(actual: unknown, expected: unknown, detail: string): void {
   if (preparedIrDataMismatch(actual, expected) !== undefined) nativeInvalid(detail);
 }
-function declarationForRole(resources: NativeResourceRecipe, role: readonly string[]): NativeStringValueDeclaration {
-  const rows = resources.declarations.filter((row) => preparedIrDataMismatch(row.role, role) === undefined);
-  if (rows.length !== 1) nativeInvalid(`missing/duplicate declaration role ${JSON.stringify(role)}`);
-  return rows[0]!;
+type Declarations = readonly NativeStringValueDeclaration[];
+const byRole = new WeakMap<Declarations, ReadonlyMap<string, Declarations>>();
+/** The one declaration of `role`, by an index over the recipe's frozen list. */
+export function declarationForRole(
+  { declarations }: { readonly declarations: Declarations },
+  role: readonly string[],
+): NativeStringValueDeclaration {
+  let index = byRole.get(declarations);
+  if (!index) {
+    index = rowsByKey(declarations, (row) => JSON.stringify(row.role));
+    if (Object.isFrozen(declarations)) byRole.set(declarations, index);
+  }
+  const key = JSON.stringify(role);
+  const rows = index.get(key);
+  return rows?.length === 1 ? rows[0]! : nativeInvalid(`missing/duplicate declaration role ${key}`);
 }
 export function nativeNumberBinding(
   context: NativeAbiContext,

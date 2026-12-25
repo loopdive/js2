@@ -32,13 +32,14 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { BIGINT_STATICS, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
-import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { DATE_CONVERTING_STATICS } from "../../shared/contracts/date-parse.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
-import type {
-  NumberStringFunctionName,
-  RealmStringFunctionName,
+import {
+  isNumberStringFunctionName,
+  type NumberStringFunctionName,
+  type RealmStringFunctionName,
 } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
@@ -177,10 +178,7 @@ export function lowerRealmConversionCall(
   if (to === "number") return realmToNumber(value, operand, host, numeric);
   const scalar = asVal(b.typeOf(value));
   if (scalar?.kind === "i32" && scalar.boolean === true) return value;
-  const carried = dynamicStoreOperand(value, operand, host, "conversion operand");
-  // ToBoolean is `!!v`: `dyn.truthy` answers an i32, which each negation makes a JS Boolean.
-  const not = (v: IrValueId) => b.emitUnary("i32.eqz", v, irVal({ kind: "i32", boolean: true }));
-  return not(not(b.emitDynTruthy(carried)));
+  return b.emitDynTruthy(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
 /**
@@ -301,7 +299,7 @@ export function realmMathPlan(
  * (#8826) `Number.parseInt(…)` or `Number.parseFloat(…)` off the unchanged global `Number`: the member is the global
  * function of its name (§21.1.2.12-13), so the call is that function's.
  */
-function numberStringFunctionCall(
+export function numberStringFunctionCall(
   call: ts.CallExpression,
   foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
 ): NumberStringFunctionName | undefined {
@@ -310,7 +308,7 @@ function numberStringFunctionCall(
   if (callee.expression.text !== "Number" || ts.isOptionalChain(call) || call.arguments.some(ts.isSpreadElement))
     return undefined;
   const { text } = callee.name;
-  return (text === "parseInt" || text === "parseFloat") && foldsBuiltinMember(callee.expression) ? text : undefined;
+  return isNumberStringFunctionName(text) && foldsBuiltinMember(callee.expression) ? text : undefined;
 }
 
 /** A fold of a built-in's member that converts its own arguments and answers a number: `Math`'s, and `Number`'s two. */
@@ -378,7 +376,7 @@ function exactUnaryBoundary(intrinsic: IrMathMethodPlan["intrinsic"], x: number)
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
-  const values = call.arguments.map((arg) => host.lowerExpression(arg));
+  const values = call.arguments.map((arg) => host.lowerExpression(arg, irVal({ kind: "f64" })));
   if ("contract" in plan) return host.builder.emitCall(irIntrinsicFuncRef(plan.contract), [], irVal({ kind: "f64" }));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
   const emit = (operands: IrValueId[]) =>
@@ -454,7 +452,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
   if (
     member &&
     ts.isIdentifier(member.expression) &&
-    ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
+    ((member.expression.text === "Date" && DATE_CONVERTING_STATICS.includes(member.name.text)) ||
       (member.expression.text === "String" && isNativeStringStatic(member.name.text)) ||
       dispatchConverts(member.expression.text, member.name.text, call.arguments.indexOf(node))) &&
     globals.isPristineGlobal(member.expression)

@@ -19,8 +19,8 @@ const FUNCTIONS = [
   "var list = [3, 1].map(function (v) { return v * 2; }).join();",
 ];
 
-/** Every type, function and global a compile reserves, by key, with type indices replaced by the keys they stand for. A
- * global as reserved: what it is filled with is not compared, nor is a function's body. */
+/** Every type, function and global a compile reserves, by key, with the indices of types and globals replaced by the keys
+ * they stand for. A function's body is not compared. */
 async function ledger(fileName: string, source: string) {
   const types: TypeReservation[] = [];
   const functions: { key: string; signature: unknown }[] = [];
@@ -70,9 +70,11 @@ async function ledger(fileName: string, source: string) {
         ? undefined
         : typeof part === "bigint"
           ? `${part}n`
-          : name === "typeIdx" || name === "superTypeIdx"
+          : name === "typeIdx" || name === "superTypeIdx" || (name === "type" && typeof part === "number")
             ? (keyOf.get(part) ?? part)
-            : part,
+            : part?.op === "global.get"
+              ? { op: part.op, global: globals[part.index]!.key }
+              : part,
     );
   return new Map<string, string>([
     ...types.map((token): [string, string] => [
@@ -91,7 +93,8 @@ describe("#8584 resource keys from content", () => {
   it("gives one key to one resource in programs compiled apart", async () => {
     const one = await ledger("one.js", FUNCTIONS.join("\n"));
     const two = await ledger("dir/two.js", [...FUNCTIONS].reverse().join("\n"));
-    const three = await ledger("three.js", FUNCTIONS[1]!);
+    // With the list: the type of an ordinary object is open in a program with arrays, which are its subtype.
+    const three = await ledger("three.js", [FUNCTIONS[1], FUNCTIONS[3]].join("\n"));
     expect(closureKeys(one.keys()).filter((key) => key.startsWith("closure-capture:")).length).toBeGreaterThan(0);
     expect(closureKeys(two.keys())).toEqual(closureKeys(one.keys()));
     expect(closureKeys(one.keys())).toEqual(expect.arrayContaining(closureKeys(three.keys())));
@@ -102,8 +105,9 @@ describe("#8584 resource keys from content", () => {
   });
 
   it("gives two regular expressions two keys, whatever their position", async () => {
-    const letters = "if (!/a+/.test('caa')) throw new Error('letters');";
-    const classes = "if (/[xyz]b/.test('caa')) throw new Error('classes');";
+    // The look-ahead keeps both with the interpreter, which reads their words (#8988).
+    const letters = "if (!/a+(?=a)/.test('caa')) throw new Error('letters');";
+    const classes = "if (/[xyz]b(?=a)/.test('caa')) throw new Error('classes');";
     const one = await ledger("one.js", letters);
     const other = await ledger("other.js", classes);
     const both = await ledger("both.js", `${classes}\n${letters}`);
@@ -113,6 +117,18 @@ describe("#8584 resource keys from content", () => {
     expect(words(both.keys())).toEqual([...new Set([...words(one.keys()), ...words(other.keys())])].sort());
     for (const single of [one, other])
       for (const key of words(single.keys())) expect(both.get(key)).toBe(single.get(key));
+  });
+
+  it("(#8988) gives the search function of a literal a key that names its pattern", async () => {
+    const [a, b] = ["/a+/.test('caa');", "/b+/.test('caa');"];
+    const direct = (keys: Iterable<string>) => [...keys].filter((key) => /:direct:\[/.test(key)).sort();
+    const search = (keys: Iterable<string>) => [...keys].filter((key) => key.includes(":search"));
+    const one = await ledger("one.js", a!);
+    const other = await ledger("other.js", b!);
+    const both = await ledger("both.js", b! + a!);
+    expect(direct(one.keys())).toHaveLength(1);
+    expect(direct(both.keys())).toEqual([...direct(one.keys()), ...direct(other.keys())]);
+    expect(new Set([one, other, both].flatMap((keys) => search(keys.keys()))).size).toBe(3);
   });
 
   it("(#8640) gives the functions that take a literal's number one key per table, and the rest one key", async () => {

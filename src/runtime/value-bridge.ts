@@ -5,6 +5,7 @@
  * which copies the arguments into the module and the result out of it.
  */
 import { scheduleNativeMicrotaskCheckpoint } from "./native-microtask-checkpoint.js";
+import { hostError } from "./thrown-value.js";
 import {
   isValueBridgeName,
   TYPED_ARRAY_NAMES,
@@ -57,6 +58,15 @@ class ValueBridge {
   }
 
   call(wrapper: Function, hasRest: boolean, result: string, args: readonly unknown[]): unknown {
+    try {
+      const value = this.callWithValues(wrapper, hasRest, args);
+      return result === "any" ? value : asTypedArray(value, result);
+    } finally {
+      this.release();
+    }
+  }
+
+  private callWithValues(wrapper: Function, hasRest: boolean, args: readonly unknown[]): unknown {
     const count = passedCount(args);
     const seen = new Map<object, Handle>();
     const params: Handle[] = [];
@@ -65,13 +75,24 @@ class ValueBridge {
     for (let index = 0; index < slots; index++) {
       params.push(this.toModule(index < restAt ? args[index] : args.slice(index), seen));
     }
-    const handle = wrapper(count, ...params);
+    const handle = this.run(wrapper, count, ...params);
     const threw = this.invoke("take_threw") === 1;
-    let value = this.toHost(handle, new Map());
-    if (result !== "any") value = asTypedArray(value, result);
+    const value = this.toHost(handle, new Map());
     this.checkpoint();
     if (threw) throw value;
     return value;
+  }
+
+  /** Says so when a program on the IR path reaches a gap in that path's own runtime: it traps there. */
+  private run(code: Function, ...args: unknown[]): Handle {
+    try {
+      return code(...args);
+    } catch (error) {
+      // Only that path's bridge runs the module's jobs.
+      const onIrPath = `${VALUE_BRIDGE_PREFIX}run_jobs` in this.exports;
+      if (!onIrPath || !(error instanceof WebAssembly.RuntimeError) || !/unreachable/i.test(error.message)) throw error;
+      throw new Error("The program reached something that the IR path cannot compile yet", { cause: error });
+    }
   }
 
   /** The typed form: only strings need carrying, every other argument crosses as it is. */
@@ -210,7 +231,7 @@ class ValueBridge {
       case K.array:
         return this.elements(this.invoke("list", handle), seen, remember([]));
       case K.bytes:
-        return remember(Uint8Array.from(this.elements(handle, seen) as number[]));
+        return remember(this.typedArray(handle, seen));
       case K.map: {
         const map = remember(new Map());
         const entries = this.elements(this.invoke("map_entries", handle), seen);
@@ -231,6 +252,11 @@ class ValueBridge {
       default:
         return this.properties(handle, remember({}), seen);
     }
+  }
+
+  private typedArray(handle: Handle, seen: Map<Handle, unknown>): unknown {
+    const name = this.exports[`${VALUE_BRIDGE_PREFIX}view_name`]?.(handle);
+    return asTypedArray(this.elements(handle, seen), name === undefined ? "Uint8Array" : this.text(name));
   }
 
   private read(handle: Handle, key: string, seen: Map<Handle, unknown>): unknown {
@@ -254,12 +280,7 @@ class ValueBridge {
 
   private error(handle: Handle, remember: (value: Error) => Error, seen: Map<Handle, unknown>): Error {
     const name = String(this.read(handle, "name", seen));
-    const Native = (globalThis as Exports)[name];
-    const known = typeof Native === "function" && (Native === Error || Native.prototype instanceof Error);
-    const error = remember(
-      new (known && name !== "AggregateError" ? Native : Error)(this.read(handle, "message", seen)),
-    );
-    if (error.name !== name) Object.defineProperty(error, "name", { value: name, configurable: true, writable: true });
+    const error = remember(hostError(name, this.read(handle, "message", seen) as string));
     return this.properties(handle, error, seen);
   }
 
@@ -271,8 +292,19 @@ class ValueBridge {
     });
   }
 
-  private checkpoint(): void {
+  /** A module that names its values by number forgets them after a call, up to the last one a promise waits for. */
+  private release(): void {
+    const release = this.exports[`${VALUE_BRIDGE_PREFIX}release`];
+    if (!release) return;
+    const kept = this.pending.map(({ state }) => (state as number) + 1);
+    release(Math.max(0, ...kept));
+  }
+
+  /** Runs the promise jobs that a call left and looks at the promises JavaScript waits for. */
+  checkpoint(): void {
     scheduleNativeMicrotaskCheckpoint(this.exports);
+    const jobs = this.exports[`${VALUE_BRIDGE_PREFIX}run_jobs`];
+    if (jobs) this.run(jobs);
     if (this.pending.length > 0) queueMicrotask(() => this.settle());
   }
 
@@ -292,18 +324,22 @@ class ValueBridge {
         entry.reject(error);
       }
     }
+    // A settled promise can hold another one, which nothing has looked at yet.
+    if (this.pending.some((entry) => !waiting.includes(entry))) this.checkpoint();
+    this.release();
   }
 }
 
 /**
  * Splits a module's exports: `wrapped` holds the bridged ones by their public names, `remaining` the names that
  * `wrapExports` treats as before. The bridge copies values, so a caller that asked for handles or live views gets
- * the module's own exports.
+ * the module's own exports. A call of a remaining export has to be followed by `afterCall`: it may have settled a
+ * promise that an earlier call answered.
  */
 export function splitValueBridge(
   exports: Exports,
   copies: boolean,
-): { wrapped: Record<string, any>; remaining: string[] } {
+): { wrapped: Record<string, any>; remaining: string[]; afterCall: () => void } {
   const wrapped: Record<string, any> = Object.create(null);
   const names = Object.keys(exports);
   const bridge = new ValueBridge(exports);
@@ -315,5 +351,9 @@ export function splitValueBridge(
         ? bridge.callScalar(exports[key], types!, args)
         : bridge.call(exports[key], form === "rest", types!, args);
   }
-  return { wrapped, remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)) };
+  return {
+    wrapped,
+    remaining: names.filter((name) => !(name in wrapped) && !isValueBridgeName(name)),
+    afterCall: () => bridge.checkpoint(),
+  };
 }

@@ -1,18 +1,27 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { argumentArray } from "./dynamic-array-like.js";
-import { constructOr, whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
+import {
+  constructOr,
+  constructValue,
+  whereConstructor,
+  constructList,
+  getPrototype,
+  type ListConstruct,
+} from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { RealmConstructor } from "./builtin-prototype-keys.js";
+import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { byProxy } from "./proxy-dispatch.js";
 import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall } from "./shared-function-family.js";
-import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
-import { namedKey, callWithList, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
+import { CONSTRUCT_HELPER, CONSTRUCT_LIST_HELPER } from "./to-primitive-variants.js";
+import { namedKey, callWithList, realmConstructorOf, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
-import { mayBeProxy, proxyBase, targetOf } from "./proxy-target-checks.js";
+import { mayBeProxy, proxyBase, targetOf, throughProxies } from "./proxy-target-checks.js";
 
 /** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
 export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
@@ -44,7 +53,7 @@ export function proxyCall(
 }
 
 /**
- * Get(`newTarget`, "prototype") where `newTarget` may be a proxy (§10.1.14 GetPrototypeFromConstructor). The realm of
+ * Get(`newTarget`, "prototype"), a proxy's by its [[Get]] (§10.1.14 GetPrototypeFromConstructor). The realm of
  * the default prototype is the last target's (GetFunctionRealm), so a proxy the read revoked throws.
  */
 const prototypeReader =
@@ -69,14 +78,47 @@ const prototypeReader =
           ),
         ];
       };
-    return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
+    const ordinary =
+      (fn: IrValueId): Arm =>
+      (r) =>
+        getPrototype(b.functionOperations, fn, r);
+    return mayBeProxy(b, newTarget) ? byProxy(b, instr, newTarget, throughGet, ordinary, CARRIER) : ordinary(newTarget);
   };
 
-/** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
+/** The body of {@link constructOverList}: `known` is the built-in the call spells as its target, if any. */
+const constructTarget =
+  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
+  (target, list, newTarget) => {
+    const readPrototype = prototypeReader(b, instr);
+    const builtin = constructBuiltin(b, instr, known, readPrototype);
+    return constructList(b.functionOperations, instr, target, list, newTarget, builtin, { readPrototype });
+  };
+
+/**
+ * Construct(target, list, newTarget) at `instr`, after the checks: `Reflect.construct`'s, and (#9280) a proxy's without
+ * a trap, whose new.target may be a proxy. It holds a construction per built-in the program names, so the program
+ * writes it once, as a shared function, unless the call spells the one built-in it constructs.
+ */
+export const constructOverList =
+  (b: ObjectStaticBuilders, instr: IrInstr): ListConstruct =>
+  (target, list, newTarget) => {
+    const known = realmConstructorOf(target, b.definitions);
+    return known === undefined && sharesConverting(b.program)
+      ? (r) => [sharedCall(instr, CONSTRUCT_LIST_HELPER, [target, list, newTarget], r, CARRIER)]
+      : constructTarget(b, instr, known)(target, list, newTarget);
+  };
+
+/** The body of the shared function a call of `CONSTRUCT_LIST_HELPER` stands for. */
+export function constructListFunction(b: ObjectStaticBuilders, call: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [target, list, newTarget] = call.args as readonly [IrValueId, IrValueId, IrValueId];
+  return constructTarget(b, call, undefined)(target, list, newTarget)(call.result!);
+}
+
+/** IsConstructor of `value`: `then` where it, or a proxy's innermost target, is one (§10.5.14 step 7), no trap run. */
 export const whereBaseConstructs =
   (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
-    const { base, instrs } = proxyBase(b, instr, value);
+    const { base, instrs } = throughProxies(b, instr, value);
     return [...instrs, ...whereConstructor(b.functionOperations, instr, base, then, otherwise)(r)];
   };
 
@@ -111,16 +153,7 @@ export function proxyConstruct(
           CARRIER,
         ),
       // (§10.5.13 step 7) new.target is passed on, not reset to the target.
-      forward: (target) =>
-        constructList(
-          b.functionOperations,
-          instr,
-          target,
-          vector,
-          newTarget,
-          () => (s) => b.abort(instr, "a forwarded proxy with a built-in constructor", s),
-          { readPrototype: prototypeReader(b, instr) },
-        ),
+      forward: (target) => constructOverList(b, instr)(target, vector, newTarget),
     });
   };
   const collected = withList(construct);
@@ -156,22 +189,48 @@ export function constructThroughProxies(
 }
 
 /**
- * (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy, which
- * the program's shared construction (`CONSTRUCT_HELPER`) constructs where it has one.
+ * Construct(`callee`, `args`), a callee that is no proxy by `construct`; a proxy's by the program's shared construction
+ * (`CONSTRUCT_HELPER`) where it has one, else in place ({@link constructThroughProxies}). `notConstructor` answers a
+ * proxy of no constructor, the TypeError where left out.
  */
+function constructSharing(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  construct: (callee: IrValueId) => Arm,
+  notConstructor?: Arm,
+): Arm {
+  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
+    return constructThroughProxies(b, instr, callee, args, construct, notConstructor);
+  const shared = (proxy: IrValueId): Arm => {
+    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
+    return notConstructor === undefined ? call : whereBaseConstructs(b, instr, proxy, call, notConstructor);
+  };
+  return byProxy(b, instr, callee, shared, construct, CARRIER);
+}
+
+/** (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy. */
 export const constructAnyOr = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
   otherwise: Arm,
-): Arm => {
-  const construct = (ordinary: IrValueId) => constructOr(b.functionOperations, instr, ordinary, args, otherwise);
-  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
-    return constructThroughProxies(b, instr, callee, args, construct, otherwise);
-  const shared = (proxy: IrValueId): Arm => {
-    const call: Arm = (r) => [sharedCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER)];
-    return whereBaseConstructs(b, instr, proxy, call, otherwise);
-  };
-  return byProxy(b, instr, callee, shared, construct, CARRIER);
-};
+): Arm =>
+  constructSharing(
+    b,
+    instr,
+    callee,
+    args,
+    (ordinary) => constructOr(b.functionOperations, instr, ordinary, args, otherwise),
+    otherwise,
+  );
+
+/** (#9073) Construct(`species`, `args`) of a species constructor (ArraySpeciesCreate, a RegExp's species copy). */
+export const constructSpecies = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  species: IrValueId,
+  args: readonly IrValueId[],
+): Arm => constructSharing(b, instr, species, args, (ctor) => constructValue(b.functionOperations, instr, ctor, args));

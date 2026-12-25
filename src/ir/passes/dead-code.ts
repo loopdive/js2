@@ -11,14 +11,8 @@
 //      `blocks[i].id === i` (verify.ts:41-45 invariant).
 //   2. Dead values — SSA results produced by pure instructions that are
 //      never referenced by any reachable instruction, terminator, or
-//      side-effecting op. The spec lists `const`, `prim`, `unary`, `binary`
-//      as removable; we extend to every provably-pure instruction kind
-//      (`select`, `box`, `unbox`, `tag.test`, `global.get`).
-//
-// Side-effecting instructions (`raw.wasm`, `call`, `global.set`) are
-// ALWAYS live, regardless of result use count, because their execution
-// may mutate observable state. The issue spec is explicit: `raw.wasm`
-// must be treated as always-live.
+//      side-effecting op. What is side-effecting, and so always live, is
+//      `isSideEffecting` in the effect model.
 //
 // Distinct from the backend `dead-elimination.ts` in `src/codegen/` which
 // operates on Wasm imports / type definitions, not IR values.
@@ -39,11 +33,7 @@ import {
 import { successorsOf } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { retireAllocsIn } from "./alloc-discipline.js";
-// #2134 slice 1 — the DCE side-effect facet moved (verbatim) into the unified
-// effect model (`../effects.ts`, beside the scheduler's `effectsOf` table).
-// Re-exported so existing importers keep working.
 import { isSideEffecting, type IrEffects } from "../effects.js";
-export { isSideEffecting };
 
 /**
  * Run dead-code elimination on an IR function. Returns the same reference
@@ -183,46 +173,31 @@ function computeLiveValues(
   effects: Map<IrInstr, IrEffects>,
 ): Set<IrValueId> {
   const live = new Set<IrValueId>();
+  const defs = new Map<IrValueId, IrInstr>();
+  // The values whose definition is still to be asked for its operands. Each one is asked once, so that a chain of values
+  // costs its length and not its square (#9191).
+  const pending: IrValueId[] = [];
+  const markLive = (value: IrValueId): void => {
+    if (live.has(value)) return;
+    live.add(value);
+    pending.push(value);
+  };
+  // Deep: an instruction with nested buffers keeps what they use, also as a value that is live (an `if` with a result) or
+  // as a side effect (a loop, #1922).
+  const markUses = (instr: IrInstr): void => collectUses(instr, { deep: true }).forEach(markLive);
 
-  // Seed: terminator uses + operands of side-effecting instructions.
   for (const id of reachable) {
     const block = fn.blocks[id]!;
-    for (const v of collectTerminatorUses(block)) live.add(v);
+    collectTerminatorUses(block).forEach(markLive);
     for (const instr of block.instrs) {
-      if (isSideEffecting(instr, effects)) {
-        // Deep: a side-effecting control-flow instr (loop / try / for-of)
-        // executes its nested buffers, so values referenced only inside
-        // those buffers are live. (#1922 — the per-kind ad-hoc walkers used
-        // to miss while.loop/for.loop buffers, silently demoting the most
-        // ordinary loop shape off the IR path.)
-        for (const u of collectUses(instr, { deep: true })) live.add(u);
-      }
+      if (instr.result !== null) defs.set(instr.result, instr);
+      if (isSideEffecting(instr, effects)) markUses(instr);
     }
   }
-
-  // Propagate: if a live value is produced by an instr, its operands are
-  // also live. Iterate to fixpoint over the reachable blocks.
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const id of reachable) {
-      const block = fn.blocks[id]!;
-      for (const instr of block.instrs) {
-        if (instr.result !== null && live.has(instr.result)) {
-          // Deep: a live value-producing control-flow instr (e.g. an `if`
-          // used by optional-chain) keeps the values referenced inside its
-          // arm buffers live too.
-          for (const u of collectUses(instr, { deep: true })) {
-            if (!live.has(u)) {
-              live.add(u);
-              changed = true;
-            }
-          }
-        }
-      }
-    }
+  for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
+    const def = defs.get(value);
+    if (def) markUses(def);
   }
-
   return live;
 }
 

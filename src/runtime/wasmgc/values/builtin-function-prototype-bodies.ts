@@ -30,6 +30,8 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly hashedStringType: number;
+  /** The 31 bits of a key's hash. */
+  readonly hashKey: FuncHandle;
   readonly stringWrapperType?: number;
   /** (#8782) The carrier of the realm's TypedArrays, and `js.object.typed-array-key`: -2 where a key names no element. */
   readonly elementKey?: { readonly bufferTypeIdx: number; readonly key: FuncHandle };
@@ -429,7 +431,7 @@ export function buildBuiltinFunctionSetPrototype(d: BuiltinFunctionPrototypeOper
       { op: "local.tee", index: 4 },
       { op: "i32.eqz" },
       { op: "if", blockType: empty, then: builtinFailure(d) },
-      // (#7354 C) A source closure's [[Prototype]] is fixed until a slice needs it mutable (ES5 has no way to ask).
+      // (#7354 C) A source closure's [[Prototype]] is not changed here, but (#9020) by `js.object.link-constructor-heritage`.
       get(4),
       n(sourceClosureOrdinal(d)),
       { op: "i32.eq" },

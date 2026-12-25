@@ -57,6 +57,7 @@ import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.
 import type { IrVecLowering } from "./backend/handles.js";
 import { type WasmInt32CoercionScratch } from "./backend/wasm-int32-coercion.js";
 import { type WasmMathMinMaxScratch } from "./backend/wasm-math-minmax.js";
+import { emittedCount, placeEmitted } from "./lowering/instruction-positions.js";
 import {
   type AllocSiteId,
   type IrBlock,
@@ -82,7 +83,7 @@ import {
 } from "./effects.js"; // #3954 — the TagId → JsTag crossings at the frozen IrDynamicLowering contract
 import { IrInvariantError } from "./outcomes.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
-import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
+import { placeNestedValues, splitDeepTrees, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
 import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import type { BlockType, LocalDef, ValType } from "./types.js";
@@ -90,7 +91,7 @@ import { type IrBodyLoweringContext } from "./lowering/body-context.js";
 import { emitAsyncInstr } from "./lowering/async-instructions.js";
 import { emitBinaryInstr } from "./lowering/binary-instructions.js";
 import { emitBoxingInstr } from "./lowering/boxing-instructions.js";
-import { collectIrUses, collectForOfBodyUses } from "./lowering/buffer-walks.js";
+import { collectIrUses, collectNestedUses, latchBuffer } from "./lowering/buffer-walks.js";
 import { emitCallInstr } from "./lowering/call-instructions.js";
 import { emitClosureInstr } from "./lowering/closure-instructions.js";
 import {
@@ -323,79 +324,9 @@ export function lowerIrFunctionBody<S, Slot>(
     const blockId = block.id as number;
     for (const instr of block.instrs) {
       for (const u of collectIrUses(instr)) recordUse(u, blockId);
-      // Slice 6 (#1169e): record uses inside `forof.vec` body buffers as
-      // belonging to the SAME block as the for-of itself. A use inside
-      // the body is "in" the surrounding block from the perspective of
-      // structured Wasm emission — except that the loop's repeated
-      // execution makes ANY outer-defined value's use a candidate for
-      // cross-block materialisation. Mark uses with a synthetic block
-      // ID (-1 for "inside-body") so the cross-block test always fires.
-      if (instr.kind === "forof.vec" || instr.kind === "forof.iter" || instr.kind === "forof.string") {
-        for (const u of collectForOfBodyUses(instr.body)) recordUse(u, -1);
-      }
-      // Slice 9 (#1169h): try / catch / finally bodies. Uses inside
-      // these buffers are recorded against the surrounding block, but
-      // we mark them with the synthetic -1 block id (same convention
-      // forof bodies use) so cross-boundary outer-defined values get
-      // their cross-block flag and are pre-materialised in Wasm
-      // locals before the try op runs.
-      if (instr.kind === "try") {
-        for (const u of collectForOfBodyUses(instr.body)) recordUse(u, -1);
-        if (instr.catchClause) {
-          for (const u of collectForOfBodyUses(instr.catchClause.body)) recordUse(u, -1);
-        }
-        if (instr.finallyBody) {
-          for (const u of collectForOfBodyUses(instr.finallyBody)) recordUse(u, -1);
-        }
-      }
-      // Slice 12 (#1280): while / for loop cond + body + update buffers.
-      // Same -1 block id convention as forof bodies — uses inside the
-      // loop are treated as cross-block w.r.t. outer-defined values.
-      if (instr.kind === "while.loop") {
-        for (const u of collectForOfBodyUses(instr.cond)) recordUse(u, -1);
-        for (const u of collectForOfBodyUses(instr.body)) recordUse(u, -1);
-        // The cond's SSA result is consumed by the synthesized
-        // i32.eqz / br_if at the loop top. Record the use so the
-        // value is allocated a Wasm local if the cond isn't
-        // re-emitted in place (multi-use across iterations).
-        recordUse(instr.condValue, -1);
-      }
-      if (instr.kind === "for.loop") {
-        for (const u of collectForOfBodyUses(instr.cond)) recordUse(u, -1);
-        for (const u of collectForOfBodyUses(instr.body)) recordUse(u, -1);
-        for (const u of collectForOfBodyUses(instr.update)) recordUse(u, -1);
-        recordUse(instr.condValue, -1);
-      }
-      // (#1392) `if` arms — same `-1` block id convention as for-of
-      // bodies. Outer SSA values referenced inside an arm need to be
-      // pre-materialised into Wasm locals so the arm's inline code can
-      // `local.get` them (since the arm's structured Wasm if-block runs
-      // INSIDE the surrounding block but reads from outer locals).
-      // The thenValue / elseValue are the carrier values left on the
-      // stack at end-of-arm — recording them ensures their defs survive
-      // DCE and that they're accessible at the carrier-emission site.
-      if (instr.kind === "if") {
-        for (const u of collectForOfBodyUses(instr.then)) recordUse(u, -1);
-        for (const u of collectForOfBodyUses(instr.else)) recordUse(u, -1);
-        recordUse(instr.thenValue, -1);
-        recordUse(instr.elseValue, -1);
-      }
-      // #2952 slice 2 — statement-level if arms: same -1 convention (an
-      // outer value used inside an arm pre-materialises into a Wasm local).
-      if (instr.kind === "if.stmt") {
-        for (const u of collectForOfBodyUses(instr.then)) recordUse(u, -1);
-        for (const u of collectForOfBodyUses(instr.else)) recordUse(u, -1);
-      }
-      // #2952 slice 4 — labeled block / switch clause buffers: same -1
-      // convention as if.stmt arms.
-      if (instr.kind === "labeled.block") {
-        for (const u of collectForOfBodyUses(instr.body)) recordUse(u, -1);
-      }
-      if (instr.kind === "switch") {
-        for (const body of instr.bodies) {
-          for (const u of collectForOfBodyUses(body)) recordUse(u, -1);
-        }
-      }
+      // A use inside a nested buffer counts as one of block -1: a loop may run it again and an arm may not run it at
+      // all, so an outer value it reads has to be in a Wasm local before `instr` runs.
+      for (const u of collectNestedUses(instr)) recordUse(u, -1);
     }
     for (const u of collectTerminatorUses(block)) recordUse(u, blockId);
   }
@@ -459,6 +390,11 @@ export function lowerIrFunctionBody<S, Slot>(
         if (thenRegion !== undefined) recordLexicalUse(instr.thenValue, thenRegion, instr.then.length);
         if (elseRegion !== undefined) recordLexicalUse(instr.elseValue, elseRegion, instr.else.length);
       }
+      if ((instr.kind === "while.loop" || instr.kind === "for.loop") && instr.nexts) {
+        const latch = latchBuffer(instr);
+        const latchRegion = childRegions.find((child) => lexicalInstrsByRegion.get(child) === latch)!;
+        for (const next of instr.nexts) recordLexicalUse(next, latchRegion, latch.length);
+      }
     }
   };
   for (const block of func.blocks) {
@@ -476,6 +412,12 @@ export function lowerIrFunctionBody<S, Slot>(
     useCounts: lexicalUseCounts,
     effects: instrEffects,
   });
+  // A loop stores its parameters, whoever reads them.
+  for (const [value, def] of defBy) {
+    if (def.kind !== "loop.param") continue;
+    crossBlock.add(value);
+    needsLocal.add(value);
+  }
   // Numeric/null constants are cheaper and safer to rematerialize at each use
   // than to reserve a function local and emit local.tee/local.get traffic.
   // Unlike computed pure values, this remains a win across loop boundaries:
@@ -636,6 +578,7 @@ export function lowerIrFunctionBody<S, Slot>(
     instructionsByRegion: lexicalInstrsByRegion,
     effects: instrEffects,
   });
+  splitDeepTrees({ crossBlock, needsLocal, anchorEager, definitions: defBy }, collectIrUses);
   // --- local allocation ---------------------------------------------------
   // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
   // internal emission slot, placed after the function's parameter slots.
@@ -659,59 +602,13 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       const idx = func.params.length + locals.length;
       locals.push({
-        name: `$ir${instr.result}`,
+        name: instr.kind === "loop.param" ? `$loop_${instr.name}` : `$ir${instr.result}`,
         type: lowerIrTypeToValType(instr.resultType, resolver, func.name),
         logicalType: instr.resultType,
       });
       localIdx.set(instr.result, idx);
     }
-    if (instr.kind === "forof.vec" || instr.kind === "forof.iter" || instr.kind === "forof.string") {
-      for (const sub of instr.body) allocLocalForInstr(sub);
-    }
-    // Slice 9 (#1169h): walk into try / catch / finally buffers.
-    if (instr.kind === "try") {
-      for (const sub of instr.body) allocLocalForInstr(sub);
-      if (instr.catchClause) {
-        for (const sub of instr.catchClause.body) allocLocalForInstr(sub);
-      }
-      if (instr.finallyBody) {
-        for (const sub of instr.finallyBody) allocLocalForInstr(sub);
-      }
-    }
-    // Slice 12 (#1280): walk into while / for loop buffers.
-    if (instr.kind === "while.loop") {
-      for (const sub of instr.cond) allocLocalForInstr(sub);
-      for (const sub of instr.body) allocLocalForInstr(sub);
-    }
-    if (instr.kind === "for.loop") {
-      for (const sub of instr.cond) allocLocalForInstr(sub);
-      for (const sub of instr.body) allocLocalForInstr(sub);
-      for (const sub of instr.update) allocLocalForInstr(sub);
-    }
-    // #1820: walk into value-producing `if` then/else arm buffers. SSA values
-    // defined inside an arm that are referenced cross-block (e.g. the arm's
-    // carrier value, or a nested-ternary sub-result) need a Wasm local slot;
-    // without this recursion `localIdx.get(...)` is undefined and the carrier
-    // emission mis-targets an unrelated local. (Same recursion the for-of /
-    // try / loop buffers already get.)
-    if (instr.kind === "if") {
-      for (const sub of instr.then) allocLocalForInstr(sub);
-      for (const sub of instr.else) allocLocalForInstr(sub);
-    }
-    // #2952 slice 2 — statement-level if arms (same recursion as `if`).
-    if (instr.kind === "if.stmt") {
-      for (const sub of instr.then) allocLocalForInstr(sub);
-      for (const sub of instr.else) allocLocalForInstr(sub);
-    }
-    // #2952 slice 4 — labeled block / switch clause buffers.
-    if (instr.kind === "labeled.block") {
-      for (const sub of instr.body) allocLocalForInstr(sub);
-    }
-    if (instr.kind === "switch") {
-      for (const body of instr.bodies) {
-        for (const sub of body) allocLocalForInstr(sub);
-      }
-    }
+    forEachNestedBuffer(instr, (buffer) => buffer.forEach(allocLocalForInstr));
   };
   for (const block of func.blocks) {
     for (const instr of block.instrs) {
@@ -1002,6 +899,13 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   };
 
+  const storeValues = (values: readonly IrValueId[], out: S): void => {
+    for (let index = values.length - 1; index >= 0; index--) {
+      emitter.emitLocalSet(localIdx.get(values[index]!)!, out);
+      materialized.add(values[index]!);
+    }
+  };
+
   const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
     funcName: func.name,
     properTail: func.properTail,
@@ -1115,6 +1019,12 @@ export function lowerIrFunctionBody<S, Slot>(
   };
 
   const emitInstrTree = (instr: IrInstr, out: S): void => {
+    const from = emittedCount(out);
+    emitInstrCode(instr, out);
+    placeEmitted(out, from, instr.site);
+  };
+
+  const emitInstrCode = (instr: IrInstr, out: S): void => {
     switch (instr.kind) {
       case "const": {
         // (#5166) `const null` carries a SEMANTIC result type, but every
@@ -1358,6 +1268,9 @@ export function lowerIrFunctionBody<S, Slot>(
       case "extern.regex":
         emitExternInstr(instr, bodyContext, out);
         return;
+      case "loop.param":
+        // invariant (verifier): it stands in the `params` of its loop only, and the loop stores its value.
+        throw new Error(`ir/lower: loop.param outside the parameters of a loop in ${func.name}`);
       case "while.loop":
       case "for.loop":
         emitLoopInstr(instr, bodyContext, out);
@@ -1404,6 +1317,7 @@ export function lowerIrFunctionBody<S, Slot>(
     slotWasmIdx,
     requireInstrSink,
     emitBufferAsStatements,
+    storeValues,
     ctrlStack,
     dynamicScratch,
     ensureJsBitwiseTmp,
@@ -1442,7 +1356,7 @@ export function lowerIrFunctionBody<S, Slot>(
       // result has zero uses, the instruction (and its observable side
       // effect) gets silently dropped. For side-effecting kinds —
       // `class.call`, `extern.call`, `call`, `closure.call`, etc. (see
-      // dead-code.ts:isSideEffecting) — we eagerly emit the instruction
+      // analysis/effects.ts:isSideEffecting) — we eagerly emit the instruction
       // and follow with a Wasm `drop` so the produced value is removed
       // from the operand stack. The DCE pass already keeps these instrs
       // live in the IR; this is the matching emission contract.
@@ -1457,10 +1371,12 @@ export function lowerIrFunctionBody<S, Slot>(
     }
 
     const t = block.terminator;
+    const from = emittedCount(out);
     switch (t.kind) {
       case "return":
         for (const v of t.values) emitValue(v, out);
         emitter.emitReturn(out, func.properTail);
+        placeEmitted(out, from, t.site);
         return;
       case "br_if": {
         if (t.ifTrue.args.length !== 0 || t.ifFalse.args.length !== 0) {
@@ -1502,6 +1418,7 @@ export function lowerIrFunctionBody<S, Slot>(
         restoreMaterialized();
         const blockType: BlockType = { kind: "empty" };
         emitter.emitIf(blockType, thenOps, elseOps, out);
+        placeEmitted(out, from, t.site);
         return;
       }
       case "br": {
@@ -1523,6 +1440,7 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       case "unreachable":
         emitter.emitUnreachable(out);
+        placeEmitted(out, from, t.site);
         return;
     }
   };

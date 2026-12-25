@@ -24,10 +24,11 @@ import {
   type NamedBufferAccessor,
   TYPED_ARRAY_ELEMENTS,
   type ViewElement,
+  MAX_BYTE_LENGTH,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { testBrand } from "./ordinary-object-descriptor-common.js";
+import { isBrandedObject, testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
@@ -61,11 +62,6 @@ export const REALM_BUFFER_LITERALS = Object.freeze({
   detached: DETACHED_BUFFER_MESSAGE,
 } as const);
 
-/**
- * The longest byte array the realm allocates: a longer one is the allocation's RangeError (§6.2.9.1 step 2). (#8741) An
- * engine traps, uncatchably, past its own limit, which counts the array's header (V8 in node 25: 2^30 - 25 elements).
- */
-export const MAX_BYTE_LENGTH = 2 ** 30 - 2 ** 16;
 /** ToIndex's upper bound, 2^53 - 1 (§7.1.22). */
 const MAX_INDEX = Number.MAX_SAFE_INTEGER;
 
@@ -185,17 +181,11 @@ export const rangeErrorAbove = (
 export const carrierHasBrand = (d: CarrierOperands, carrier: NeutralInstr[], brand: RealmBrand): NeutralInstr[] =>
   testBrand([...carrier, { op: "record.get", type: d.bufferTypeIdx, field: OBJECT_FIELD.flags }], brand);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
-export const isBranded = (d: CarrierOperands, local: number, brand: RealmBrand): NeutralInstr[] => [
-  get(local),
-  { op: "value.to_object" },
-  { op: "object.is", type: d.bufferTypeIdx },
-  {
-    op: "if",
-    blockType: value({ kind: "i32" }),
-    then: carrierHasBrand(d, carrierOf(d, local), brand),
-    else: [i32(0)],
-  },
-];
+export const isBranded = (
+  d: Pick<CarrierOperands, "bufferTypeIdx">,
+  local: number,
+  brand: RealmBrand,
+): NeutralInstr[] => isBrandedObject(d.bufferTypeIdx, [get(local)], brand);
 
 /**
  * A fresh carrier with `brand` on the prototype `prototype` pushes: its storage fields, then the four window slots
@@ -718,9 +708,8 @@ export const byElement =
 /** The log2 size of each element type of `elements`, two bits per selector. */
 export const packedElementSizes = (elements: readonly (keyof typeof ELEMENT_SIZE)[]): number =>
   elements.reduce((packed, element, selector) => packed | (Math.log2(ELEMENT_SIZE[element]) << (2 * selector)), 0);
-/** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
-export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): NeutralInstr[] => [
-  i32(1),
+/** The log2 of the element size in bytes (an i32) of the TypedArray element type `selector` pushes. */
+const elementSizeLog2 = (d: CarrierOperands, selector: NeutralInstr[]): NeutralInstr[] => [
   i32(d.elementSizes),
   ...selector,
   i32(1),
@@ -728,14 +717,19 @@ export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): Neutr
   { op: "i32.shr_u" },
   i32(3),
   { op: "i32.and" },
+];
+/** The element size in bytes (an i32) of the TypedArray element type `selector` pushes. */
+export const elementSize = (d: CarrierOperands, selector: NeutralInstr[]): NeutralInstr[] => [
+  i32(1),
+  ...elementSizeLog2(d, selector),
   { op: "i32.shl" },
 ];
 
 /** (#7978) [[ArrayLength]] (an i32) of the TypedArray carrier `view` pushes: its window over its element size. */
 export const elementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
   ...viewLength(d, view),
-  ...elementSize(d, [...view, slotOf(d, "element")]),
-  { op: "i32.div_u" },
+  ...elementSizeLog2(d, [...view, slotOf(d, "element")]),
+  { op: "i32.shr_u" },
 ];
 
 /**

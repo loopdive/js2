@@ -4,17 +4,18 @@ import { LITERAL_HOME, superBindings } from "../objects/super-references.js";
 import { usesSuperProperty } from "../objects/super-syntax.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
 import { isPrivateNameReference, privateNameDeclaration } from "../../shared/private-names.js";
-import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { argumentsObjectOwner, collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { Encoding } from "../analysis/encoding.js";
-import { storesBinding } from "../bindings/const-binding-writes.js";
+import { storesBinding, writtenOutside } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { SlotStorage } from "../classes/sealed-shapes.js";
 import { valueType } from "../classes/sealed-values.js";
 import { classRecordName } from "../classes/class-record.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
 import { bindInitializedCell, type EntryCell } from "./entry-lexical-cells.js";
@@ -114,6 +115,16 @@ export function bindSharedLocal(
   return true;
 }
 
+/** (#9113) Whether nothing writes the binding `name` declares, so that a write of its text is another binding's. */
+export function onlyNamesakesWritten(name: ts.BindingName, { checker, resolver }: LaneContext): boolean {
+  return (
+    onPreparedDynamicLane(resolver) &&
+    checker !== undefined &&
+    ts.isIdentifier(name) &&
+    !preparedBindingRewritten(checker, name)
+  );
+}
+
 /** Bind `name` to its first `value`, in a new cell or as the value each closure copies. */
 export function bindLocalAs(
   storage: SharedStorage,
@@ -184,17 +195,16 @@ type CapturingFunction =
   | ts.ConstructorDeclaration;
 
 /**
- * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
- * the closure's own references, a write of another binding of the same name is none, nor (#8490) is one in the head of
- * the `for` that declares it: it writes the next iteration's binding. The Prepared lane has the cell by now; the scan
- * stays so that a closure made before it (in a parameter list, over a written parameter) is refused and never copies a
- * value somebody writes later.
+ * Whether the function around the closure `fn` writes a captured name somewhere else than in `fn`, conservatively.
+ * (#8489) With the `captured` symbols of the closure's own references, a write of another binding of the same name is
+ * none, nor (#8490) is one in the head of the `for` that declares it: it writes the next iteration's binding. The
+ * Prepared lane has the cell by now; the question stays so that a closure made before it (in a parameter list, over a
+ * written parameter) is refused and never copies a value somebody writes later.
  */
-function collectOuterWrites(
+function outerWrites(
   fn: ClosureCode["owner"],
   captured?: { readonly symbols: ReadonlySet<ts.Symbol>; readonly checker: ts.TypeChecker },
-): Set<string> {
-  const writes = new Set<string>();
+): (name: string) => boolean {
   let outer: ts.Node | undefined = fn.parent;
   while (
     outer &&
@@ -208,32 +218,17 @@ function collectOuterWrites(
   ) {
     outer = outer.parent;
   }
-  if (!outer || !("body" in outer) || !outer.body) return writes;
-  const body = outer.body as ts.Node;
-  // (#6992) Names declared so far, in source order: a later `var` declarator
-  // with an initializer for one of them is a re-declaration, i.e. a write.
-  const declared = new Set<string>();
-  if ("parameters" in outer) {
-    for (const p of (outer as ts.SignatureDeclaration).parameters) {
-      for (const n of collectPatternBindingNames(p.name)) declared.add(n);
-    }
-  }
-  const ofAnother = (id: ts.Identifier): boolean => {
-    const symbol = captured && identifierValueSymbol(captured.checker, id);
-    if (symbol === undefined) return false;
+  if (!outer || ts.isSourceFile(outer) || !outer.body) return () => false;
+  const { body, parameters } = outer;
+  const declared = new Set(parameters.flatMap((p) => [...collectPatternBindingNames(p.name)]));
+  const ofCaptured = (store: ts.Identifier): boolean => {
+    const symbol = captured && identifierValueSymbol(captured.checker, store);
+    if (symbol === undefined) return true;
     const loop = symbol.valueDeclaration && forStatementOf(symbol.valueDeclaration);
-    const inHead = loop !== undefined && !ts.findAncestor(id, (node) => node === loop.statement);
-    return inHead || !captured!.symbols.has(symbol);
+    const inHead = loop !== undefined && !ts.findAncestor(store, (node) => node === loop.statement);
+    return !inHead && captured!.symbols.has(symbol);
   };
-  const visit = (node: ts.Node): void => {
-    if (node === fn) return;
-    if (ts.isIdentifier(node) && storesBinding(node) && !ofAnother(node)) writes.add(node.text);
-    for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
-    if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
-    forEachChild(node, visit);
-  };
-  forEachChild(body, visit);
-  return writes;
+  return (name) => writtenOutside(fn, name, body, declared, ofCaptured);
 }
 
 /** Allocate shared storage before control flow can create an accessor capture. The Prepared lane asks `sharedStorage`. */
@@ -288,6 +283,12 @@ export function collectFreeBindings(roots: readonly ts.Node[], fn: ts.Node, chec
     if (privateName && !declaredInside(privateName.members[0]!, fn))
       referenced.add(classRecordName(privateName.declaringClass));
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+      // (#8900) No declaration binds an arguments object, so its owner tells whether it is `fn`'s, or an outer one's.
+      const owner = node.text === "arguments" ? argumentsObjectOwner(node) : undefined;
+      if (owner) {
+        if (owner !== fn && !declaredInside(owner, fn)) referenced.add(node.text);
+        return;
+      }
       const symbol = checker && identifierValueSymbol(checker, node);
       const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
       // Descendants transport only proven free bindings. In this body an unresolved
@@ -435,7 +436,7 @@ function codeCaptures(
   for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 
   const { checker, resolver } = host;
-  const outerWrites = collectOuterWrites(
+  const writtenAround = outerWrites(
     owner,
     checker && onPreparedDynamicLane(resolver) ? { symbols, checker } : undefined,
   );
@@ -494,7 +495,7 @@ function codeCaptures(
     // read in `lowerClosureExpression`. #1926 — boxed.inner is already an
     // IrType, so use it directly (no irVal re-wrap).
     const logicalType: IrType = binding.type.kind === "boxed" ? binding.type.inner : binding.type;
-    const isMutable = binding.type.kind === "boxed" || written.has(name) || outerWrites.has(name);
+    const isMutable = binding.type.kind === "boxed" || written.has(name) || writtenAround(name);
     captures.push({
       name,
       type: logicalType,

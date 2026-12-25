@@ -19,7 +19,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../core/nodes.js";
-import { asVal } from "../core/types.js";
+import { asVal, irTypeIsBoolean } from "../core/types.js";
 import { usesOf, type FunctionUses } from "./function-uses.js";
 import { leastFixpointOfQuestions } from "./least-fixpoint.js";
 import { isWordOperator } from "./operator-ranges.js";
@@ -34,7 +34,7 @@ const WORD_ARITHMETIC: ReadonlyMap<IrBinop, IrBinop> = new Map([
 
 export class WordValues {
   private readonly operations: WordOperations;
-  private readonly numberParameters: ReadonlySet<IrValueId>;
+  private readonly parameterTypes: ReadonlyMap<IrValueId, IrType>;
   private readonly uses: FunctionUses;
 
   constructor(
@@ -42,13 +42,23 @@ export class WordValues {
     private readonly ranges: IntegerRanges,
   ) {
     this.operations = new WordOperations(ranges);
-    this.numberParameters = numberParametersOf(fn);
+    this.parameterTypes = parameterTypesOf(fn);
     this.uses = usesOf(fn);
   }
 
   isF64(value: IrValueId): boolean {
+    return isF64Type(this.typeOf(value));
+  }
+
+  /** (#8934) An i32 whose type says that it is a truth value: a callable that takes a position does not take it. */
+  isBoolean(value: IrValueId): boolean {
+    const type = this.typeOf(value);
+    return type !== null && irTypeIsBoolean(type);
+  }
+
+  private typeOf(value: IrValueId): IrType | null {
     const def = this.ranges.defs.get(value);
-    return def ? isF64Type(def.resultType) : this.numberParameters.has(value);
+    return def ? def.resultType : (this.parameterTypes.get(value) ?? null);
   }
 
   /** The number is computed as its word. */
@@ -182,9 +192,9 @@ export class WordValues {
 
 const isF64Type = (type: IrType | null): boolean => type !== null && asVal(type)?.kind === "f64";
 
-function numberParametersOf({ params, blocks }: IrFunction): ReadonlySet<IrValueId> {
+function parameterTypesOf({ params, blocks }: IrFunction): ReadonlyMap<IrValueId, IrType> {
   const passed = blocks.flatMap(({ blockArgs, blockArgTypes }) =>
     blockArgs.map((value, index) => ({ value, type: blockArgTypes[index]! })),
   );
-  return new Set([...params, ...passed].filter(({ type }) => isF64Type(type)).map(({ value }) => value));
+  return new Map([...params, ...passed].map(({ value, type }) => [value, type]));
 }

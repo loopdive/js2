@@ -23,7 +23,7 @@ const ENUMERABLE = 2;
 const STORED = 4;
 /** Nothing is known of the key: no other flag is set. */
 const UNDETERMINED = 8;
-/** (#8551) The storage holds a built-in the bare name reads without asking it. */
+/** (#8551) The storage holds a built-in that some read or call takes without asking it. */
 const HELD = 16;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
@@ -127,19 +127,29 @@ export const eachStoredGlobalKey = (
   body: (name: NeutralInstr[]) => readonly NeutralInstr[],
 ): NeutralInstr[] => eachGlobalKey(d, locals, (name, state) => [...has(state, STORED), when([...body(name)])]);
 
-/** `body` for each enumerable key, in creation order; `undetermined` where a key may be no property. */
-export const eachEnumerableGlobalKey = (
-  d: TableOperands,
-  locals: TableWalkLocals,
-  undetermined: NeutralInstr[],
-  body: (name: NeutralInstr[]) => readonly NeutralInstr[],
-): NeutralInstr[] =>
-  eachGlobalKey(d, locals, (name, state) => [
-    ...has(state, UNDETERMINED),
-    when(undetermined),
-    ...has(state, ENUMERABLE),
-    when([...body(name)]),
-  ]);
+/** `body` for each key whose state passes `test`, in creation order; `undetermined` where a key may be no property. */
+const eachDeterminedGlobalKey =
+  (test: (state: NeutralInstr[]) => readonly NeutralInstr[]) =>
+  (
+    d: TableOperands,
+    locals: TableWalkLocals,
+    undetermined: NeutralInstr[],
+    body: (name: NeutralInstr[]) => readonly NeutralInstr[],
+  ): NeutralInstr[] =>
+    eachGlobalKey(d, locals, (name, state) => [
+      ...has(state, UNDETERMINED),
+      when(undetermined),
+      ...test(state),
+      when([...body(name)]),
+    ]);
+/** The enumerable keys: what the program declares. */
+export const eachEnumerableGlobalKey = eachDeterminedGlobalKey((state) => has(state, ENUMERABLE));
+/** (#9011) The keys that are present and not enumerable: the realm's globals. */
+export const eachRealmGlobalKey = eachDeterminedGlobalKey((state) => [
+  ...has(state, PRESENT | ENUMERABLE),
+  n(PRESENT),
+  { op: "i32.eq" },
+]);
 
 /** `(key) -> state`: 0 for a key the global object has only if its storage holds it. */
 export function buildGlobalKeyStateDefinition(d: StateOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
@@ -167,7 +177,7 @@ export const mayHaveUnstoredKey = ({ keyState }: GlobalObjectOperands, key: numb
   { op: "call", funcIdx: keyState },
 ];
 
-/** (#8551) Whether the key in the local `key` names a built-in the global object holds for a read by a computed name. */
+/** (#8551) Whether the key in the local `key` names a built-in that no write may replace (`HELD`). */
 export const isHeldGlobalKey = (d: GlobalObjectOperands, key: number): NeutralInstr[] =>
   has(mayHaveUnstoredKey(d, key), HELD);
 

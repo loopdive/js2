@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#9024, #9059) What both backends need to run a module's start function while compiling: a limit on what it may cost,
+// and a module that no longer has the code only the start needed.
+
+import type { FuncHandle, Instr } from "../model/instructions.js";
+import { rewriteChildren, walkChildren, walkInstructionDag } from "../model/instruction-walk.js";
+import type { GlobalDef, WasmFunction } from "../model/module-records.js";
+import type { NeutralInstr } from "../model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "./module-reservations.js";
+import { indexPhysicalTypes } from "./type-layout.js";
+import { physicalFunctionIndex } from "./validate-module.js";
+
+/** Instantiates a module: its exports and its size in bytes, or nothing when it does not start. */
+export type StartModule = (
+  module: PhysicalModuleStorage,
+) => { readonly exports: WebAssembly.Exports; readonly size: number } | undefined;
+
+/** Instructions a start may take: about a second, at most a few. */
+const MAX_STEPS = 400_000_000n;
+/** What the engine does for a new object, in instructions. */
+const OBJECT_STEPS = 64;
+/** So much may a start that is done already add to a module: a third of its size, within these bounds. */
+const ROOM = { least: 1 << 16, most: 1 << 20 };
+export const roomIn = (size: number): number => Math.min(ROOM.most, Math.max(ROOM.least, size / 3));
+
+/** Instructions whose operand on top is a number of elements or bytes, and the steps for that many. */
+const COUNTED: readonly { readonly ops: ReadonlySet<Instr["op"]>; readonly steps: readonly Instr[] }[] = [
+  // An element can take eight bytes that stay in use.
+  { ops: new Set(["array.new", "array.new_default"]), steps: [{ op: "i64.const", value: 2n }, { op: "i64.shl" }] },
+  { ops: new Set(["array.copy", "array.fill"]), steps: [{ op: "i64.const", value: 3n }, { op: "i64.shr_u" }] },
+  { ops: new Set(["memory.copy", "memory.fill"]), steps: [{ op: "i64.const", value: 6n }, { op: "i64.shr_u" }] },
+];
+
+/** `module` with a limit on the steps it takes. */
+export function withStepLimit(module: PhysicalModuleStorage): PhysicalModuleStorage {
+  const left = module.globals.length;
+  const spend = (steps: readonly Instr[]): Instr[] => [
+    { op: "global.get", index: left },
+    ...steps,
+    { op: "i64.sub" },
+    { op: "global.set", index: left },
+    { op: "global.get", index: left },
+    { op: "i64.const", value: 0n },
+    { op: "i64.lt_s" },
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+  ];
+  /** Pays for one run of `body` in advance. A loop in it pays for its own passes. */
+  const payFor = (body: readonly Instr[]): Instr[] => spend([{ op: "i64.const", value: BigInt(1 + stepsOf(body)) }]);
+  const charges = COUNTED.map(
+    ({ steps }): WasmFunction => ({
+      name: "charge",
+      typeIdx: indexPhysicalTypes(module.types).entries.length,
+      locals: [],
+      body: [
+        ...spend([{ op: "local.get", index: 0 }, { op: "i64.extend_i32_u" }, ...steps]),
+        { op: "local.get", index: 0 },
+      ],
+      exported: false,
+    }),
+  );
+  const limited = (body: readonly Instr[]): Instr[] =>
+    body.flatMap((instr): Instr[] => {
+      const charge = COUNTED.findIndex(({ ops }) => ops.has(instr.op));
+      if (charge >= 0) return [{ op: "call", funcIdx: module.functions.length + charge }, instr];
+      const inner = rewriteBodies(instr, limited);
+      return [
+        instr.op === "loop" && inner.op === "loop" ? { ...inner, body: [...payFor(instr.body), ...inner.body] } : inner,
+      ];
+    });
+  const steps: GlobalDef = {
+    name: "steps",
+    type: { kind: "i64" },
+    mutable: true,
+    init: [{ op: "i64.const", value: MAX_STEPS }],
+  };
+  return {
+    ...module,
+    types: [...module.types, { kind: "func", params: [{ kind: "i32" }], results: [{ kind: "i32" }] }],
+    functions: [
+      ...module.functions.map((fn) => ({ ...fn, body: [...payFor(fn.body), ...limited(fn.body)] })),
+      ...charges,
+    ],
+    globals: [...module.globals, steps],
+  };
+}
+
+/** `rewriteChildren` for the bodies of a lowered module, which nest the same way. */
+export const rewriteBodies = (instr: Instr, rewrite: (body: Instr[]) => Instr[]): Instr =>
+  rewriteChildren(instr as NeutralInstr, rewrite as unknown as Parameters<typeof rewriteChildren>[1]) as Instr;
+
+/** The steps of one run of a body, without those of its loops. */
+function stepsOf(body: readonly Instr[]): number {
+  let steps = body.length;
+  for (const instr of body) {
+    if (instr.op === "struct.new" || instr.op === "array.new_fixed") steps += OBJECT_STEPS;
+    if (instr.op !== "loop") walkChildren(instr, (children) => void (steps += stepsOf(children)));
+  }
+  return steps;
+}
+
+/** The functions that can still run, found from the ones that something outside the code names. */
+export class LiveCode {
+  readonly #module: PhysicalModuleStorage;
+  readonly #useGlobal: (index: number) => void;
+  readonly #functions = new Set<number>();
+  readonly #pending: number[] = [];
+  #throws = false;
+
+  /** `useGlobal` hears of the globals that this code names, each as often as it does. */
+  constructor(module: PhysicalModuleStorage, useGlobal: (index: number) => void = () => {}) {
+    this.#module = module;
+    this.#useGlobal = useGlobal;
+  }
+
+  /** Whether code that was looked at has a `throw`. */
+  get throws(): boolean {
+    return this.#throws;
+  }
+
+  reach(handle: FuncHandle): void {
+    const index = physicalFunctionIndex(this.#module, handle);
+    if (this.#functions.has(index)) return;
+    this.#functions.add(index);
+    this.#pending.push(index);
+  }
+
+  look(code: readonly Instr[]): void {
+    walkInstructionDag(code, (instr) => {
+      if (instr.op === "throw") this.#throws = true;
+      if (instr.op === "call" || instr.op === "return_call" || instr.op === "ref.func") this.reach(instr.funcIdx);
+      if (instr.op === "global.get" || instr.op === "global.set") this.#useGlobal(instr.index);
+    });
+  }
+
+  /** Looks at the next function that was reached and not looked at. */
+  next(): boolean {
+    const index = this.#pending.pop();
+    if (index === undefined) return false;
+    this.look(this.#module.functions[index]!.body);
+    return true;
+  }
+
+  /** A function that nothing can call any more keeps its index, but not its code. */
+  withoutOthers(): WasmFunction[] {
+    return this.#module.functions.map((fn, index) =>
+      this.#functions.has(index) ? fn : { ...fn, locals: [], body: [{ op: "unreachable" }] },
+    );
+  }
+}

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
+import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { scopeScanGuardParameters } from "../../shared/contracts/scope-scan-guard.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -59,6 +61,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
   "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  "js.object.is-export": declaration("js.object.is-export", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
@@ -83,8 +86,45 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
+  // (#9074) The elements of a dense array, null for any other value, its length, -1 for any other, and the Number at a
+  // place of such elements, NaN where there is none.
+  "js.object.dense-elements": declaration("js.object.dense-elements", [EXTERNAL], [EXTERNAL]),
+  "js.object.dense-length": declaration("js.object.dense-length", [EXTERNAL], [I32]),
+  "js.object.dense-number": declaration("js.object.dense-number", [EXTERNAL, I32], [FLAGS]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-backward-mask-scan": declaration(
+    "js.object.try-array-backward-mask-scan",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-scope-scan-guard": declaration(
+    "js.object.try-scope-scan-guard",
+    scopeScanGuardParameters(EXTERNAL, I32),
+    [BOOLEAN],
+  ),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-read-string-prototype-data": declaration(
+    "js.object.try-read-string-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-cursor-slice-advance": declaration(
+    "js.object.try-cursor-slice-advance",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-function-prototype-data": declaration(
+    "js.object.try-read-function-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#9153) It stores the value where the receiver itself has a writable data property of the key, and says so.
+  "js.object.try-write-own-data": declaration(
+    "js.object.try-write-own-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",
@@ -271,6 +311,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
   // the write of them with a new one on top, and their removal, which leaves the stack disposed.
   "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  // (#8898) An AsyncDisposableStack alike, of the same slots.
+  "js.object.create-async-disposable-stack": declaration(
+    "js.object.create-async-disposable-stack",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
   "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
   "js.object.dispose-capability-resources": declaration(
@@ -319,23 +365,25 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8846) The head of the agent's waiters: the one the first call passed.
   "js.object.agent-waiters": declaration("js.object.agent-waiters", [EXTERNAL], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
-  // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
+  // already converted `message`, or none for null; and the text of an error with a
+  // converted `name` and `message` (§20.5.3.4 steps 7 to 9).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
-  "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL], [EXTERNAL]),
+  "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,
   // `name` (a native string) and, for a constructor ((#7840) its `FUNCTION_CONSTRUCTOR_KIND`), `prototype`
   // (`source-function-object-bodies.ts`).
   "js.object.init-function": declaration("js.object.init-function", [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN], []),
   // (#7354 C2) Whether the second value is on the first's [[Prototype]] chain (OrdinaryHasInstance's walk).
   "js.object.inherits": declaration("js.object.inherits", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.function-inherits": declaration("js.object.function-inherits", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.same-value": declaration("js.object.same-value", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // [[GetPrototypeOf]] of an ordinary or function object (`Object.getPrototypeOf`): its link, `null` at the root.
   "js.object.get-prototype-of": declaration("js.object.get-prototype-of", [EXTERNAL], [EXTERNAL]),
   // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
   // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
   "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
-  // (#8167) The same step's link of the derived class's constructor (a source closure) to its heritage (a
-  // constructor), which becomes the constructor's [[Prototype]].
+  // (#8167) The same step's link of the derived class's constructor to its heritage, and (#9020, #9189) of any source
+  // closure or bound function to a new [[Prototype]]: a function, an ordinary object or `null`.
   "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),
   // (#7354 O1) The realm's half of the `Object` statics, after the caller's kind tests and ToPropertyKey: an object
   // (ordinary or function), a canonical key, and the descriptor object ToPropertyDescriptor reads, then
@@ -348,6 +396,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
+  // (#9125) `descriptor-define` of a data property whose attributes are known: its value and its descriptor word.
+  "js.object.define-element-data": declaration(
+    "js.object.define-element-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
+    [],
+  ),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
   "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),
@@ -404,11 +458,35 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [EXTERNAL],
   ),
+  "js.object.try-ascii-radix-reduction": declaration(
+    "js.object.try-ascii-radix-reduction",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32],
+    [FLAGS],
+  ),
+  "js.object.try-scanner-lookahead": declaration(
+    "js.object.try-scanner-lookahead",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32],
+    [I32],
+  ),
+  "js.object.try-ascii-word-entry": declaration(
+    "js.object.try-ascii-word-entry",
+    [
+      ...Array.from({ length: ASCII_WORD_ENTRY_BITMAP }, () => EXTERNAL),
+      ...Array.from({ length: ASCII_WORD_ENTRY_PARAMETERS - ASCII_WORD_ENTRY_BITMAP }, () => I32),
+    ],
+    [EXTERNAL],
+  ),
   "js.object.ascii-switch-exit": declaration(
     "js.object.ascii-switch-exit",
     [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],
     [I32],
   ),
+  "js.object.can-skip-literal-regexp-replace": declaration(
+    "js.object.can-skip-literal-regexp-replace",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
@@ -498,8 +576,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-buffer": declaration("js.object.string-buffer", [FLAGS], [EXTERNAL]),
   "js.object.string-buffer-put": declaration("js.object.string-buffer-put", [EXTERNAL, FLAGS, FLAGS], []),
   // (#7377) EnumerateObjectProperties (§14.7.5.9) as a snapshot: a list of the string keys a for-in visits, empty
-  // for `undefined` / `null`; the list's length, and its key at an index.
+  // for `undefined` / `null`; (#9116) a new list, which takes keys at its end; a list's length, and its key at an
+  // index.
   "js.object.for-in-keys": declaration("js.object.for-in-keys", [EXTERNAL], [EXTERNAL]),
+  "js.object.key-list-create": declaration("js.object.key-list-create", [], [EXTERNAL]),
+  "js.object.key-list-push": declaration("js.object.key-list-push", [EXTERNAL, EXTERNAL], []),
   "js.object.key-list-length": declaration("js.object.key-list-length", [EXTERNAL], [I32]),
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
@@ -525,8 +606,16 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
-  // (#7771) JSON.parse of a string with a callable reviver or null.
-  "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#7771) JSON.parse of a string without a reviver, or (#9137) the parse record of it (`JSON_RESULT`).
+  "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, I32], [EXTERNAL]),
+  // (#9137) `define-data` of a property of a function.
+  "js.object.function-define-data": declaration(
+    "js.object.function-define-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
+    [],
+  ),
+  // (#9137) A field of a parse record (`JSON_RECORD`).
+  "js.object.json-record": declaration("js.object.json-record", [EXTERNAL, I32], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
   // (#8360) JSON.rawJSON's frozen object of a checked text.
@@ -562,6 +651,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.sum-precise-new": declaration("js.object.sum-precise-new", [], [EXTERNAL]),
   "js.object.sum-precise-add": declaration("js.object.sum-precise-add", [EXTERNAL, FLAGS], []),
   "js.object.sum-precise-result": declaration("js.object.sum-precise-result", [EXTERNAL], [FLAGS]),
+  // (#9141) The stack of running joins: whether an object's join starts (it was not running), and the end of the last.
+  "js.object.join-enter": declaration("js.object.join-enter", [EXTERNAL], [BOOLEAN]),
+  "js.object.join-leave": declaration("js.object.join-leave", [], []),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

@@ -68,8 +68,11 @@ export function sourceDynamicLocals(
   });
   const mayCarry = solved((declaration: ts.VariableDeclaration): boolean => {
     const { initializer } = declaration;
-    // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
-    return widens(declaration) || (initializer === undefined ? !isLoopHead(declaration) : initialCarries(initializer));
+    // Without an initializer a local starts as `undefined`, but its loop binds a head: to a string by for-in, and
+    // (#9109) on the lane to the dynamic value by for-of.
+    const { parent: loop } = declaration.parent;
+    const isTypedHead = ts.isForInStatement(loop) || (ts.isForOfStatement(loop) && !dynamicCarrier);
+    return widens(declaration) || (initializer === undefined ? !isTypedHead : initialCarries(initializer));
   });
   const unannotated = (declaration: ts.VariableDeclaration): boolean => syntacticAnnotation(declaration) === undefined;
   return {
@@ -78,22 +81,16 @@ export function sourceDynamicLocals(
   };
 }
 
-function isLoopHead(declaration: ts.VariableDeclaration): boolean {
-  const loop = declaration.parent.parent;
-  return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
-}
-
 /**
  * (#7354 L0b) The initializer's value is one the lane has no typed slot for: a string (its representation is the
  * program's own type) and (#7687) `undefined` or `null` (`void 0`, a call of a function without a result). A local
  * created with it and stored into again lives in the carrier.
  */
-function slotlessInitializer(checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean {
-  const { initializer } = declaration;
-  return (
-    initializer !== undefined &&
-    (checker.getTypeAtLocation(initializer).flags &
-      (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) !==
-      0
-  );
+function slotlessInitializer(checker: ts.TypeChecker, { initializer }: ts.VariableDeclaration): boolean {
+  if (initializer === undefined) return false;
+  const type = checker.getTypeAtLocation(initializer);
+  // (#9232) `c ? "a" : "b"` has a type of its own for each text.
+  return (type.isUnion() ? type.types : [type]).every(({ flags }) => (flags & SLOTLESS) !== 0);
 }
+
+const SLOTLESS = ts.TypeFlags.StringLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void;

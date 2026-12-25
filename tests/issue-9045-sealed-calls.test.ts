@@ -30,6 +30,25 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     );
   });
 
+  it("gives back what the facts prove where a comment names another type", async () => {
+    await check(
+      `function Tree() { this.root = null; this.size = 0; }
+      /** @constructor */ Tree.Node = function (key) { this.key = key; this.right = null; };
+      /** @param {number} key @return {Tree.Node} */
+      Tree.prototype.add = function (key) { var n = new Tree.Node(key); n.right = this.root; this.root = n; this.size++; return n; };
+      /** @return {Tree.Node} */
+      Tree.prototype.find = function (key) {
+        var current = this.root;
+        while (current && current.key !== key) current = current.right;
+        return current;
+      };
+      /** @return {string} */ Tree.prototype.count = function () { return this.size; };
+      function test() { var t = new Tree(); t.add(1); t.add(2).key += 5;
+        return [t.find(7).key, t.find(1).key, t.find(3), t.count() + 1].join(); }`,
+      ["t.add", "t.count", "t.find"],
+    );
+  });
+
   it("throws the TypeError for null and undefined before the arguments run", async () => {
     await check(
       `${POINT}${REPORT} var log = ""; function n(v) { log += v; return v; }
@@ -265,15 +284,31 @@ describe("#9045 direct calls on instances of sealed constructors", { timeout: 12
     }
   });
 
-  it("takes a string that the method or a closure in it reassigns", async () => {
+  it("keeps a string that the method or a closure in it reassigns", async () => {
     await check(
       `function C(s) { this.s = s; }
-      C.prototype.own = function (p) { var before = p; p = this.s; return before + p; };
+      C.prototype.own = function (p) { var before = p; p = this.s; before = "x" + before; return before + p; };
       C.prototype.sum = function (p) { p = "x" + p; return p; };
       C.prototype.inner = function (p) { [1].forEach(function () { p = "z"; }); return p + this.s; };
+      C.prototype.local = function () { var v = this.s; v = "x" + 1; return v; };
       C.prototype.both = function (p) { [1].forEach(function () { p += "z"; }); p += this.s; return p; };
-      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d")].join(); }`,
-      ["c.own", "c.sum", "c.inner", "c.both"],
+      function test() { var c = new C("q"); return [c.own("a"), c.sum("b"), c.inner("c"), c.both("d"), c.local()].join(); }`,
+      ["c.own", "c.sum", "c.inner", "c.both", "c.local"],
+    );
+  });
+
+  it("compares a value of a proven type with undefined and null", async () => {
+    const tests = ["v === undefined", "undefined !== v", "void 0 === v", "v == undefined", "v === null", "null != v"];
+    const cases =
+      "(function () { switch (v) { case undefined: return 'none'; case 3: return 'three'; } return 'other'; })()";
+    const list = `[${[...tests, cases].join()}].join()`;
+    await check(
+      `function N(v) { this.v = v; } function S(v) { this.v = v; } function B(v) { this.v = v; }
+      N.prototype.of = function (v) { return ${list}; }; N.prototype.own = function () { var v = this.v; return ${list}; };
+      S.prototype.of = function (v) { return ${list}; }; B.prototype.of = function (v) { return ${list}; };
+      function test() { var n = new N(3), s = new S("s"), b = new B(true);
+        return [n.of(3), n.own(), s.of(s.v), b.of(b.v)].join(" "); }`,
+      ["b.of", "n.of", "n.own", "s.of"],
     );
   });
 

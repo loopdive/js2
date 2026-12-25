@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr } from "../ir/types.js";
+import type { SOURCE_POS } from "../wasm/model/instructions.js";
 import type { WasmEncoder } from "./encoder.js";
 import { GC, OP, SIMD, TYPE } from "./opcodes.js";
 
@@ -18,6 +19,7 @@ function simd(code: number): number[] {
 const OPCODE = {
   br: OP.br,
   br_if: OP.br_if,
+  br_on_non_null: OP.br_on_non_null,
   rethrow: OP.rethrow,
   call: OP.call,
   return_call: OP.return_call,
@@ -53,6 +55,7 @@ const OPCODE = {
   "i64.ge_s": OP.i64_ge_s,
   "i64.ge_u": OP.i64_ge_u,
   "i64.eqz": OP.i64_eqz,
+  "i64.clz": OP.i64_clz,
   "i64.ctz": OP.i64_ctz,
   "i64.and": OP.i64_and,
   "i64.or": OP.i64_or,
@@ -157,6 +160,7 @@ const OPCODE = {
   "i31.get_s": [GC.prefix, GC.i31_get_s],
   "extern.convert_any": [GC.prefix, GC.extern_convert_any],
   "ref.test": [GC.prefix, GC.ref_test],
+  "ref.test_null.eq": [GC.prefix, GC.ref_test_null, TYPE.eq],
   "struct.new": [GC.prefix, GC.struct_new],
   "array.new": [GC.prefix, GC.array_new],
   "array.new_default": [GC.prefix, GC.array_new_default],
@@ -256,7 +260,7 @@ export type TabledOp = keyof typeof OPCODE;
 
 /** The ops whose instruction carries nothing but the op: only these may be encoded from the table alone. */
 export type BareOp = {
-  [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | "sourcePos"> extends never ? K : never;
+  [K in Instr["op"]]: Exclude<keyof Extract<Instr, { op: K }>, "op" | typeof SOURCE_POS> extends never ? K : never;
 }[Instr["op"]];
 
 const OPCODE_BY_OP = new Map<string, number | readonly number[]>(Object.entries(OPCODE));

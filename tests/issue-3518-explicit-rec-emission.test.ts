@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { createEmptyModule, type Instr, type TypeDef, type ValType, type WasmModule } from "../src/ir/types.js";
+import { SOURCE_POS } from "../src/wasm/model/instructions.js";
 import { emitBinary, emitBinaryWithSourceMap } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
 import {
@@ -52,7 +53,7 @@ function recursiveValueModule(): WasmModule {
   );
   fn(module, "main", 2, [
     { op: "ref.null", typeIdx: 1 },
-    { op: "i32.const", value: 42, sourcePos: { file: "recursive.ts", line: 3, column: 7 } },
+    { op: "i32.const", value: 42, [SOURCE_POS]: { file: "recursive.ts", line: 3, column: 7 } },
     { op: "struct.new", typeIdx: 0 },
     { op: "array.new_fixed", typeIdx: 1, length: 1 },
     { op: "i32.const", value: 0 },

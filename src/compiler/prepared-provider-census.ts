@@ -57,6 +57,7 @@ import { irVectorCallableDeclaration } from "../ir/runtime/vector-callables.js";
 import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
+import type { StructTypeDef } from "../wasm/model/module-records.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type {
   NativeDeclaredValType,
@@ -154,16 +155,19 @@ function supportPopulationJoins(
 /**
  * (#7354 O1) The callables the program's `js.object.*` call rows answer: each row's completed slot and bound key are
  * exactly one realm function serving a contract (none twice, none missing), which answers that contract's callable.
+ * (#8635) A realm that holds the whole runtime also serves contracts the program does not call.
  */
 function sourceObjectCallables(
+  program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   realm: EmittedNativeRealmSlots | undefined,
 ): ReturnType<typeof runtimeCallable>[] | undefined {
-  const served = realm?.sourceObjects ?? [];
   const bound = (emittedPhysicalSetupPlan(emission).nativeSourceObjects?.bindings ?? []).map((row) => [
     completedFunctionSlot(emission, row.entry.id)?.index ?? null,
     row.resourceKey,
   ]);
+  const called = new Set(bound.map(([, key]) => key));
+  const served = (realm?.sourceObjects ?? []).filter(({ key }) => !program.wholeRuntime || called.has(key));
   if (
     !samePopulation(
       bound,
@@ -200,7 +204,12 @@ function f64LeafRows(
     return undefined;
   return leaves.map(({ ref, arity }) => {
     const bindingId = preparedIrRuntimeCallableBindingId(program.inventory, ref);
-    return { bindingId, key: bindingId, params: Array.from({ length: arity }, () => F64), results: [F64] };
+    return {
+      bindingId,
+      key: irCallableBindingKey(ref.binding),
+      params: Array.from({ length: arity }, () => F64),
+      results: [F64],
+    };
   });
 }
 
@@ -505,6 +514,18 @@ function nativeRows(
 }
 const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefinition) =>
   kind === "backend-op" || kind === "backend-sequence" || kind === "backend-composite";
+/** (#8948) The sealed classes, whose slots the ABI bound, and (#9151) the copies that the structs of some of them extend. */
+function sealedClassTypes(emission: EmittedPreparedIrProgram): ReadonlySet<number> {
+  const found = new Set<number>();
+  for (const { bindingId } of emittedPhysicalSetupPlan(emission).sealedClasses ?? []) {
+    let at = emittedProgramBindingIndex(emission, bindingId)!.index;
+    while (at >= 0 && !found.has(at)) {
+      found.add(at);
+      at = (emission.module.types[at] as StructTypeDef).superTypeIdx ?? -1;
+    }
+  }
+  return found;
+}
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
  * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a
@@ -532,7 +553,7 @@ export function runtimeCensus(
   const setup = plan.nativeStrings;
   const projection = program.runtime.find((row) => row.backend === backend.backend && row.target === backend.target);
   const realm = emittedNativeRealmSlots(emission);
-  const realmCallables = sourceObjectCallables(emission, realm);
+  const realmCallables = sourceObjectCallables(program, emission, realm);
   if (!realmCallables) return undefined;
   const native =
     setup && projection && ownsNativeStrings(backend)
@@ -548,10 +569,7 @@ export function runtimeCensus(
       ? { native: { types: vectors.types, globals: new Set() } }
       : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
-  // (#8948) So are the sealed classes, whose slots the ABI bound.
-  const classes = new Set(
-    plan.sealedClasses?.map(({ bindingId }) => emittedProgramBindingIndex(emission, bindingId)!.index),
-  );
+  const classes = sealedClassTypes(emission);
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);
   return {

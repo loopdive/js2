@@ -12,6 +12,7 @@ import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contrac
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   buildFunctionLengthNameSeed,
+  builtinUndefined,
   isConstructorBit,
   markNotConstructor,
   readBuiltinRealmGlobal,
@@ -137,7 +138,7 @@ const defineData = (
  * `js.object.init-function(closure, name, length, constructor, ownsCaller)`: the bag, an ordinary object with a null
  * [[Prototype]] (the closure's own [[Prototype]] is %Function.prototype%, which the kernel answers); then
  * OrdinaryFunctionCreate's `length` and SetFunctionName's `name` (the builtin seeding); then (#7489), for a sloppy
- * constructor, V8's own `caller` (`null`, read only); then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
+ * constructor, V8's own `caller` (`undefined`, read only); then, for a constructor (a nonzero `FUNCTION_CONSTRUCTOR_KIND`:
  * a function declaration or expression, or (#7840) a class), MakeConstructor's `prototype`, a fresh ordinary object
  * whose `constructor` is the closure. Own keys are therefore in the specification's order, with `caller` where V8 puts
  * it. (#7354 O2) A function without [[Construct]] gets the bag's not-a-constructor bit instead, which `new` asks.
@@ -187,7 +188,7 @@ export function buildSourceFunctionInitDefinition(d: {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: defineData(kernel, bag, d.callerKey, [{ op: "value.null" }], word(CALLER_DESCRIPTOR)),
+        then: defineData(kernel, bag, d.callerKey, builtinUndefined(kernel), word(CALLER_DESCRIPTOR)),
       },
       ...generatorOr(d, bag, prototype, [
         get(3),
@@ -245,9 +246,9 @@ function generatorOr(
 
 /**
  * (#8167) `js.object.link-constructor-heritage(closure, heritage)`: ClassDefinitionEvaluation's link of a derived
- * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13): the closure's bag becomes a
- * `$DerivedConstructorBag` of the same own properties that holds the heritage as the closure's [[Prototype]]. (#8368)
- * Where the realm keeps source texts (`sourceBag`), it holds the closure's too, or null.
+ * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13), or (#9020) `Object.setPrototypeOf`'s
+ * of any source function, or `bind`'s of its new function: the closure's bag becomes a `$DerivedConstructorBag` of the
+ * same own properties that holds the new prototype. (#8368) Where the realm keeps source texts (`sourceBag`), it holds the closure's too, or null.
  */
 export function buildLinkConstructorHeritageDefinition(
   kernel: BuiltinFunctionPrototypeOperands,
@@ -278,7 +279,7 @@ export function buildLinkConstructorHeritageDefinition(
   };
 }
 
-/** The source text of the bag in local `bag`, or null: a class, a method or a bound function has none. */
+/** The source text of the bag in local `bag`, or null where it was created without one. */
 const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, bag: number): NeutralInstr[] => [
   get(bag),
   { op: "object.is", type: sourceBag },
@@ -290,7 +291,7 @@ const keptText = (kernel: BuiltinFunctionPrototypeOperands, sourceBag: number, b
       { op: "object.as", type: sourceBag },
       { op: "record.get", type: sourceBag, field: kernel.firstSlot },
     ],
-    else: [{ op: "value.null" }],
+    else: linkedText(kernel, [get(bag)], [{ op: "value.null" }]),
   },
 ];
 

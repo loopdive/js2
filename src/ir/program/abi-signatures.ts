@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrClassShape, IrType } from "../core/types.js";
+import type { IrClassShape, IrClosureSignature, IrType } from "../core/types.js";
 import { irTypeKey } from "../core/type-key.js";
 import type { ProgramAbiCallableSignature } from "./abi.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
@@ -9,6 +9,10 @@ import { PreparedIrProgramInvariantError } from "./errors.js";
 export function preparedIrTypeKey(type: IrType): string {
   if (type.kind === "support-ref") return irTypeKey(type);
   return `${irTypeKey(type)}:${preparedIrDataKey(type)}`;
+}
+
+export function signatureKey(signature: IrClosureSignature): string {
+  return preparedIrTypeKey({ kind: "closure", signature });
 }
 
 /** Class references use the existing nominal identity; layouts are checked separately. */

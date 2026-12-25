@@ -8,7 +8,9 @@ export type CompilerSourceProducer =
   | "eval-super-rewrite"
   | "process-stdin-prelude"
   | "iterator-statics-prelude"
-  | "intl-listformat-prelude";
+  | "intl-listformat-prelude"
+  | "console-prelude"
+  | "timers-prelude";
 
 export interface CompilerSourceOrigin {
   readonly producer: CompilerSourceProducer;

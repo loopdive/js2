@@ -11,34 +11,39 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadRuntimeInput } from "./acorn-runtime-input.mjs";
 
 const here = fileURLToPath(import.meta.url);
 const acornHash = "efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f";
 
-async function measure(path, warmups) {
+async function measure(path, warmups, sourcePath) {
   const started = performance.now();
   const bytes = readFileSync(path);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  let parse, compiled, sourceLength;
   const js = path.endsWith(".mjs");
+  const sourceBytes = path === sourcePath ? bytes : readFileSync(sourcePath);
+  const sourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
+  assert.equal(sourceSha256, acornHash, "V8 lane must supply the pinned Acorn text");
+  const source = sourceBytes.toString("utf8");
+  let parse, compiled, exports;
   const compileStart = performance.now();
   if (js) {
     assert.equal(sha256, acornHash);
     const acorn = await import(pathToFileURL(path).href);
     compiled = performance.now();
-    const source = bytes.toString("utf8");
     const options = { ecmaVersion: 2025, sourceType: "module" };
-    sourceLength = source.length;
     parse = () => acorn.parse(source, options);
   } else {
     const module = new WebAssembly.Module(bytes);
     compiled = performance.now();
     assert.deepEqual(WebAssembly.Module.imports(module), []);
-    const instance = new WebAssembly.Instance(module);
-    instance.exports.__module_init();
-    parse = instance.exports.parseSelf;
+    ({ exports } = new WebAssembly.Instance(module));
+    exports.__module_init();
+    parse = exports.parseSelf;
   }
   const initialized = performance.now();
+  if (exports) loadRuntimeInput(exports, source);
+  const inputReady = performance.now();
   function sample() {
     const allCpu = process.cpuUsage();
     const cpu = process.threadCpuUsage();
@@ -50,7 +55,7 @@ async function measure(path, warmups) {
     if (js) {
       assert.equal(result.type, "Program");
       assert.equal(result.body.length, 422);
-      assert.equal(result.end, sourceLength);
+      assert.equal(result.end, source.length);
     } else assert.equal(result, 422);
     return { wall, processCpu: (allCost.user + allCost.system) / 1000, cpu: (cost.user + cost.system) / 1000 };
   }
@@ -67,6 +72,9 @@ async function measure(path, warmups) {
     readHashMs: compileStart - started,
     moduleLoadOrCompileMs: compiled - compileStart,
     instanceInitMs: initialized - compiled,
+    inputLoadMs: inputReady - initialized,
+    sourceSha256,
+    sourceLength: source.length,
     first,
     warm,
   });
@@ -110,6 +118,8 @@ async function group(out, direction, args) {
   }
   const names = [...paths.keys()];
   assert.ok(names.length >= 2);
+  const source = [...paths.values()].find((path) => path.endsWith(".mjs"));
+  assert.ok(source, "expected a V8 lane supplying the pinned Acorn .mjs source");
   if (direction === "reverse") names.reverse();
   const warmups = Number(process.env.ACORN_WARMUPS ?? 20);
   const count = Number(process.env.ACORN_BLOCKS ?? 15);
@@ -121,7 +131,7 @@ async function group(out, direction, args) {
   try {
     for (const name of names) {
       const t = performance.now();
-      const p = fork(here, ["--child", paths.get(name), String(warmups)], {
+      const p = fork(here, ["--child", paths.get(name), String(warmups), source], {
         stdio: ["ignore", "ignore", "inherit", "ipc"],
       });
       children.set(name, p);
@@ -157,6 +167,7 @@ async function group(out, direction, args) {
           warmups,
           count,
           perLane,
+          inputMode: "runtime-utf16",
           receipts,
           blocks,
         },
@@ -177,5 +188,5 @@ async function group(out, direction, args) {
 }
 
 const [out, direction, ...args] = process.argv.slice(2);
-if (out === "--child") await measure(direction, Number(args[0]));
+if (out === "--child") await measure(direction, Number(args[0]), args[1]);
 else await group(out, direction, args);

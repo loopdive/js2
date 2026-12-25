@@ -10,7 +10,10 @@ import type { CatchClause, Instr } from "./instructions.js";
 import type { NeutralInstr } from "./neutral-instructions.js";
 
 /** What a body is written in. Both have the same nesting. */
-type AnyInstr = Instr | NeutralInstr;
+export type AnyInstr = Instr | NeutralInstr;
+
+/** The arrays a walk has seen. A `Set` where the walk ends with the call: a `WeakSet` costs the garbage collector more. */
+type VisitedArrays<I> = { has(instrs: readonly I[]): boolean; add(instrs: readonly I[]): unknown };
 
 /**
  * Walk all instructions in `instrs`, calling `visitor` on each one.
@@ -27,26 +30,31 @@ type AnyInstr = Instr | NeutralInstr;
 function walkInstructionArrays<I extends AnyInstr>(
   instrs: readonly I[],
   visitor: (instr: I) => void,
-  visitedArrays: WeakSet<readonly I[]> | undefined,
+  visitedArrays: VisitedArrays<I> | undefined,
 ): void {
-  const stack: { arr: readonly I[]; i: number }[] = [{ arr: instrs, i: 0 }];
+  const parents: { arr: readonly I[]; i: number }[] = [];
+  const children: I[][] = [];
+  const collect = (child: I[]) => void children.push(child);
   visitedArrays?.add(instrs);
-  while (stack.length > 0) {
-    const top = stack[stack.length - 1]!;
-    if (top.i >= top.arr.length) {
-      stack.pop();
-      continue;
+  let arr = instrs;
+  let i = 0;
+  for (;;) {
+    while (i < arr.length) {
+      const instr = arr[i++]!;
+      visitor(instr);
+      walkChildren(instr, collect);
+      if (!children.length) continue;
+      parents.push({ arr, i });
+      for (let child = children.pop(); child; child = children.pop()) {
+        if (visitedArrays?.has(child)) continue;
+        visitedArrays?.add(child);
+        parents.push({ arr: child, i: 0 });
+      }
+      ({ arr, i } = parents.pop()!);
     }
-    const instr = top.arr[top.i++]!;
-    visitor(instr);
-    const children: I[][] = [];
-    walkChildren(instr, (c) => children.push(c));
-    for (let j = children.length - 1; j >= 0; j--) {
-      const child = children[j]!;
-      if (visitedArrays?.has(child)) continue;
-      visitedArrays?.add(child);
-      stack.push({ arr: child, i: 0 });
-    }
+    const parent = parents.pop();
+    if (!parent) return;
+    ({ arr, i } = parent);
   }
 }
 
@@ -64,7 +72,7 @@ export function walkInstructions<I extends AnyInstr>(instrs: readonly I[], visit
 export function walkInstructionDag<I extends AnyInstr>(
   instrs: readonly I[],
   visitor: (instr: I) => void,
-  visitedArrays = new WeakSet<readonly I[]>(),
+  visitedArrays: VisitedArrays<I> = new Set<readonly I[]>(),
 ): void {
   if (visitedArrays.has(instrs)) return;
   walkInstructionArrays(instrs, visitor, visitedArrays);
@@ -76,47 +84,69 @@ export function walkInstructionDag<I extends AnyInstr>(
  * driving recursion (e.g. by calling walkChildren again inside fn).
  */
 export function walkChildren<I extends AnyInstr>(instr: I, fn: (children: I[]) => void): void {
-  const a = instr as any;
-  if (a.body && Array.isArray(a.body)) fn(a.body);
-  if (a.then && Array.isArray(a.then)) fn(a.then);
-  if (a.else && Array.isArray(a.else)) fn(a.else);
-  if (a.catches && Array.isArray(a.catches)) {
-    for (const c of a.catches) {
-      if (Array.isArray(c.body)) fn(c.body);
-    }
-  }
-  if (a.catchAll && Array.isArray(a.catchAll)) fn(a.catchAll);
-}
-
-/** local.get, local.set and local.tee: the instructions that name a local by index. */
-export function isLocalAccess(
-  op: NeutralInstr,
-): op is Extract<NeutralInstr, { op: "local.get" | "local.set" | "local.tee" }> {
-  return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
-}
-
-/** The kinds of `I` that hold nested instruction lists. */
-type NestingOp<I extends NeutralInstr> = I extends NeutralInstr
-  ? [Extract<I[keyof I], NeutralInstr[] | CatchClause[]>] extends [never]
-    ? never
-    : I["op"]
-  : never;
-
-/** Map the immediate instruction buffers without changing the producer. */
-export function rewriteChildren(
-  op: NeutralInstr,
-  rewrite: (instructions: NeutralInstr[]) => NeutralInstr[],
-): NeutralInstr {
+  const op: AnyInstr = instr;
+  const child = fn as (children: AnyInstr[]) => void;
   switch (op.op) {
     case "block":
     case "loop":
     case "try_table":
     case "sequence.scan":
-      return { ...op, body: rewrite(op.body) };
+      child(op.body);
+      return;
     case "if":
-      return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
+      child(op.then);
+      if (op.else) child(op.else);
+      return;
+    case "try":
+      child(op.body);
+      for (const { body } of op.catches) child(body);
+      if (op.catchAll) child(op.catchAll);
+      return;
     default:
-      // A new kind with nested lists fails to type-check here; `walkChildren` must learn it too.
-      return op satisfies { op: Exclude<NeutralInstr["op"], NestingOp<NeutralInstr>> };
+      op satisfies LeafInstr;
+  }
+}
+
+/** Whether a call gives up its caller's frame: nothing of the caller runs behind it. */
+export const isTailCall = (op: NeutralInstr): boolean => op.op === "return_call" || op.op === "function.tail_call";
+
+/** local.get, local.set and local.tee: the instructions that name a local by index. */
+export function isLocalAccess<I extends AnyInstr>(
+  op: I,
+): op is Extract<I, { op: "local.get" | "local.set" | "local.tee" }> {
+  return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
+}
+
+/** The kinds of `I` that hold nested instruction lists. */
+type NestingOp<I extends AnyInstr> = I extends AnyInstr
+  ? [Extract<I[keyof I], AnyInstr[] | CatchClause[]>] extends [never]
+    ? never
+    : I["op"]
+  : never;
+/** A new kind with nested lists fails to type-check where a `switch` over the nesting kinds ends with this. */
+type LeafInstr = { op: Exclude<AnyInstr["op"], NestingOp<AnyInstr>> };
+
+/** Map the immediate instruction buffers without changing the producer. */
+export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
+  const child = rewrite as unknown as (body: AnyInstr[]) => (Instr & NeutralInstr)[];
+  const instr: AnyInstr = op;
+  switch (instr.op) {
+    case "block":
+    case "loop":
+    case "try_table":
+    case "sequence.scan":
+      return { ...op, body: child(instr.body) };
+    case "if":
+      return { ...op, then: child(instr.then), ...(instr.else && { else: child(instr.else) }) };
+    case "try":
+      return {
+        ...op,
+        body: child(instr.body),
+        catches: instr.catches.map((entry) => ({ ...entry, body: child(entry.body) })),
+        ...(instr.catchAll && { catchAll: child(instr.catchAll) }),
+      };
+    default:
+      instr satisfies LeafInstr;
+      return op;
   }
 }

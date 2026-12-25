@@ -2,17 +2,10 @@
 //
 // #8827 — V8 gives `stackTraceLimit`, `captureStackTrace` and `prepareStackTrace` to the Error constructor alone. On the
 // Prepared path a read of one is an ordinary absent key for every value whose chain does not reach that constructor,
-// though the program holds errors; one that does reach it aborts by name for the third key, and (#8927) answers for the
-// other two.
+// though the program holds errors; one that does reach it answers, (#8927) as V8 does for the first two and (#9105)
+// undefined for the hook until the program sets it.
 import { describe, expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  gapText,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function () { return 1; }; k();";
@@ -100,20 +93,17 @@ describe("#8827 — a value that reaches the Error constructor", () => {
     ["an instance's constructor", "new RangeError('x').constructor"],
     ["a class that extends it", "class extends Error {}"],
   ])(
-    "aborts by name for %s",
+    "answers undefined for the hook of %s",
     async (_label, value) => {
-      await aborts(`function limit(v) { return typeof v.prepareStackTrace; } var out = limit(${value});`, INHERITS);
+      await agrees(`function limit(v) { return typeof v.prepareStackTrace; } var out = limit(${value});`);
     },
     SLOW,
   );
 
   it(
-    "aborts by name for the constructor behind a proxy or under a computed key",
+    "answers behind a proxy, and aborts under a computed key",
     async () => {
-      await aborts(
-        `function limit(v) { return typeof v.prepareStackTrace; } var out = limit(new Proxy(Error, {}));`,
-        UNPINNED_KEY,
-      );
+      await agrees(`function limit(v) { return typeof v.prepareStackTrace; } var out = limit(new Proxy(Error, {}));`);
       await aborts(
         `function read(o, k) { return typeof o[k]; } var out = read(TypeError, "prepareStackTrace");`,
         UNPINNED_KEY,
@@ -172,22 +162,10 @@ var out = [read(f.bind(null), is), is in f.bind(null), put(f.bind(null), is), pu
   );
 
   it(
-    "aborts for the constructor after the program deleted what it wrote",
+    "answers undefined for the constructor after the program deleted what it wrote",
     () =>
-      aborts(
-        `function limit(v) { return typeof v.prepareStackTrace; }
-Error.prepareStackTrace = 3; delete Error.prepareStackTrace; var out = limit(Error);`,
-        INHERITS,
-      ),
-    SLOW,
-  );
-
-  it(
-    "refuses a read off the global by name",
-    async () =>
-      expect(await refusal(`var n = TypeError.prepareStackTrace;${CALLS}`, runnerOptions())).toContain(
-        gapText("member read 'prepareStackTrace' of an Error constructor (V8's own property)"),
-      ),
+      agrees(`function limit(v) { return typeof v.prepareStackTrace; }
+Error.prepareStackTrace = 3; delete Error.prepareStackTrace; var out = limit(Error);`),
     SLOW,
   );
 });

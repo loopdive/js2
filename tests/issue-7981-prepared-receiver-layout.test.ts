@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralModule } from "./helpers/neutral-programs.js";
+import { ORDINARY_INSTANCES } from "./helpers/ordinary-instances.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
@@ -20,6 +21,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
+import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 
 function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
   // Include primitive reads and a string wrapper so the normalizer and its
@@ -101,6 +103,24 @@ function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
 const literal = (mod: WasmModule, index: number, name: string) =>
   mod.globals[index]!.init.some((op) => op.op === "i32.const" && op.value === nativeStringLiteralHash(name));
 
+function observedBoundRead(op: Instr) {
+  if (op.op === "if" && op.else) {
+    return { fallback: op.then, countHit: (tick: Instr[]) => op.else!.unshift(...tick) };
+  }
+  if (op.op !== "block") return;
+  const at = op.body.findIndex((op) => op.op === "br_on_non_null");
+  const cached = op.body[at - 1];
+  const branch = op.body[at];
+  if (cached?.op !== "local.tee" || branch?.op !== "br_on_non_null" || branch.depth !== 0) return;
+  const fallback = op.body.slice(at + 1);
+  if (fallback.length !== 5) return;
+  return {
+    fallback,
+    countHit: (tick: Instr[]) =>
+      op.body.splice(at, 0, localGet(cached.index), { op: "ref.is_null" }, { op: "i32.eqz" }, ifEmpty(tick)),
+  };
+}
+
 // Count actual direct reads and calls into the original generic continuation.
 // A match against V8 alone would also pass if every read missed its slot.
 function observedReads(mod: WasmModule, directGet?: number) {
@@ -115,16 +135,17 @@ function observedReads(mod: WasmModule, directGet?: number) {
   let liveSlot = -1;
   for (const fn of mod.functions) {
     walkInstructionDag(fn.body, (op) => {
-      if (op.op !== "if" || !op.else) return;
-      const key = op.then[1];
+      const read = observedBoundRead(op);
+      if (!read) return;
+      const key = read.fallback[1];
       if (key?.op !== "global.get") return;
       // In the mixed fixture this.inherited stays fused while this.x and this.live are direct.
-      if (op.then.some((item) => calls(item, fused < 0 ? bind : fused)) && literal(mod, key.index, "inherited"))
-        op.else.unshift(...inherited);
-      if (!op.then.some((item) => calls(item, bind))) return;
+      if (read.fallback.some((item) => calls(item, fused < 0 ? bind : fused)) && literal(mod, key.index, "inherited"))
+        read.countHit(inherited);
+      if (!read.fallback.some((item) => calls(item, bind))) return;
       if (literal(mod, key.index, "peerValue")) throw new Error("Bound a Get with a different receiver");
-      if (literal(mod, key.index, "x")) op.else.unshift(...own);
-      const slot = op.then[3];
+      if (literal(mod, key.index, "x")) read.countHit(own);
+      const slot = read.fallback[3];
       if (literal(mod, key.index, "live") && slot?.op === "i32.const") liveSlot = slot.value;
     });
   }
@@ -298,6 +319,7 @@ it(
     try {
       // String length needs its own path, so this read bypasses the common base selector.
       await run(`
+        ${ORDINARY_INSTANCES}
         var out = 0;
         function C() {
           ${Array.from({ length: 132 }, (_, i) => `this.f${i} = ${i};`).join("\n")}
@@ -420,13 +442,14 @@ it(
     const hits = new Map<number, Instr[]>();
     for (const fn of mod.functions) {
       walkInstructionDag(fn.body, (op) => {
-        if (op.op !== "if" || !op.else) return;
-        const [base, key, , , call] = op.then;
+        const read = observedBoundRead(op);
+        if (!read) return;
+        const [base, key, , , call] = read.fallback;
         if (base?.op !== "local.get" || key?.op !== "global.get" || !literal(mod, key.index, "part")) return;
         if (call?.op !== "call" || absoluteFuncIndex(mod, call.funcIdx) !== bind) return;
         const tick = hits.get(base.index) ?? counter(mod, "hit" + base.index);
         hits.set(base.index, tick);
-        op.else.unshift(...tick);
+        read.countHit(tick);
       });
     }
     expect(hits.size).toBe(3);
@@ -531,6 +554,142 @@ it(
       expect((exports["hit" + key] as WebAssembly.Global).value, key).toBeGreaterThan(0);
       expect((exports["miss" + key] as WebAssembly.Global).value, key).toBeGreaterThan(0);
     }
+  },
+  layoutCompileTimeout,
+);
+
+it("tests live compact record fields and preserves the exact value for a nullable consumer", async () => {
+  const { captured } = await run(
+    fixture(132) +
+      `
+    function CompactEntry(n) { this.label = "new"; this.amount = n; this.done = false; }
+    function createEntry(n) { return new CompactEntry(n); }
+    function hasFlag(o) { if (o.flag) return "yes"; return "no"; }
+    function nullableAmount(o) {
+      var amount = o.amount;
+      if (amount == null) return "missing";
+      return amount;
+    }
+    function noteBoth(o) { note(hasFlag(o)); note(nullableAmount(o)); }
+    var item = createEntry(7);
+    item.a = 1; item.b = 2; item.c = 3; item.d = 4;
+    item.flag = false; noteBoth(item);
+    item.flag = true; noteBoth(item);
+    item.flag = ""; item.amount = undefined; noteBoth(item);
+    item.flag = "0"; item.amount = null; noteBoth(item);
+    item.flag = NaN; item.amount = -0; note(1 / nullableAmount(item)); noteBoth(item);
+    item.flag = {}; noteBoth(item);
+    var inherited = createEntry(8); calls = 0;
+    noteBoth(inherited);
+    Object.defineProperty(CompactEntry.prototype, "flag", { configurable: true, get: function() {
+      note(this === inherited); ++calls; return true;
+    }});
+    noteBoth(inherited); note(calls);
+    Object.defineProperty(item, "flag", { configurable: true, get: function() {
+      note(this === item); ++calls; this.amount = 105; return 0;
+    }});
+    noteBoth(item); note(calls);
+    Object.defineProperty(item, "amount", { get: function() { ++calls; throw 47; } });
+    try { nullableAmount(item); } catch (e) { note(e); }
+    note(calls);
+  `,
+  );
+  const tests = captured.functions.findIndex((fn) => fn.name === "__test_literal_field");
+  const values = captured.functions.findIndex((fn) => fn.name === "__read_literal_field");
+  expect(tests).toBeGreaterThanOrEqual(0);
+  expect(values).toBeGreaterThanOrEqual(0);
+  const invokes = (name: string, target: number) => {
+    const fn = captured.functions.find((fn) => fn.name === name);
+    if (!fn) throw new Error("Missing caller " + name);
+    let found = false;
+    walkInstructionDag(fn.body, (op) => {
+      if (op.op === "call" && absoluteFuncIndex(captured, op.funcIdx) === target) found = true;
+    });
+    return found;
+  };
+  expect(invokes("hasFlag", tests)).toBe(true);
+  expect(invokes("nullableAmount", values)).toBe(true);
+  const mod = structuredClone(captured);
+  const record = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
+  if (!record) throw new Error("Missing compact record type");
+  const hits = counter(mod, "compactFieldTests");
+  const parentAbsence = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
+  expect(parentAbsence).toBeGreaterThanOrEqual(0);
+  const absences = counter(mod, "compactFieldAbsences");
+  walkInstructionDag(mod.functions[tests]!.body, (op) => {
+    if (op.op !== "if") return;
+    if (op.then.some((step) => step.op === "struct.get" && step.typeIdx === record.typeIndex)) op.then.unshift(...hits);
+    if (op.then.some((step) => step.op === "call" && absoluteFuncIndex(mod, step.funcIdx) === parentAbsence))
+      op.then.splice(-2, 0, ...absences);
+  });
+  const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
+  const { exports } = new WebAssembly.Instance(wasm);
+  (exports.__module_init as () => void)();
+  expect((exports.compactFieldTests as WebAssembly.Global).value).toBeGreaterThanOrEqual(6);
+  expect((exports.compactFieldAbsences as WebAssembly.Global).value).toBeGreaterThan(0);
+}, 180_000);
+
+it(
+  "writes through a constant receiver field and shares the cold path after RHS mutations",
+  async () => {
+    const { captured } = await run(
+      fixture(132) +
+        `
+    var target = new C(17), rhsCalls = 0;
+    function rhs(o, n) {
+      rhsCalls++;
+      if (n === 23) delete o.x;
+      return n;
+    }
+    C.prototype.writeOne = function(n) { this.x = rhs(this, n); };
+    C.prototype.writeTwo = function(n) { this.x = rhs(this, n); };
+    target.writeOne(21); target.writeTwo(22); note(target.x);
+    Object.defineProperty(C.prototype, "x", {configurable: true, set: function(n) {
+      note(this === target); note("parent"); note(n);
+    }});
+    target.writeOne(23);
+    delete C.prototype.x;
+    Object.defineProperty(target, "x", {configurable: true, set: function(n) {
+      note("own"); note(n); throw 89;
+    }});
+    try { target.writeTwo(29); } catch (e) { note(e); }
+    Object.defineProperty(target, "x", {value: 31, writable: false});
+    try { target.writeOne(37); } catch (e) { note(e.name); }
+    note(target.x); note(rhsCalls);
+  `,
+    );
+
+    const mod = structuredClone(captured);
+    const fields = indexPhysicalTypes(mod.types).entries.find(
+      ({ definition }) => definition.name === "$ReceiverFields",
+    );
+    const shared = mod.functions.findIndex((fn) => fn.name === "__set_layout_own");
+    const variants = mod.functions.filter((fn) => fn.name.startsWith("__set_layout_own_slot_"));
+    expect(fields).toBeDefined();
+    expect(shared).toBeGreaterThanOrEqual(0);
+    expect(variants.length).toBeGreaterThan(0);
+    const hits = counter(mod, "constantStoreHits");
+    const misses = counter(mod, "constantStoreMisses");
+    for (const fn of variants) {
+      const guard = fn.body[0];
+      const fallback = fn.body.at(-1);
+      if (guard?.op !== "block" || fallback?.op !== "call") throw new Error("Missing guarded constant store");
+      expect(guard.body).toContainEqual({
+        op: "struct.get",
+        typeIdx: fields!.typeIndex,
+        fieldIdx: Number(fn.name.split("_").at(-1)),
+      });
+      expect(guard.body.at(-1)?.op).toBe("return");
+      expect(absoluteFuncIndex(mod, fallback.funcIdx)).toBe(shared);
+      guard.body.splice(-1, 0, ...hits);
+      fn.body.splice(-1, 0, ...misses);
+    }
+
+    const wasm = new WebAssembly.Module(binaryEmitter.emitBinary(mod));
+    const { exports } = new WebAssembly.Instance(wasm);
+    (exports.__module_init as () => void)();
+    expect((exports.constantStoreHits as WebAssembly.Global).value).toBeGreaterThan(0);
+    expect((exports.constantStoreMisses as WebAssembly.Global).value).toBeGreaterThanOrEqual(3);
   },
   layoutCompileTimeout,
 );

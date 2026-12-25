@@ -10,14 +10,16 @@ import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { ITERATOR_PROTOTYPE_ID, LAZY_ITERATOR_OBJECTS, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { iteratorMethodOf } from "./dynamic-for-of.js";
-import { openedPair, pairOf, recordIn } from "./dynamic-iterator-helper-object.js";
+import { openedPair } from "./dynamic-iterator-helper-object.js";
+import { pairOf, recordIn } from "./dynamic-iterator-pair.js";
 import { exhausted } from "./dynamic-iterator-objects.js";
 import { iteratorMethodCall, selfIterator } from "./dynamic-iterator-protocol.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, holdsFamily, isIterable, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, article, holdsFamily, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
+import { inheritsFrom } from "./prototype-chain.js";
 
 /**
  * GetIteratorFlattenable(`value`) (§7.4.5) for `what`, into `result` as its record « iterator, next »: an Object's
@@ -34,12 +36,12 @@ export function flattenable(
   const itself: Arm = (r) => pairOf(b, selfIterator(b, value))(r);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     const string = kind === "string" && strings;
-    if (isIterable(kind) || (string && holdsFamily(b.program, "stringIterator")))
+    if (IS_OBJECT[kind] || (string && holdsFamily(b.program, "stringIterator")))
       return iteratorMethodOf(b, instr, value, kind, what, openedPair(b, value), itself)(r);
-    if (IS_OBJECT[kind] || string) return b.abort(instr, `${what} over ${article(kind)}`, r);
+    if (string) return b.abort(instr, `${what} over ${article(kind)}`, r);
     return typeErrorAnswer(b, instr, `${what} result is not an object`, r);
   };
-  return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
+  return b.answeringProxies.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /** Iterator.from: the iterator of its argument where that is an %Iterator%, else a wrapper of its record. */
@@ -52,7 +54,7 @@ export function iteratorFrom(b: ObjectStaticBuilders, { instr, args }: BuiltinCa
     ...flattenable(b, instr, "Iterator.from", value.value, true, pair),
     ...instrs,
     ...b.realmIntrinsic(ITERATOR_PROTOTYPE_ID, prototype),
-    realmCall("js.object.inherits", [record.iterator, prototype], inherits),
+    ...inheritsFrom(b, instr, record.iterator, prototype)(inherits),
     b.branch(
       inherits,
       (r) => [carried(record.iterator, r)],

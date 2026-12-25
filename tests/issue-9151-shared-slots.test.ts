@@ -62,6 +62,11 @@ describe("#9151 slots that several constructors share", { timeout: 240_000 }, ()
         o.put(new Scaled(1, 2, 3)); s.put(o.two); log.push(s.kind()); o.put(undefined); s.put(o.two); log.push(s.kind(), s.at === undefined, s.at instanceof Two); o.put(null); s.put(o.two); log.push(s.kind());
         return log.join(); }`));
 
+  it("compiles where classes of equal fields share a string or an array", () =>
+    same(`function A(n) { this.y = [n]; this.s = "a" + n; } function B(n) { this.y = [n, n]; this.s = "b"; }
+      function test() { var all = [new A(0), new B(1), new B(2)], log = [];
+        for (var i = 0; i < 3; i++) { var x = all[i]; log.push(x.s, x.y.length, x.y.push(4), x instanceof A, x instanceof B); } return log.join(); }`));
+
   it("joins an integer and a fraction in one slot", () =>
     same(`function I(n) { this.n = n; this.i = 0; } function F(n) { this.n = n; this.f = 0; } I.prototype.get = F.prototype.get = function () { return this.n; };
       function test() { var all = [new I(3), new F(0.5), new I(-0), new F(4)], log = []; for (var i = 0; i < 4; i++) { log.push(all[i].n, 1 / all[i].get()); all[i].n++; log.push(all[i].n | 0, all[i].get()); } return log.join(); }`));
@@ -78,6 +83,14 @@ describe("#9151 constants kept as properties", { timeout: 240_000 }, () => {
       function K() { this.d = D.A; this.e = E.A; }
       function test() { var k = new K(), r = [D.A, D.B, D.C, E.A, E.X, E.Y, E.Z, early, late(), F.Q, F.T, G.A, H.A, J.A, M.A, N.A, S.A, k.d, k.e, D.A === 1, -D.B];
         setG("A", 5); setH(6); drop(); r.push(G.A, G.B, H.A, N.A); return r.join(); }`,
+      ["K"],
+    ));
+
+  it("not where a read-only property keeps the store from it", () =>
+    check(
+      `function D() {} D.length = 5; D.A = 1; var E = Object.create(Object.freeze({ A: 2 })); E.A = 1; E.B = 3;
+      function K() { this.d = D.length; this.e = E.A; }
+      function test() { var k = new K(); return [D.length, D.A, E.A, E.B, k.d, k.e].join(); }`,
       ["K"],
     ));
 

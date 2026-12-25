@@ -50,7 +50,7 @@ export function physicalType(
   return type.kind === "sub" ? type.type : type;
 }
 
-function physicalFunctionType(module: PhysicalModuleStorage<unknown>, index: number): FuncTypeDef {
+export function physicalFunctionType(module: PhysicalModuleStorage<unknown>, index: number): FuncTypeDef {
   const type = physicalType(module, index);
   if (type.kind !== "func") fail(`type ${index} is not a function signature`);
   return type;
@@ -286,8 +286,14 @@ export function assertPhysicalInstructions(
   }
 }
 
-/** Every function value in a body names a function an element, global, export or declaration publishes. */
-export function assertDeclaredFunctionReferences(module: PhysicalModuleStorage<LoweredInstr>): void {
+/**
+ * Every function value in a body names a function an element, global, export or declaration publishes. `carried`: the
+ * functions of a library, whose own module was checked when it was made.
+ */
+export function assertDeclaredFunctionReferences(
+  module: PhysicalModuleStorage<LoweredInstr>,
+  carried: ReadonlySet<unknown> = new Set(),
+): void {
   const declared = new Set<number>();
   for (const handle of module.declaredFuncRefs) declared.add(physicalFunctionIndex(module, handle));
   for (const element of module.elements) {
@@ -300,6 +306,7 @@ export function assertDeclaredFunctionReferences(module: PhysicalModuleStorage<L
   }
   // Startup alone and other function bodies are not declaration routes (the #4257 emitter contract).
   for (const fn of module.functions) {
+    if (carried.has(fn)) continue;
     const used = new Set<number>();
     assertPhysicalInstructions(module, fn.body, used);
     for (const index of used) if (!declared.has(index)) fail(`undeclared ref.func target ${index} in ${fn.name}`);

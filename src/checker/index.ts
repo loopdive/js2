@@ -14,10 +14,11 @@ import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
 import { bindRequireResultsAsVariables } from "./ordinary-require.js";
-import { withDeclaredNumbers } from "./declared-numbers.js";
+import { withDeclaredTypes } from "./declared-types.js";
+import type { ProvenDeclaration } from "../shared/proven-types.js";
 import { inEvaluationOrder } from "./evaluation-order.js";
-import { withFixedWidthTypes } from "./fixed-width-types.js";
 import { programTypeChecker } from "./program-type-checker.js";
+import { withoutTypeHints } from "./type-hints.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 import { asModule, parseUserSource } from "./parse-user-source.js";
@@ -327,6 +328,13 @@ function getLibSource(name: string): string | undefined {
   return undefined;
 }
 
+/** (#9177) Whether a declaration stands in the web page's part of the default library, which is its end. */
+export function isDomDeclaration(declaration: ts.Node): boolean {
+  const { fileName, text } = declaration.getSourceFile();
+  const dom = getLibSource("lib.dom.d.ts") ?? "";
+  return fileName.replace(/^.*\//, "") === DOM_LIB_NAME && declaration.pos >= text.length - dom.length;
+}
+
 /** Check if a file name is a known lib file */
 /**
  * Semantic diagnostics for the USER's files only — never for the bundled
@@ -389,10 +397,14 @@ export interface AnalyzeOptions {
   allowJs?: boolean;
   /** Skip semantic diagnostics collection (faster — checker still available for type queries) */
   skipSemanticDiagnostics?: boolean;
-  /** (#8886) The parameters of a graph's files that surely hold numbers; the result's checker types them so. */
-  numberParameters?: (checker: ts.TypeChecker, sources: readonly ts.SourceFile[]) => readonly ts.ParameterDeclaration[];
-  /** (#8930) Annotations such as `: i32`, by an alias `type i32 = number`, convert what is stored under them. */
-  fixedWidthTypes?: boolean;
+  /** (#8886, #9065) What a graph's parameters and results surely hold; the result's checker types them so. */
+  provenTypes?: (
+    checker: ts.TypeChecker,
+    sources: readonly ts.SourceFile[],
+    entry: ts.SourceFile,
+  ) => readonly ProvenDeclaration[];
+  /** (#9018) Declared types do not reach the checker, except where a conversion makes them true (#8930). */
+  typesAreHints?: boolean;
   /**
    * Node API emulation (#2603), opt-in via `--emulate node`. Serves a synthetic
    * ambient `process` declaration so the checker resolves the Node globals
@@ -1197,9 +1209,10 @@ export function analyzeMultiSource(
   const bareSpecifierLookup = buildBareSpecifierLookup(normalizedFiles, specifierMap);
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
+  const jsDocParsingMode = analyzeOptions?.jsDocIsComment ? ts.JSDocParsingMode.ParseNone : undefined;
   const compilerHost: ts.CompilerHost = {
     // createProgram forwards this into the options each source is parsed with.
-    ...(analyzeOptions?.jsDocIsComment ? { jsDocParsingMode: ts.JSDocParsingMode.ParseNone } : {}),
+    jsDocParsingMode,
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
@@ -1266,11 +1279,13 @@ export function analyzeMultiSource(
   // #2815 — drop the benign "Cannot find name 'Deno'" on the natively-lowered
   // Deno stdio surface (this path injects no ambient `Deno` d.ts, unlike #2684).
   const diagnostics = filterRecognizedDenoStdioDiagnostics([...syntacticDiagnostics, ...semanticDiagnostics]);
-  const { program, refusals: fixedWidthRefusals } = analyzeOptions?.fixedWidthTypes
-    ? withFixedWidthTypes(written, compilerHost, ({ fileName, languageVersion }) =>
-        prepare(compilerHost.getSourceFile(fileName, languageVersion)!),
-      )
-    : { program: written, refusals: [] };
+  // A file with a syntax error is not compiled, and its parse has holes.
+  const { program, refusals: fixedWidthRefusals } =
+    analyzeOptions?.typesAreHints && syntacticDiagnostics.length === 0
+      ? withoutTypeHints(written, normalizedEntry, compilerHost, ({ fileName, languageVersion }) =>
+          prepare(compilerHost.getSourceFile(fileName, { languageVersion, jsDocParsingMode })!),
+        )
+      : { program: written, refusals: [] };
 
   const entrySourceFile = program.getSourceFile(normalizedEntry)!;
 
@@ -1284,8 +1299,8 @@ export function analyzeMultiSource(
         ?.resolvedFileName,
   );
 
-  const numbers = analyzeOptions?.numberParameters?.(programTypeChecker(program), userSourceFiles) ?? [];
-  const declared = withDeclaredNumbers(program, compilerHost, numbers);
+  const proven = analyzeOptions?.provenTypes?.(programTypeChecker(program), userSourceFiles, entrySourceFile) ?? [];
+  const declared = withDeclaredTypes(program, compilerHost, proven);
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,

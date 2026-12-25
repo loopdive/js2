@@ -1,9 +1,10 @@
 ---
 id: 9115
 title: "Arrays that hold only numbers become Wasm arrays of f64, also in fields, parameters and captured variables"
-status: in-review
+status: done
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
+completed: 2026-12-25
 priority: high
 horizon: l
 feasibility: hard
@@ -121,3 +122,11 @@ A reviewer with fresh context read the diff and ran small programs, 52 programs 
 The `null` tests cost nothing measurable in navier-stokes, and in crypto the medians differ by less than the noise. The
 index test costs a third of navier-stokes, but no int32 fact covers its keys (`++currentRow`, `j * rowSize`), so removing it
 needs range facts, not a small change.
+
+## Merge with the branch of #9117 and main 93452ab2b8 (2026-12-25)
+
+- One function, `parameterStore`, decides for declarations and closures where a parameter lives.
+- splay ended with a trap in a `.ts` file since main reads JSDoc there: `/** @return {Node} */` on a method that direct
+  calls run (#9045) counted as a flow of a dynamic value into `Node`. The result of such a method has the type of the
+  facts, so the comment says nothing about it. A type that TypeScript itself reads is still checked. Test in
+  `tests/issue-9045-sealed-calls.test.ts`.

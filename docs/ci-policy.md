@@ -237,13 +237,16 @@ The test262 workflows:
     is unresolved: either revert it to 1 as #3914 concluded, or record 2 as
     deliberate; it is currently neither.
 
-    **Read live again 2026-12-23: `max_entries_to_build` is 2, everything else
+    **Read live again 2026-12-24: `max_entries_to_build` is 4, everything else
     as above.** `scripts/queue-test262-batch.mjs` lets the entries the queue
     builds together share one test262 run (rules: `scripts/lib/queue-share.mjs`,
     #8975): the last entry measures, the others defer to it, and they land
     together. An entry behind a run that is already measuring waits for it and
     shares the next one (#8956); if its own change cannot move test262, it then
-    measures nothing. A depth of up to 4 therefore costs one full run, not four.
+    measures nothing. An entry behind a failed one waits too, because the queue
+    will rebuild it, and one that conflicts does not part its neighbours (#9068).
+    A depth of 4 therefore costs one full run, not four. At most `max_entries_to_merge`
+    entries share a run, so raise it together with `max_entries_to_build` (#9308).
     The plan job `select IR standalone measurement scope` can run for
     up to 20 minutes. The passages below that call the depth 1 describe
     the queue before that change.
@@ -309,6 +312,9 @@ The test262 workflows:
     lost tests alone are repeated on each entry's commit
     (`scripts/test262-blame-queue-entry.mjs`), `auto-park` holds the PR that lost
     them, and the other entries go back through the queue.
+  - **An entry whose `CI` run is red leaves the queue at once if the `CI` run of
+    the entry it is built on is green** (#9112). Before, `auto-park` waited
+    until that entry had landed, and every entry behind the red one was red too.
   - **`min_entries_to_merge` was measured a NO-OP by #3914 Step 2 — but the
     revert never landed, and it is LIVE AT 2 as of 2026-09-03.** The analysis
     below stands; only its status line was wrong. Read together with the
@@ -595,7 +601,8 @@ unclassified files) on main, on the same IR path:
   edition, or a lost protected test on the IR path, is detected after the push
   that merged it, also not blocked.
 - The landing page, `test262-current.json` and the js2wasm-baselines floor
-  are as of the last green daily run.
+  are as of the last green daily run. The daily run cancels itself when nothing that can change a result
+  landed since then (`scripts/test262-unchanged-since.mjs`, #9060); docs, issue files and the website do not count.
 - **Before a release, the full run is dispatched by hand and must be green:**
   `gh workflow run test262-sharded.yml --ref main -f full_run=true`, then check that `merge shard reports`,
   `promote merged report to main baseline` and `merge complete IR standalone
@@ -1276,6 +1283,21 @@ Measured cost: **25.7 s** in `quality` on a 4-vCPU `ubuntu-latest`
 a ~2 min lane with the change-scoped ratchets. If it ever needs to become its own required context —
 e.g. to move it off `quality`'s critical path — that is a ruleset change and
 goes through §8, not through a workflow edit.
+
+### Speed guard for Octane and Acorn (#9322) — a lane, not a seventh context
+
+`quality-lane (speed)` compiles six Octane programs and Acorn (WasmGC and linear memory) with the compiler of the
+commit a queue entry is built on and with the entry's own, and times both builds in turns on the same runner
+(`benchmarks/speed-guard/`). It fails when a program takes 1.25 times as long or no longer runs. Only entries that
+change `src/` are measured. It runs in the queue, not on main.
+
+- Reproduce: `pnpm run check:speed --base <commit> [--only richards,acorn-linear]`.
+- Accept a loss in the PR's own issue file, by program and with a reason:
+
+  ```yaml
+  speed-regression-allow:
+    - richards # 2026-12-25: <why>
+  ```
 
 `benchmark-refresh.yml` (the playground perf gate) is not in the required-
 checks list but its `pull_request` event path is a hard fail on regression

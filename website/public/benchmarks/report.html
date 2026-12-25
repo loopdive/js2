@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../js2logo.svg" type="image/svg+xml" />
     <title>js2wasm — ECMAScript conformance</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -403,15 +404,6 @@
         margin-top: 2rem;
         text-align: center;
       }
-      .clickable {
-        cursor: pointer;
-        text-decoration: underline;
-        text-decoration-style: dotted;
-        text-underline-offset: 2px;
-      }
-      .clickable:hover {
-        text-decoration-style: solid;
-      }
       .filter-bar {
         display: flex;
         align-items: center;
@@ -512,41 +504,6 @@
         border-color: var(--accent);
         box-shadow: 0 0 0 1px var(--accent);
       }
-      .detail-row td {
-        padding: 0 !important;
-        border-bottom: 1px solid var(--border);
-      }
-      .detail-content {
-        max-height: 300px;
-        overflow-y: auto;
-        padding: 0.5rem 0.75rem;
-        background: rgba(0, 0, 0, 0.2);
-        font-size: 0.6875rem;
-        font-family: var(--mono);
-        scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-      }
-      .detail-content::-webkit-scrollbar {
-        width: 6px;
-      }
-      .detail-content::-webkit-scrollbar-track {
-        background: transparent;
-      }
-      .detail-content::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.2);
-        border-radius: 3px;
-      }
-      .detail-file {
-        padding: 4px 0;
-        border-bottom: 1px solid var(--border);
-      }
-      .detail-file:last-child {
-        border-bottom: none;
-      }
-      .detail-file-header {
-        display: flex;
-        align-items: baseline;
-        gap: 0.375rem;
-      }
       .detail-fname {
         color: var(--accent);
         word-break: break-all;
@@ -558,15 +515,6 @@
         padding-left: 1.25rem;
         font-size: 0.625rem;
         margin-top: 2px;
-      }
-      .detail-status-pass {
-        color: var(--pass);
-      }
-      .detail-status-fail {
-        color: var(--fail);
-      }
-      .detail-status-err {
-        color: var(--error);
       }
       .no-data {
         color: var(--text-muted);
@@ -599,8 +547,8 @@
       .table-scroll .cat-table {
         min-width: 540px;
       }
-      /* Mode switch: Host (JS) vs Standalone (pure Wasm) conformance numbers. */
-      .mode-switch {
+      /* WasmGC / linear memory, filled by t262ViewState.renderBackendSwitch. */
+      .backend-switch {
         display: inline-flex;
         gap: 0.25rem;
         padding: 0.25rem;
@@ -609,29 +557,25 @@
         background: var(--surface);
         margin-bottom: 1.5rem;
       }
-      .mode-switch button {
-        appearance: none;
-        border: 1px solid transparent;
-        background: transparent;
+      .backend-switch a {
         color: var(--text-muted);
         font-family: var(--mono);
         font-size: 0.78rem;
         padding: 0.4rem 0.9rem;
+        border: 1px solid transparent;
         border-radius: 7px;
-        cursor: pointer;
-        transition:
-          background 0.15s,
-          color 0.15s;
+        text-align: center;
+        text-decoration: none;
       }
-      .mode-switch button:hover {
+      .backend-switch a:hover {
         color: var(--text);
       }
-      .mode-switch button.active {
+      .backend-switch a[aria-current] {
         background: var(--surface-hover);
         color: var(--text);
         border-color: var(--border);
       }
-      .mode-switch .mode-sub {
+      .backend-switch span {
         display: block;
         font-size: 0.62rem;
         letter-spacing: 0.03em;
@@ -670,16 +614,9 @@
       <a href="./spec-compliance.html" style="color: #6db3ff">Section-by-section spec compliance audit</a>
       — per-§ status (conforming / partial / not implemented) with linked gap issues.
     </p>
-    <!-- Both compiler paths' pass rates for the scope in view, in either view;
-         its buttons pick the path of the report below (#7656). -->
-    <t262-path-comparison
-      id="conformance-path-comparison"
-      results-base="results"
-      style="margin-bottom: 1rem"
-    ></t262-path-comparison>
-    <p id="conformance-ir-status" role="status" hidden></p>
-    <p id="conformance-ir-provenance" role="status" hidden></p>
-    <a id="conformance-overview-link" href="../../#goals" hidden>Conformance overview</a>
+    <nav class="backend-switch" id="backend-switch" aria-label="Memory model of the compiled program"></nav>
+    <p id="conformance-provenance" role="status" style="color: var(--text-muted); font-size: 0.75rem"></p>
+    <a id="conformance-overview-link" href="../../#goals" style="color: #6db3ff">Conformance overview</a>
     <div id="app"><div class="no-data">Loading report data…</div></div>
 
     <script src="../components/site-nav.js"></script>
@@ -689,209 +626,33 @@
          window.t262ViewState synchronously. -->
     <script src="../components/t262-view-state.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
-    <script type="module" src="../components/t262-path-comparison.js"></script>
     <script>
-      const REPORT_JSON = "results/test262-report.json";
-      const RESULTS_JSONL = "results/test262-results.jsonl";
       const CATEGORY_EDITIONS_JSON = "results/test262-category-editions.json";
-      // (#2871 follow-up) Per-file edition classification for the non-passing tests:
-      //   { editions: ["ES5", …], files: { "language/…/x.js": <index> } }
-      // Lets the edition slider filter the error-pattern and skipped-test lists
-      // per TEST. The category-level map above is far too coarse for that —
-      // nearly every category contains at least one ES5 test, so filtering by
-      // category left those lists essentially unfiltered.
-      const FILE_EDITIONS_JSON = "results/test262-file-editions.json";
-      // Standalone (pure-Wasm, no JS host) conformance data. Same schema as the
-      // host report; the standalone report additionally carries a curated
-      // `root_cause_map` of failures that are host-dependency gaps — i.e. that
-      // pass in JS-host mode but fail standalone (the differential view, #5).
-      const STANDALONE_REPORT_JSON = "results/test262-standalone-report.json";
-      const STANDALONE_EDITIONS_JSON = "results/test262-standalone-editions.json";
-      const HOST_EDITIONS_JSON = "results/test262-editions.json";
+      const REPORT_JSON = "results/test262-standalone-report.json";
+      const EDITIONS_JSON = "results/test262-standalone-editions.json";
       const PROPOSAL_LABEL = "Proposals";
       const BASE_PATH = window.location.pathname.replace(/\/benchmarks\/.*$/, "");
 
-      // Snapshot ?mode=/?edition= BEFORE the first render writes the CURRENT
-      // knobs back to the query string, which would erase an incoming link's
-      // state a moment before it was read. Shared with the landing page —
+      // Snapshot ?edition= BEFORE the first render writes the CURRENT edition
+      // back to the query string. Shared with the landing page —
       // components/t262-view-state.js.
-      const initialViewState = window.t262ViewState?.read?.() ?? { mode: null, edition: null };
-      const IR_SELECTED = initialViewState.ir === true;
-      const pathComparison = document.getElementById("conformance-path-comparison");
-      const irProvenance = document.getElementById("conformance-ir-provenance");
-      const irStatusNode = document.getElementById("conformance-ir-status");
+      const { t262ViewState } = window;
+      const initialViewState = t262ViewState.read();
+      const BACKEND = t262ViewState.BACKENDS[initialViewState.backend];
+      const provenance = document.getElementById("conformance-provenance");
       const overviewLink = document.getElementById("conformance-overview-link");
-      overviewLink.hidden = false;
-      overviewLink.href = window.t262ViewState.linkTo(`${BASE_PATH || ""}/#goals`, initialViewState);
-      if (IR_SELECTED) {
-        irProvenance.hidden = false;
-        irProvenance.textContent = "IR conformance is unmeasured until a completed IR measurement is available.";
-        document.getElementById("app").textContent = "IR conformance is unmeasured. Loading its separate status…";
-      }
-      const showIrUnavailable = (container, mode) => {
-        const message = el(
-          "div",
-          { className: "no-data", role: "status" },
-          `IR ${mode} conformance is unmeasured. No completed IR measurement is available.`,
-        );
-        container.appendChild(message);
-        irProvenance.textContent = `IR · ${mode} · unmeasured`;
-      };
+      const linkOverview = () => (overviewLink.href = t262ViewState.linkTo(`${BASE_PATH || ""}/#goals`));
+      linkOverview();
+      t262ViewState.renderBackendSwitch(document.getElementById("backend-switch"));
 
       function assetPath(path) {
         if (!BASE_PATH) return `/${path}`;
         return `${BASE_PATH}/${path}`;
       }
 
-      // If the report.json is empty/corrupt, rebuild it from the JSONL on the fly
-      async function loadReportWithFallback() {
-        const report = await loadJSON(REPORT_JSON);
-        if (report && report.summary && report.summary.total > 0) return report;
-        if (IR_SELECTED) return null;
-        // Fallback: build report from JSONL
-        console.warn("Report JSON empty/corrupt, rebuilding from JSONL...");
+      async function loadJSON(url, field) {
         try {
-          const resp = await fetch(RESULTS_JSONL);
-          if (!resp.ok) return null;
-          const text = await resp.text();
-          const counts = { pass: 0, fail: 0, compile_error: 0, compile_timeout: 0, skip: 0 };
-          const officialCounts = { pass: 0, fail: 0, compile_error: 0, compile_timeout: 0, skip: 0 };
-          const scopeSummaries = {
-            standard: { pass: 0, fail: 0, compile_error: 0, compile_timeout: 0, skip: 0, total: 0 },
-            annex_b: { pass: 0, fail: 0, compile_error: 0, compile_timeout: 0, skip: 0, total: 0 },
-            proposal: { pass: 0, fail: 0, compile_error: 0, compile_timeout: 0, skip: 0, total: 0 },
-          };
-          const cats = {};
-          const skipReasons = {};
-          const buildSummary = (counter) => ({
-            total: counter.pass + counter.fail + counter.compile_error + counter.skip,
-            pass: counter.pass,
-            fail: counter.fail,
-            compile_error: counter.compile_error,
-            compile_timeout: counter.compile_timeout || 0,
-            skip: counter.skip,
-            compilable: counter.pass + counter.fail,
-            stale: 0,
-          });
-          for (const line of text.split("\n")) {
-            if (!line.trim()) continue;
-            try {
-              const r = JSON.parse(line);
-              const s = r.status;
-              if (s in counts) {
-                counts[s]++;
-                const scope = r.scope || "standard";
-                if (!scopeSummaries[scope]) {
-                  scopeSummaries[scope] = { pass: 0, fail: 0, compile_error: 0, compile_timeout: 0, skip: 0, total: 0 };
-                }
-                scopeSummaries[scope][s]++;
-                scopeSummaries[scope].total++;
-                if (r.scope_official !== false && scope !== "proposal") {
-                  officialCounts[s]++;
-                } else if (r.scope_official === true) {
-                  officialCounts[s]++;
-                }
-                const cat = r.category || "unknown";
-                if (!cats[cat])
-                  cats[cat] = {
-                    name: cat,
-                    pass: 0,
-                    fail: 0,
-                    compile_error: 0,
-                    compile_timeout: 0,
-                    skip: 0,
-                    total: 0,
-                  };
-                cats[cat][s]++;
-                cats[cat].total++;
-                if (s === "skip" && r.error) {
-                  skipReasons[r.error] = (skipReasons[r.error] || 0) + 1;
-                }
-              }
-            } catch {}
-          }
-          const total = Object.values(counts).reduce((a, b) => a + b, 0);
-          if (total === 0) return null;
-          return {
-            timestamp: new Date().toISOString(),
-            summary: buildSummary(officialCounts),
-            official_summary: buildSummary(officialCounts),
-            full_summary: buildSummary(counts),
-            scope_summaries: Object.fromEntries(
-              Object.entries(scopeSummaries).map(([name, counter]) => [name, buildSummary(counter)]),
-            ),
-            categories: Object.values(cats).sort((a, b) => a.name.localeCompare(b.name)),
-            skip_reasons: skipReasons,
-          };
-        } catch {
-          return null;
-        }
-      }
-
-      // Per-file results indexed by category, cached per source URL. The
-      // standalone view has no deployed per-file JSONL, so callers pass its
-      // (null) source and gracefully degrade to the report's aggregate data.
-      const _fileResultsCache = new Map();
-      // The per-file JSONL source for the currently-displayed conformance view
-      // (host vs standalone). Set by renderConformance; read by toggleDetail.
-      let activeFileResultsSrc = RESULTS_JSONL;
-      async function loadFileResults(src = RESULTS_JSONL) {
-        if (!src || IR_SELECTED) return null;
-        if (_fileResultsCache.has(src)) return _fileResultsCache.get(src);
-        try {
-          const resp = await fetch(src);
-          if (!resp.ok) {
-            _fileResultsCache.set(src, null);
-            return null;
-          }
-          const text = await resp.text();
-          const byCategory = new Map();
-          for (const line of text.split("\n")) {
-            if (!line.trim()) continue;
-            const entry = JSON.parse(line);
-            const cat = entry.category;
-            if (!byCategory.has(cat)) byCategory.set(cat, []);
-            byCategory.get(cat).push(entry);
-          }
-          _fileResultsCache.set(src, byCategory);
-          return byCategory;
-        } catch {
-          _fileResultsCache.set(src, null);
-          return null;
-        }
-      }
-
-      // (#2871 follow-up) Load the per-file edition index as a Map: "language/…/x.js" →
-      // "ES5". Returns null when the artifact isn't deployed yet, in which case
-      // callers fall back to the coarser per-category edition filter.
-      let _fileEditionsPromise = null;
-      function loadFileEditions() {
-        if (!_fileEditionsPromise) {
-          _fileEditionsPromise = (async () => {
-            const raw = await loadJSON(FILE_EDITIONS_JSON);
-            if (!raw || !raw.files || !Array.isArray(raw.editions)) return null;
-            const map = new Map();
-            for (const [file, idx] of Object.entries(raw.files)) {
-              const label = raw.editions[idx];
-              if (label) map.set(file, label);
-            }
-            return map;
-          })();
-        }
-        return _fileEditionsPromise;
-      }
-
-      // A result record's `file` is "test/language/…/x.js"; the edition index is
-      // keyed without the "test/" prefix.
-      function fileEditionOf(fileEditions, file) {
-        if (!fileEditions) return null;
-        return fileEditions.get(String(file || "").replace(/^test\//, "")) || null;
-      }
-
-      async function loadJSON(url) {
-        try {
-          const mapping = url === CATEGORY_EDITIONS_JSON || url === FILE_EDITIONS_JSON;
-          return await window.t262ViewState.fetchData(url, mapping ? "data" : undefined);
+          return await t262ViewState.fetchData(url, field);
         } catch {
           return null;
         }
@@ -993,7 +754,10 @@
               type: "button",
               className: "edition-legend-item" + (isActive ? " active" : "") + (isDimmed ? " dimmed" : ""),
               "aria-pressed": isActive ? "true" : "false",
-              title: label === PROPOSAL_LABEL ? "Include proposals" : `Show the score of all editions up to ${label}, added up`,
+              title:
+                label === PROPOSAL_LABEL
+                  ? "Include proposals"
+                  : `Show the score of all editions up to ${label}, added up`,
             },
             donut,
             el(
@@ -1026,219 +790,9 @@
         );
       }
 
-      // A result record's OWN scope verdict, as written by the runner
-      // (`scope` / `scope_official` in the per-file JSONL). This is the
-      // authority whenever the per-file edition index has no entry for the
-      // file: the index and the JSONL are produced by separate refresh paths,
-      // so a test262 file added since the last index refresh resolves to no
-      // edition at all. Treating that as "unknown, keep it" leaked
-      // proposal-scope tests into EVERY published-edition view — e.g. two
-      // built-ins/Temporal tests surfaced "Temporal is not defined" in the
-      // ES2026 error patterns even though Temporal is not in any published
-      // edition. Mirrors the generator's own rule (generate-editions.ts buckets
-      // `scope_official === false || scope === "proposal"` to `Proposals`), so
-      // the fallback and the index can never disagree about a given record.
-      function isProposalScopeRecord(record) {
-        if (!record) return false;
-        if (record.scope_official === false) return true;
-        // Older JSONL rows predate `scope_official`; `scope` carries the same
-        // verdict (test262 `staging/` is reported as scope "proposal" too).
-        const scope = String(record.scope || "");
-        return scope === "proposal" || scope === "staging";
-      }
-
-      function escapeHtml(str) {
-        if (typeof str !== "string") return str;
-        return str
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&#39;");
-      }
-
-      // Source file cache and line fetcher
-      const _srcCache = new Map();
-      const _srcQueue = [];
-      let _srcFetching = 0;
-      const MAX_CONCURRENT_FETCHES = 6;
-      let _srcAvailable = null;
-      let _srcAvailabilityPromise = null;
-
-      function sourceBasePath() {
-        return window.location.pathname.replace(/\/benchmarks\/.*$/, "");
-      }
-
-      function ensureSourceAvailability() {
-        if (_srcAvailable !== null) return Promise.resolve(_srcAvailable);
-        if (_srcAvailabilityPromise) return _srcAvailabilityPromise;
-
-        _srcAvailabilityPromise = fetch(sourceBasePath() + "/api/test262-source-status")
-          .then((r) => {
-            if (!r.ok) throw new Error(r.status);
-            return r.json();
-          })
-          .then((payload) => {
-            _srcAvailable = payload?.available !== false;
-            return _srcAvailable;
-          })
-          .catch(() => {
-            // Preserve legacy behavior when the status endpoint is unavailable.
-            _srcAvailable = true;
-            return true;
-          });
-
-        return _srcAvailabilityPromise;
-      }
-
-      // Returns a placeholder div that will be filled with source context when ready
-      function fetchSourceLines(filePath, errText) {
-        const placeholder = el("div", { className: "src-placeholder" });
-        // Extract line number from various error formats
-        const lineMatch =
-          errText.match(/L(\d+):(\d+)\s/) || // L27:22 (compiler errors)
-          errText.match(/at L(\d+):/) || // [in fn() at L10: code] or [at L10: code]
-          errText.match(/at L(\d+)[^:]/) || // [at wrapped L430]
-          errText.match(/assert #\d+ at L(\d+):/); // assert #1 at L10: code
-        // Extract assert text for source search (fallback when no line number)
-        const assertMatch =
-          !lineMatch &&
-          (errText.match(/assert #\d+ at L\d+:\s*(.+)/) ||
-            errText.match(/assert #\d+:\s*(.+)/) ||
-            errText.match(/first assert:\s*(.+)/));
-        const searchText = assertMatch ? assertMatch[1].trim().substring(0, 60) : null;
-        // Line numbers from errors refer to the WRAPPED source (preamble + test body).
-        // The preamble is ~25-35 lines, so subtract an estimate to get the original line.
-        const rawLineNo = lineMatch ? parseInt(lineMatch[1], 10) : 0;
-        const normalized = filePath.startsWith("test/") ? filePath : "test/" + filePath;
-
-        if (!rawLineNo && !searchText) return placeholder;
-
-        const cached = _srcCache.get(normalized);
-        if (cached !== undefined) {
-          if (cached) {
-            const ln = findBestLine(cached, rawLineNo, errText, searchText);
-            if (ln) renderSrcContext(cached, ln, placeholder);
-          }
-          return placeholder;
-        }
-
-        ensureSourceAvailability().then((available) => {
-          if (!available) return;
-          const url = sourceBasePath() + "/test262/" + normalized;
-          _srcQueue.push({
-            normalized,
-            url,
-            rawLineNo,
-            errText,
-            searchText,
-            placeholder,
-          });
-          _drainSrcQueue();
-        });
-        return placeholder;
-      }
-
-      function findBestLine(src, rawLineNo, errText, searchText) {
-        const lines = src.split("\n");
-        // Strategy 1: search for assert text from error message
-        if (searchText) {
-          for (let i = 0; i < lines.length; i++) {
-            if (lines[i].includes(searchText)) return i + 1;
-          }
-        }
-        // Line numbers are now adjusted at the runner level (bodyLineOffset subtracted).
-        // Use them directly.
-        if (rawLineNo > 0 && rawLineNo <= lines.length) return rawLineNo;
-        return 0;
-      }
-
-      function _drainSrcQueue() {
-        while (_srcFetching < MAX_CONCURRENT_FETCHES && _srcQueue.length > 0) {
-          const job = _srcQueue.shift();
-          const cached = _srcCache.get(job.normalized);
-          if (cached !== undefined) {
-            if (cached) {
-              const ln = findBestLine(cached, job.rawLineNo, job.errText, job.searchText);
-              if (ln) renderSrcContext(cached, ln, job.placeholder);
-            }
-            continue;
-          }
-          _srcFetching++;
-          fetch(job.url)
-            .then((r) => {
-              if (!r.ok) throw new Error(r.status);
-              return r.text();
-            })
-            .then((t) => {
-              _srcCache.set(job.normalized, t);
-              const ln = findBestLine(t, job.rawLineNo, job.errText, job.searchText);
-              if (ln) renderSrcContext(t, ln, job.placeholder);
-            })
-            .catch(() => {
-              _srcCache.set(job.normalized, null);
-            })
-            .finally(() => {
-              _srcFetching--;
-              _drainSrcQueue();
-            });
-        }
-      }
-      function renderSrcContext(src, lineNo, container) {
-        if (!src || lineNo < 1) return;
-        const lines = src.split("\n");
-        if (lineNo > lines.length) return;
-        const start = Math.max(0, lineNo - 2);
-        const end = Math.min(lines.length, lineNo + 3);
-        container.style.cssText =
-          "font-family: 'SF Mono', SFMono-Regular, Consolas, monospace; font-size: 0.625rem; padding: 4px 8px 4px 1.25rem; margin-top: 2px; background: rgba(0,0,0,0.2); border-radius: 3px; white-space: pre; overflow-x: auto; max-width: 100%; line-height: 1.4;";
-        container.textContent = "";
-        for (let i = start; i < end; i++) {
-          const isTarget = i === lineNo - 1;
-          const row = el("div", {
-            style: { background: isTarget ? "rgba(248,81,73,0.08)" : "none" },
-          });
-          row.appendChild(
-            el(
-              "span",
-              {
-                style: {
-                  color: isTarget ? "var(--error)" : "var(--text-muted)",
-                  marginRight: "0.75rem",
-                  userSelect: "none",
-                  display: "inline-block",
-                  width: "3ch",
-                  textAlign: "right",
-                },
-              },
-              String(i + 1),
-            ),
-          );
-          row.appendChild(
-            el(
-              "span",
-              {
-                style: {
-                  color: isTarget ? "var(--text)" : "var(--text-muted)",
-                },
-              },
-              lines[i],
-            ),
-          );
-          container.appendChild(row);
-        }
-      }
-
       function pct(n, d) {
         return d > 0 ? Math.round((n / d) * 1000) / 10 : 0;
       }
-      function fmt(ms) {
-        if (ms < 0.001) return "<0.001ms";
-        if (ms < 1) return ms.toFixed(3) + "ms";
-        if (ms < 100) return ms.toFixed(1) + "ms";
-        return Math.round(ms) + "ms";
-      }
-
       function el(tag, attrs, ...children) {
         const e = document.createElement(tag);
         if (attrs)
@@ -1366,86 +920,14 @@
         return summary;
       }
 
-      function toggleDetail(row, catName, statusFilter) {
-        const existing = row.nextElementSibling;
-        if (existing && existing.classList.contains("detail-row")) {
-          existing.remove();
-          return;
-        }
-        // Remove any other open detail rows in this table
-        row
-          .closest("tbody")
-          .querySelectorAll(".detail-row")
-          .forEach((r) => r.remove());
-
-        const detailRow = el("tr", { className: "detail-row" });
-        const detailCell = el("td", { colspan: "7" });
-        const content = el("div", { className: "detail-content" }, "Loading…");
-        detailCell.appendChild(content);
-        detailRow.appendChild(detailCell);
-        row.after(detailRow);
-
-        if (!activeFileResultsSrc) {
-          content.textContent = "Per-file detail is only available for host mode.";
-          return;
-        }
-        loadFileResults(activeFileResultsSrc).then((map) => {
-          if (!map) {
-            content.textContent = "No file-level data available.";
-            return;
-          }
-          const files = map.get(catName) || [];
-          const filtered = statusFilter ? files.filter((f) => f.status === statusFilter) : files;
-          if (filtered.length === 0) {
-            content.textContent = "No matching files.";
-            return;
-          }
-          content.textContent = "";
-          // Sort: compile_error first, then fail, then pass
-          const order = { compile_error: 0, fail: 1, pass: 2, skip: 3 };
-          filtered.sort((a, b) => (order[a.status] ?? 4) - (order[b.status] ?? 4));
-          for (const f of filtered) {
-            const fname = f.file.replace("test/", "");
-            const safeFname = escapeHtml(fname);
-            const safeError = f.error ? escapeHtml(f.error) : "";
-            const fileEl = el("div", { className: "detail-file" });
-            const statusCls =
-              f.status === "pass"
-                ? "detail-status-pass"
-                : f.status === "fail"
-                  ? "detail-status-fail"
-                  : "detail-status-err";
-            const hdr = el("div", { className: "detail-file-header" });
-            hdr.appendChild(
-              el(
-                "span",
-                { className: statusCls, style: { flexShrink: "0" } },
-                f.status === "pass" ? "\u2713" : f.status === "fail" ? "\u2717" : "\u26A0",
-              ),
-            );
-            hdr.appendChild(el("span", { className: "detail-fname" }, safeFname));
-            fileEl.appendChild(hdr);
-            if (f.error) {
-              const errDiv = el("div", { className: "detail-err" }, f.error);
-              fileEl.appendChild(errDiv);
-              fileEl.appendChild(fetchSourceLines(f.file, f.error));
-            }
-            content.appendChild(fileEl);
-          }
-        });
-      }
-
-      function renderConformance(view, container, preservedState = null) {
-        const data = view.report;
-        // Point per-file detail/error-pattern lookups at this view's source.
-        activeFileResultsSrc = view.fileResultsSrc;
+      function renderConformance(data, categoryEditions, container) {
         const scopeSummaries = data.scope_summaries || {};
         const standardSummary = scopeSummaries.standard || data.summary;
         const legacySummary = scopeSummaries.annex_b || null;
         const fullSummary = data.full_summary || data.summary;
         const scoreState = {
-          includeLegacy: preservedState?.includeLegacy ?? true,
-          editionScope: preservedState?.editionTimeline?.value || "overall",
+          includeLegacy: true,
+          editionScope: "overall",
         };
         let editionDetail = null;
         // Assigned when the history panel is built below; declared here so
@@ -1470,17 +952,13 @@
         const summary = el("div", { className: "summary" });
         const summaryVisuals = el("div", { className: "summary-visuals" });
         const donutPanel = el("div", { className: "summary-visual-panel summary-donut-panel" });
-        // Reuse the live chart elements when switching between the JS-host and
-        // standalone views. The donut owns its in-flight animation state and
-        // the timeline owns its selected scope; rebuilding either component
-        // would make the report jump back to its initial state.
-        const donutEl = preservedState?.donut || document.createElement("t262-donut");
+        const donutEl = document.createElement("t262-donut");
         donutEl.id = "donut-chart";
         donutEl.style.setProperty("--t262-bg", "#060a14");
         const controlsHost = el("div", { className: "filter-toggles", style: { marginTop: "1rem" } });
         // Strict mode toggle — checked by default, persisted in localStorage
         const strictToggle = el("label", { className: "filter-toggle", "data-report-toggle": "strict" });
-        const strictDefault = preservedState?.strictOnly ?? localStorage.getItem("t262-strict-only") === "true";
+        const strictDefault = localStorage.getItem("t262-strict-only") === "true";
         const strictCheckbox = el("input", { type: "checkbox" });
         if (strictDefault) strictCheckbox.setAttribute("checked", "checked");
         strictCheckbox.checked = strictDefault;
@@ -1488,15 +966,15 @@
         strictToggle.appendChild(el("span", null, "strict mode"));
         const legacyToggle = el("label", { className: "filter-toggle", "data-report-toggle": "legacy" });
         const legacyCheckbox = el("input", { type: "checkbox" });
-        legacyCheckbox.checked = preservedState?.includeLegacy ?? true;
+        legacyCheckbox.checked = true;
         if (legacyCheckbox.checked) legacyCheckbox.setAttribute("checked", "checked");
         legacyToggle.appendChild(legacyCheckbox);
         legacyToggle.appendChild(el("span", null, "legacy (Annex B)"));
         controlsHost.appendChild(strictToggle);
         controlsHost.appendChild(legacyToggle);
         const editionSection = el("div", { className: "edition-section" });
-        const editionTimeline = preservedState?.editionTimeline || document.createElement("t262-edition-timeline");
-        editionTimeline.setAttribute("src", view.editionsSrc);
+        const editionTimeline = document.createElement("t262-edition-timeline");
+        editionTimeline.setAttribute("src", EDITIONS_JSON);
         if (data.timestamp) {
           editionTimeline.setAttribute("reference-timestamp", data.timestamp);
         }
@@ -1521,31 +999,7 @@
           donutEl.setAttribute("skip", String(summary?.skip || 0));
           donutEl.setAttribute("total", String(summary?.total || 0));
           donutEl.setAttribute("caption-main", captionMain);
-          // Same caption wording as the landing page: the sub-line names the
-          // lane and the strict filter, so a standalone or strict number is
-          // never presented as if it were the plain host one. This matters
-          // more now that standalone is the default view.
-          donutEl.setAttribute("caption-sub", IR_SELECTED ? `IR ${conformanceCaptionSub()}` : conformanceCaptionSub());
-          // The strict and Annex B filters only apply at the overall scope.
-          const overallScope = scoreState.editionScope === "overall";
-          const strictOnly = overallScope && strictCheckbox.checked;
-          const withoutAnnexB = overallScope && !strictOnly && !scoreState.includeLegacy;
-          pathComparison.setAttribute("scope", scoreState.editionScope);
-          pathComparison.setAttribute(
-            "scope-label",
-            captionMain + (strictOnly ? ", strict mode" : withoutAnnexB ? ", without Annex B" : ""),
-          );
-          pathComparison.toggleAttribute("strict", strictOnly);
-          pathComparison.toggleAttribute("without-annex-b", withoutAnnexB);
-        }
-
-        // Mirrors the landing page's `conformanceOptions().captionSub`.
-        function conformanceCaptionSub() {
-          const strictOnly = strictCheckbox.checked;
-          const standalone = view.mode === "standalone";
-          if (strictOnly && standalone) return "strict standalone conformance";
-          if (strictOnly) return "strict conformance";
-          return standalone ? "standalone conformance" : "conformance";
+          donutEl.setAttribute("caption-sub", `${strictCheckbox.checked ? "strict mode, " : ""}${BACKEND.label}`);
         }
 
         // The scope value the slider would land on for a given legend row.
@@ -1598,21 +1052,18 @@
           renderEditionSection();
           // The shared trend chart follows the slider, like the donut does.
           historyTrendChart?.setAttribute("scope", scoreState.editionScope);
-          // Keep ?mode=/?edition= in step so the view can be linked to —
-          // shared with the landing page (components/t262-view-state.js).
-          window.t262ViewState?.write({ mode: view.mode, edition: scoreState.editionScope });
+          // Keep ?edition= in step so the view can be linked to.
+          t262ViewState.write({ edition: scoreState.editionScope });
+          linkOverview();
           // (#1398) Re-filter the category table when the edition scope
           // changes. `applyFilters` is hoisted (declared via function
           // statement later in this scope) so it's safe to call here even
           // before the table is built — the first call is a no-op until
           // `rowsByGroup` is populated.
           if (typeof applyFilters === "function") applyFilters();
-          // (#2871 #4) Re-render the error-pattern section so it only counts
+          // (#2871 #4) Re-render the root causes so it only counts
           // failures whose category falls in the selected edition range.
-          if (typeof rerenderErrorPatterns === "function") rerenderErrorPatterns();
-          // (#2871 follow-up) Same for the skipped-test table — its counts are per
-          // edition too once the slider leaves "overall".
-          if (typeof rerenderSkipReasons === "function") rerenderSkipReasons();
+          if (typeof rerenderRootCauses === "function") rerenderRootCauses();
         }
 
         function renderSummaryCard() {
@@ -1671,21 +1122,13 @@
 
         const historyPanel = el("div", { className: "summary-visual-panel summary-history-panel" });
         historyPanel.appendChild(el("h3", { className: "diagram-title" }, "Test Pass Rate Over Time"));
-        // Shared with the landing page. Standalone is always the primary line;
-        // the JS-host lane (retired 2026-10-12, #6979 S7-e) is a frozen,
-        // subdued background series whatever lane this report is browsing.
-        // `scope` follows the edition slider.
-        historyTrendChart =
-          preservedState?.historyTrendChart ||
-          el("t262-conformance-trend", {
-            className: "summary-history-chart",
-            height: "260",
-            scope: scoreState.editionScope,
-            "runs-base": CONFORMANCE_RUNS_BASE,
-          });
-        if (preservedState?.historyTrendChart) {
-          historyTrendChart.setAttribute("scope", scoreState.editionScope);
-        }
+        // Shared with the landing page. `scope` follows the edition slider.
+        historyTrendChart = el("t262-conformance-trend", {
+          className: "summary-history-chart",
+          height: "260",
+          scope: scoreState.editionScope,
+          "runs-base": CONFORMANCE_RUNS_BASE,
+        });
         historyPanel.appendChild(historyTrendChart);
         summaryVisuals.appendChild(historyPanel);
 
@@ -1724,7 +1167,7 @@
         // value would leave the slider on a selection the donut, category
         // table and trend chart all ignore. The snapshot is taken in main()
         // before any render writes the query string back.
-        let urlEditionApplied = Boolean(preservedState?.editionTimeline);
+        let urlEditionApplied = false;
         const applyUrlEditionOnce = (detail) => {
           if (urlEditionApplied) return;
           urlEditionApplied = true;
@@ -1738,25 +1181,18 @@
           if (isKnownScope && edition !== detail?.scope) editionTimeline.value = edition;
         };
 
-        const editionChangeHandler = (event) => {
+        editionTimeline.addEventListener("edition-change", (event) => {
           applyEditionScope(event.detail);
           applyUrlEditionOnce(event.detail);
-        };
-        const previousEditionChangeHandler = editionTimeline.__reportEditionChangeHandler;
-        if (previousEditionChangeHandler) {
-          editionTimeline.removeEventListener("edition-change", previousEditionChangeHandler);
-        }
-        editionTimeline.addEventListener("edition-change", editionChangeHandler);
-        editionTimeline.__reportEditionChangeHandler = editionChangeHandler;
-        if (!preservedState?.editionTimeline) editionTimeline.setAttribute("value", "overall");
+        });
+        editionTimeline.setAttribute("value", "overall");
 
         // (#1398/#2871) Compute the set of category names that have at least
         // one test in the editions ≤ the slider's selected edition. Returns
         // `null` when no edition filter should apply — either the slider is at
-        // "overall", or the per-category×edition data isn't available (the
-        // standalone view ships no category-editions file, so we can't filter
-        // precisely and must show everything rather than blank the table).
-        // Shared by the category table (applyFilters) and the error-pattern
+        // "overall", or the per-category×edition data isn't available (then
+        // everything is shown rather than a blank table).
+        // Shared by the category table (applyFilters) and the root-cause
         // section so both respect the slider (#2871 #4).
         // (#2871 follow-up) The edition NAMES at or below the slider's selected rank —
         // e.g. selecting ES2015 yields {ES5, ES2015}. `null` means "no edition
@@ -1780,7 +1216,6 @@
         function computeAllowedCategories() {
           const allowedEditionNames = computeAllowedEditions();
           if (!allowedEditionNames) return null;
-          const categoryEditions = view.categoryEditions;
           if (!categoryEditions || Object.keys(categoryEditions).length === 0) return null;
           const allowed = new Set();
           for (const [catName, byEdition] of Object.entries(categoryEditions)) {
@@ -1791,8 +1226,6 @@
 
         function applyFilters() {
           const query = searchInput.value.toLowerCase().trim();
-          tbody.querySelectorAll(".detail-row").forEach((r) => r.remove());
-
           const allowedCats = computeAllowedCategories();
 
           for (const [group, { groupRow, catRows }] of rowsByGroup) {
@@ -1815,54 +1248,19 @@
         container.appendChild(editionSection);
 
         // --- Skipped tests (skip reasons) ---
-        // (#2871 follow-up) Re-rendered on every slider move: when an edition is
-        // selected the counts are recomputed from the per-file JSONL, keeping
-        // only tests classified into that edition or earlier. With the slider
-        // at "overall" (or without per-file data) the report's aggregate
-        // `skip_reasons` are shown unchanged.
+        // The report counts them for the whole official scope, not by edition.
         const skipSectionContainer = el("div", { style: { marginBottom: "24px" } });
         container.appendChild(skipSectionContainer);
-        let skipRenderToken = 0;
-        async function rerenderSkipReasons() {
-          const token = ++skipRenderToken;
-          const allowedEditions = computeAllowedEditions();
-          let entries = null;
-          if (allowedEditions && view.fileResultsSrc) {
-            const [map, fileEditions] = await Promise.all([loadFileResults(view.fileResultsSrc), loadFileEditions()]);
-            if (token !== skipRenderToken) return;
-            if (map && fileEditions) {
-              const counts = new Map();
-              for (const files of map.values()) {
-                for (const f of files) {
-                  if (f.status !== "skip" || !f.error) continue;
-                  const ed = fileEditionOf(fileEditions, f.file);
-                  if (!ed || !allowedEditions.has(ed)) continue;
-                  counts.set(f.error, (counts.get(f.error) || 0) + 1);
-                }
-              }
-              entries = [...counts.entries()];
-            }
-          }
-          // Fell back to the report's aggregate counts (standalone ships no
-          // per-file JSONL) — say so rather than claiming an edition scope the
-          // numbers don't have.
-          const editionScoped = entries !== null;
-          if (!entries) entries = Object.entries(data.skip_reasons || {});
-          entries = entries.filter(([reason]) => !isProposalSkipReason(reason)).sort((a, b) => b[1] - a[1]);
-          if (token !== skipRenderToken) return;
-
-          skipSectionContainer.textContent = "";
-          if (entries.length === 0) return;
+        const skipReasons = Object.entries(data.skip_reasons || {})
+          .filter(([reason]) => !isProposalSkipReason(reason))
+          .sort((a, b) => b[1] - a[1]);
+        if (skipReasons.length > 0) {
           skipSectionContainer.appendChild(el("h3", null, "Skipped Tests"));
           skipSectionContainer.appendChild(
             el(
               "div",
               { className: "pct", style: { marginBottom: "0.75rem" } },
-              editionScoped
-                ? "Non-proposal skip reasons in the selected edition range."
-                : allowedEditions
-                  ? "Non-proposal skip reasons in the official scope (no per-test data for this view — not filtered by edition)."
-                  : "Non-proposal skip reasons in the official scope.",
+              "Non-proposal skip reasons in the official scope.",
             ),
           );
           const skipTable = el("table", { className: "cat-table" });
@@ -1873,7 +1271,7 @@
           skipHead.appendChild(skipHR);
           skipTable.appendChild(skipHead);
           const skipBody = el("tbody");
-          for (const [reason, count] of entries) {
+          for (const [reason, count] of skipReasons) {
             const row = el("tr");
             row.appendChild(el("td", null, reason));
             row.appendChild(el("td", { className: "num" }, count.toLocaleString()));
@@ -1882,7 +1280,6 @@
           skipTable.appendChild(skipBody);
           skipSectionContainer.appendChild(skipTable);
         }
-        rerenderSkipReasons();
 
         // --- Search / filter bar ---
         const filterBar = el("div", { className: "filter-bar" });
@@ -1895,34 +1292,25 @@
         filterBar.appendChild(searchInput);
         container.appendChild(filterBar);
 
-        // --- Error Patterns section (between filters and category table) ---
+        // --- Failures by root cause (between filters and category table) ---
         // (#2871) Re-rendered whenever the edition slider moves (#4) or the
-        // differential toggle flips (#5). Differential state is per-view.
-        const errorPatternsContainer = el("div");
-        container.appendChild(errorPatternsContainer);
-        const errorPatternState = { differentialOnly: false };
-        // (#2871 follow-up) Monotonic token: the render is async (it awaits the per-file
-        // JSONL), and the slider fires an edition-change right after the first
-        // render, so two renders could be in flight at once. Both cleared the
-        // container BEFORE awaiting and appended AFTER, which is why the whole
-        // Error Patterns section was rendered twice on page load. A stale
-        // render now bails instead of appending a second copy.
-        let errorPatternToken = 0;
-        function rerenderErrorPatterns() {
-          const token = ++errorPatternToken;
-          renderErrorPatterns(errorPatternsContainer, {
-            view,
+        // differential toggle flips (#5).
+        const rootCauseContainer = el("div");
+        container.appendChild(rootCauseContainer);
+        let differentialOnly = false;
+        function rerenderRootCauses() {
+          rootCauseContainer.textContent = "";
+          renderRootCauses(rootCauseContainer, data.root_cause_map, {
             allowedCategories: computeAllowedCategories(),
             allowedEditions: computeAllowedEditions(),
-            isCurrent: () => token === errorPatternToken,
-            differentialOnly: errorPatternState.differentialOnly,
+            differentialOnly,
             setDifferential: (next) => {
-              errorPatternState.differentialOnly = next;
-              rerenderErrorPatterns();
+              differentialOnly = next;
+              rerenderRootCauses();
             },
           });
         }
-        rerenderErrorPatterns();
+        rerenderRootCauses();
 
         container.appendChild(el("h3", null, "By Category"));
 
@@ -1972,58 +1360,15 @@
             const catPct = pct(cat.pass, compilable);
 
             const row = el("tr");
-            const nameCell = el("td", { className: "cat-name clickable" }, shortName(cat.name));
-            nameCell.addEventListener("click", () => toggleDetail(row, cat.name, null));
-            row.appendChild(nameCell);
-
-            const passCell = el(
-              "td",
-              {
-                className: "num" + (cat.pass ? " clickable" : ""),
-                style: { color: "var(--pass)" },
-              },
-              String(cat.pass),
-            );
-            if (cat.pass)
-              passCell.addEventListener("click", (e) => {
-                e.stopPropagation();
-                toggleDetail(row, cat.name, "pass");
-              });
-            row.appendChild(passCell);
-
-            const failCell = el(
-              "td",
-              {
-                className: "num" + (cat.fail ? " clickable" : ""),
-                style: {
-                  color: cat.fail ? "var(--fail)" : "var(--text-muted)",
-                },
-              },
-              String(cat.fail),
-            );
-            if (cat.fail)
-              failCell.addEventListener("click", (e) => {
-                e.stopPropagation();
-                toggleDetail(row, cat.name, "fail");
-              });
-            row.appendChild(failCell);
-
-            const errCell = el(
-              "td",
-              {
-                className: "num" + (cat.compile_error ? " clickable" : ""),
-                style: {
-                  color: cat.compile_error ? "var(--error)" : "var(--text-muted)",
-                },
-              },
-              String(cat.compile_error),
-            );
-            if (cat.compile_error)
-              errCell.addEventListener("click", (e) => {
-                e.stopPropagation();
-                toggleDetail(row, cat.name, "compile_error");
-              });
-            row.appendChild(errCell);
+            row.appendChild(el("td", { className: "cat-name" }, shortName(cat.name)));
+            for (const [key, color] of [
+              ["pass", "var(--pass)"],
+              ["fail", "var(--fail)"],
+              ["compile_error", "var(--error)"],
+            ]) {
+              const style = { color: cat[key] ? color : "var(--text-muted)" };
+              row.appendChild(el("td", { className: "num", style }, String(cat[key])));
+            }
 
             row.appendChild(el("td", { className: "num", style: { color: "var(--text-muted)" } }, String(cat.skip)));
             row.appendChild(el("td", { className: "num" }, compilable > 0 ? catPct + "%" : "\u2014"));
@@ -2045,27 +1390,6 @@
         const tableScroll = el("div", { className: "table-scroll" });
         tableScroll.appendChild(table);
         container.appendChild(tableScroll);
-      }
-
-      // (#2871) Renders the failure-analysis section. In host mode this is the
-      // per-file "Error Patterns" view (grouped by normalized message); in
-      // standalone mode there is no deployed per-file JSONL, so it renders the
-      // report's curated `root_cause_map` buckets instead. Both honor the
-      // edition slider (#4) and the standalone differential filter (#5).
-      //   opts = { view, allowedCategories: Set|null, differentialOnly, setDifferential }
-      async function renderErrorPatterns(container, opts = {}) {
-        const {
-          view = { mode: "host", fileResultsSrc: RESULTS_JSONL },
-          allowedCategories = null,
-          allowedEditions = null,
-          isCurrent = () => true,
-        } = opts;
-        container.textContent = "";
-        if (view.mode === "standalone") {
-          renderStandaloneRootCauses(container, opts);
-          return;
-        }
-        return renderHostErrorPatterns(container, view.fileResultsSrc, allowedCategories, allowedEditions, isCurrent);
       }
 
       // Buckets in the standalone root_cause_map that are, by construction,
@@ -2091,21 +1415,15 @@
         "extern-class-metadata",
       ]);
 
-      function renderStandaloneRootCauses(container, opts) {
-        const {
-          view,
-          allowedCategories = null,
-          allowedEditions = null,
-          differentialOnly = false,
-          setDifferential,
-        } = opts;
-        const rcMap = view.report.root_cause_map;
+      /** The report's curated failure buckets, honouring the edition slider (#4) and the differential filter (#5). */
+      function renderRootCauses(container, rcMap, options) {
+        const { allowedCategories, allowedEditions, differentialOnly, setDifferential } = options;
         if (!rcMap || !Array.isArray(rcMap.buckets)) {
-          container.appendChild(el("div", { className: "no-data" }, "No standalone root-cause data available."));
+          container.appendChild(el("div", { className: "no-data" }, "No root-cause data available."));
           return;
         }
 
-        container.appendChild(el("h2", null, "Standalone Failure Root Causes"));
+        container.appendChild(el("h2", null, "Failure Root Causes"));
 
         // Differential toggle (#5).
         const toggleWrap = el("div", { className: "filter-toggles", style: { marginBottom: "0.5rem" } });
@@ -2113,7 +1431,7 @@
         const diffCheckbox = el("input", { type: "checkbox" });
         diffCheckbox.checked = differentialOnly;
         if (differentialOnly) diffCheckbox.setAttribute("checked", "checked");
-        diffCheckbox.addEventListener("change", () => setDifferential && setDifferential(diffCheckbox.checked));
+        diffCheckbox.addEventListener("change", () => setDifferential(diffCheckbox.checked));
         diffToggle.appendChild(diffCheckbox);
         diffToggle.appendChild(el("span", null, "Standalone-only (not in JS host)"));
         toggleWrap.appendChild(diffToggle);
@@ -2128,8 +1446,8 @@
           ),
         );
 
-        // Edition filter. The standalone view ships no per-file JSONL, so the
-        // page cannot classify these failures itself — instead each bucket
+        // Edition filter. The page has no per-file results, so it cannot classify
+        // these failures itself — instead each bucket
         // carries a `by_edition` breakdown baked in by build-test262-report.mjs
         // (#2871 follow-up). When it's present, the bucket count is re-scoped
         // to the selected edition range and empty buckets drop out. Older
@@ -2278,422 +1596,23 @@
         return false;
       }
 
-      async function renderHostErrorPatterns(
-        container,
-        fileResultsSrc,
-        allowedCategories,
-        allowedEditions = null,
-        isCurrent = () => true,
-      ) {
-        const loadingEl = el(
-          "div",
-          { style: { color: "var(--text-muted)", padding: "1rem" } },
-          "Loading error patterns...",
-        );
-        container.appendChild(loadingEl);
-        try {
-          // (#2871 follow-up) The per-file edition index is what makes the slider useful
-          // here. Filtering by category is a near no-op — almost every category
-          // holds at least one ES5 test, so "ES5" showed the whole list.
-          const [map, fileEditions] = await Promise.all([
-            loadFileResults(fileResultsSrc),
-            allowedEditions ? loadFileEditions() : Promise.resolve(null),
-          ]);
-          // A newer render (slider moved) owns the container now — bail rather
-          // than appending a duplicate section.
-          if (!isCurrent()) return;
-          loadingEl.remove();
-          if (!map) {
-            container.appendChild(el("div", { className: "no-data" }, "No file-level data for error patterns"));
-            return;
-          }
-
-          // Group errors by normalized message
-          const patterns = new Map(); // message -> { count, files: [{file, error, status}] }
-          for (const [cat, files] of map) {
-            // (#2871 #4) Honor the edition slider. Prefer the precise per-file
-            // edition index; fall back to the coarse per-category filter only
-            // when that artifact isn't deployed yet.
-            if (allowedCategories && !fileEditions && !allowedCategories.has(cat)) continue;
-            for (const f of files) {
-              if (f.status !== "compile_error" && f.status !== "fail") continue;
-              if (allowedEditions && fileEditions) {
-                const ed = fileEditionOf(fileEditions, f.file);
-                if (ed) {
-                  // Classified: drop it when it sits outside the selection.
-                  if (!allowedEditions.has(ed)) continue;
-                } else if (isProposalScopeRecord(f)) {
-                  // Not in the index — which lags the JSONL whenever test262
-                  // gains files — but the record's own scope says proposal, and
-                  // no proposal is part of any published edition. Without this
-                  // the leftovers surfaced in every edition (see the helper).
-                  continue;
-                }
-                // Still unclassified and standard-scope ⇒ can't prove it's out
-                // of range, so keep it rather than blanking a real failure.
-              }
-              const err = f.error || "";
-              if (!err) continue;
-              // Normalize: strip line numbers, file-specific details
-              let key = err
-                .replace(/L\d+:\d+/g, "L*:*")
-                .replace(/#\d+/g, "#*")
-                .replace(/"[^"]{20,}"/g, '"..."')
-                .replace(/\d{3,}/g, "*");
-              // Truncate to first error (before semicolon) for grouping
-              const semi = key.indexOf(";");
-              if (semi > 0) key = key.substring(0, semi).trim();
-              if (key.length > 120) key = key.substring(0, 120) + "...";
-
-              if (!patterns.has(key)) patterns.set(key, { count: 0, status: f.status, files: [] });
-              const p = patterns.get(key);
-              p.count++;
-              if (p.files.length < 50) p.files.push({ file: f.file, error: err });
-            }
-          }
-
-          // Sort by count descending
-          const sorted = [...patterns.entries()].sort((a, b) => b[1].count - a[1].count);
-
-          container.appendChild(el("h2", null, "Error Patterns"));
-          if (sorted.length === 0) {
-            container.appendChild(
-              el("div", { className: "no-data" }, "No fail/compile-error patterns in the selected edition range."),
-            );
-            return;
-          }
-          container.appendChild(
-            el(
-              "div",
-              { className: "subtitle" },
-              sorted.length +
-                " distinct patterns across " +
-                sorted.reduce((a, [, v]) => a + v.count, 0) +
-                " errors" +
-                (allowedEditions && fileEditions ? " · filtered to the selected edition range" : ""),
-            ),
-          );
-
-          const patternList = el("div", {
-            style: { display: "flex", flexDirection: "column", gap: "0.5rem" },
-          });
-
-          // Show top 50 patterns
-          for (const [pattern, data] of sorted.slice(0, 50)) {
-            const card = el("div", {
-              className: "card",
-              style: { cursor: "pointer" },
-            });
-            const headerRow = el("div", {
-              style: {
-                display: "flex",
-                alignItems: "baseline",
-                gap: "0.75rem",
-              },
-            });
-
-            const countBadge = el(
-              "span",
-              {
-                style: {
-                  background: data.status === "compile_error" ? "var(--error)" : "var(--fail)",
-                  color: "var(--bg)",
-                  fontWeight: "700",
-                  fontSize: "0.75rem",
-                  padding: "2px 8px",
-                  borderRadius: "10px",
-                  flexShrink: "0",
-                },
-              },
-              String(data.count),
-            );
-            headerRow.appendChild(countBadge);
-
-            const statusLabel = el(
-              "span",
-              {
-                style: {
-                  color: "var(--text-muted)",
-                  fontSize: "0.625rem",
-                  flexShrink: "0",
-                },
-              },
-              data.status === "compile_error" ? "CE" : "FAIL",
-            );
-            headerRow.appendChild(statusLabel);
-
-            const msgEl = el(
-              "span",
-              {
-                style: {
-                  fontFamily: "'SF Mono', SFMono-Regular, Consolas, monospace",
-                  fontSize: "0.6875rem",
-                  wordBreak: "break-word",
-                },
-              },
-              pattern,
-            );
-            headerRow.appendChild(msgEl);
-
-            card.appendChild(headerRow);
-
-            // Expandable file list (hidden by default)
-            const fileList = el("div", {
-              style: {
-                display: "none",
-                marginTop: "0.5rem",
-                borderTop: "1px solid var(--border)",
-                paddingTop: "0.5rem",
-              },
-            });
-
-            for (const f of data.files) {
-              const fileEntry = el("div", { className: "detail-file" });
-              const fname = (f.file || "").replace("test/", "");
-
-              const fhdr = el("div", { className: "detail-file-header" });
-              const lineMatch = f.error.match(/L(\d+):(\d+)\s/);
-              const lineInfo = lineMatch ? ":" + lineMatch[1] : "";
-              fhdr.appendChild(el("span", { className: "detail-fname" }, fname + lineInfo));
-              fileEntry.appendChild(fhdr);
-
-              // Source context placeholder
-              fileEntry.appendChild(fetchSourceLines(f.file, f.error));
-              fileList.appendChild(fileEntry);
-            }
-            if (data.count > data.files.length) {
-              fileList.appendChild(
-                el(
-                  "div",
-                  {
-                    style: {
-                      color: "var(--text-muted)",
-                      fontSize: "0.625rem",
-                      padding: "4px 0",
-                    },
-                  },
-                  "... and " + (data.count - data.files.length) + " more files",
-                ),
-              );
-            }
-
-            card.appendChild(fileList);
-
-            // Toggle expand on click
-            card.addEventListener("click", () => {
-              const isOpen = fileList.style.display !== "none";
-              fileList.style.display = isOpen ? "none" : "block";
-            });
-
-            patternList.appendChild(card);
-          }
-
-          if (sorted.length > 50) {
-            patternList.appendChild(
-              el(
-                "div",
-                {
-                  style: {
-                    color: "var(--text-muted)",
-                    textAlign: "center",
-                    padding: "0.5rem",
-                  },
-                },
-                "... " + (sorted.length - 50) + " more patterns",
-              ),
-            );
-          }
-
-          container.appendChild(patternList);
-        } catch (e) {
-          loadingEl.textContent = "Error loading patterns: " + e.message;
-        }
-      }
-
-      // Rewrite every summary-shaped node in a standalone report so `pass`
-      // counts only host-free passes (leaky passes → fail). Mutates in place;
-      // the standalone report object is not shared with the host report.
-      function applyStandaloneHostFree(node) {
-        if (Array.isArray(node)) {
-          node.forEach(applyStandaloneHostFree);
-          return;
-        }
-        if (!node || typeof node !== "object") return;
-        if (typeof node.host_free_pass === "number" && typeof node.total === "number") {
-          const hf = node.host_free_pass;
-          const ce = Number(node.ce) || Number(node.compile_error || 0) + Number(node.compile_timeout || 0);
-          const skip = Number(node.skip) || 0;
-          node.pass = hf;
-          node.fail = Math.max(0, node.total - hf - ce - skip);
-        }
-        for (const key of Object.keys(node)) applyStandaloneHostFree(node[key]);
-      }
-
       async function main() {
-        // The overall pass-rate history is fetched by the shared
-        // <t262-conformance-trend> component itself. The per-lane per-edition
-        // history (runs/editions-index.json + its standalone twin, #4362) is no
-        // longer fetched here: it only fed the edition-card sparklines, which
-        // the donut-first card layout dropped.
-        const [conformance, standaloneReport, categoryEditions] = await Promise.all([
-          loadReportWithFallback(),
-          loadJSON(STANDALONE_REPORT_JSON),
-          loadJSON(CATEGORY_EDITIONS_JSON),
+        const [report, categoryEditions] = await Promise.all([
+          loadJSON(REPORT_JSON),
+          loadJSON(CATEGORY_EDITIONS_JSON, "data"),
         ]);
         const app = document.getElementById("app");
         app.textContent = "";
-
-        // Standalone honesty (host-free): a "leaky pass" passed only because the
-        // compiled Wasm still reached for a JS-host import, so it is NOT a true
-        // standalone pass. Count host_free_pass as pass across every
-        // summary-shaped node (overall / official / strict / full / per-scope /
-        // by_category), pushing leaky passes into fail. Keeps the standalone
-        // headline consistent with the honest host-free number (matches the
-        // per-edition slider, which is already generated with --host-free).
-        applyStandaloneHostFree(standaloneReport);
-
-        if (conformance || IR_SELECTED) {
-          // (#2871 #1) Host (JS) vs Standalone (pure Wasm) views. Both share the
-          // same report schema; standalone ships no per-file JSONL, so the
-          // per-test error-pattern list degrades to the root-cause buckets.
-          //
-          // The per-category×edition map is SHARED, not host-only. An edition is
-          // a property of the test file's frontmatter, not of the compile
-          // target, and the category-table filter reads only this map's edition
-          // KEYS (`computeAllowedCategories`), never its host pass/fail counts —
-          // so pointing the standalone view at it cannot leak host numbers.
-          // Passing `null` here used to make `computeAllowedCategories` bail out
-          // and return null, which `applyFilters` reads as "no edition filter":
-          // every standalone category row stayed visible at every slider
-          // position, so selecting ES2026 still listed `built-ins/Temporal`
-          // (4,603 proposal tests). The only standalone categories absent from
-          // the map are `built-ins/Temporal` and `built-ins/AbstractModuleSource`
-          // (both Proposals) plus `built-ins/undefined` and `language/export`
-          // (both Unclassified) — none is a published edition, so hiding them
-          // under a published-edition selection is correct and makes the two
-          // views behave the same way.
-          const hostView = {
-            mode: "host",
-            report: conformance,
-            editionsSrc: HOST_EDITIONS_JSON,
-            categoryEditions: categoryEditions || null,
-            fileResultsSrc: IR_SELECTED ? null : RESULTS_JSONL,
-          };
-          const standaloneView = standaloneReport
-            ? {
-                mode: "standalone",
-                report: standaloneReport,
-                editionsSrc: STANDALONE_EDITIONS_JSON,
-                categoryEditions: categoryEditions || null,
-                fileResultsSrc: null,
-              }
-            : null;
-
-          // Mode switch (only shown when standalone data is available).
-          // ?mode= wins over the remembered choice: an explicit link should
-          // show what it says regardless of what this browser last looked at.
-          // Standalone (pure Wasm, no JS host imports) is the DEFAULT lane on
-          // both surfaces — the honest floor of what the compiler produces on
-          // its own. Host mode is the opt-in, via the switch, `?mode=host`, or
-          // a remembered choice. It still falls back to host when no standalone
-          // report was published.
-          const conformanceHost = el("div");
-          const preferredMode = initialViewState.mode || localStorage.getItem("t262-mode") || "standalone";
-          let activeMode = IR_SELECTED
-            ? preferredMode === "host"
-              ? "host"
-              : "standalone"
-            : standaloneView && preferredMode !== "host"
-              ? "standalone"
-              : "host";
-          const renderActive = () => {
-            const filterInputs = {
-              strict: conformanceHost.querySelector('[data-report-toggle="strict"] input'),
-              legacy: conformanceHost.querySelector('[data-report-toggle="legacy"] input'),
-            };
-            const preservedState = {
-              donut: conformanceHost.querySelector("t262-donut"),
-              editionTimeline: conformanceHost.querySelector("t262-edition-timeline"),
-              historyTrendChart: conformanceHost.querySelector("t262-conformance-trend.summary-history-chart"),
-              strictOnly: filterInputs.strict?.checked,
-              includeLegacy: filterInputs.legacy?.checked,
-            };
-            conformanceHost.textContent = "";
-            const view = IR_SELECTED
-              ? activeMode === "standalone"
-                ? standaloneView
-                : hostView
-              : activeMode === "standalone" && standaloneView
-                ? standaloneView
-                : hostView;
-            // Per render, because the lane switch below re-renders without a reload.
-            irStatusNode.hidden = true;
-            // Both compiler paths are measured on the standalone target only, so
-            // the block steps aside for a CHOSEN host lane — not for the host
-            // fallback of a missing legacy standalone report, where the IR row
-            // is still a measurement and the legacy row says it has none.
-            pathComparison.hidden = activeMode === "host" && !!standaloneView;
-            window.t262ViewState.applyIrStatus("results", activeMode, irStatusNode);
-            if (!IR_SELECTED) {
-              irProvenance.hidden = activeMode !== "host";
-              if (activeMode === "host")
-                irProvenance.textContent = window.t262ViewState.historicalHostLabel(view.report);
-            }
-            if (IR_SELECTED) {
-              window.t262ViewState.write({ mode: activeMode });
-              overviewLink.href = window.t262ViewState.linkTo(`${BASE_PATH || ""}/#goals`, {
-                mode: activeMode,
-                edition: initialViewState.edition,
-              });
-              if (!view?.report) {
-                showIrUnavailable(conformanceHost, activeMode);
-                return;
-              }
-              const filename = activeMode === "host" ? "test262-ir-report.json" : "test262-standalone-ir-report.json";
-              window.t262ViewState.showIrProvenance(
-                irProvenance,
-                window.t262ViewState.irMeasurementLabel(view.report, activeMode) + ` · results/${filename}`,
-                view.editionsSrc,
-              );
-            }
-            renderConformance(view, conformanceHost, preservedState);
-          };
-          if (standaloneView || IR_SELECTED) {
-            const modeSwitch = el("div", { className: "mode-switch" });
-            const mkBtn = (mode, main, sub) => {
-              const b = el(
-                "button",
-                { className: mode === activeMode ? "active" : "" },
-                main,
-                el("span", { className: "mode-sub" }, sub),
-              );
-              b.addEventListener("click", () => {
-                if (activeMode === mode) return;
-                activeMode = mode;
-                localStorage.setItem("t262-mode", mode);
-                window.t262ViewState?.write({ mode });
-                modeSwitch.querySelectorAll("button").forEach((x) => x.classList.remove("active"));
-                b.classList.add("active");
-                renderActive();
-              });
-              return b;
-            };
-            // The JS-host lane was retired on 2026-10-12 (#6979 S7-e). Its
-            // frozen snapshot stays browsable here for per-file history; it is
-            // not a current measurement.
-            modeSwitch.appendChild(mkBtn("host", "JS host (retired)", "frozen 2026-10-12 snapshot"));
-            modeSwitch.appendChild(mkBtn("standalone", "Standalone", "pure Wasm, no JS host"));
-            app.appendChild(modeSwitch);
-          }
-          app.appendChild(conformanceHost);
-          renderActive();
-        } else {
-          app.appendChild(
-            el("div", { className: "no-data" }, "No test262 report found. Run: npx vitest run tests/test262.test.ts"),
-          );
+        const container = el("div");
+        app.appendChild(container);
+        if (!report) {
+          provenance.textContent = "";
+          const text = `${BACKEND.label} is not measured yet. Its results appear here after the first complete run.`;
+          container.appendChild(el("div", { className: "no-data", role: "status" }, text));
+          return;
         }
-
-        // Timestamp is now rendered inside renderConformance
+        t262ViewState.showProvenance(provenance, t262ViewState.measurementLabel(report), EDITIONS_JSON);
+        renderConformance(report, categoryEditions, container);
       }
 
       main();

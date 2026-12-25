@@ -74,6 +74,11 @@ It is built in two steps, so that every step lands with a user:
    Wasm needs structured control flow on output, and the ADR-0018 traversal
    keeps working. This enables loop-invariant code motion, value numbering
    across iterations and bounds-check elimination as ordinary IR passes.
+   Number slots are done
+   ([#9053](../../plan/issues/9053-loop-parameters.md)), also where one `if`
+   changes them ([#9191](../../plan/issues/9191-values-of-branches.md)). An
+   `if` that changes several gives the value of one, the others stay slots. Loop-invariant code
+   motion is done ([#9120](../../plan/issues/9120-hoist-loop-invariants.md)).
 
 The syntax-matching numeric proofs are retired onto the IR analysis once it
 covers them. Two mechanisms for the same proof do not stay.

@@ -7,7 +7,6 @@ import type {
   IrPreparedSourceMap,
 } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrPreparationFailure } from "../../shared/contracts/ir-preparation-failure.js";
-import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrClassShape, IrType, IrTypeRef } from "../core/types.js";
 import type { IrFuncRef, IrGlobalRef } from "../core/value-references.js";
 import type { IrCanonicalPromiseAbi, IrGeneratorAbi } from "../core/async-plan.js";
@@ -54,20 +53,11 @@ export interface PreparedIrProgramProducerInput {
   readonly policy: RuntimeManifestPolicy;
 }
 
-/** (#8402) An intrinsic of the function `unitId` that the physical plan has no provider body for. */
-export interface IntrinsicGap {
-  readonly unitId: IrUnitId;
-  readonly intrinsic: IntrinsicId;
-  readonly detail: string;
-}
-
 export type PreparedIrProgramFailure = IrPreparationFailure & {
   /** Null for a refusal of source text no unit owns (a local `export { x }` in a file without units). */
   readonly unitId: IrUnitId | null;
   readonly location: PreparedIrSourceLocation;
   readonly sourceFile: string;
-  /** (#8402) The physical plan's refusal: every intrinsic it has no provider body for, for the abort-body policy. */
-  readonly intrinsicGaps?: readonly IntrinsicGap[];
 };
 
 /** Backend attachment phase, distinct from the semantic functions and async plans. */
@@ -76,6 +66,9 @@ export interface PreparedIrProgramRuntimeProjection {
   readonly target: RuntimeManifestPolicy["target"];
   readonly prepared: PreparedIrRuntimeManifest;
 }
+
+/** (#8710) Whether the module is a library, or is on top of one. */
+export type LibraryRole = "library" | "on-library";
 
 /**
  * The single source-to-backend handoff. The original terminal inventory is the
@@ -100,6 +93,11 @@ export interface PreparedIrProgram {
   readonly allocations: AllocRegistrySnapshot;
   readonly runtimeSupport?: IrRuntimeSupport;
   readonly sourceMap?: IrPreparedSourceMap;
+  /**
+   * (#8710) The program holds all of the runtime, whatever its own text uses: it is a library other programs start
+   * from, or starts from one. Each plan answers for it from its own closed list.
+   */
+  readonly wholeRuntime?: true;
   readonly runtime: readonly PreparedIrProgramRuntimeProjection[];
   readonly reconciliation: "complete";
   readonly sealed: true;

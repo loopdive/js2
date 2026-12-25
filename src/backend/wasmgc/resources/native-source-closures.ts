@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { IrClosureSignature, IrType } from "../../../ir/core/types.js";
 import type { IrClosureLowering } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import { preparedIrTypeKey } from "../../../ir/program/abi-signatures.js";
+import { signatureKey } from "../../../ir/program/abi-signatures.js";
 import type { NativeSourceClosureRequirements } from "../../../ir/program/native-source-closure-requirements.js";
 import type { NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -90,6 +91,15 @@ function expectedData(input: unknown, roles: readonly string[]): Record<string, 
       fail("hidden or accessor shared carrier role");
   return Object.fromEntries(roles.map((role) => [role, fields[role]!.value]));
 }
+type SignatureBinding = NativeClosureReservations["signatures"][number]["binding"];
+/** What a pack issued for one signature: its wrapper, and the shapes of the closures that extend it. */
+interface IssuedSignature {
+  readonly binding: SignatureBinding | undefined;
+  readonly shapes: {
+    readonly captures: readonly IrType[];
+    readonly shape: NativeSourceClosureTypes["shapes"][number];
+  }[];
+}
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly carriers: NativeSourceClosureCarriers;
@@ -106,6 +116,7 @@ interface Owner {
     readonly key: string;
     readonly name: string;
   }[];
+  readonly signatures: ReadonlyMap<string, IssuedSignature>;
 }
 const owners = new WeakMap<NativeSourceClosureTypes, Owner>();
 function fail(detail: string): never {
@@ -114,11 +125,20 @@ function fail(detail: string): never {
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) fail(detail);
 }
+/** By signature: every closure of a program, and every value of a closure type, asks for its own. */
+function issuedSignatures({ requirements, closures, shapes }: NativeSourceClosureTypes): Owner["signatures"] {
+  const bindings = new Map(closures?.signatures.map(({ id, binding }) => [id, binding]));
+  const byId = new Map(
+    requirements.signatures.map(({ id }): [string, IssuedSignature] => [id, { binding: bindings.get(id), shapes: [] }]),
+  );
+  for (const [index, { signatureId, captures }] of requirements.shapes.entries())
+    byId.get(signatureId)!.shapes.push({ captures, shape: shapes[index]! });
+  return new Map(requirements.signatures.map(({ id, signature }) => [signatureKey(signature), byId.get(id)!]));
+}
 /**
  * The owner of a pack this transaction reserved. Per-use lookups stop here: the pack and its requirements are frozen,
- * and the full `requireNativeSourceClosureTypes` still runs once at the realm, invocation and callables boundaries,
- * where a changed capture layout fails the compile. Re-deriving the whole plan at every use only re-proved this
- * compile's own data, once per closure use.
+ * and `requireNativeSourceClosureTypes` checks the identities once at the realm, invocation and callables boundaries.
+ * With the self-checks it also derives the whole plan again there, where a changed capture layout fails the compile.
  */
 function reservedOwner(tx: PhysicalModuleReservations, pack: NativeSourceClosureTypes): Owner {
   const owner = owners.get(pack);
@@ -302,7 +322,7 @@ export function reserveNativeSourceClosureTypes(
   const captureStruct = (description: (typeof shapeTypes)[number], base: number): TypeReservation => {
     const reserved = structs.get(description.key);
     if (reserved) return reserved;
-    const type = tx.reserveType(description.key, captureStructType(description, base, realmState));
+    const type = tx.reserveType(description.key, captureStructType(description, base, realmState), "program");
     structs.set(description.key, type);
     return type;
   };
@@ -338,6 +358,7 @@ export function reserveNativeSourceClosureTypes(
     builtins,
     realmState,
     shapeTypes: structuredClone(shapeTypes),
+    signatures: issuedSignatures(pack),
   });
   return pack;
 }
@@ -377,6 +398,8 @@ export function requireNativeSourceClosureTypes(
     owner.carriers.strings?.types !== owner.stringTypes
   )
     fail("changed physical carrier identities");
+  // The rest derives the pack again from what its reservation authenticated: a self-check (#7380).
+  if (!preparedValidationEnabled()) return pack;
   authenticateCarriers(tx, owner.carriers, expectedRequirements);
   const fresh = signaturePlan(tx, expectedRequirements, owner.carriers, owner.builtins);
   same(fresh.closurePlan, pack.closurePlan, "changed source signature plan");
@@ -410,17 +433,21 @@ export function requireNativeSourceClosureTypes(
   return pack;
 }
 
+/** The issued wrapper of `signature`. */
+export function nativeSourceClosureSignature(
+  tx: PhysicalModuleReservations,
+  pack: NativeSourceClosureTypes,
+  signature: IrClosureSignature,
+): SignatureBinding | undefined {
+  return reservedOwner(tx, pack).signatures.get(signatureKey(signature))?.binding;
+}
+
 export function resolveNativeSourceClosure(
   tx: PhysicalModuleReservations,
   pack: NativeSourceClosureTypes,
   signature: IrClosureSignature,
 ): IrClosureLowering | null {
-  reservedOwner(tx, pack);
-  const key = preparedIrTypeKey({ kind: "closure", signature });
-  const row = pack.requirements.signatures.find(
-    (row) => preparedIrTypeKey({ kind: "closure", signature: row.signature }) === key,
-  );
-  const binding = row && pack.closures?.signatures.find((entry) => entry.id === row.id)?.binding;
+  const binding = nativeSourceClosureSignature(tx, pack, signature);
   if (!binding) return null;
   return {
     structTypeIdx: binding.type.typeIndex,
@@ -453,17 +480,9 @@ export function resolveNativeSourceClosureShape(
   signature: IrClosureSignature,
   captures: readonly IrType[],
 ): NativeSourceClosureTypes["shapes"][number] | undefined {
-  reservedOwner(tx, pack);
-  const key = preparedIrTypeKey({ kind: "closure", signature });
-  const row = pack.requirements.shapes.find((shape) => {
-    const logical = pack.requirements.signatures.find((entry) => entry.id === shape.signatureId);
-    return (
-      logical &&
-      preparedIrTypeKey({ kind: "closure", signature: logical.signature }) === key &&
-      preparedIrDataMismatch(shape.captures, captures) === undefined
-    );
-  });
-  return row && pack.shapes.find((shape) => shape.id === row.id);
+  return reservedOwner(tx, pack)
+    .signatures.get(signatureKey(signature))
+    ?.shapes.find((row) => preparedIrDataMismatch(row.captures, captures) === undefined)?.shape;
 }
 
 /** (#7354 L0c) The issued cell types of the mutable captures, re-checked as `resolveNativeRefCell` does. */

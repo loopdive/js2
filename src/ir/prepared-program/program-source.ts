@@ -2,7 +2,7 @@
 
 import { type DynamicImports, programDynamicImports } from "../modules/dynamic-imports.js";
 import { prepareSealedProgram, sealedProgramFacts } from "../classes/sealed-program.js";
-import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
+import { ownSources, sourcesOfLibraries } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
@@ -11,6 +11,7 @@ import {
   createsFunctionObjects,
   nativeDynamicLane,
   programDynamicContracts,
+  sharedFunctionOwners,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
 import {
@@ -25,10 +26,10 @@ import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js
 import { dropUnreadSourceTexts } from "../program/function-source-demand.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
-import { irUnitCallableBindingId } from "../callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "../from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "../identity.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { BuildPreference } from "../../shared/contracts/build-preference.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type {
   IrUnitInventory,
@@ -43,14 +44,14 @@ import type {
 import { assertPreparedSourceMap } from "../program/validation.js";
 import { PositionMap } from "../../position-map.js";
 import { buildIrPlanningIdentityContext, type IrPlanningDiagnosticOwner } from "../planning-identity.js";
-import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
+import { buildIrProgramCallableBindingGraph, entryExportedUnits } from "./program-callable-bindings.js";
 import type { IrProgramCallableBindingRecord } from "../program/callable-bindings.js";
 import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { sourcesWithoutCode, startupPrologues, type StartupInventoryOptions } from "./startup-prologues.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
-import { moduleRequests } from "../modules/module-requests.js";
+import { moduleRequests } from "../../shared/module-requests.js";
 import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
@@ -77,6 +78,7 @@ import {
   isFunctionDeclarationValue,
   type FunctionValueGlobal,
 } from "../functions/function-declaration-values.js";
+import { templateHomes } from "../arrays/template-homes.js";
 import { scriptBlockFunctionHomes } from "../functions/annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "../async/promise-delay.js";
 import { prepareNativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -858,6 +860,8 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
+  /** (#9027) `CompileOptions.prefer`. */
+  readonly prefer?: BuildPreference;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1322,30 +1326,9 @@ function sourceInventoryOptions(
       evaluatedClass,
     ),
     evaluatedClass,
-    resolvedDependencies: librariesFirst(input.sourceFiles, [
-      ...(input.inventoryOptions?.resolvedDependencies ?? []),
-      ...dependencies,
-    ]),
+    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...dependencies]),
+    startupSources: sourcesOfLibraries(input.sourceFiles),
   };
-}
-
-/** The unit of the helper that reads the property of a primitive base, which belongs to the entry. */
-const readBaseOrigin = ({ id }: { readonly id: IrUnitId }) =>
-  ({ parentId: id, role: "runtime-support:property-read-base", ordinal: 0 }) as const;
-
-/** The units the program's entry exports, by a re-export's target or by a binding of its own. */
-function entryExportedUnits(
-  { terminalUnits }: IrUnitInventory,
-  callables: readonly IrProgramCallableBindingRecord[],
-  { sourceId, exports }: IrModuleInitPlan,
-): ReadonlySet<IrUnitId> {
-  const bindings = new Set(exports.flatMap(({ targetBindingId }) => targetBindingId ?? []));
-  return new Set([
-    ...callables.flatMap((record) =>
-      record.sourceId === sourceId && record.kind === "export-alias" ? record.targetUnitId : [],
-    ),
-    ...terminalUnits.flatMap(({ id }) => (bindings.has(irUnitCallableBindingId(id)) ? id : [])),
-  ]);
 }
 
 /** (#8855) Prepares the program again without the initializers its facts found to have no work. */
@@ -1358,6 +1341,12 @@ export function prepareIrProgramSources(
     if (result.kind !== "idle-initializers") return result;
     for (const source of result.sources) uninitialized.add(source);
   }
+}
+
+type PreparedGlobal = IrProgramSourcePreparation["globals"][number];
+
+function addGlobals(globalById: Map<string, PreparedGlobal>, added: readonly PreparedGlobal[]): void {
+  for (const global of added) globalById.set(global.binding.globalRef.binding.bindingId, global);
 }
 
 /** The program with an initializer in each source without top-level code but the `uninitialized`, or those idle there. */
@@ -1397,8 +1386,8 @@ function prepareInitializedSources(
   const allocations = new AllocSiteRegistry();
   const functions: IrFunction[] = [];
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
-  const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
-  const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
+  const globalById = new Map<string, PreparedGlobal>();
+  const globalByDeclaration = new Map<ts.Node, IrProgramSourcePreparation["globals"][number]>();
   const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
@@ -1423,17 +1412,16 @@ function prepareInitializedSources(
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
     const own = ownSources(sourceFiles);
     const sealedFacts = nativeDynamicLane(input.policy) ? sealedProgramFacts(own, input) : undefined;
+    const readOrigin =
+      entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const contractOptions = {
       sealedFacts,
       literalCode: code,
       imports,
       numberFormatOwner: entryId,
-      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      ...sharedFunctionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: entryOwner && {
-        unitId: createDerivedIrUnitId(readBaseOrigin(entryOwner)),
-        name: "__property_read_base",
-      },
+      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1458,7 +1446,7 @@ function prepareInitializedSources(
       },
       identity,
     );
-    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
+    const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions, templateSites } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     const undefinedStores = prepareSourceGlobals(
@@ -1497,6 +1485,7 @@ function prepareInitializedSources(
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           prologue: prologues.sources.has(sourceFile),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
+          templateSites: templateSites.filter((site) => site.getSourceFile() === sourceFile),
         }),
       );
     }
@@ -1507,8 +1496,7 @@ function prepareInitializedSources(
       sourceMapProjector && new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
-    const entryPlan = startup.find((plan) => plan.sourceId === entryId)!;
-    const exportedUnits = entryExportedUnits(inventory, callGraph.records, entryPlan);
+    const exportedUnits = entryExportedUnits(inventory, callGraph.records, startup, entryId);
     if (nativeDelay)
       prepareNativePromiseDelaySourcePlans(input.checker, sourceFiles, inventory, identity, delayPlans, diagnostic);
     const nativeFamily = nativeAsyncFamily
@@ -1535,7 +1523,6 @@ function prepareInitializedSources(
       diagnostic,
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
-    const functionValues = values.filter(isFunctionDeclarationValue);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
@@ -1544,8 +1531,8 @@ function prepareInitializedSources(
       dynamicContracts,
       globalByDeclaration,
     );
-    for (const global of blockFunctionHomes?.globals ?? [])
-      globalById.set(global.binding.globalRef.binding.bindingId, global);
+    const templates = templateHomes(templateSites, startup, identity.sourceIdBySourceFile);
+    addGlobals(globalById, [...(blockFunctionHomes?.globals ?? []), ...templates.values()]);
     const storage = { startup, globalById, sourceMapRequest };
     const sealed = sealedFacts && prepareSealedProgram(sealedFacts, identity, storage, dynamicContracts);
     const globals = [...globalById.values()];
@@ -1564,6 +1551,8 @@ function prepareInitializedSources(
       callGraph.uses,
       dynamicContracts,
       diagnostic,
+      startupSources,
+      imports.deferred,
     );
     const units: SourceUnitLowering = {
       input,
@@ -1584,8 +1573,9 @@ function prepareInitializedSources(
       exportedUnits,
       closureInvocations,
       closureCallableParameters,
-      functionValues,
+      functionValues: values.filter(isFunctionDeclarationValue),
       blockFunctionHomes,
+      templateHomes: templates,
       directCalls,
       receiverless: receiverlessFunctions(identity, directCalls, dynamicContracts),
       nativeFamily,
@@ -1618,11 +1608,11 @@ function prepareInitializedSources(
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
     const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && sharedReadBase) {
+    if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
-      const base = { id: sharedReadBase.unitId, sourceId: entryId, terminalOwnerId: entryOwner.id };
-      derivedUnits.push({ ...readBaseOrigin(entryOwner), ...base });
+      const { unitId: id } = sharedReadBase;
+      derivedUnits.push({ ...readOrigin, id, sourceId: entryId, terminalOwnerId: entryOwner.id });
     }
     nativeFamily?.assertCurrent();
     const { sharedFunctionOwner } = dynamicContracts;

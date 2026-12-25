@@ -89,9 +89,17 @@ class IntegerNarrowing {
     }
   };
 
-  /** `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. */
-  private convertWord({ rand, result, site }: IrInstrUnary, word: IrValueId, out: IrInstr[]): void {
+  /**
+   * `i32.trunc_sat_f64_s` of a number with a word: it saturates where the word is a uint32 past int32. (#8934) A truth
+   * value's word is no number, so its conversion stays.
+   */
+  private convertWord(instr: IrInstrUnary, word: IrValueId, out: IrInstr[]): void {
     const { ranges, values } = this;
+    const { rand, result, site } = instr;
+    if (values.isBoolean(word)) {
+      out.push(renameDirectOperands(instr, this.rename));
+      return;
+    }
     if (int32Range(ranges.rangeOf(rand)) || values.divisorOf(rand) !== undefined) {
       this.rename.set(result!, word);
       return;

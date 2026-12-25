@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { INTEGER_BIAS } from "../../../shared/contracts/integer-bias.js";
 import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
-/** Three reusable i64 locals required by the exact Wasm 32-bit coercion. `exponent` holds the biased sum first. */
+/** Three reusable i64 locals required by the exact Wasm 32-bit coercion. */
 export interface WasmInt32CoercionScratch {
   readonly bits: number;
   readonly exponent: number;
@@ -14,21 +13,15 @@ export interface WasmInt32CoercionScratch {
  * Consume one f64 and leave the exact low-32-bit ECMAScript integer pattern.
  *
  * `ToInt32` and `ToUint32` differ only in how this i32 pattern is interpreted
- * afterwards. Nearly every number that gets here is an int32 already, which an
- * addition finds out (`INTEGER_BIAS`). Below 2**63 the truncated value of any other
- * one fits an i64, whose low word is the answer. From there on, where that
- * conversion would saturate, the bits of the IEEE-754 significand are shifted into
- * place; NaN and the infinities have the greatest exponent and give 0.
+ * afterwards. Below 2**31 the truncated value fits an i32, which engines convert to
+ * several times faster than to an i64, and below 2**63 an i64, whose low word is the
+ * answer. From there on the bits of the IEEE-754 significand are shifted into place;
+ * NaN and the infinities have the greatest exponent and give 0.
  */
 export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32CoercionScratch): void {
   if (replaceInt32Producer(out)) return;
   const { bits, exponent, sign } = scratch;
-  const truncated: NeutralInstr[] = [
-    { op: "local.get", index: bits },
-    { op: "f64.reinterpret_i64" },
-    { op: "i64.trunc_sat_f64_s" },
-    { op: "i32.wrap_i64" },
-  ];
+  const number: NeutralInstr[] = [{ op: "local.get", index: bits }, { op: "f64.reinterpret_i64" }];
   // ((significand << (exponent - 52)) ^ sign) - sign, with a sign of 0 or -1
   const shifted: NeutralInstr[] = [
     { op: "local.get", index: bits },
@@ -49,52 +42,30 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     { op: "i64.sub" },
     { op: "i32.wrap_i64" },
   ];
-  const anyNumber: NeutralInstr[] = [
-    { op: "local.get", index: bits },
+  /** The i32 of `below` for a number below 2**power, and that of `others` for any other one. */
+  const choice = (power: bigint, below: NeutralInstr[], others: NeutralInstr[]): NeutralInstr[] => [
+    { op: "local.get", index: exponent },
+    { op: "i64.const", value: 1023n + power },
+    { op: "i64.lt_u" },
+    { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: below, else: others },
+  ];
+  out.push(
+    { op: "i64.reinterpret_f64" },
+    { op: "local.tee", index: bits },
     { op: "i64.const", value: 52n },
     { op: "i64.shr_u" },
     { op: "i64.const", value: 0x7ffn },
     { op: "i64.and" },
-    { op: "local.tee", index: exponent },
-    { op: "i64.const", value: 1023n + 63n },
-    { op: "i64.lt_u" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: truncated,
-      else: [
-        { op: "local.get", index: exponent },
-        { op: "i64.const", value: 1023n + 84n },
-        { op: "i64.lt_u" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "i32" } },
-          then: shifted,
-          else: [{ op: "i32.const", value: 0 }],
-        },
-      ],
-    },
-  ];
-  const biased = exponent;
-  out.push(
-    { op: "i64.reinterpret_f64" },
-    { op: "local.tee", index: bits },
-    { op: "f64.reinterpret_i64" },
-    { op: "f64.const", value: INTEGER_BIAS },
-    { op: "f64.add" },
-    { op: "i64.reinterpret_f64" },
-    { op: "local.tee", index: biased },
-    { op: "i32.wrap_i64" },
-    { op: "f64.convert_i32_s" },
-    { op: "local.get", index: bits },
-    { op: "f64.reinterpret_i64" },
-    { op: "f64.eq" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "local.get", index: biased }, { op: "i32.wrap_i64" }],
-      else: anyNumber,
-    },
+    { op: "local.set", index: exponent },
+    ...choice(
+      31n,
+      [...number, { op: "i32.trunc_f64_s" }],
+      choice(
+        63n,
+        [...number, { op: "i64.trunc_f64_s" }, { op: "i32.wrap_i64" }],
+        choice(84n, shifted, [{ op: "i32.const", value: 0 }]),
+      ),
+    ),
   );
 }
 

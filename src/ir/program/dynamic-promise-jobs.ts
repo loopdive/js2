@@ -41,6 +41,16 @@ const HANDLER_OFFSET = 1;
 /** The name the Calls of the jobs report where the program has no function dispatcher. */
 const CALLER = "Promise job";
 
+/** IsPromise(value) (§27.2.1.6) into `result`: whether the state of `value`, into `state`, is one of a promise. */
+export function isPromise(b: ObjectStaticBuilders, value: IrValueId, state: IrValueId, result: IrValueId): IrInstr[] {
+  const none = b.fresh();
+  return [
+    realmCall("js.object.promise-state", [value], state),
+    numberConst(PROMISE_STATE.none, none),
+    { kind: "binary", op: "f64.ne", lhs: state, rhs: none, result, resultType: BOOLEAN },
+  ];
+}
+
 /** The pair CreateResolvingFunctions (§27.2.1.3) makes for one promise. */
 export interface ResolvingFunctions {
   readonly instrs: IrInstr[];

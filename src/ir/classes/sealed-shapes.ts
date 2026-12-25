@@ -32,7 +32,7 @@ export const F64 = irVal({ kind: "f64" });
 export const I32 = irVal({ kind: "i32" });
 export const BOOLEAN = irVal({ kind: "i32", boolean: true });
 /** A dynamic value inside a struct: the carrier, because a struct's type outlives the legalization. */
-const CARRIER = irVal({ kind: "externref" });
+export const CARRIER = irVal({ kind: "externref" });
 const HEADER: IrClassFieldDescriptor = { name: PROTOTYPE_SLOT, type: CARRIER };
 
 /**

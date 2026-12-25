@@ -78,12 +78,12 @@ function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>):
   );
 }
 
-/** (#8679) Built-ins a source's global object cannot store or (#8213) leave out, or a bare read of one it does not store. */
+/** (#8679) Built-ins a source's global object cannot store, (#8213) leave out or (#9347) pin, or a bare read of one it does not store. */
 const invalidGlobalNames = ({
-  globalNames: { stored, live, unseeded } = { stored: [], live: [], unseeded: [] },
+  globalNames: { stored, live, unseeded, pinned } = { stored: [], live: [], unseeded: [], pinned: [] },
 }: IrModuleInitPlan): boolean =>
-  new Set([...stored, ...unseeded]).size !== stored.length + unseeded.length ||
-  !unseeded.every((name) => GLOBAL_FUNCTION_IDS.has(name)) ||
+  new Set([...stored, ...unseeded, ...pinned]).size !== stored.length + unseeded.length + pinned.length ||
+  ![...unseeded, ...pinned].every((name) => GLOBAL_FUNCTION_IDS.has(name)) ||
   live.some((name) => !stored.includes(name)) ||
   !stored.every((name) => HELD_GLOBALS.has(name));
 

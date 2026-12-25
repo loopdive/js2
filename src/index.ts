@@ -284,6 +284,7 @@ export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/mod
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
 import type { ExportSignature } from "./ir/types.js";
 import type { IrObservedOutcome } from "./ir/outcomes.js";
+import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
 /**
  * The output of a `compile*` call: the compiled Wasm binary plus the artifacts
@@ -454,7 +455,8 @@ export interface CompileError {
   /** Whether the diagnostic is fatal (`"error"`) or advisory (`"warning"`). */
   severity: "error" | "warning";
   /** TS diagnostic code (number), or a compiler-owned string code: `"invalid-module"` /
-   *  `"validation-skipped"` (see {@link CompileOptions.validate}). */
+   *  `"validation-skipped"` (see {@link CompileOptions.validate}), `"host-import-leak"` / `"missing-node-module"` (the
+   *  module imports something, or a part of Node, that only a JavaScript embedder can provide). */
   code?: number | string;
   /**
    * Source file the diagnostic originated in (#1929). Populated from
@@ -486,33 +488,30 @@ export {
   type PropertyReadProfile,
 } from "./backend/wasmgc/program/property-read-profile.js";
 
+import type { PreparedProfileOptions } from "./compiler/ir-program-presentation.js";
+export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
+export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
+export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
+export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
+export type { WasmBranchProfile } from "./emit/branch-hints.js";
+
 /**
  * Options controlling a compile: target backend, string representation,
  * optimization, diagnostics, host/platform surface, and output artifacts.
  * Every field is optional; the defaults produce a browser-oriented WasmGC
  * module.
  */
-export interface CompileOptions {
-  /** Train or consume a profile of guarded own data reads of a Prepared program without WASI. */
-  propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
+export interface CompileOptions extends PreparedProfileOptions {
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
-   * (#4420, #6776) Gate the result on the host WebAssembly engine. Default:
-   * `true` — every compile validates its output.
+   * Validate the emitted binary by default (#4420, #6776). Invalid modules
+   * return `success: false`, an `invalid-module` error with the engine's
+   * diagnostic and the binary for inspection. Hosts without WebAssembly
+   * return a `validation-skipped` warning and preserve compilation success.
    *
-   * If `WebAssembly.validate` rejects the emitted binary, `success` is `false`
-   * and `errors` gains `{ severity: "error", code: "invalid-module", message }`
-   * carrying the engine's own complaint (from `new WebAssembly.Module`). The
-   * binary is still returned so the caller can dump or diff it. Without this,
-   * a type-confused lowering compiled "successfully" and only the engine
-   * noticed, at instantiate time. A host with no `WebAssembly` global cannot
-   * check; the compile then succeeds with a `"validation-skipped"` warning.
-   *
-   * Pass `validate: false` to opt out — validation costs a full engine decode
-   * of the module. Opt out when you measure compile time (benchmarks), when you
-   * validate the bytes yourself with richer reporting (the test262 workers),
-   * or when you deliberately inspect invalid output (WAT dumps, minimizers).
+   * Set `validate: false` to skip the extra decode when benchmarking,
+   * validating separately or inspecting intentionally invalid binaries.
    */
   validate?: boolean;
   /**
@@ -539,6 +538,13 @@ export interface CompileOptions {
    *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
    *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
+  /**
+   * (#8980) Which compiler to use. `false` is the legacy one, anything else the IR path (#9177). What a program needs and
+   * the IR path lacks, such as WIT or the page's `document`, is an error that names it. With `true` only an
+   * option is: the program compiles without what it lacks, with a warning, and that code throws an Error with the
+   * reason when it is reached. See docs/cli.md for what the IR path does not do yet.
+   */
+  ir?: boolean;
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
    *
@@ -918,6 +924,12 @@ export interface CompileOptions {
    *  Set to true for -O3 defaults, or pass a number (1-4) for a specific level. */
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**
+   * (#9027) What to prefer where speed costs size (default: a balance). `"fast"` copies more small functions into their
+   * callers. `"compact"` runs `wasm-opt -Oz` in place of the `optimize` level, and the IR path runs no nest of loops
+   * four iterations at once. Either one turns `optimize` on, unless that is `false`. It never changes a result.
+   */
+  prefer?: BuildPreference;
+  /**
    * Experimental: route a narrow set of functions through the middle-end IR
    * (see `src/ir/`). Defaults to **on** since #1131 (the driver passes
    * `experimentalIR !== false`); pass `false` to force the legacy
@@ -1002,12 +1014,12 @@ export interface CompileOptions {
    */
   deferTopLevelInit?: boolean;
   /**
-   * (#7453) Harness opt-in, like `hostBridge: "always"`: also export
-   * `__exn_render_kind(payload, slot) -> i32`: the thrown payload's `name`
-   * (slot 0) or `constructor.name` (slot 1), written to the buffer
-   * `__exn_render_char` reads, or -1 when that slot has no string answer. The
-   * test262 runner's runtime-negative verdict reads it. Default false →
-   * byte-identical output.
+   * (#7453) Harness opt-in, like `hostBridge: "always"`; always on with
+   * `ir: true` (#9181). Also export `__exn_render_kind(payload, slot) -> i32`:
+   * a text of the thrown payload (its slots: `thrown-value-abi.ts`), written to
+   * the buffer `__exn_render_char` reads, or -1 when that slot has no string
+   * answer. The test262 runner's runtime-negative verdict reads it. Default
+   * false → byte-identical output.
    */
   exceptionKindExport?: boolean;
   /**
@@ -1208,9 +1220,12 @@ import * as path from "path";
 import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
+import { failResult } from "./compiler/output.js";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
+import type { IrPathProgram } from "./ir-option/compile.js";
+import { usesIrPath } from "./ir-option/default-path.js";
 import { compileLinkedProject } from "./package-linker.js";
 import { mergePackageProviders } from "./package-bundler.js";
 import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provider-runtime.js";
@@ -1232,7 +1247,20 @@ import { instantiateLinkedProviders, wireCompiledInstance } from "./linked-provi
  * ```
  */
 export async function compile(source: string, options?: CompileOptions): Promise<CompileResult> {
-  return withImportObject(await compileSource(source, options));
+  const entry = options?.fileName ?? "input.ts";
+  return onChosenPath({ files: { [entry]: source }, entry }, options, () => compileSource(source, options));
+}
+
+/** (#9177) The IR path, or `direct` where the caller chose it. */
+async function onChosenPath(
+  program: IrPathProgram,
+  options: CompileOptions | undefined,
+  direct: () => CompileResult | Promise<CompileResult>,
+): Promise<CompileResult> {
+  if (!usesIrPath(options)) return withImportObject(await direct());
+  // Loaded on demand: the legacy compiler needs nothing of it.
+  const { compileOnIrPath } = await import("./ir-option/compile.js");
+  return withImportObject(await compileOnIrPath(program, options ?? {}));
 }
 
 /**
@@ -1349,7 +1377,7 @@ export async function compileMulti(
   entryFile: string,
   options?: CompileOptions,
 ): Promise<CompileResult> {
-  return withImportObject(await compileMultiSource(files, entryFile, options));
+  return onChosenPath({ files, entry: entryFile }, options, () => compileMultiSource(files, entryFile, options));
 }
 
 /**
@@ -1370,6 +1398,7 @@ export async function compileMulti(
  * ```
  */
 export async function compileFiles(entryPath: string, options?: CompileOptions): Promise<CompileResult> {
+  if (usesIrPath(options)) return compileProject(entryPath, options);
   return withImportObject(await compileFilesSource(entryPath, options));
 }
 
@@ -1388,6 +1417,29 @@ export function compileToObject(source: string, options?: CompileOptions) {
   return compileToObjectSource(source, options);
 }
 
+/** The files of a project, read from disk by following its imports, or the failed result of an import that is wrong. */
+function resolveProject(entryFile: string, requested: CompileOptions | undefined) {
+  const logicalEntry = path.resolve(entryFile);
+
+  // Auto-enable allowJs when entry file is .js/.mjs (#1107)
+  const isJs = /\.[cm]?js$/.test(logicalEntry);
+  const options = isJs && !requested?.allowJs ? { ...requested, allowJs: true } : requested;
+
+  const resolver = new ModuleResolver(path.dirname(logicalEntry), options);
+  const resolvedEntry = resolver.canonicalize(logicalEntry);
+  const rootDir = path.dirname(resolvedEntry);
+  const allFiles = resolveAllImports(resolvedEntry, resolver);
+  const failures = resolver.getDiagnostics();
+  const failed =
+    failures.length > 0 ? withImportObject(failResult(failures.map((failure) => ({ ...failure })))) : undefined;
+  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
+  const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
+  const program = { files, entry: entryKey, resolutions: projectResolutions };
+  return { options, program, failed, allFiles, fileKeys, resolvedEntry, rootDir };
+}
+
+type ResolvedProject = ReturnType<typeof resolveProject>;
+
 /**
  * Compile a TypeScript project from an entry file on disk.
  * Resolves npm package imports and relative imports recursively,
@@ -1397,39 +1449,14 @@ export function compileToObject(source: string, options?: CompileOptions) {
  * @param options - Compile options including resolve and externals settings
  */
 export async function compileProject(entryFile: string, options?: CompileOptions): Promise<CompileResult> {
-  const logicalEntry = path.resolve(entryFile);
-  const logicalRootDir = path.dirname(logicalEntry);
+  const project = resolveProject(entryFile, options);
+  return project.failed ?? onChosenPath(project.program, project.options, () => compileProjectDirectly(project));
+}
 
-  // Auto-enable allowJs when entry file is .js/.mjs (#1107)
-  const isJs = /\.[cm]?js$/.test(logicalEntry);
-  const effectiveOptions = isJs && !options?.allowJs ? { ...options, allowJs: true } : options;
-
-  // Create resolver
-  const resolver = new ModuleResolver(logicalRootDir, effectiveOptions);
-  const resolvedEntry = resolver.canonicalize(logicalEntry);
-  const rootDir = path.dirname(resolvedEntry);
-
-  // Resolve all imports recursively
-  const allFiles = resolveAllImports(resolvedEntry, resolver);
-  const resolutionDiagnostics = resolver.getDiagnostics();
-  if (resolutionDiagnostics.length > 0) {
-    return withImportObject({
-      binary: new Uint8Array(0),
-      wat: "",
-      dts: "",
-      importsHelper: "",
-      success: false,
-      errors: resolutionDiagnostics.map((diagnostic) => ({ ...diagnostic })),
-      stringPool: [],
-      imports: [],
-      hasMain: false,
-      hasTopLevelStatements: false,
-    });
-  }
-
-  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
-  const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-
+/** The direct path's project compile: packages as modules of their own where that works, else one module. */
+async function compileProjectDirectly(project: ResolvedProject): Promise<CompileResult> {
+  const { allFiles, fileKeys, resolvedEntry, rootDir, options } = project;
+  const { files, entry: entryKey, resolutions: projectResolutions } = project.program;
   const linkedAttempt = await compileLinkedProject({
     allFiles,
     fileKeys,
@@ -1437,7 +1464,7 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     resolvedEntry,
     rootDir,
     projectResolutions,
-    options: withIrCompileRoute(effectiveOptions, "compileProject"),
+    options: withIrCompileRoute(options, "compileProject"),
   });
   if (linkedAttempt.kind === "separate") {
     // A strict separate-module attempt can return the consumer's authoritative
@@ -1445,11 +1472,12 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     // instantiate provider artifacts when there is no consumer binary.
     if (!linkedAttempt.result.success) {
       linkedAttempt.result.linkPlan = linkedAttempt.plan;
-      return withImportObject(linkedAttempt.result);
+      return linkedAttempt.result;
     }
-    if (effectiveOptions?.packageLinking === "merge") {
+    if (options?.packageLinking === "merge") {
       const merged = mergePackageProviders(linkedAttempt.result, linkedAttempt.artifacts, {
-        optimize: effectiveOptions.optimize,
+        optimize: options.optimize,
+        prefer: options.prefer,
       });
       if (merged.kind === "merged") {
         linkedAttempt.result.binary = merged.bundle.binary;
@@ -1459,25 +1487,25 @@ export async function compileProject(entryFile: string, options?: CompileOptions
         linkedAttempt.result.stringPool = merged.bundle.manifest.hostMetadata.stringPool;
         linkedAttempt.result.runtimeRecGroupFingerprint = undefined;
         linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mode: "merged" };
-        return withImportObject(linkedAttempt.result);
+        return linkedAttempt.result;
       }
       linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
       linkedAttempt.result.linkPlan = { ...linkedAttempt.plan, mergeFallbackReason: merged.reason };
-      return withImportObject(linkedAttempt.result);
+      return linkedAttempt.result;
     }
     linkedAttempt.result.linkedModules = linkedAttempt.artifacts;
     linkedAttempt.result.linkPlan = linkedAttempt.plan;
-    return withImportObject(linkedAttempt.result);
+    return linkedAttempt.result;
   }
   const bundled = await compileMultiSource(
     files,
     entryKey,
-    withIrCompileRoute(effectiveOptions, "compileProject"),
+    withIrCompileRoute(options, "compileProject"),
     undefined,
     projectResolutions,
   );
   if (linkedAttempt.kind === "fallback") bundled.linkPlan = linkedAttempt.plan;
-  return withImportObject(bundled);
+  return bundled;
 }
 
 /**

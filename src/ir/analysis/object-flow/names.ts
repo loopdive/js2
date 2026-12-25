@@ -6,7 +6,7 @@ import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { ts as api } from "../../../ts-api.js";
 import { isInside } from "../loop-shape.js";
 import { AFTER_THE_FILE, BEFORE_THE_FILE } from "./clock.js";
-import { join, type Known, NONE, open, UNDEFINED } from "./known.js";
+import { From, join, type Known, NONE, open, UNDEFINED } from "./known.js";
 import type { Cell } from "./objects.js";
 import type { ProgramFlow } from "./program-flow.js";
 import { type indexSource, isBinding, isStoredByTopStatement } from "./source-index.js";
@@ -48,8 +48,8 @@ export class Names {
         this.#hidden.set(symbol, BEFORE_THE_FILE);
         this.#start(symbol, open(hidden, declaration));
       } else if (index.isExported(declaration)) {
-        this.#hidden.set(symbol, index.isOnlyExported(declaration) ? AFTER_THE_FILE : BEFORE_THE_FILE);
-        this.export(symbol, declaration);
+        this.#hidden.set(symbol, index.exportedSince);
+        this.#startExported(symbol, declaration);
       }
       const variable = api.isBindingElement(declaration)
         ? api.walkUpBindingElementsAndPatterns(declaration)
@@ -70,15 +70,26 @@ export class Names {
     if (!symbol) return;
     this.#cell(symbol).add(value);
     const since = this.#hidden.get(symbol);
+    if (since !== undefined) this.#give(value, since);
+  }
+
+  /** `export { local }`: other code gets what the name holds. */
+  export(symbol: ts.Symbol | undefined, local: ts.Identifier): void {
+    this.#startExported(symbol, local);
+    this.#give(this.read(symbol, local), this.index.exportedSince);
+  }
+
+  #give(value: Known, since: number): void {
     const { clock, outside } = this.flow;
-    if (since === undefined) return;
     const isExport = this.isCompiled && since === AFTER_THE_FILE;
     clock.at(since, () => (isExport ? outside.export(value) : outside.handOut(value)));
   }
 
   read(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const declaration = symbol?.valueDeclaration;
-    if (!symbol || !declaration) return open("global or imported name", at);
+    // The checker takes a name that holds what `require` gives for an import.
+    if (!symbol || !declaration)
+      return join(symbol ? this.#cell(symbol) : NONE, open("global or imported name", at, From.host));
     const first = this.#vars.get(symbol);
     const isBefore = first !== undefined && this.flow.clock.isBefore(first, at);
     if (isBefore) this.#readBefore.add(symbol);
@@ -121,7 +132,7 @@ export class Names {
   }
 
   /** (#9045) A compiled program exports a variable as a global, in which the host can store. */
-  export(symbol: ts.Symbol | undefined, at: ts.Node): void {
+  #startExported(symbol: ts.Symbol | undefined, at: ts.Node): void {
     const declaration = symbol?.valueDeclaration;
     if (this.isCompiled && declaration && isBinding(declaration)) this.#start(symbol, open("exported variable", at));
   }
@@ -142,6 +153,7 @@ export class Names {
 
   /** The file stores in a global name that it does not declare. */
   writeGlobal(name: string, value: Known): void {
+    this.flow.audit?.change(this.flow.builtIns.globalObject(this.flow.at), name, this.flow.at);
     this.flow.outside.handOut(value);
     this.#globalWrites.add(name);
   }
@@ -152,7 +164,9 @@ export class Names {
    */
   undeclared(symbol: ts.Symbol | undefined, at: ts.Identifier): Known {
     const { flow } = this;
-    if (!this.isCompiled || symbol !== undefined) return open("global or imported name", at);
+    if (!this.isCompiled || symbol !== undefined) {
+      return open("global or imported name", at, at.text === "require" ? From.loader : From.host);
+    }
     return flow.stored(join(flow.outside.anyObject, flow.builtIns.prototype("Object")), at.text, at);
   }
 

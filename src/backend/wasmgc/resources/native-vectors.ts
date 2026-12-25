@@ -33,6 +33,7 @@ import {
   vectorAppendBody,
   vectorFillBody,
   vectorReverseBody,
+  typedVectorBody,
   vectorSliceBody,
 } from "../../../runtime/wasmgc/values/vector-ranges.js";
 
@@ -257,7 +258,7 @@ function reserveNativeVectorHelper(
       { module: "env", name: "__exn", desc: { kind: "tag", typeIdx: tagTypeIndex } },
       "shared exception tag descriptor mismatch",
     );
-  const fn = transaction.reserveFunction(plan.bindingId, plan.name, signature);
+  const fn = transaction.reserveFunction(plan.referenceKey, plan.name, signature, "program");
   const result = Object.freeze({ plan, function: fn });
   helperOwners.set(result, { transaction, types, tag, signature, tagTypeIndex });
   return result;
@@ -300,6 +301,12 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
     case "fill.f64":
     case "fill.externref":
       return vectorFillBody(types);
+    case "new-typed.i8":
+    case "new-typed.i16":
+    case "new-typed.i32":
+    case "new-typed.f32":
+    case "new-typed.f64":
+      return typedVectorBody(types);
     case "reverse.f64":
       return vectorReverseBody(types, { kind: "f64" });
   }

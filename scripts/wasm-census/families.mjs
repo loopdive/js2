@@ -32,7 +32,7 @@ const FAMILIES = [
   ]),
   family("write", "Property write / define helpers", [
     SO +
-      "(set|try-initialize-fresh|try-initialize-fresh-three|try-copy-own-data|try-copy-four-own-data|try-replace-data-pair|descriptors-define)",
+      "(set|try-write-own-data|try-initialize-fresh|try-initialize-fresh-three|try-copy-own-data|try-copy-four-own-data|try-replace-data-pair|descriptors-define)",
     "__ordinary_object_(define_data|data_body|insert|grow|define_accessor|accessor_body|define_attributes)",
     "NR:builtins:(defineData|defineAccessor|defineAttributes|writeOwn|writeOwnStrict|deleteOwn|preventExtensions|setPrototypeOf)",
     "NR:source-objects:helper:toPropertyDescriptor",
@@ -108,7 +108,7 @@ const FAMILIES = [
   family("array", "Array helpers", [
     "NR:array-(create|define|index-key)",
     SO +
-      "(try-array-push-one|try-array-pop|try-array-tail-read|key-list-get|key-list-length|for-in-keys|own-enumerable-names)",
+      "(try-array-push-one|try-array-pop|try-array-tail-read|key-list-(create|get|length|push)|for-in-keys|own-enumerable-names)",
     "NR:builtins:(arrayIndex|keyBefore|ownKeys)",
   ]),
   family("regexp", "RegExp", ["__regex_.*", "__regexp_.*", "__realm_regexp_.*", "__rx_.*"]),

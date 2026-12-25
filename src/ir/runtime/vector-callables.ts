@@ -4,7 +4,12 @@ import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindi
 import { forEachInstrDeep, type IrFunction, type IrValueId, type IrInstr } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { irVecElemSetSymbol, irVecOperationSymbol, type IrVectorOperation } from "../core/vector-runtime.js";
+import {
+  irTypedArrayNewSymbol,
+  irVecElemSetSymbol,
+  irVecOperationSymbol,
+  type IrVectorOperation,
+} from "../core/vector-runtime.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
@@ -16,17 +21,36 @@ import {
 } from "./native-async-callables.js";
 
 /** The element carriers the native backend lays a vector out with, in the order a plan names them. */
-export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref"] as const);
+export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref", "i8", "i16", "i32", "f32"] as const);
 export type VectorCallableElement = (typeof VECTOR_CALLABLE_ELEMENTS)[number];
+export const isVectorCallableElement = (kind: string): kind is VectorCallableElement =>
+  (VECTOR_CALLABLE_ELEMENTS as readonly string[]).includes(kind);
 
 /** The vector helpers by operation and element carrier, not a general vector or allocation catalog. */
-export type VectorCallable = "elem-set.f64" | "elem-set.externref" | "fill.externref" | `${IrVectorOperation}.f64`;
+export type VectorCallable =
+  | "elem-set.f64"
+  | "elem-set.externref"
+  | "fill.externref"
+  | `${IrVectorOperation}.f64`
+  | `new-typed.${TypedArrayStorage}`;
+
+/** (#9091) How the elements of a typed array lie in a vector. */
+export type TypedArrayStorage = Exclude<VectorCallableElement, "externref">;
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const EXTERNREF: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 
 const vectorOf = (elementType: IrType): IrType => Object.freeze({ kind: "vec", elementType, nullable: true });
+
+/** (#9091) The zeros of a typed array with the length. */
+const newTyped = (storage: TypedArrayStorage): IrRuntimeCallableDeclaration =>
+  declaration(
+    `new-typed.${storage}`,
+    irTypedArrayNewSymbol(storage),
+    [I32],
+    [vectorOf(Object.freeze({ kind: "val", val: Object.freeze({ kind: storage }) }))],
+  );
 
 function declaration(
   callable: VectorCallable,
@@ -63,6 +87,11 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
     I32,
     I32,
   ]),
+  "new-typed.i8": newTyped("i8"),
+  "new-typed.i16": newTyped("i16"),
+  "new-typed.i32": newTyped("i32"),
+  "new-typed.f32": newTyped("f32"),
+  "new-typed.f64": newTyped("f64"),
 } satisfies Record<VectorCallable, IrRuntimeCallableDeclaration>);
 
 /** Every helper, in the order a plan names them. */
@@ -76,6 +105,11 @@ export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCall
   "fill.f64": "f64",
   "reverse.f64": "f64",
   "fill.externref": "externref",
+  "new-typed.i8": "i8",
+  "new-typed.i16": "i16",
+  "new-typed.i32": "i32",
+  "new-typed.f32": "f32",
+  "new-typed.f64": "f64",
 });
 
 const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);

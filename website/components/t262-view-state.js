@@ -1,15 +1,15 @@
 /**
- * Shared ?mode= / ?edition= / ?ir URL state for the two conformance surfaces
- * (website/index.html and website/public/benchmarks/report.html).
+ * Shared ?backend= / ?edition= URL state and test262 data access for the two
+ * conformance surfaces (website/index.html and
+ * website/public/benchmarks/report.html).
  *
- * Both pages share the JS-host/standalone lane, ES edition scope and compiler
- * path. The IR view is the default (#7537); `?ir=0` (or `?ir=`) selects the
- * legacy view. Both paths' headline numbers are on the page in either view
- * (components/t262-path-comparison.js); the knob picks the path of the detailed
- * views. Links carry these choices:
+ *   /?backend=linear&edition=ES2015
+ *   /benchmarks/report.html?edition=ES2020
  *
- *   /?mode=standalone&edition=ES2015
- *   /benchmarks/report.html?mode=standalone&edition=ES2020
+ * Every figure comes from the IR compiler path. The visitor chooses the memory
+ * model of the compiled program: WasmGC (the default) or linear memory (#9212).
+ * The older lanes (direct codegen, JS host) are history the trend graph draws
+ * in the background; no view shows them in detail.
  *
  * Loaded as a plain (non-module) script so page inline scripts can call it
  * synchronously; it attaches `window.t262ViewState`.
@@ -21,63 +21,44 @@
  * otherwise leave the slider showing a selection nothing else honours.
  */
 (function attachT262ViewState(global) {
-  const MODE_PARAM = "mode";
-  const EDITION_PARAM = "edition";
-  const IR_PARAM = "ir";
-  const VALID_MODES = new Set(["host", "standalone"]);
-
-  const params = () => {
-    try {
-      return new URLSearchParams(global.location?.search || "");
-    } catch {
-      return new URLSearchParams("");
-    }
+  /** `target` is the test262 target whose measurement a backend shows, `dir` its folder below results/ir/. */
+  const BACKENDS = {
+    wasmgc: { label: "WasmGC", note: "browsers, Node.js", target: "standalone", dir: "" },
+    linear: { label: "Linear memory", note: "any Wasm runtime", target: "linear", dir: "linear/" },
   };
+  /** Not a backend: the artifacts of direct codegen and the JS host, read as they are. */
+  const DIRECT = "direct";
+  // Knobs of earlier versions of the pages, dropped from every URL written.
+  const RETIRED_PARAMS = ["mode", "ir"];
 
-  /**
-   * Reads the URL knobs. Missing/invalid mode and edition come back as null,
-   * never a guess. The JS-host lane was retired without an IR measurement, so
-   * `mode=host` is always the legacy view.
-   */
+  const params = () => new URLSearchParams(global.location?.search || "");
+
+  /** Reads the URL knobs. An unknown backend is the default one; a missing edition is null. */
   const read = () => {
     const search = params();
-    const rawMode = (search.get(MODE_PARAM) || "").trim().toLowerCase();
-    const rawEdition = (search.get(EDITION_PARAM) || "").trim();
-    const mode = VALID_MODES.has(rawMode) ? rawMode : null;
+    const backend = (search.get("backend") || "").trim().toLowerCase();
     return {
-      mode,
-      edition: rawEdition || null,
-      ir: mode !== "host" && (!search.has(IR_PARAM) || search.get(IR_PARAM) === "1"),
+      backend: Object.hasOwn(BACKENDS, backend) ? backend : "wasmgc",
+      edition: (search.get("edition") || "").trim() || null,
     };
   };
 
-  // Defaults (standalone, overall, IR) are dropped so a shared URL only names what differs.
-  const applyKnobs = (search, { mode, edition, ir }) => {
-    if (mode === "host") search.set(MODE_PARAM, "host");
-    else if (mode === "standalone") search.delete(MODE_PARAM);
-
-    if (typeof edition === "string" && edition && edition !== "overall") search.set(EDITION_PARAM, edition);
-    else if (edition === "overall" || edition === null) search.delete(EDITION_PARAM);
-
-    if (ir === true) search.delete(IR_PARAM);
-    else if (ir === false) search.set(IR_PARAM, "0");
+  // Defaults (WasmGC, overall) are dropped so a shared URL only names what differs.
+  const applyKnobs = (search, { backend, edition }) => {
+    if (backend === "wasmgc") search.delete("backend");
+    else search.set("backend", backend);
+    if (edition && edition !== "overall") search.set("edition", edition);
+    else search.delete("edition");
+    for (const name of RETIRED_PARAMS) search.delete(name);
   };
 
   /**
-   * Writes the knobs back with replaceState — the page's own toggles are not
-   * navigation, so they must not stack history entries the Back button then
-   * has to unwind one edition at a time.
-   *
-   * `mode: "standalone"` and `edition: "overall"` are the DEFAULTS on both
-   * pages and are dropped from the URL rather than written out, so the common
-   * case stays a clean link and a shared URL only ever names what differs. The
-   * mode default follows the pages: standalone (pure Wasm) is the lane both
-   * surfaces open on, so `?mode=host` is the explicit opt-in. The IR view is
-   * the default too, so only the legacy view writes `ir=0`.
+   * Writes the edition back with replaceState — the slider is not navigation,
+   * so it must not stack history entries the Back button then has to unwind.
    */
-  const write = (knobs = {}) => {
+  const write = ({ edition }) => {
     const search = params();
-    applyKnobs(search, knobs);
+    applyKnobs(search, { backend: read().backend, edition });
     const query = search.toString();
     const next = `${global.location.pathname}${query ? `?${query}` : ""}${global.location.hash || ""}`;
     try {
@@ -88,43 +69,55 @@
     }
   };
 
-  /**
-   * Builds a link to the OTHER conformance surface carrying this view — both
-   * pages read the same params, so following the link keeps the lane, edition
-   * and compiler path the reader is looking at. Defaults are dropped, same as write().
-   */
-  const linkTo = (href, { mode, edition, ir } = {}) => {
-    const hashIndex = href.indexOf("#");
-    const hash = hashIndex < 0 ? "" : href.slice(hashIndex);
-    const withoutHash = hashIndex < 0 ? href : href.slice(0, hashIndex);
-    const queryIndex = withoutHash.indexOf("?");
-    const pathname = queryIndex < 0 ? withoutHash : withoutHash.slice(0, queryIndex);
-    const search = new URLSearchParams(queryIndex < 0 ? "" : withoutHash.slice(queryIndex + 1));
-    applyKnobs(search, { mode, edition, ir: ir ?? read().ir });
-    const query = search.toString();
-    return `${pathname}${query ? `?${query}` : ""}${hash}`;
+  /** A link to a conformance surface that keeps this view, apart from the knobs given. */
+  const linkTo = (href, knobs = {}) => {
+    const [, pathname, query = "", hash = ""] = /^([^?#]*)(?:\?([^#]*))?(#.*)?$/.exec(href);
+    const search = new URLSearchParams(query);
+    applyKnobs(search, { ...read(), ...knobs });
+    const next = search.toString();
+    return `${pathname}${next ? `?${next}` : ""}${hash}`;
   };
 
-  // IR artifacts never share the historical URLs or their remote fallbacks.
-  // `ir` names the compiler path asked for; every reader defaults to the URL's.
-  const dataUrl = (href, ir = read().ir) => {
-    if (!ir) return href;
+  /**
+   * Fills `node` with the WasmGC / linear memory switch. The choices are links:
+   * each opens a fresh document, so no figure of one backend survives on the
+   * other's page. A click takes the edition selected at that moment along.
+   */
+  const renderBackendSwitch = (node, hash = "") => {
+    const selected = read().backend;
+    const links = Object.entries(BACKENDS).map(([backend, { label, note }]) => {
+      const link = global.document.createElement("a");
+      const target = () => linkTo(`${global.location.pathname}${global.location.search}${hash}`, { backend });
+      link.href = target();
+      link.addEventListener("click", () => (link.href = target()));
+      if (backend === selected) link.setAttribute("aria-current", "true");
+      const sub = global.document.createElement("span");
+      sub.textContent = note;
+      link.append(label, sub);
+      return link;
+    });
+    node.replaceChildren(...links);
+  };
+
+  /** Where a results artifact of `source` (a backend, or "direct") is published. */
+  const dataUrl = (href, source = read().backend) => {
+    if (source === DIRECT) return href;
+    const { dir } = BACKENDS[source];
     const url = new URL(href, global.document?.baseURI || global.location.href);
-    if (url.origin !== global.location.origin) throw new Error("IR data has no historical remote fallback");
-    const basename = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
-    if (basename === "test262-report.json" || basename === "test262-standalone-report.json") {
-      url.pathname = url.pathname.replace(/-report\.json$/, "-ir-report.json");
-    } else if (!url.pathname.includes("/results/ir/")) {
-      if (!url.pathname.includes("/results/")) throw new Error("IR data requires a separate results artifact");
-      url.pathname = url.pathname.replace("/results/", "/results/ir/");
-    }
+    // Measurements never fall back to a historical or remote copy.
+    if (url.origin !== global.location.origin) throw new Error("conformance data has no remote fallback");
+    if (!url.pathname.includes("/results/")) throw new Error("conformance data requires a results artifact");
+    const isReport = url.pathname.endsWith("/results/test262-standalone-report.json");
+    const folder = isReport && !dir ? "/results/" : `/results/ir/${dir}`;
+    url.pathname = url.pathname.replace("/results/", folder);
+    if (isReport) url.pathname = url.pathname.replace(/-report\.json$/, "-ir-report.json");
     return url.href;
   };
 
   const measuredIrData = (data, target) => {
     if (data?.compilerPath !== "ir" || data.requestedCompilerPath !== "ir" || data.measurementState !== "measured")
       return false;
-    if (target && data.mode?.target !== target) return false;
+    if (data.mode?.target !== target) return false;
     const counts = [
       "attemptedCases",
       "completedCases",
@@ -150,61 +143,37 @@
     return data.compilerPathVerified === false && ["unknown", "mixed"].includes(data.executionCompilerPath);
   };
 
-  const readData = (data, field, target, ir = read().ir) => {
-    if (!ir) return data;
-    if (!measuredIrData(data, target))
-      throw new Error("IR data is unmeasured, unavailable or belongs to another runtime");
+  const readData = (data, field, source = read().backend) => {
+    if (source === DIRECT) return data;
+    if (!measuredIrData(data, BACKENDS[source].target))
+      throw new Error("conformance data is unmeasured, unavailable or belongs to another backend");
     if (!field) return data;
-    if (!Object.prototype.hasOwnProperty.call(data, field)) throw new Error("IR data envelope is incomplete");
+    if (!Object.hasOwn(data, field)) throw new Error("conformance data envelope is incomplete");
     return data[field];
   };
 
-  const fetchData = async (href, field, ir = read().ir) => {
-    const response = await global.fetch(dataUrl(href, ir));
+  const fetchData = async (href, field, source = read().backend) => {
+    const response = await global.fetch(dataUrl(href, source));
     if (!response.ok) throw new Error("Conformance data unavailable");
-    const pathname = new URL(href, global.location.href).pathname;
-    // The category and per-file edition maps classify test files by frontmatter,
-    // so one measured lane's copy serves both; every other artifact is one lane's.
-    const target = /test262-(category|file)-editions\.json$/.test(pathname)
-      ? undefined
-      : pathname.includes("standalone")
-        ? "standalone"
-        : "gc";
-    return readData(await response.json(), field, target, ir);
+    return readData(await response.json(), field, source);
   };
 
-  /** Switches the detailed views to one compiler path. */
-  const selectIr = (ir) => {
-    write({ ir });
-    // A fresh document keeps one path's in-flight hydration out of the other's view.
-    global.location.reload();
-  };
-
-  const irMeasurementLabel = (data, mode) => {
-    const target = mode === "standalone" ? "standalone" : "gc";
-    if (!measuredIrData(data, target)) return "IR requested · " + mode + " · unmeasured";
+  /** The full provenance of a backend's report, for the report page. */
+  const measurementLabel = (data) => {
+    const { label, target } = BACKENDS[read().backend];
+    if (!measuredIrData(data, target)) return `${label} · not measured yet`;
     return (
-      "IR requested · " +
-      mode +
-      " · measured " +
-      data.completedCases +
-      " cases / " +
-      data.attemptedCases +
-      " compiler attempts · verified IR executions " +
-      data.verifiedExecutionCases +
-      " · unverified cases " +
-      data.unverifiedExecutionCases +
-      " · source " +
-      (data.baseline_sha || "unknown") +
-      " · " +
-      (data.timestamp || "date unknown")
+      `${label} · measured ${data.completedCases} cases / ${data.attemptedCases} compiler attempts` +
+      ` · verified IR executions ${data.verifiedExecutionCases}` +
+      ` · unverified cases ${data.unverifiedExecutionCases}` +
+      ` · source ${data.baseline_sha || "unknown"} · ${data.timestamp || "date unknown"}`
     );
   };
 
   // #7616: the merge queue's measurement of the current edition at a commit later than the full
   // run's, with its own commit and date. Every figure the page draws, sums or scales stays the full
-  // run's, which irMeasurementLabel names.
-  const irCurrentEditionLabel = (envelope) => {
+  // run's, which measurementLabel names.
+  const currentEditionLabel = (envelope) => {
     const row = envelope.currentEdition;
     if (!row) return "";
     return (
@@ -224,77 +193,27 @@
     );
   };
 
-  /** Sets an IR provenance line, then appends the newer current-edition measurement when one is published. */
-  const showIrProvenance = (node, label, editionsHref) => {
+  /** Sets a provenance line, then appends the newer current-edition measurement when one is published. */
+  const showProvenance = (node, label, editionsHref) => {
     node.textContent = label;
     fetchData(editionsHref)
       .then((envelope) => {
-        if (node.textContent === label) node.textContent = label + irCurrentEditionLabel(envelope);
+        if (node.textContent === label) node.textContent = label + currentEditionLabel(envelope);
       })
       .catch(() => {});
   };
 
-  const historicalHostLabel = (data) =>
-    "Historical JS Host · retired 2026-10-12 · frozen results · source " +
-    (data?.baseline_sha || "unknown") +
-    " · " +
-    (data?.baseline_generated_at || data?.timestamp || "date unknown");
-
-  const irStatus = async (base, mode) => {
-    const filename = mode === "host" ? "test262-ir-status.json" : "test262-standalone-ir-status.json";
-    try {
-      const response = await global.fetch(`${base.replace(/\/$/, "")}/${filename}`);
-      if (!response.ok) return null;
-      const status = await response.json();
-      return status?.schema === "test262-compiler-path-status-v1" &&
-        status.compilerPath === "ir" &&
-        status.state === "unavailable" &&
-        typeof status.reason === "string"
-        ? status.reason
-        : null;
-    } catch {
-      return null;
-    }
-  };
-
-  // The view this document was rendered for. A later write({ mode: "host" })
-  // changes read() but not what the page already loaded.
-  const documentIr = read().ir;
-
-  /**
-   * read() runs before the status file can arrive, so the IR view is chosen
-   * first and an unavailable IR measurement is resolved here: an IR document
-   * reloads as the legacy view (a fresh document, as for the toggle), and a
-   * legacy document shows the reason above its numbers.
-   */
-  const applyIrStatus = async (base, mode, node) => {
-    const reason = await irStatus(base, mode);
-    if (!reason) return;
-    if (documentIr) {
-      // Navigate to the legacy URL itself: a reload after write() would loop
-      // forever if replaceState is unavailable and the URL kept the IR view.
-      const { pathname, search, hash } = global.location;
-      global.location.replace(linkTo(`${pathname}${search}${hash}`, { ir: false }));
-      return;
-    }
-    node.textContent = reason;
-    node.hidden = false;
-  };
-
   global.t262ViewState = {
+    BACKENDS,
+    DIRECT,
     read,
     write,
     linkTo,
+    renderBackendSwitch,
     dataUrl,
-    measuredIrData,
     readData,
     fetchData,
-    selectIr,
-    documentIr,
-    irMeasurementLabel,
-    showIrProvenance,
-    historicalHostLabel,
-    irStatus,
-    applyIrStatus,
+    measurementLabel,
+    showProvenance,
   };
 })(typeof window !== "undefined" ? window : globalThis);

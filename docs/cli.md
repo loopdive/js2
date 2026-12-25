@@ -61,7 +61,7 @@ Also generate a `<name>.wit` interface file alongside the binary. The WIT
 describes the module's exports for use with the WebAssembly Component Model.
 
 ```bash
-js2wasm api.ts --wit
+js2wasm api.ts --no-ir --wit
 ```
 
 ### `--wit-package <p>`
@@ -70,7 +70,7 @@ Package name for the `--wit` output, as `ns:name[@version]`. Implies `--wit`.
 Defaults to `js2wasm:<input-basename>`. `--wit-package=<p>` also works.
 
 ```bash
-js2wasm api.ts --wit-package acme:math@1.0.0
+js2wasm api.ts --no-ir --wit-package acme:math@1.0.0
 ```
 
 ## Optimization flags
@@ -112,6 +112,26 @@ most aggressive. `-O3` is the default level used by bare `-O` and by default.
 js2wasm add.ts -O2
 ```
 
+A higher level is not always faster: on 20 test programs `-O4` made modules about 40%
+larger than `-O3`, and on average they ran slower. To trade size for speed, use `--prefer`.
+
+### `--prefer <fast|compact>`
+
+What to prefer where speed costs size; `--prefer=<p>` also works. Without it the
+build keeps a balance.
+
+| Value | Description |
+|-------|-------------|
+| `fast` | Copies more small functions into their callers. Larger and usually faster. |
+| `compact` | Runs `wasm-opt -Oz` in place of the `-O` level. Smaller and slower. |
+
+The choice never changes what the program computes. With the `compile()` API it is
+`{ prefer: "fast" }`, which also turns `optimize` on unless that is `false`.
+
+```bash
+js2wasm add.ts --prefer compact
+```
+
 ## Target flags
 
 ### `--target <t>`
@@ -131,7 +151,7 @@ them is an error, and so are `--allow-fs` and `--host-accelerator`. Release 0.71
 still has that mode and defaults to `web`, so pass `--target standalone` there.
 
 ```bash
-js2wasm hello.ts --target wasi
+js2wasm hello.ts --no-ir --target wasi
 ```
 
 To **run** the resulting `.wasm` — the exact Wasmtime `-W` proposal flags (and
@@ -148,6 +168,68 @@ Linear-backend allocator (#1856); requires `--target linear`. `bump` (default)
 is an allocate-and-exit arena with the smallest binary. `arena-reset` reclaims
 between primitive-only exported calls; aggregate or global escapes fall back,
 and explicit `__arena_reset` / `__arena_used` exports are kept.
+
+### `--ir`, `--no-ir`
+
+There are two compilers. The **IR path** is the new compiler core and the default.
+The **legacy compiler**, also called the direct path, is the older one. It runs only
+when you ask for it: `--no-ir`, or `compile(source, { ir: false })` from JavaScript,
+also for `compileMulti`, `compileFiles` and `compileProject`.
+
+Where a request needs something the IR path does not support yet, it stops with an
+error that names it, the place in the source and `--no-ir`. That holds for:
+
+- `--target wasi` and the options in the list below;
+- a program that uses the web page (`document`, `window`), timers, `performance` or
+  `process`, unless a `typeof` test guards the use;
+- a `declare function` the program calls, and an import of a module that is not
+  part of the program;
+- an exported function that takes or returns something other than data, such as a
+  callback;
+- a generator function at the top of a module.
+
+With `--ir` (`ir: true`) such a program compiles without what it lacks, with a warning:
+that code throws when it is reached, and that export is left out. An option the IR path
+lacks stays an error.
+
+The IR path gives JavaScript's answer for the everyday programs that the direct path
+is known to get wrong, such as `list.push(...more)`, linked objects, `o[k]++` and
+`JSON.stringify` with `undefined`. Strings, arrays and objects cross the exports
+through `wrapExports`, on `--target standalone` and `--target linear`. The raw
+exports of the instance hold only functions that take and return numbers.
+
+What it does not do yet:
+
+- It refuses some programs, with an error that names the place.
+- Code it cannot compile is a warning. The program still builds, and that code
+  throws an `Error` when it is reached, which `catch` sees: `Not supported by
+  js2: RegExp literal has no provider (main.ts:3:10)`. Some operations, such as
+  `JSON.stringify` of a `Date`, throw without a warning because it depends on the
+  value. A few gaps in the built-in functions still stop the program.
+- An error that leaves a function which takes and returns only numbers, or the
+  top level of the module, reaches JavaScript as a `WebAssembly.Exception`
+  without a message.
+- It lacks `--target wasi`, `--wit`, `--link`, `--utf8-storage` and `.cts`
+  files. `--target linear` has no input or output.
+- It also lacks `--allocator` other than `bump`, `--package-linking`
+  other than `off`, `--host-bridge always`, and in the API `abi: "c"`, the
+  `linear*` options, `safe`, `hardened`, a named `tsconfig` and the script goal.
+- It checks types with fixed settings: of a `tsconfig.json` next to the files only
+  `paths` and `baseUrl` are read, to find imported files.
+- Exported values that are no functions are left out, with a warning.
+- A function whose result you declare as `number` or `boolean`, or that is called
+  without `wrapCompiledExports`, answers a number even where it returns something
+  else: `NaN` for a string.
+- The module is larger and takes longer to compile: about 3 times the size and 2.4
+  times the time on nine playground examples.
+- TypeScript types do not speed it up: a loop over a `Float64Array` took 18 times as
+  long as on the direct path in our test, a recursive number function 4 times. Use
+  `--no-ir` for such code. Code without types tends to be faster than on the direct
+  path.
+- `createIncrementalCompiler`, `compileToObject` and `compileToWat` always use the
+  direct path.
+- `eval` and `new Function` throw, also with a literal text.
+- `Date.now()` and `new Date()` answer 0, as on the direct path without WASI.
 
 ### `--utf8-storage`
 
@@ -214,10 +296,10 @@ float-formatting tables it never called.
 
 ```bash
 # a deployable pure-Wasm binary — the default for this target
-js2wasm hello.ts --target wasi -O3
+js2wasm hello.ts --no-ir --target wasi -O3
 
 # same program, but a JS harness will inspect it afterwards
-js2wasm hello.ts --target wasi -O3 --host-bridge always
+js2wasm hello.ts --no-ir --target wasi -O3 --host-bridge always
 ```
 
 If you instantiate a standalone module **from JavaScript** and read its values,
@@ -246,8 +328,12 @@ Strict host-free check: reject any `env` import that is not on the allowlist
 
 ### `--allow-host-imports`
 
-Debug-only escape hatch that turns the strict host-free check off for a WASI build, for
-temporarily mixing host and WASI imports while migrating a program.
+Write the module although it needs a Node module that no one provides. Without this flag a program
+that uses, for example, `node:crypto` is an error and nothing is written. With it, your own
+JavaScript code has to provide the imports the command lists.
+
+It also turns the strict host-free check off for a WASI build, for temporarily mixing host and
+WASI imports while migrating a program.
 
 ## Define / mode flags
 
@@ -377,13 +463,13 @@ js2wasm add.ts
 Production build, optimized, with WIT interface:
 
 ```bash
-js2wasm src/api.ts -o dist/ -O3 --wit --mode production
+js2wasm src/api.ts -o dist/ -O3 --no-ir --wit --mode production
 ```
 
 WASI command-line tool:
 
 ```bash
-js2wasm tools/hello.ts --target wasi
+js2wasm tools/hello.ts --no-ir --target wasi
 wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y hello.wasm
 ```
 

@@ -5,9 +5,11 @@ here because the published package strips source comments.
 
 ## V8 `src/base/ieee754.cc` (itself adapted from fdlibm)
 
-Used by: `src/stdlib/math/` — the bodies of `Math.exp`, `Math.log`,
-`Math.pow` (which also serves the `**` operator), `Math.atan`, `Math.atan2`,
-`Math.asin`, `Math.acos`, `Math.sin`, `Math.cos` and `Math.tan`. These bodies are
+Used by: `src/stdlib/math/` — the bodies of `Math.exp`, `Math.expm1`,
+`Math.log`, `Math.log1p`, `Math.log2`, `Math.log10`, `Math.pow` (which also
+serves the `**` operator), `Math.cbrt`, `Math.atan`, `Math.atan2`, `Math.asin`,
+`Math.acos`, `Math.sin`, `Math.cos`, `Math.tan`, `Math.sinh`, `Math.cosh`,
+`Math.tanh`, `Math.asinh`, `Math.acosh` and `Math.atanh`. These bodies are
 compiled into every program that calls those members.
 
 `ieee754.cc` carries the following notice:

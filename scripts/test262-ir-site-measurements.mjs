@@ -1,14 +1,16 @@
 // The IR standalone test262 measurements the site publishes (#7551, #7616).
 //
-// test262-sharded.yml's "merge complete IR standalone measurement" job uploads one of two artifacts:
+// test262-sharded.yml's "merge complete IR standalone measurement" job uploads one of three artifacts:
 //   test262-ir-standalone-measurement          the FULL corpus (the daily schedule, a full_run dispatch)
 //   test262-ir-standalone-edition-measurement  the CURRENT edition only (every merge-queue group, and a
 //                                              direct push the queue did not measure)
+//   test262-ir-linear-measurement              the FULL corpus on linear memory (once a day, #9211)
 // Only a measurement of a commit on main's first-parent line counts: a queue group that failed or was
 // cancelled never lands there. The newest full measurement supplies every published file and every
 // edition row, so no figure the pages sum or scale mixes two commits. An edition measurement of a
 // LATER commit is published beside them as the envelope's `currentEdition`, with its own commit and
-// date. The edition history keeps, per kind, the newest measurement of each day.
+// date. The linear measurement is published under ir/linear/, with the file names of the WasmGC lane
+// and its own status. The edition history keeps, per kind, the newest measurement of each day.
 //
 // Usage (deploy-pages.yml, in a full-history checkout of the deployed main commit):
 //   node scripts/test262-ir-site-measurements.mjs
@@ -23,9 +25,16 @@ import { editionBucket } from "./lib/test262-edition-bucket.mjs";
 export const IR_ARTIFACTS = {
   full: "test262-ir-standalone-measurement",
   edition: "test262-ir-standalone-edition-measurement",
+  linear: "test262-ir-linear-measurement",
 };
 const PRODUCER_JOB = "merge complete IR standalone measurement";
 const RESULTS = "benchmarks/results";
+/**
+ * What earlier deploys read from the retained artifacts, by artifact id (#9060). An artifact never
+ * changes, and reading one takes seconds. deploy-pages.yml keeps this file between deploys, under a
+ * key that changes with this script.
+ */
+const KNOWN_MEASUREMENTS = ".ir-measurements-known.json";
 
 /** @param {string[]} args */
 const gitOutput = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -90,46 +99,48 @@ const optional = (fs, path, read = json) => {
   }
 };
 
-/** A full measurement read back and checked against the run that produced it; a string says why not. */
-function readFull({ fs }, directory, execution) {
-  const report = json(fs, `${directory}/test262-standalone-ir-report.json`);
-  if (
-    report.compilerPath !== "ir" ||
-    report.requestedCompilerPath !== "ir" ||
-    report.mode?.target !== "standalone" ||
-    !["measured", "unavailable"].includes(report.measurementState) ||
-    (report.measurementState === "measured" && report.attemptedCases <= 0) ||
-    report.baseline_sha !== execution.head_sha
-  )
-    return "IR artifact does not match its actual source run";
-  const status = json(fs, `${directory}/test262-standalone-ir-status.json`);
-  if (
-    status.compilerPath !== "ir" ||
-    status.requestedCompilerPath !== "ir" ||
-    status.mode?.target !== "standalone" ||
-    status.state !== report.measurementState ||
-    status.baseline_sha !== report.baseline_sha ||
-    (status.state === "unavailable" && (typeof status.reason !== "string" || !status.reason))
-  )
-    return "IR status contradicts its actual requested result";
-  const { categories, ...metadata } = report;
-  const row = { ...metadata, runId: String(execution.id), sourceSha: execution.head_sha };
-  const history =
-    report.measurementState === "measured"
-      ? optional(fs, `${directory}/ir/runs/standalone-editions-index.json`)
-      : undefined;
-  if (
-    history &&
-    (history.compilerPath !== "ir" || history.baseline_sha !== report.baseline_sha || !Array.isArray(history.runs))
-  )
-    return "IR edition history does not match its actual source run";
-  const snapshots = (history?.runs ?? []).map((snapshot) => ({
-    ...snapshot,
-    runId: row.runId,
-    sourceSha: row.sourceSha,
-  }));
-  return { directory, report, status, row, snapshots };
-}
+/** A full measurement of `target` read back and checked against the run that produced it; a string says why not. */
+const readFull =
+  (target) =>
+  ({ fs }, directory, execution) => {
+    const report = json(fs, `${directory}/test262-standalone-ir-report.json`);
+    if (
+      report.compilerPath !== "ir" ||
+      report.requestedCompilerPath !== "ir" ||
+      report.mode?.target !== target ||
+      !["measured", "unavailable"].includes(report.measurementState) ||
+      (report.measurementState === "measured" && report.attemptedCases <= 0) ||
+      report.baseline_sha !== execution.head_sha
+    )
+      return "IR artifact does not match its actual source run";
+    const status = json(fs, `${directory}/test262-standalone-ir-status.json`);
+    if (
+      status.compilerPath !== "ir" ||
+      status.requestedCompilerPath !== "ir" ||
+      status.mode?.target !== target ||
+      status.state !== report.measurementState ||
+      status.baseline_sha !== report.baseline_sha ||
+      (status.state === "unavailable" && (typeof status.reason !== "string" || !status.reason))
+    )
+      return "IR status contradicts its actual requested result";
+    const { categories, ...metadata } = report;
+    const row = { ...metadata, runId: String(execution.id), sourceSha: execution.head_sha };
+    const history =
+      report.measurementState === "measured"
+        ? optional(fs, `${directory}/ir/runs/standalone-editions-index.json`)
+        : undefined;
+    if (
+      history &&
+      (history.compilerPath !== "ir" || history.baseline_sha !== report.baseline_sha || !Array.isArray(history.runs))
+    )
+      return "IR edition history does not match its actual source run";
+    const snapshots = (history?.runs ?? []).map((snapshot) => ({
+      ...snapshot,
+      runId: row.runId,
+      sourceSha: row.sourceSha,
+    }));
+    return { files: { directory, report, status }, summary: { row, snapshots } };
+  };
 
 /**
  * An edition measurement read back and checked against the run that produced it and against the
@@ -165,7 +176,7 @@ function readEdition({ fs, git }, directory, execution, artifact) {
   for (const file of files) counts[editionBucket(records.get(file), true)]++;
   const total = files.length;
   const provenance = { sourceSha: sha, measuredAt: artifact.created_at, runId: String(execution.id) };
-  return {
+  const summary = {
     row: { edition: scope.edition, ...counts, total, pct: Math.round((counts.pass / total) * 100), ...provenance },
     snapshot: {
       timestamp: artifact.created_at,
@@ -176,20 +187,29 @@ function readEdition({ fs, git }, directory, execution, artifact) {
       ...provenance,
     },
   };
+  return { summary };
 }
 
 /**
- * The two artifact kinds. A full measurement that cannot be read or contradicts its source run fails
- * the deploy, as before #7616. An edition one is optional: it is skipped with a warning.
+ * The artifact kinds. A full measurement that cannot be read or contradicts its source run fails
+ * the deploy, as before #7616. An edition or a linear one is skipped with a warning.
  */
 const KINDS = {
   full: {
     name: IR_ARTIFACTS.full,
     admits: () => true,
-    read: readFull,
+    publishesFiles: true,
+    read: readFull("standalone"),
     reject: (_context, reason) => {
       throw new Error(reason);
     },
+  },
+  linear: {
+    name: IR_ARTIFACTS.linear,
+    admits: () => true,
+    publishesFiles: true,
+    read: readFull("linear"),
+    reject: (context, reason) => context.warn(reason),
   },
   edition: {
     name: IR_ARTIFACTS.edition,
@@ -199,9 +219,12 @@ const KINDS = {
   },
 };
 
-/** The newest valid measurement of each day of one kind, newest commit first. */
+/**
+ * The newest valid measurement of each day of one kind, newest commit first. The newest full one of a lane is
+ * always downloaded, because its files are published.
+ */
 function dailyMeasurements(context, kind) {
-  const { api, gh, fs, repository, line } = context;
+  const { api, gh, fs, repository, line, known, seen } = context;
   const artifacts = listAll(api, `repos/${repository}/actions/artifacts?name=${kind.name}`, "artifacts")
     .filter((artifact) => !artifact.expired && line.has(artifact.workflow_run?.head_sha))
     .filter((artifact) => kind.admits(context, artifact.workflow_run.head_sha))
@@ -211,11 +234,19 @@ function dailyMeasurements(context, kind) {
   for (const artifact of artifacts) {
     const day = artifact.created_at?.slice(0, 10) ?? artifact.id;
     if (days.has(day)) continue;
+    const position = line.get(artifact.workflow_run.head_sha);
+    const needsFiles = kind.publishesFiles && measurements.length === 0;
+    const summary = known[artifact.id];
+    if (summary && !needsFiles) {
+      days.add(day);
+      seen[artifact.id] = summary;
+      measurements.push({ ...summary, position });
+      continue;
+    }
     const directory = `.ir-measurement-download/${artifact.id}`;
-    let execution;
     let measurement;
     try {
-      execution = producingRun(api, repository, artifact.workflow_run.id);
+      const execution = producingRun(api, repository, artifact.workflow_run.id);
       if (!execution) continue;
       fs.mkdirSync(directory, { recursive: true });
       gh(["run", "download", String(execution.id), "--repo", repository, "--name", kind.name, "--dir", directory]);
@@ -228,12 +259,13 @@ function dailyMeasurements(context, kind) {
       continue;
     }
     days.add(day);
-    measurements.push({ ...measurement, position: line.get(execution.head_sha) });
+    seen[artifact.id] = measurement.summary;
+    measurements.push({ ...measurement.files, ...measurement.summary, position });
   }
   return measurements;
 }
 
-const unavailableStatus = {
+const unavailableStatus = (target) => ({
   schema: "test262-compiler-path-status-v1",
   compilerPath: "ir",
   requestedCompilerPath: "ir",
@@ -241,9 +273,9 @@ const unavailableStatus = {
   executionCompilerPath: "unknown",
   measurementState: "unavailable",
   state: "unavailable",
-  mode: { target: "standalone" },
-  reason: "No retained completed IR standalone measurement is available.",
-};
+  mode: { target },
+  reason: `No retained completed IR ${target} measurement is available.`,
+});
 
 export function publishIrMeasurements({
   repository,
@@ -253,47 +285,63 @@ export function publishIrMeasurements({
   warn = (message) => console.log(`::warning::${message}`),
 }) {
   const api = (path) => JSON.parse(gh(["api", path]));
-  const context = { api, gh, git, fs, warn, repository, line: mainLine(git) };
+  const known = optional(fs, KNOWN_MEASUREMENTS) ?? {};
+  const seen = {};
+  const context = { api, gh, git, fs, warn, repository, line: mainLine(git), known, seen };
   const full = dailyMeasurements(context, KINDS.full);
   const editions = dailyMeasurements(context, KINDS.edition);
-  const write = (path, data) => fs.writeFileSync(`${RESULTS}/${path}`, JSON.stringify(data));
-  fs.mkdirSync(`${RESULTS}/ir/runs`, { recursive: true });
+  const linear = dailyMeasurements(context, KINDS.linear);
+  // Only what this deploy used: expired artifacts drop out.
+  fs.writeFileSync(KNOWN_MEASUREMENTS, JSON.stringify(seen));
+  publishLane(fs, { target: "standalone", root: RESULTS, ir: `${RESULTS}/ir`, full, editions });
+  const linearRoot = `${RESULTS}/ir/linear`;
+  publishLane(fs, { target: "linear", root: linearRoot, ir: linearRoot, full: linear, editions: [] });
+}
+
+/** Writes one lane: its report and status under `root`, everything else under `ir`. */
+function publishLane(fs, { target, root, ir, full, editions }) {
+  const write = (path, data) => fs.writeFileSync(path, JSON.stringify(data));
+  fs.mkdirSync(`${ir}/runs`, { recursive: true });
   const latest = full[0];
   if (!latest) {
     // Artifact retention is finite: never substitute legacy numbers or a stale IR score.
-    fs.rmSync(`${RESULTS}/test262-standalone-ir-report.json`, { force: true });
-    write("test262-standalone-ir-status.json", unavailableStatus);
+    fs.rmSync(`${root}/test262-standalone-ir-report.json`, { force: true });
+    write(`${root}/test262-standalone-ir-status.json`, unavailableStatus(target));
     return;
   }
-  write("test262-standalone-ir-status.json", latest.status);
+  write(`${root}/test262-standalone-ir-status.json`, latest.status);
   if (latest.report.measurementState !== "measured") {
-    fs.rmSync(`${RESULTS}/test262-standalone-ir-report.json`, { force: true });
+    fs.rmSync(`${root}/test262-standalone-ir-report.json`, { force: true });
     return;
   }
-  const measured = full.filter((measurement) => measurement.report.measurementState === "measured");
-  write("test262-standalone-ir-report.json", latest.report);
-  write("ir/test262-standalone-categories.json", json(fs, `${latest.directory}/ir/test262-standalone-categories.json`));
-  write("ir/runs/standalone-index.json", { ...latest.row, runs: measured.map((measurement) => measurement.row) });
+  const measured = full.filter(({ row }) => row.measurementState === "measured");
+  write(`${root}/test262-standalone-ir-report.json`, latest.report);
+  write(
+    `${ir}/test262-standalone-categories.json`,
+    json(fs, `${latest.directory}/ir/test262-standalone-categories.json`),
+  );
+  write(`${ir}/runs/standalone-index.json`, { ...latest.row, runs: measured.map((measurement) => measurement.row) });
   // Only an edition measurement of a later commit than the full run's is newer news.
   const currentEdition = editions[0]?.position < latest.position ? editions[0].row : undefined;
   for (const [file, field] of [
     ["test262-standalone-editions.json", "editions"],
     ["test262-category-editions.json", "data"],
     ["test262-file-editions.json", "data"],
+    ["feature-examples-standalone.json", "features"],
   ]) {
     const edition = optional(fs, `${latest.directory}/ir/${file}`);
     if (!edition) continue;
     if (
       edition.compilerPath !== "ir" ||
       edition.baseline_sha !== latest.report.baseline_sha ||
-      edition.mode?.target !== "standalone" ||
+      edition.mode?.target !== target ||
       edition[field] === undefined
     )
       throw new Error("IR edition artifact does not match its actual source run");
-    write(`ir/${file}`, field === "editions" && currentEdition ? { ...edition, currentEdition } : edition);
+    write(`${ir}/${file}`, field === "editions" && currentEdition ? { ...edition, currentEdition } : edition);
   }
   const history = [...measured.flatMap((measurement) => measurement.snapshots), ...editions.map((m) => m.snapshot)];
-  if (history.length > 0) write("ir/runs/standalone-editions-index.json", { ...latest.row, runs: history });
+  if (history.length > 0) write(`${ir}/runs/standalone-editions-index.json`, { ...latest.row, runs: history });
 }
 
 const invokedDirectly = process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);

@@ -17,10 +17,10 @@ import {
   realmArrayElements,
   type BigIntElement,
   type TypedArrayElement,
+  MAX_BYTE_LENGTH,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
-  MAX_BYTE_LENGTH,
   allocate,
   byteBufferOf,
   byElement,
@@ -257,20 +257,17 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
 }
 
 /**
- * IsValidIntegerIndex (§10.4.5.14, an i32) of the f64 local `index` (an integer, or -1 for a key past the elements) on
- * the TypedArray carrier `view` pushes: (#8168) none is valid where it is out of bounds.
+ * IsValidIntegerIndex (§10.4.5.14, an i32) of the f64 local `index` (an integer, or -1 for a key past the elements;
+ * never NaN) on the TypedArray carrier `view` pushes: (#8168) none is valid where it is out of bounds. As an unsigned number -1 is past
+ * every array, and so is what an index beyond the i32 range saturates to: the realm's buffers are shorter than 2^30.
  */
 export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] => [
   ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
   get(index),
-  f64(0),
-  { op: "f64.ge" },
-  get(index),
+  { op: "i32.trunc_sat_f64_s" },
   ...elementCount(d, view),
-  { op: "f64.convert_i32_u" },
-  { op: "f64.lt" },
-  { op: "i32.and" },
+  { op: "i32.lt_u" },
   { op: "i32.and" },
 ];
 

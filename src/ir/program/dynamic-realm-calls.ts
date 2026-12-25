@@ -387,6 +387,7 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
  */
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
+export const SUPER_CONSTRUCT_LIST_HELPER = "__ir_super_construct_list";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 /** (#8385) The front end's helper symbol for `Type(value) is Object`, a Boolean (`#x in value`, `private-elements.ts`). */
 export const IS_OBJECT_HELPER = "__ir_is_object";
@@ -494,7 +495,7 @@ type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | Re
 export type RealmTypeErrorContract = "js.object.create-type-error";
 export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
 /** The realm contract that builds a RangeError. */
-const REALM_RANGE_ERROR = "js.object.create-range-error";
+export const REALM_RANGE_ERROR = "js.object.create-range-error";
 
 /**
  * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the

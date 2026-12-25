@@ -10,6 +10,8 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { loadInputs } from "./acorn-corpus.mjs";
+import { acornPreparedOptions, parseSelfExport } from "./acorn-prepared-options.mjs";
+import { loadRuntimeInput, runtimeInputDriver, runtimeInputExports } from "./acorn-runtime-input.mjs";
 import { setupAcorn } from "./setup-acorn.mjs";
 
 const DEFAULT_OUTPUT = fileURLToPath(new URL("../../.tmp/acorn-prepared-standalone-corpus/", import.meta.url));
@@ -31,40 +33,46 @@ function tokenRecords(stream) {
 }
 
 // Keep the AST in Wasm and expose only integer handles and primitive projections.
-// Each case has a no-argument entry because the host cannot construct Acorn's native strings.
+// Entry points consume the string assembled from runtime UTF-16 input.
 function buildDriver(inputs) {
   const self = inputs.find(({ name }) => name === "real/acorn.mjs");
   assert.ok(self, "missing pinned self-parse input");
   const cases = inputs.map(
-    ({ src, opts }, index) =>
-      `export function case${index}(): number { return store(parse(${JSON.stringify(src)}, {ecmaVersion:${opts.ecmaVersion},sourceType:${JSON.stringify(opts.sourceType)}})); }`,
+    ({ opts }, index) =>
+      `export function case${index}(): number { return store(parse(runtimeInputBuffer.source, ${JSON.stringify(opts)})); }`,
   );
   return `
 import {parse} from "./acorn.mjs";
+${runtimeInputDriver}
 ${cases.join("\n")}
-export function parseSelf(): number {
-  var text = ${JSON.stringify(self.src)};
-  var ast = parse(text, ${JSON.stringify(self.opts)});
-  if (ast.type !== "Program" || ast.end !== text.length) return -1;
-  return +ast.body.length;
+// AST handles remain valid until the next parseModule or releaseAstHandles.
+export function parseModule(): number {
+  releaseAstHandles();
+  return store(parse(runtimeInputBuffer.source, ${JSON.stringify(self.opts)}));
 }
-const slots: any = [];
+${parseSelfExport(self.opts)}
+const astBridge: any = { slots: [] };
+export function releaseAstHandles(): number {
+  astBridge.slots = [];
+  return 0;
+}
 function store(value: any): number {
+  var slots = astBridge.slots;
   var index = +slots.length;
   slots[index] = value;
   return index;
 }
 export function fields(handle: number): number {
-  return store(Object.keys(slots[handle]));
+  return store(Object.keys(astBridge.slots[handle]));
 }
 export function item(handle: number, index: number): number {
-  return store(slots[handle][index]);
+  return store(astBridge.slots[handle][index]);
 }
 export function field(handle: number, key: number): number {
-  return store(slots[handle][slots[key]]);
+  return store(astBridge.slots[handle][astBridge.slots[key]]);
 }
 export function kind(handle: number): number {
-  var value = slots[handle];
+  var value = astBridge.slots[handle];
   if (value === null) return 0;
   if (typeof value === "undefined") return 1;
   if (typeof value === "boolean") return 2;
@@ -76,37 +84,51 @@ export function kind(handle: number): number {
   return 7;
 }
 export function booleanValue(handle: number): number {
-  return slots[handle] === true ? 1 : 0;
+  return astBridge.slots[handle] === true ? 1 : 0;
 }
 export function bigintDecimal(handle: number): number {
-  return store(String(slots[handle]));
+  return store(String(astBridge.slots[handle]));
 }
 export function numberValue(handle: number): number {
-  return +slots[handle];
+  return +astBridge.slots[handle];
 }
 export function length(handle: number): number {
-  return +slots[handle].length;
+  return +astBridge.slots[handle].length;
 }
 export function codeUnit(handle: number, index: number): number {
-  return +slots[handle].charCodeAt(index);
+  return +astBridge.slots[handle].charCodeAt(index);
 }
 export function pattern(handle: number): number {
-  return store(slots[handle].source);
+  return store(astBridge.slots[handle].source);
 }
 export function flags(handle: number): number {
-  return store(slots[handle].flags);
+  return store(astBridge.slots[handle].flags);
 }`;
 }
 
-function publicApiDriver() {
+function fullTokenRecords(stream) {
+  const tokens = [];
+  for (;;) {
+    const token = stream.getToken();
+    const label = token.type.label;
+    tokens.push({ label, value: token.value, start: token.start, end: token.end, loc: token.loc });
+    if (label === "eof") return tokens;
+  }
+}
+
+function publicApiDriver(self) {
   return `
 import {parseExpressionAt, tokenizer} from "./acorn.mjs";
 ${tokenRecords.toString()}
+${fullTokenRecords.toString()}
+export function selfTokens(): number {
+  return store(fullTokenRecords(tokenizer(runtimeInputBuffer.source, ${JSON.stringify(self.opts)})));
+}
 export function expressionAtOffset(): number {
-  return store(parseExpressionAt(${JSON.stringify(offsetSource)}, ${offset}, ${JSON.stringify(locationOptions)}));
+  return store(parseExpressionAt(runtimeInputBuffer.source, ${offset}, ${JSON.stringify(locationOptions)}));
 }
 export function tokensWithLocations(): number {
-  return store(tokenRecords(tokenizer(${JSON.stringify(offsetSource)}, ${JSON.stringify(locationOptions)})));
+  return store(tokenRecords(tokenizer(runtimeInputBuffer.source, ${JSON.stringify(locationOptions)})));
 }`;
 }
 
@@ -125,7 +147,7 @@ function findUnsupportedOracleValue(value, bridge, path = "$") {
   }
 }
 
-function checkCase(module, name, entry, oracleResult, sites) {
+function checkCase(module, name, entry, oracleResult, sites, runtimeSource, instance) {
   const stats = { nodes: 0, objects: 0, arrays: 0, fields: 0, regexps: 0 };
   let path = "$";
   let phase = "oracle";
@@ -195,14 +217,19 @@ function checkCase(module, name, entry, oracleResult, sites) {
   try {
     oracle = oracleResult();
     phase = "initialize";
-    // Each corpus input starts with a fresh realm and an empty AST table.
-    bridge = new WebAssembly.Instance(module, {}).exports;
-    bridge.__module_init();
+    // The replacement probe deliberately reuses a realm across inputs.
+    bridge = instance?.exports ?? new WebAssembly.Instance(module, {}).exports;
+    if (!instance) bridge.__module_init();
+    if (runtimeSource !== undefined) {
+      phase = "input";
+      loadRuntimeInput(bridge, runtimeSource);
+    }
     phase = "parse";
     const start = performance.now();
     const actual = bridge[entry]();
     parseMs = performance.now() - start;
     phase = "compare";
+    if (entry === "parseModule") assert.equal(actual, 0, "fresh parseModule handle table");
     compare(actual, oracle, "$");
     return { name, ok: true, parseMs, stats };
   } catch (error) {
@@ -229,16 +256,11 @@ async function compileCorpus(acornSource, driver, output, backend) {
     await import("../../src/test262/test262-prepared-entry.ts");
   console.error("[prepared corpus] compiling pinned Acorn and corpus entry points");
   const started = performance.now();
-  const result = await compileMulti({ "acorn.mjs": acornSource, "driver.ts": driver }, "driver.ts", {
-    backend,
-    target: backend === "linear" ? "linear" : "standalone",
-    deferTopLevelInit: true,
-    optimize: false,
-    sourceMap: false,
-    allowJs: true,
-    skipSemanticDiagnostics: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
+  const result = await compileMulti(
+    { "acorn.mjs": acornSource, "driver.ts": driver },
+    "driver.ts",
+    acornPreparedOptions(backend),
+  );
   const compileMs = performance.now() - started;
   assert.ok(result.success, JSON.stringify(result.errors));
   const emission = requiredPreparedEmission(result);
@@ -278,8 +300,8 @@ async function main() {
   const { entryModulePath, version } = setupAcorn();
   const acorn = readFileSync(entryModulePath);
   const inputs = loadInputs({ entryModulePath, includeAcornSelf: true });
-  const parseDriver = buildDriver(inputs);
-  const driver = parseDriver + publicApiDriver();
+  const self = inputs.find(({ name }) => name === "real/acorn.mjs");
+  const driver = buildDriver(inputs) + publicApiDriver(self);
   const { parse, parseExpressionAt, tokenizer } = await import(pathToFileURL(entryModulePath).href);
   const artifact = values.wasm
     ? {
@@ -311,13 +333,26 @@ async function main() {
   ]) {
     assert.ok(functions.has(name), `missing corpus driver export ${name}`);
   }
+  const runtimeExports = runtimeInputExports.filter(({ name }) => functions.has(name));
+  const runtimeInput = runtimeExports.length === runtimeInputExports.length;
+  assert.ok(runtimeInput || (values.wasm && !runtimeExports.length), "incomplete runtime input ABI");
+  if (runtimeInput)
+    for (const name of ["parseModule", "releaseAstHandles", "selfTokens"])
+      assert.ok(functions.has(name), `missing corpus driver export ${name}`);
   if (!values.wasm) {
     assert.ok(functions.has("bigintDecimal"), "missing corpus driver export bigintDecimal");
     writeFileSync(artifact.filename, artifact.binary);
     writeFileSync(join(output, "abort-sites.json"), JSON.stringify(artifact.sites ?? [], null, 2) + "\n");
   }
   const cases = inputs.map((input, index) => ({
-    ...checkCase(module, input.name, `case${index}`, () => parse(input.src, input.opts), artifact.sites),
+    ...checkCase(
+      module,
+      input.name,
+      `case${index}`,
+      () => parse(input.src, input.opts),
+      artifact.sites,
+      runtimeInput ? input.src : undefined,
+    ),
     opts: input.opts,
     sourceSha256: sha256(input.src),
   }));
@@ -326,15 +361,54 @@ async function main() {
     ["tokenizer", "tokensWithLocations", () => tokenRecords(tokenizer(offsetSource, locationOptions))],
   ];
   // Old replay artifacts predate both API entry points. A new compile, or a partial export set, must run both.
-  const checkPublicApi = !values.wasm || apiEntries.some(([, entry]) => functions.has(entry));
+  const checkPublicApi = runtimeInput || apiEntries.some(([, entry]) => functions.has(entry));
   const publicApiCases = checkPublicApi
-    ? apiEntries.map(([name, entry, oracle]) => checkCase(module, name, entry, oracle, artifact.sites))
+    ? apiEntries.map(([name, entry, oracle]) =>
+        checkCase(module, name, entry, oracle, artifact.sites, runtimeInput ? offsetSource : undefined),
+      )
     : null;
+  let selfTokenCase = null;
+  let selfTokenCount = null;
+  if (functions.has("selfTokens")) {
+    const expected = fullTokenRecords(tokenizer(self.src, self.opts));
+    assert.equal(expected.length, 41890, "pinned Acorn self token count including EOF");
+    selfTokenCount = expected.length;
+    selfTokenCase = checkCase(
+      module,
+      "full Acorn self token sequence",
+      "selfTokens",
+      () => expected,
+      artifact.sites,
+      runtimeInput ? self.src : undefined,
+    );
+    console.log(`[prepared corpus] ${selfTokenCount} self tokens including EOF, exact match ${selfTokenCase.ok}`);
+  }
+  let replacementCases = null;
+  if (runtimeInput) {
+    const instance = new WebAssembly.Instance(module, {});
+    instance.exports.__module_init();
+    const first = 'let text = "😀";';
+    const second = "";
+    replacementCases = [first, second, first].map((src, index) =>
+      checkCase(
+        module,
+        `runtime source replacement ${index + 1}`,
+        "parseModule",
+        () => parse(src, self.opts),
+        artifact.sites,
+        src,
+        instance,
+      ),
+    );
+    instance.exports.releaseAstHandles();
+    assert.equal(instance.exports.kind(0), KINDS.indexOf("undefined"), "released AST handle must not retain its AST");
+  }
   const passed = cases.filter(({ ok }) => ok).length;
   const report = {
     acornVersion: version,
     acornSha256: sha256(acorn),
-    driverSha256: sha256(checkPublicApi ? driver : parseDriver),
+    driverSha256: values.wasm ? null : sha256(driver),
+    inputMode: runtimeInput ? "runtime-utf16" : "embedded-legacy-replay",
     binary: { path: artifact.filename, sha256: sha256(artifact.binary), bytes: artifact.binary.length, imports: 0 },
     mode: values.wasm ? "replay" : "required-prepared-compile",
     compileMs: artifact.compileMs ?? null,
@@ -343,6 +417,9 @@ async function main() {
     total: cases.length,
     cases,
     publicApiCases,
+    selfTokenCase,
+    selfTokenCount,
+    replacementCases,
   };
   const path = join(output, "report.json");
   writeFileSync(path, JSON.stringify(report, null, 2) + "\n");
@@ -354,7 +431,13 @@ async function main() {
   } else {
     console.log("[prepared corpus] historical replay artifact has no public API location checks");
   }
-  const failures = [...cases, ...(publicApiCases ?? [])].filter(({ ok }) => !ok);
+  if (!runtimeInput) console.log("[prepared corpus] historical replay uses embedded input");
+  const failures = [
+    ...cases,
+    ...(publicApiCases ?? []),
+    ...(replacementCases ?? []),
+    ...(selfTokenCase ? [selfTokenCase] : []),
+  ].filter(({ ok }) => !ok);
   for (const result of failures) {
     const unsupported = result.oracleUnsupportedValue;
     console.error(`${result.name} [${result.phase}] ${result.error}`);

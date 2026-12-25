@@ -32,9 +32,9 @@ import { isTypedArrayFamily, realmConstructorId } from "../program/builtin-proto
 import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
+import { lazyCallsInSight } from "../functions/calls-in-sight.js";
 import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
@@ -54,7 +54,7 @@ import {
   type IrModuleBindingResolverOptions,
   type IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { answersRealmNumber, realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
+import { answersRealmNumber, realmConstantRead, type RealmGlobals, realmMathPlan } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { memberIsRealms, prototypesArePristine } from "../realm/pristine-prototypes.js";
 import { typedNumbers } from "./proven-numbers.js";
@@ -237,7 +237,6 @@ function provenanceWith(
     return homes.get(declaration);
   };
 
-  const asksProgram = (question: Question): boolean => question === "may-carry" || holdsBigInts;
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
@@ -335,8 +334,8 @@ function provenanceWith(
     const node = skipOuterExpressions(expression);
     // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
-    if (numberVectors.isVector(node) || numberVectors.readsNumber(node) || numberVectors.readsBoolean(node))
-      return false;
+    const known = numberVectors.isDynamic(node);
+    if (known !== undefined) return known;
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
@@ -344,9 +343,8 @@ function provenanceWith(
     // Asked before the node's type: the checker types a nested operator by typing everything below it again.
     if (yieldsOperandOrSum(node)) return walk(node.left, question) || walk(node.right, question);
     if (ts.isBinaryExpression(node)) return operatorCarries(node);
-    if (typedDynamic(node)) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
-    if (ts.isOptionalChain(node)) return true;
+    if (typedDynamic(node) || ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (answersNumber(node)) return false;
@@ -354,12 +352,12 @@ function provenanceWith(
     if (ts.isPostfixUnaryExpression(node)) return mayBeBigInt(node.operand);
     const result = ts.isCallExpression(node) ? resultCarries(node) : undefined;
     if (result !== undefined) return result;
-    // (#8492) An object literal is the dynamic value.
+    // (#8492) An object literal is the dynamic value, and (#9109) `this` is.
     if (question === "in-function")
       return (
         ts.isObjectLiteralExpression(node) ||
         isRealmValue(node) ||
-        isAmbientThis(node) ||
+        node.kind === ts.SyntaxKind.ThisKeyword ||
         dispatcherResult(node) ||
         ((ts.isCallExpression(node) || isMember(node)) && mayBeBigInt(node))
       );
@@ -404,8 +402,10 @@ function provenanceWith(
             solved,
             carries: (expression) => valueCarries(expression, "may-carry"),
             otherWrites,
+            calls: lazyCallsInSight(checker, sourceFiles, entrySource),
             isHoisted: (declaration) => isHoistedVar(declaration, checker),
             isPristineGlobal: pristine,
+            convertsArguments: (call) => realmMathPlan(call, foldsBuiltinMember) !== undefined,
           }
         : undefined,
     );
@@ -420,7 +420,6 @@ function provenanceWith(
     parameterIsDynamic,
     isTypedGlobal: (declaration) =>
       isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && !mayCarry(declaration),
-    isPristineGlobal: pristine,
   });
   const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
     isLocal(declaration) && locals.widened(declaration);

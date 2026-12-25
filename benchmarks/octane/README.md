@@ -14,8 +14,8 @@ pnpm run benchmark:octane -- --only richards --tamper   # self-test: must report
 ```
 
 Output: `benchmarks/results/octane-latest.json` + `octane-<timestamp>.json`
-(both gitignored; committing a snapshot is a later slice's decision). No CI is
-wired to this harness.
+(both gitignored; committing a snapshot is a later slice's decision). CI does
+not run this harness; the merge queue's speed guard (`benchmarks/speed-guard/`, #9322) builds on its driver.
 
 ## What is fetched, and why nothing is vendored
 
@@ -34,9 +34,12 @@ code-load, typescript, pdfjs, mandreel, gbemu — see `manifest.json` `excluded`
 
 `driver.mjs` builds ONE source per bench that every lane consumes:
 declared-global shims (`var alert, print, performance`, plus `setupEngine` for
-crypto) + `base.js` + the bench file, verbatim + an epilogue exporting
-`octane_run(reps)` (lazy Setup once, then `reps` runs of every benchmark in the
+crypto and `Mandreel_timeouts` for mandreel) + `base.js` + the bench file,
+verbatim + an epilogue exporting `octane_run(reps)` (lazy Setup once, then `reps` runs of every benchmark in the
 suite) and `octane_teardown()`. No benchmark body is edited.
+One thing is left out: a top-level function that a later one of the same name
+replaces (mandreel has 12). The last one counts in a script, but the driver is
+a module, where the second one is a SyntaxError.
 
 `run.mjs` spawns **one child process per (bench, lane)** with two wall-clock
 budgets: `--timeout` (compile + instantiate, default 900 s — box2d's standalone

@@ -3,17 +3,23 @@
 // (#8381) Lowering of one function body: control flow, variables and calls. The walk keeps the declared type of every
 // operand, because the same object operation becomes different code for a `JSValue` and for an address.
 
-import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
+import {
+  type BlockType,
+  type Instr,
+  type LocalDef,
+  SOURCE_POS,
+  type TryTableCatch,
+  type ValType,
+} from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
-import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import type { AllocatingCode } from "./allocating-code.js";
-import { isNeverNull } from "./declared-types.js";
+import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set, when } from "./emit.js";
 import { liveAtLoops } from "./live-variables.js";
-import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
-import type { PassLocals } from "./memory-regions.js";
+import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
+import type { PassVariables } from "./memory-regions.js";
 import {
   type CoreKind,
   type FunctionLocals,
@@ -27,6 +33,7 @@ import { canonicalNan, hostNumber } from "./value-code.js";
 export interface LoweredGlobal {
   readonly type: ValType;
   readonly mutable: boolean;
+  readonly known?: Known;
   /** Reads the global; an immutable one is its value. */
   readonly read: Instr;
   readonly index: number;
@@ -56,7 +63,7 @@ interface Label {
   /** The facts of every branch to it. */
   readonly states: State[];
   /** (#8531) For a loop whose passes give back what they allocate. */
-  readonly region?: PassLocals;
+  readonly region?: PassVariables;
 }
 export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
   /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
@@ -69,7 +76,7 @@ export function lowerFunction(module: FunctionModule, fn: NeutralBody): { locals
 class FunctionLowering implements FunctionLocals {
   readonly #module: FunctionModule;
   readonly #fn: NeutralBody;
-  /** The declared type of every parameter and local. */
+  /** The declared type of every parameter and local. A local starts as null: that it no longer is, only a fact says. */
   readonly #locals: ValType[];
   readonly #scratches = new Map<string, number>();
   readonly facts = new LocalFacts();
@@ -79,11 +86,9 @@ class FunctionLowering implements FunctionLocals {
   #live: ReturnType<typeof liveAtLoops> | undefined;
 
   constructor(module: FunctionModule, fn: NeutralBody) {
-    if (fn.locals.some(({ type }) => isNeverNull(type)))
-      throw new Error("linear backend: a variable starts as null, which its type excludes");
     this.#module = module;
     this.#fn = fn;
-    this.#locals = [...fn.signature.params, ...fn.locals.map((local) => local.type)];
+    this.#locals = [...fn.signature.params, ...fn.locals.map((local) => withNull(local.type))];
     this.#labels = [{ types: fn.signature.results, states: [] }];
     this.#objects = new ObjectLowering(module, this);
   }
@@ -103,10 +108,13 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
-    // A variable starts as null, and the null `JSValue` is not zero.
-    const nulls = locals.flatMap(({ type }, index) =>
-      types.isValue(type) ? [i64(JS_NULL), set(parameters + index)] : [],
-    );
+    // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
+    const nulls =
+      types.encoding.nil === 0n
+        ? []
+        : locals.flatMap(({ type }, index) =>
+            types.isValue(type) ? [i64(types.encoding.nil), set(parameters + index)] : [],
+          );
     const numbers = signature.params.flatMap(({ kind }, index) =>
       exported && kind === "f64" ? hostNumber(index) : [],
     );
@@ -133,6 +141,7 @@ class FunctionLowering implements FunctionLocals {
 
   /** Whether control goes on behind the instruction. */
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
+    stack.position = instr[SOURCE_POS] ?? stack.position;
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
     else if (instr.op === "function.call")
@@ -177,7 +186,7 @@ class FunctionLowering implements FunctionLocals {
     loop: Loop<NeutralInstr>,
     blockType: BlockType,
     results: readonly ValType[],
-    region?: PassLocals,
+    region?: PassVariables,
     head: Instr[] = [],
   ): Instr {
     const body = this.#labelled(loop.body, results, { types: [], states: [], region });
@@ -186,7 +195,7 @@ class FunctionLowering implements FunctionLocals {
   /** (#8531) Each pass gives back what it allocated. */
   #region(loop: Loop<NeutralInstr>, blockType: BlockType, results: readonly ValType[]): Instr[] {
     const { regions, types } = this.#module;
-    const region = { region: this.fresh("i32"), mark: this.fresh("i32") };
+    const region = regions.passVariables(() => this.fresh("i32"));
     const references = this.#locals.flatMap((type, local) => (types.isReference(type) ? [local] : []));
     this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
     const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));
@@ -229,9 +238,15 @@ class FunctionLowering implements FunctionLocals {
 
   /** The two instructions that can yield any NaN yield one that no `JSValue` is. */
   #numeric(instr: PlainInstr): Instr[] {
-    if (instr.op === "f64.reinterpret_i64") return [...canonicalNan(this.scratch("i64")), instr];
+    if (instr.op === "f64.reinterpret_i64")
+      return [...canonicalNan(this.#module.types.encoding, this.scratch("i64")), instr];
     if (instr.op !== "f64.promote_f32") return [instr];
-    return [instr, op("i64.reinterpret_f64"), ...canonicalNan(this.scratch("i64")), op("f64.reinterpret_i64")];
+    return [
+      instr,
+      op("i64.reinterpret_f64"),
+      ...canonicalNan(this.#module.types.encoding, this.scratch("i64")),
+      op("f64.reinterpret_i64"),
+    ];
   }
 
   #plain(instr: PlainInstr, stack: OperandStack): boolean {
@@ -264,9 +279,9 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.get": {
-        const { read, type } = this.#module.global(instr.index);
+        const { read, type, known } = this.#module.global(instr.index);
         stack.emit([read]);
-        stack.push(type);
+        stack.push(type, { known });
         return true;
       }
       case "global.set": {
@@ -345,6 +360,19 @@ class FunctionLowering implements FunctionLocals {
         const left = types.length ? [] : this.#leave(instr.depth);
         stack.emit(left.length ? [when([...left, { op: "br", depth: instr.depth + 1 }])] : [instr]);
         return true;
+      }
+      case "br_on_non_null": {
+        // The branch takes the reference along; behind it nothing is left of the null.
+        const held = this.#locals.push(withNull(this.#label(instr.depth).types.at(-1)!)) - 1;
+        const steps: NeutralInstr[] = [
+          { op: "local.tee", index: held },
+          { op: "local.get", index: held },
+          { op: "object.is_null" },
+          { op: "i32.eqz" },
+          { op: "br_if", depth: instr.depth },
+          { op: "drop" },
+        ];
+        return steps.every((step) => this.#instruction(step, stack));
       }
       case "br":
         this.#popAll(stack, this.#label(instr.depth).types);

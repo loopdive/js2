@@ -49,6 +49,14 @@ export const RE_LINE_TERMINATOR_ESCAPES: readonly (readonly [unit: number, seque
   [0x2029, "\\u2029"],
 ];
 
+/** §22.2.2.6 IsWordChar without the additions of `u` and `i` together, as ranges of code units: `\w` and `\b`. */
+export const RE_WORD_RANGES = [
+  [0x30, 0x39],
+  [0x41, 0x5a],
+  [0x5f, 0x5f],
+  [0x61, 0x7a],
+] as const;
+
 /** Maximum number of words in one native WasmGC constant array chunk. */
 export const REGEXP_I32_ARRAY_CHUNK = 8192;
 
@@ -63,6 +71,10 @@ export interface NativeRegExpLiteralProgram {
   readonly prog: readonly number[];
   readonly classTable: readonly number[];
 }
+
+/** (#8640) What tells one literal from another in the key of a resource that is made for it. */
+export const literalPattern = ({ originalSource, source, flags }: NativeRegExpLiteralProgram) =>
+  [originalSource ?? source, flags] as const;
 
 export interface CompiledRegExpLiteralTable {
   readonly kind: "compiled";
@@ -137,6 +149,26 @@ export enum ReOp {
   CPCLASS = 15,
 }
 
+/**
+ * (#2723) The opcodes the linear matcher executes (`src/codegen/regex/linear.ts` says why the others stay out). A
+ * program of these alone is linear-safe: a search of it that exhausts its step budget finishes there.
+ */
+export const LINEAR_SAFE_OPS: readonly ReOp[] = [
+  ReOp.CHAR,
+  ReOp.CHARI,
+  ReOp.ANY,
+  ReOp.CLASS,
+  ReOp.CPCLASS,
+  ReOp.SPLIT,
+  ReOp.JMP,
+  ReOp.SAVE,
+  ReOp.CLEAR,
+  ReOp.BOL,
+  ReOp.EOL,
+  ReOp.WBOUND,
+  ReOp.MATCH,
+];
+
 /** Slots per instruction in the flat program array. */
 export const INSTR_WIDTH = 3;
 
@@ -151,6 +183,8 @@ export const INSTR_WIDTH = 3;
 export const REGEX_ANCHORED_LITERAL_ALTS_MARKER = -0x40000000;
 /** Indexed sibling with a (start, length, hash) record for each alternative. */
 export const REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER = -0x3fffffff;
+/** (#8988) `[marker, number]`: the program is the Wasm function of the literal with this number (`regexp-direct/`). */
+export const REGEX_DIRECT_MARKER = -0x3ffffffe;
 
 /** Base step budget of one search, the same in the reference VM and the Wasm VM. */
 export const REGEX_STEP_CAP = 1_000_000;

@@ -302,6 +302,7 @@ export async function buildHarnessProvider(options: BuildHarnessProviderOptions)
 
   const result = await compileProject(entryPath, {
     ...options.compileOptions,
+    ir: false, // (#9177) A linked provider: only the legacy compiler has those.
     allowJs: true,
     emitWat: false,
     skipSemanticDiagnostics: true,
@@ -480,6 +481,7 @@ export async function compileHarnessLinkedBody(
   };
   const result = await compileMulti(files, entryKey, {
     ...options,
+    ir: false,
     allowJs: options?.allowJs ?? true,
     // (#3451) WITHOUT this the linked lane silently RUNS source the honest lane
     // rejects. `compileMulti` suppresses syntactic diagnostics under `allowJs`

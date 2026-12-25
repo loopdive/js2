@@ -2,7 +2,7 @@
 import { dynamicImportHelper } from "../../shared/contracts/dynamic-import-helper.js";
 import { COLLECTION_FILL_ALGORITHMS } from "./dynamic-collections.js";
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
-import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
+import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./proxy-operations.js";
 import { throughProxies } from "./proxy-target-checks.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
@@ -26,7 +26,7 @@ import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
  * non-null singleton, so the two stay apart under strict equality and the `undefined` probe.
  */
-import { irValueTypes } from "../analysis/value-types.js";
+import { irValueTypes, numberInBox } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import {
   dynamicAsyncIteration,
@@ -36,6 +36,7 @@ import {
   dynamicAsyncIteratorOrArrayLike,
   dynamicIterationArrayLike,
   dynamicIteratorLacksMethod,
+  dynamicSyncIteratorValue,
   dynamicSyncIteratorCall,
 } from "./dynamic-async-iterator-record.js";
 import {
@@ -46,6 +47,7 @@ import {
   IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE,
   IR_DYN_ITERATION_ARRAY_LIKE,
   IR_DYN_ITERATOR_LACKS_METHOD,
+  IR_DYN_SYNC_ITERATOR_VALUE,
   IR_DYN_SYNC_ITERATOR_CALL,
 } from "../../shared/contracts/dynamic-async-iteration-helper.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
@@ -100,11 +102,13 @@ import {
   dynamicPropertyKey,
   dynamicReferenceKey,
   objectStaticOfHelper,
+  sharedCreateIndex,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
 import { sharedRegExpToString } from "./regexp-to-string.js";
+import { sharedJsonRevive } from "./dynamic-json-parse.js";
 import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
@@ -112,11 +116,15 @@ import {
   ARRAY_TO_STRING_HELPER,
   BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
+  JSON_REVIVE_HELPER,
   JSON_SERIALIZE_HELPER,
   REGEXP_TO_STRING_HELPER,
   ARRAY_FROM_HELPER,
+  CREATE_INDEX_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SUPER_BUILTIN_HELPER,
+  CONSTRUCT_LIST_HELPER,
+  ITERABLE_LIST_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -128,6 +136,7 @@ import {
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
+import { AGENT_ENTRY_ALGORITHMS } from "./dynamic-agent-waiters.js";
 import {
   IR_DYN_ASYNC_RESOURCE_ADD,
   IR_DYN_RESOURCES_DISPOSE,
@@ -150,6 +159,7 @@ import {
   dynamicIteratorStep,
   dynamicIteratorValue,
 } from "./dynamic-iterator-record.js";
+import { ITERATION_ALGORITHMS } from "./dynamic-shared-iteration-bodies.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { directStringCalls } from "./direct-string-calls.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
@@ -157,6 +167,7 @@ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
+import { iterableListFunction } from "./dynamic-iterable-list.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
 import {
   appendArrayElement,
@@ -168,6 +179,7 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { ELEMENT_OPERATION_ALGORITHMS } from "./dynamic-typed-array-define.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
+import { INTERNAL_SLOT_ALGORITHMS } from "./dynamic-internal-slots.js";
 import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
@@ -176,8 +188,10 @@ import {
   derivedResult,
   superBuiltinFunction,
   superConstruct,
+  superConstructList,
 } from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
+import { constructListFunction } from "./dynamic-proxy-invocation.js";
 import { constructSpread } from "./dynamic-reflect.js";
 import {
   ARGUMENT_ARRAY_HELPER,
@@ -194,6 +208,7 @@ import {
   COPY_DATA_PROPERTIES_HELPER,
   EVALUATED_KEY_HELPER,
   SUPER_CONSTRUCT_HELPER,
+  SUPER_CONSTRUCT_LIST_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
   builtinOfHelper,
@@ -202,7 +217,6 @@ import {
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
-  vectorOf,
   globalObjectSelector,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -239,8 +253,8 @@ import {
   type ChainBuilders,
   conversionBuilders,
   knownKinds,
+  valueDefinitions,
   type AbortSite,
-  type Arm,
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
@@ -255,20 +269,9 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { IR_CLOSURE_ARGUMENT_LIST, closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
-
-/** Each value's defining instruction, nested buffers included. */
-function valueDefinitions(fn: IrFunction): Map<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        if (i.result !== null && i.result !== undefined) definitions.set(i.result, i);
-      });
-  return definitions;
-}
 
 /** A value {@link carrierKindOf} has no kind for (through its coercions), as a refusal names it. */
 function unadmittedValue(
@@ -355,6 +358,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ASYNC_ITERATOR_ANSWER, dynamicAsyncIteratorAnswer],
   [IR_DYN_SYNC_ITERATOR_CALL, dynamicSyncIteratorCall],
   [IR_DYN_ITERATOR_LACKS_METHOD, dynamicIteratorLacksMethod],
+  [IR_DYN_SYNC_ITERATOR_VALUE, dynamicSyncIteratorValue],
   [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
   [IR_DYN_ASYNC_RESOURCE_ADD, dynamicAsyncResourceAdd],
   [IR_DYN_SUPPRESSED_ERROR, dynamicSuppressedError],
@@ -384,6 +388,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
+  [SUPER_CONSTRUCT_LIST_HELPER, superConstructList],
   [SUPER_BUILTIN_HELPER, superBuiltinFunction],
   [DERIVED_RESULT_HELPER, derivedResult],
   [IS_OBJECT_HELPER, dynamicIsObject],
@@ -394,14 +399,21 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
+  [JSON_REVIVE_HELPER, sharedJsonRevive],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [CREATE_INDEX_HELPER, sharedCreateIndex],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
+  [CONSTRUCT_LIST_HELPER, constructListFunction],
+  [ITERABLE_LIST_HELPER, iterableListFunction],
   [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+  ...INTERNAL_SLOT_ALGORITHMS,
   ...OBJECT_OPERATION_ALGORITHMS,
   ...ELEMENT_OPERATION_ALGORITHMS,
   ...MEMBER_ACCESS_ALGORITHMS,
   ...COLLECTION_FILL_ALGORITHMS,
+  ...ITERATION_ALGORITHMS,
+  ...AGENT_ENTRY_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -418,22 +430,6 @@ const withSense = (
     { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
   ];
 };
-
-/** The `f64` that `value` is the box of, if it is one. */
-function numberInBox(
-  value: IrValueId,
-  types: ReturnType<typeof irValueTypes>,
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-): IrValueId | undefined {
-  const box = definitions.get(value);
-  if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-  const type = types.get(box.value);
-  return type?.kind === "val" &&
-    type.val.kind === "f64" &&
-    carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
-    ? box.value
-    : undefined;
-}
 
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
@@ -478,6 +474,18 @@ const carrierEntry =
     }
   };
 
+/** (#8635, #9181) A function may drain the job queue without a dynamic value of its own, also inside a `try`. */
+function callsHelper(fn: IrFunction): boolean {
+  let calls = false;
+  for (const { instrs } of fn.blocks)
+    for (const root of instrs)
+      forEachInstrDeep(root, (instr) => {
+        const callee = instr.kind === "call" ? instr.target.binding : undefined;
+        calls ||= callee?.kind === "runtime" && HELPER_ALGORITHMS.has(callee.symbol);
+      });
+  return calls;
+}
+
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -489,19 +497,22 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!needsDynamicLegalization(fn)) return fn;
+  if (!mentionsDynamicDialect(fn) && !callsHelper(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
-  const kinds = knownKinds(fn, types, definitions, admitted);
+  const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
+  const uses = valueUses(fn, definitions, program, boxedNumber);
+  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = uses;
+  const typeofs = typeofComparisons(fn, useCounts);
+  const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
+  const { stringOf, propertyKeyOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
-  const boxedNumber = (value: IrValueId) => numberInBox(value, types, definitions);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   const numerics = numericOperatorBuilders(builders, conversions, program);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
@@ -517,7 +528,7 @@ export function legalizeDynamicValues(
     errors,
     objects: program.objects,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
@@ -549,7 +560,7 @@ export function legalizeDynamicValues(
   const objectStatics = {
     ...builders,
     stringOf,
-    keyTextOf,
+    propertyKeyOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
@@ -562,13 +573,6 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const { useCounts, sourceEntries, guardSourceEntries, isLoopIndex } = valueUses(
-    fn,
-    definitions,
-    program,
-    boxedNumber,
-  );
-  const typeofs = typeofComparisons(fn, useCounts);
   const intoCarrier = carrierEntry(builders, types, definitions);
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
@@ -595,12 +599,14 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        const kinds = KINDS_OF_TYPEOF.get(comparison.literal)?.filter((kind) => admitted.includes(kind));
-        if (kinds === undefined || kinds.length === 0)
+        const held = kinds.kindsOf(comparison.operand);
+        const tested = KINDS_OF_TYPEOF.get(comparison.literal) ?? [];
+        const possible = held.filter((kind) => tested.includes(kind));
+        if (!held.includes("proxy") && (possible.length === 0 || possible.length === held.length))
           return [
             {
               kind: "const",
-              value: { kind: "bool", value: comparison.negate },
+              value: { kind: "bool", value: (possible.length !== 0) !== comparison.negate },
               result: instr.result,
               resultType: instr.resultType,
             },
@@ -608,7 +614,9 @@ export function legalizeDynamicValues(
         const checked = throughProxies(objectStatics, instr, comparison.operand);
         return [
           ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, kinds, checked.base, result)),
+          ...withSense(fresh, instr, comparison.negate, (result) =>
+            anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result),
+          ),
         ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
@@ -630,6 +638,8 @@ export function legalizeDynamicValues(
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);
+      case "dyn.string_carrier":
+        return [intrinsic(instr, "js.value.as_string", [instr.value])];
       case "dyn.truthy":
         return [intrinsic(instr, "js.value.to_boolean", [instr.value])];
       case "dyn.to_number":

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as nodeModule from "node:module";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { enableCliCompileCache } from "./cli-compile-cache.js";
+import type { BuildPreference } from "./shared/contracts/build-preference.js";
 
 // #6478 — must run BEFORE the dynamic import of the compiler bundle below:
 // the cache only helps modules compiled after it is enabled. Namespace import
@@ -81,6 +82,12 @@ Options:
                     aggregate/global escapes fall back, with explicit
                     __arena_reset/__arena_used exports retained). Linear target
                     only.
+  --no-ir           Use the legacy compiler. The default is the IR path (#9177),
+                    which stops with an error at what it does not support yet
+                    (--target wasi, --link, --wit, --utf8-storage, the web page,
+                    timers).
+  --ir              Compile a program on the IR path without what it does not
+                    support: that code throws when it is reached (#8980).
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -112,6 +119,9 @@ Options:
                     is ON by default; this restores the pre-#1950 behaviour.
                     (No-op when binaryen/wasm-opt is unavailable — that path
                     already degrades to a one-line note, never a failure.)
+  --prefer <p>      What to prefer where speed costs size: 'fast' copies more
+                    small functions into their callers, 'compact' runs wasm-opt
+                    -Oz in place of the -O level. Default: a balance.
   --link <ns>       Leave the external namespace <ns> as link-time
                     imports (repeatable) instead of inline-lowering it. Satisfied
                     at instantiation by a preloaded provider module (e.g.
@@ -143,9 +153,9 @@ Options:
   --no-host-imports Strict dual-mode: reject JS-host 'env' imports not on
                     the allowlist (#1524). Implied by --target wasi.
   --allow-host-imports
-                    Escape hatch: disable strict dual-mode for a WASI build
-                    (debug-only). Useful when temporarily mixing host + WASI
-                    imports while migrating to standalone mode.
+                    Write the module although it needs a Node module that your
+                    JavaScript code has to provide. For a WASI build, also
+                    disables strict dual-mode (debug-only).
   --define K=V      Substitute identifier path K with literal V before parsing.
                     Repeatable. Example:
                       --define process.env.NODE_ENV='"production"'
@@ -200,12 +210,14 @@ let hostBridge: "auto" | "always" | "off" = "auto";
 // API keeps its opt-out default (no surprise behaviour change for library
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
+let prefer: BuildPreference | undefined;
 let target: "linear" | "wasi" | "standalone" = "standalone";
 let allocator: "bump" | "arena-reset" | "analysis-stack" | undefined;
 let emitWit = false;
 let witPackageName: string | undefined;
 let quiet = false;
 let utf8Storage = false;
+let ir: boolean | undefined;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
 // default (strict-on under `--target wasi`); `true` / `false` = explicit
 // override from `--no-host-imports` / `--allow-host-imports`.
@@ -258,6 +270,13 @@ for (let i = 0; i < args.length; i++) {
       console.error(`Unknown allocator: ${a} (expected bump, arena-reset, or analysis-stack)`);
       process.exit(1);
     }
+  } else if (arg === "--prefer" || arg.startsWith("--prefer=")) {
+    const value = arg === "--prefer" ? args[++i] : arg.slice("--prefer=".length);
+    if (value !== "fast" && value !== "compact") {
+      console.error(`Unknown preference: ${value} (expected fast or compact)`);
+      process.exit(1);
+    }
+    prefer = value;
   } else if (arg === "--skip-semantic-diagnostics") {
     skipSemanticDiagnostics = true;
   } else if (arg === "--wat") {
@@ -290,6 +309,8 @@ for (let i = 0; i < args.length; i++) {
     quiet = true;
   } else if (arg === "--utf8-storage") {
     utf8Storage = true;
+  } else if (arg === "--ir" || arg === "--no-ir") {
+    ir = arg === "--ir";
   } else if (arg === "--link" || arg.startsWith("--link=")) {
     // #2783 — general `--link <namespace>` (repeatable): leave `<namespace>::*`
     // as link-time imports for instantiation-time satisfaction instead of
@@ -453,11 +474,13 @@ const name = basename(absInput).replace(/\.(ts|mts|cts|js|mjs|cjs)$/i, "");
 const dir = outDir ? resolve(outDir) : process.cwd();
 
 const compileOptions = {
-  ...(optimize ? { optimize } : {}),
+  optimize,
+  ...(prefer ? { prefer } : {}),
   target,
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
+  ...(ir === undefined ? {} : { ir }),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
@@ -516,10 +539,12 @@ if (toleratedErrors.length > 0) {
 // them (anything referencing Uint8Array/Date/Map/… pulls in the whole ambient
 // global surface), and those imports are dropped and dead-code-eliminated — they
 // never reach the .wasm. The authoritative check is the emit-time leak scan
-// (assertNoLeakedHostImports, severity "error"), which only fires if a host
+// (reportLeakedHostImports, severity "error"), which only fires if a host
 // import actually survives into the binary. So collapse these into a one-line
 // summary by default; --verbose restores the full per-import listing.
 const isAllowlistWarning = (msg: string): boolean => msg.includes("not on the dual-mode allowlist");
+// (#9006) What survived into the module is listed in one line below, from the module itself.
+const LEAK_CODES: ReadonlySet<unknown> = new Set(["host-import-leak", "missing-node-module"]);
 let suppressedAllowlist = 0;
 // #2603 follow-up — collapse identical warning messages to a single line. A Node
 // global / builtin used N times (e.g. `process` without `--emulate node`)
@@ -527,7 +552,7 @@ let suppressedAllowlist = 0;
 // text (first-seen order preserved), appending a count when it repeated.
 const warnCounts = new Map<string, number>();
 for (const e of result.errors) {
-  if (e.severity !== "warning") continue;
+  if (e.severity !== "warning" || (LEAK_CODES.has(e.code) && !verbose)) continue;
   if (!verbose && isAllowlistWarning(e.message)) {
     suppressedAllowlist++;
     continue;
@@ -583,11 +608,20 @@ if (explainMode !== undefined) {
   process.exit(0);
 }
 
+// (#9006) The CLI has no JavaScript embedder: a module that asks for Node could not start.
+const missingNode = strictNoHostImports === false ? [] : result.errors.filter((e) => e.code === "missing-node-module");
+if (missingNode.length > 0) {
+  for (const { message } of missingNode) console.error(`${absInput}: error: ${message}`);
+  console.error("Nothing was written. Pass --allow-host-imports if your JavaScript code provides the imports.");
+  process.exit(1);
+}
+
 if (watOnly) {
   process.stdout.write(result.wat);
   process.exit(0);
 }
 
+mkdirSync(dir, { recursive: true });
 let emittedWasmPath: string | undefined;
 if (emitWasm) {
   const wasmPath = resolve(dir, `${name}.wasm`);
@@ -628,6 +662,11 @@ if (emitWit && result.wit) {
 // "the wasm_stack_switching feature is not supported on this compiler
 // configuration" and exits before running anything (#2511). Suppress with
 // --quiet for scripted use.
-if (!quiet && emittedWasmPath) {
+const toProvide = WebAssembly.Module.imports(new WebAssembly.Module(result.binary as BufferSource))
+  .filter(({ module }) => module !== "wasi_snapshot_preview1" && !linkedNamespaces.has(module))
+  .map(({ module, name }) => `${module}.${name}`);
+if (toProvide.length > 0) {
+  console.error(`warning: the module starts only where these imports are provided: ${toProvide.join(", ")}`);
+} else if (!quiet && emittedWasmPath) {
   console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { consoleLibrary } from "../compiler/console-library.js";
+import { TIMER_LIBRARY } from "../compiler/timer-library.js";
 import { libraryConflict } from "../ir/realm-library/demand.js";
 import {
   demandedLibraries,
@@ -8,7 +10,6 @@ import {
 } from "../compiler/realm-library-supply.js";
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
-import { numberParameters } from "../ir/functions/number-parameters.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import {
   multiFileScriptKind,
@@ -17,6 +18,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
   preparedFrontendRejectionObservation,
@@ -31,17 +33,20 @@ import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
   literalDynamicCodeTexts,
-  literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
-  usesReservedDynamicFunctionPrefix,
+  sourcesBesideEntry,
 } from "../ir/eval/literal-dynamic-code.js";
+import { literalFunctionDeclaration, usesReservedDynamicFunctionPrefix } from "../ir/eval/function-site-texts.js";
 import { failResult } from "../compiler/output.js";
-import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
+import { relocateSourceMap, type SourceMapV3 } from "../emit/sourcemap.js";
+import { keepSourcePlaces, readableScript } from "../compiler/readable-script.js";
+import { standaloneSourceAnalysis } from "../compiler/prepared-source-analysis.js";
 import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
-import { type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
+import { type LocatePlace, type UnsupportedCode, UnsupportedThrows } from "../ir/control-flow/unsupported-throws.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
+type Pipeline = typeof runPreparedIrPipelinePresentation;
 type UnlowerableBodies = "abort" | "refuse" | "throw";
 
 export interface RequiredPreparedRequest {
@@ -59,6 +64,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly moduleGoal?: boolean;
   /** (#8894) The modules only an `import()` loads, by file name: startup does not run them. */
   readonly importableModules?: Record<string, string>;
+  /** The run-time checks that miss, so that their slow paths run. */
+  readonly forcedMisses?: ForcedMisses;
   /**
    * (#9021) `"throw"`: code that cannot be compiled throws a catchable Error when it is reached, and
    * {@link requiredPreparedUnsupportedCode} lists it. Omitted, it ends the program, so that no test262 or benchmark
@@ -453,7 +460,7 @@ type GraphCompile = (
 ) => CompileResult;
 /**
  * (#7363, #7487) The compile of `files` plus one script per qualifying literal dynamic-code site of the entry
- * (`<eval:N>.js`, `<function:N>.js`) that succeeds, trying every text first, then the ones that are no candidates
+ * (`literalDynamicCodeFileName`) that succeeds, trying every text first, then the ones that are no candidates
  * (#8907), and then the eval texts alone; otherwise the compile of `files` with `without`, its analysis, where every
  * site keeps its refusal at select. A candidate is a guess, so it takes no other text with it. The last try keeps a failing `Function` text from taking the eval texts with it: a program never fares worse than with its eval
  * texts alone (#7363). A failure with texts falls back this way, whatever its cause: a text the IR cannot lower fails
@@ -530,6 +537,8 @@ function present(
   singleSource = false,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies: UnlowerableBodies = options.unsupportedCode ?? "abort",
+  pipeline: Pipeline = runPreparedIrPipelinePresentation,
+  located?: LocatePlace,
 ): CompileResult {
   const importable = importableNames(options.importableModules);
   const exactFiles = sourceGraph({ ...files, ...options.importableModules }, entryFile);
@@ -552,6 +561,15 @@ function present(
       "strict compilation preserves exact source text",
     );
   const standalone = preparedBackendTarget(profile.target) === "standalone";
+  // The parser sees a text it can read. Frontend receipts keep the original input graph.
+  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
+  const mayRewriteScript =
+    singleSource &&
+    standalone &&
+    scriptGoal &&
+    multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
+  const source = exactFiles[entryFile]!;
+  const readable = mayRewriteScript ? readableScript(source) : undefined;
   let libraries: readonly RealmLibrarySupply[] = [];
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
@@ -561,34 +579,19 @@ function present(
       {
         allowJs: options.allowJs,
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-        jsDocIsComment: standalone,
-        requireIsOrdinary: standalone,
-        // (#8886) An unannotated parameter is the dynamic value there, unless every call passes a number.
-        numberParameters: standalone ? numberParameters : undefined,
-        fixedWidthTypes: standalone,
         moduleGoal: options.moduleGoal || importable,
-        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
-        platform: options.platform ?? (standalone ? "none" : undefined),
+        ...(standalone ? standaloneSourceAnalysis(scriptGoal) : {}),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
       },
       options.projectResolutions,
     );
     markLibrarySources(ast.sourceFiles, libraries);
-    return ast;
+    if (readable) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    return withoutDiagnostics(ast, isPrivateChainDiagnostic);
   };
-  // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
-  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
-  const maskComments =
-    singleSource &&
-    standalone &&
-    scriptGoal &&
-    !options.sourceMap &&
-    multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
-  const source = exactFiles[entryFile]!;
-  const lexed = maskComments ? normalizeScriptHtmlLikeComments(source, true) : source;
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
   const { files: parserFiles, ast: suppliedAst } = linkedGraph(
-    lexed === source ? exactFiles : { ...exactFiles, [entryFile]: lexed },
+    readable ? { ...exactFiles, [entryFile]: readable.source } : exactFiles,
     importable,
     analyze,
     options,
@@ -606,7 +609,12 @@ function present(
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
+      : literalDynamicCodeTexts(
+          normalizeMultiFileName(entryKey),
+          analyzedFiles[entryKey]!,
+          isolatedEval,
+          sourcesBesideEntry(analyzedAst.sourceFiles, analyzedAst.entryFile),
+        );
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&
@@ -617,15 +625,39 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable };
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
-  if (singleSource && options.realmLibraries)
-    libraries = demandedLibraries(options.realmLibraries, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
-  const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
-  const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
-  return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
-    presentAnalyzed(request, graph, ast, added),
-  );
+  const compileWith = (supplies: readonly RealmLibrarySupply[], onSourcesLowered?: SitesReader): CompileResult => {
+    libraries = supplies;
+    const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
+    const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
+    return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
+      presentAnalyzed(request, graph, ast, added, onSourcesLowered),
+    );
+  };
+  // The libraries are JavaScript.
+  const supplies = options.allowJs ? [TIMER_LIBRARY, ...(options.realmLibraries ?? [])] : [];
+  const demanded = demandedLibraries(supplies, analyzedAst, scriptGoal, codeTexts.map(({ text }) => text));
+  if (!options.allowJs) return compileWith(demanded);
+  try {
+    return compileWith(demanded, (sites) => {
+      const library = consoleLibrary(sites, analyzedAst);
+      if (library) throw new ConsoleLibraryDemand(library);
+    });
+  } catch (demand) {
+    if (!(demand instanceof ConsoleLibraryDemand)) throw demand;
+    const inspecting = compileWith([...demanded, demand.library]);
+    return inspecting.success ? inspecting : compileWith(demanded);
+  }
+}
+/** Reads the run-time abort sites of a program whose sources are lowered. */
+type SitesReader = (sites: readonly AbortSiteRow[]) => void;
+/**
+ * (#7172) Only the compile knows which values a program prints. (#9174) It does once the sources are lowered, so a
+ * program that needs the console library ends its compile there: nothing optimises or emits it without the library.
+ */
+class ConsoleLibraryDemand {
+  constructor(readonly library: RealmLibrarySupply) {}
 }
 /** What `present` was asked, for each graph it compiles. */
 interface PresentRequest {
@@ -636,11 +668,23 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  readonly located?: LocatePlace;
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
+  readonly pipeline: Pipeline;
   /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
+/** `ast` without the diagnostics that refuse valid JavaScript. */
+function withoutDiagnostics(ast: MultiTypedAST, refusesValidCode: (diagnostic: ts.Diagnostic) => boolean): MultiTypedAST {
+  const kept = <T extends ts.Diagnostic>(diagnostics: readonly T[]): T[] => diagnostics.filter((d) => !refusesValidCode(d));
+  return { ...ast, diagnostics: kept(ast.diagnostics), syntacticDiagnostics: kept(ast.syntacticDiagnostics) };
+}
+/**
+ * (#9032) TS18030, "An optional chain cannot contain private identifiers": valid since ES2022 (§13.3). The direct
+ * AST path has no lowering for it and keeps the refusal.
+ */
+const isPrivateChainDiagnostic = (diagnostic: ts.Diagnostic): boolean => diagnostic.code === 18030;
 /**
  * (#7487) `ast` without TypeScript's TS2300 on a repeated parameter name of a `function` source: sloppy duplicate
  * parameters are valid JavaScript (`Function("a,a", "return a")`), and a strict body's are no source at all.
@@ -654,14 +698,26 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
     literalFunctionDeclaration(diagnostic.file).parameters.some(
       (parameter) => parameter.name.getStart(diagnostic.file) === diagnostic.start,
     );
-  return ast.diagnostics.some(duplicate) ? { ...ast, diagnostics: ast.diagnostics.filter((d) => !duplicate(d)) } : ast;
+  return withoutDiagnostics(ast, duplicate);
+}
+/** The source map for the files the caller supplied: a library or a dynamic-code text has no place in them. */
+function suppliedSourceMap(json: string, files: Record<string, string>): string {
+  const texts = new Map(Object.entries(files).map(([file, text]) => [normalizeMultiFileName(file), text]));
+  const map = JSON.parse(json) as SourceMapV3;
+  const supplied = map.sources.flatMap((source) => {
+    const text = texts.get(normalizeMultiFileName(source));
+    return text === undefined ? [] : [[source, text] as const];
+  });
+  const contents = new Map(supplied);
+  return JSON.stringify(relocateSourceMap(map, (place) => (contents.has(place.file) ? place : undefined), contents));
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, isolatedEval, importable }: PresentRequest,
+  { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
+  onSourcesLowered?: SitesReader,
 ): CompileResult {
   if (!completeAnalyzedGraph(graph, entryFile, analyzed))
     return adapterRefusal(
@@ -695,9 +751,9 @@ function presentAnalyzed(
   const importableModules = ast.sourceFiles.filter(({ fileName }) => importable.has(normalizeMultiFileName(fileName)));
   const errors: CompileError[] = [];
   // This entry measures how far the path reaches: a body it cannot lower aborts when run instead of refusing all.
-  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows() : undefined;
+  const throws = unlowerableBodies === "throw" ? new UnsupportedThrows(located) : undefined;
   const abortBodies = throws ?? (unlowerableBodies === "abort" ? new AbortBodies() : undefined);
-  const outcome = runPreparedIrPipelinePresentation(
+  const outcome = withForcedMisses(options.forcedMisses, () => pipeline(
     {
     // The gates run under the entry's goal. The modules have passed them under their own (`linkedGraph`).
     userSourceFiles: ast.sourceFiles.filter((source) => !importableModules.includes(source)),
@@ -719,9 +775,10 @@ function presentAnalyzed(
     options: pipelineOptions,
     literalDynamicCodeSources,
     importableModules,
+    onSourcesLowered: onSourcesLowered && (() => onSourcesLowered(abortBodies?.sites() ?? [])),
     },
     abortBodies,
-  );
+  ));
   if (outcome.kind === "output-failed") {
     // Query immediately for this call's actual outcome. No duplicate early-error
     // detection, text/name inference, registration API or decoded certificate.
@@ -766,7 +823,10 @@ function presentAnalyzed(
         }),
       ),
     ]);
-  const result: CompileResult = outcome.artifacts;
+  const result: CompileResult = {
+    ...outcome.artifacts,
+    sourceMap: outcome.artifacts.sourceMap && suppliedSourceMap(outcome.artifacts.sourceMap, exactFiles),
+  };
   if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
     throw new Error("prepared artifacts lack finalized adapter/target metadata");
   const plan = emittedPhysicalSetupPlan(outcome.emission);
@@ -814,30 +874,33 @@ function presentAnalyzed(
 }
 
 /**
- * `elide` and `unlowerableBodies` are test seams only: a test passes the identity to compare the gate's verdict without
- * the elision, and "refuse" to compare the program's refusal without abort bodies. A program picks
- * `"throw"` with the option `unsupportedCode`.
+ * `elide`, `unlowerableBodies` and `pipeline` are test seams only: a test passes the identity to compare the gate's
+ * verdict without the elision, "refuse" to compare the program's refusal without abort bodies, and (#8635) a pipeline
+ * that compiles a library or a program on one. A program picks `"throw"` with the option `unsupportedCode`.
  */
 export async function compile(
   source: string,
   options?: Test262CompileOptions,
   elide: DeadBindingElision = elideDeadBindings,
   unlowerableBodies?: UnlowerableBodies,
+  pipeline: Pipeline = runPreparedIrPipelinePresentation,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compile(source, options);
   const captured = strictOptions(undefined, options);
   if (captured.fileName !== undefined && typeof captured.fileName !== "string")
     invalidRequest("fileName must be a string");
   const file = captured.fileName ?? "input.ts";
-  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies);
+  return present({ [file]: source }, file, captured, true, elide, unlowerableBodies, pipeline);
 }
+/** `located`: the user's places in what `unsupportedCode` throws and lists. No option, because options are data only. */
 export async function compileMulti(
   files: Record<string, string>,
   entryFile: string,
   options?: Test262CompileOptions,
+  located?: LocatePlace,
 ): Promise<CompileResult> {
   if (!selected(options)) return legacy.compileMulti(files, entryFile, options);
-  return present(files, entryFile, strictOptions(undefined, options));
+  return present(files, entryFile, strictOptions(undefined, options), false, undefined, undefined, undefined, located);
 }
 /** Strict calls reanalyze the complete graph; no stale per-unit preparation is reused. */
 export function createIncrementalCompiler(defaultOptions?: Test262CompileOptions): {

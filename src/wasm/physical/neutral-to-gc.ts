@@ -3,7 +3,7 @@
 // (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place. A scan is its
 // definition: no GC instruction reads several elements of an array.
 
-import type { Instr } from "../model/instructions.js";
+import { atPosition, type Instr, SOURCE_POS } from "../model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
@@ -51,10 +51,10 @@ function list(body: readonly LoweredInstr[], written: Written): Instr[] {
         instructions.pop();
         kept++;
       }
-      instructions.push(...definition.slice(kept));
+      instructions.push(...definition.slice(kept).map((step) => atPosition(step, instr[SOURCE_POS])));
       continue;
     }
-    const gc = written.instructions.get(instr) ?? instruction(instr, written);
+    const gc = written.instructions.get(instr) ?? atPosition(instruction(instr, written), instr[SOURCE_POS]);
     written.instructions.set(instr, gc);
     instructions.push(gc);
   }
@@ -114,7 +114,7 @@ function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Writte
     case "object.same":
       return { op: "ref.eq" };
     case "object.is":
-      return { op: "ref.test", typeIdx: instr.type };
+      return instr.nullable ? { op: "ref.test_null.eq" } : { op: "ref.test", typeIdx: instr.type };
     case "object.as":
       return { op: instr.nullable ? "ref.cast_null" : "ref.cast", typeIdx: instr.type };
     case "value.null":

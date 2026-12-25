@@ -1,0 +1,166 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8980) The value bridge for the IR path, whose exports carry numbers only.
+ *
+ * Every value that crosses gets a number, its place in a table that the module keeps until the call is over. The helpers
+ * and wrappers are the ones of `value-bridge-prelude.ts`; `src/runtime/value-bridge.ts` drives both forms, because it
+ * never looks inside a value of the module.
+ *
+ * Two sources join the program: a JavaScript module with the table and the helpers, and a typed entry, since only an
+ * export that declares its numbers is callable from JavaScript.
+ */
+import { PLAIN_NUMBERS_PREFIX, RUN_REALM_JOBS, VALUE_BRIDGE_PREFIX as B } from "./shared/contracts/value-bridge-abi.js";
+import type { BridgedExport } from "./value-bridge-exports.js";
+import {
+  type HelperWriter,
+  type ParamType,
+  preludeTarget,
+  type PreludeTarget,
+  usedTypedArrays,
+} from "./value-bridge-helpers.js";
+import { valuePrelude } from "./value-bridge-prelude.js";
+
+export interface HandleBridge {
+  /** The JavaScript module with the values. */
+  readonly bridge: string;
+  /** The typed entry that exports the numbers. */
+  readonly entry: string;
+}
+
+const TABLE = `
+let ${B}values = [];
+let ${B}numbers = new Map();
+function ${B}keep(value) {
+  const shared = (typeof value === "object" && value !== null) || typeof value === "function";
+  if (shared) {
+    const known = ${B}numbers.get(value);
+    if (known !== undefined) return known;
+    ${B}numbers.set(value, ${B}values.length);
+  }
+  ${B}values.push(value);
+  return ${B}values.length - 1;
+}
+`;
+
+/**
+ * The IR path sets up the built-ins and the function values of a module where its statements run, and calls a value only
+ * in a program that makes a function. A module of declarations only gets both from this statement.
+ */
+export const STARTUP_STATEMENT = `const ${B}started = () => 1;\n`;
+
+const isValue = (type: ParamType | string): boolean => type !== "number" && type !== "boolean" && type !== "void";
+
+/** Collects the two sources: a function of the bridge and the typed export that calls it. */
+class BridgeSources {
+  private bridge = "";
+  private readonly imported: string[] = [];
+  private entry = "";
+
+  add(text: string): void {
+    this.bridge += text;
+  }
+
+  /** `body` over number parameters, exported as `publicName`. The entry's own name for it can hide no built-in. */
+  number(publicName: string, params: readonly string[], result: "void" | "number", body: string): void {
+    const inner = `${B}f${this.imported.length}`;
+    const list = params.join(", ");
+    this.bridge += `export function ${inner}(${list}) { ${body} }\n`;
+    this.imported.push(inner);
+    const typed = params.map((param) => `${param}: number`).join(", ");
+    const call = result === "void" ? `${inner}(${list});` : `return Number(${inner}(${list}));`;
+    this.entry += `function ${B}x_${inner}(${typed}): ${result} { ${call} }\nexport { ${B}x_${inner} as ${publicName} };\n`;
+  }
+
+  /** A helper of the bridge under its own name, and its form that takes and returns the numbers of values. */
+  readonly helper: HelperWriter = (name, params, result, body) => {
+    const list = Object.keys(params);
+    const args = list.map((param) => (isValue(params[param]!) ? `${B}values[${param}]` : param));
+    const call = `${B}${name}(${args.join(", ")})`;
+    this.bridge += `function ${B}${name}(${list.join(", ")}) { ${body} }\n`;
+    const publicName = `${B}${name}`;
+    this.number(
+      publicName.startsWith(PLAIN_NUMBERS_PREFIX) ? publicName.slice(PLAIN_NUMBERS_PREFIX.length) : publicName,
+      list,
+      result === "void" ? "void" : "number",
+      result === "void" ? `${call};` : `return ${isValue(result) ? `${B}keep(${call})` : call};`,
+    );
+    return "";
+  };
+
+  finish(bridgeSpecifier: string): HandleBridge {
+    const imports = `import { ${this.imported.join(", ")} } from ${JSON.stringify(bridgeSpecifier)};\n`;
+    return { bridge: this.bridge, entry: imports + this.entry };
+  }
+}
+
+/** The two sources for `targets`, which `program` (a module specifier) exports. */
+export function handleBridge(
+  targets: readonly BridgedExport[],
+  specifiers: { readonly program: string; readonly bridge: string },
+  names: PreludeTarget["names"],
+): HandleBridge {
+  const sources = new BridgeSources();
+  const program = JSON.stringify(specifiers.program);
+  sources.add(`import ${program};\n`);
+  for (const { exportName, localName } of targets) {
+    sources.add(`import { ${exportName} as ${localName} } from ${program};\n`);
+  }
+  sources.add(STARTUP_STATEMENT);
+  sources.add(`function ${RUN_REALM_JOBS}() {}\n`);
+  // (#9181) Such a call ends like a task of JavaScript, with the promise jobs it queued.
+  const asTask = (call: string): string =>
+    names(QUEUES_JOBS) ? `try { ${call} } finally { ${RUN_REALM_JOBS}(); }` : call;
+  for (const target of targets.filter(takesOnlyNumbers)) addNumberFunction(sources, target, asTask);
+  // A caller without the bridge still gets a number of a result that may be something else.
+  const bridged = targets.filter((target) => target.mayAnswerOther || !takesOnlyNumbers(target));
+  if (bridged.length > 0) addValueFunctions(sources, bridged, names);
+  return sources.finish(specifiers.bridge);
+}
+
+function addValueFunctions(
+  sources: BridgeSources,
+  targets: readonly BridgedExport[],
+  names: PreludeTarget["names"],
+): void {
+  const { helper } = sources;
+  sources.add(TABLE);
+  // Untyped code takes any value as it is. What `valuePrelude` returns are the lines between the helpers.
+  const untyped = targets.map((target) => ({ ...target, slots: target.slots.map(() => undefined) }));
+  sources.add(valuePrelude(untyped, { ...preludeTarget(true, names), helper }));
+  helper("run_jobs", {}, "void", `${RUN_REALM_JOBS}();`);
+  // The IR path tells typed arrays apart, so the caller need not know the declared type.
+  const views = usedTypedArrays(names).map((name) => `if (v instanceof ${name}) return "${name}"; `);
+  if (views.length > 0) helper("view_name", { v: "any" }, "string", `${views.join("")}return "Array";`);
+  helper(
+    "release",
+    { from: "number" },
+    "void",
+    `for (let i = from; i < ${B}values.length; i++) ${B}numbers.delete(${B}values[i]); ` +
+      `if (from < ${B}values.length) ${B}values.length = from;`,
+  );
+}
+
+const QUEUES_JOBS = /\b(?:async|Promise|queueMicrotask|fromAsync)\b|\bimport\s*\(/;
+
+function addNumberFunction(
+  sources: BridgeSources,
+  { exportName, localName, scalars }: BridgedExport,
+  asTask: (call: string) => string,
+): void {
+  const { params, result } = scalars!;
+  const names = params.map((_, index) => `a${index}`);
+  const args = params.map((type, index) => (type === "boolean" ? `a${index} !== 0` : `a${index}`));
+  const call = `${localName}(${args.join(", ")});`;
+  if (result === "void") sources.number(exportName, names, "void", asTask(call));
+  else sources.number(exportName, names, "number", asTask(`return ${call}`));
+}
+
+/** Only numbers and booleans cross, and none is optional: JavaScript can call the export without the bridge. */
+export function takesOnlyNumbers({ scalars, slots, required }: BridgedExport): boolean {
+  return (
+    scalars !== undefined &&
+    required === slots.length &&
+    scalars.result !== "string" &&
+    !scalars.params.includes("string")
+  );
+}

@@ -43,23 +43,27 @@ import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
+import { FULL_DATA_DESCRIPTOR, NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { emitDefineElementData } from "../objects/define-data-property.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { instanceInitializerName, runInitializer, type ClassInitializer } from "./class-initializer-units.js";
 import {
   classRecordContract,
+  classRecordName,
   holdsClassRecord,
   keepClassOfRecord,
   keepPrototypeOfRecord,
   readsHome,
   takesClassRecord,
 } from "./class-record.js";
-import { DERIVED_FRAME, derivedConstructorContract } from "./derived-constructors.js";
+import { derivedConstructorContract } from "./derived-constructors.js";
 import { privateMethodSlot } from "./private-elements.js";
 import {
   classHeritage,
   evaluatedFieldKey,
   evaluatedKey,
   findConstructorImplementation,
+  isClassConstructor,
   isDerivedConstructor,
   isPrivateMethod,
   isStaticElement,
@@ -145,7 +149,7 @@ export interface ClassValueHost
  */
 function sourceCallable(
   cx: ClassValueHost,
-  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
+  declaration: ts.ClassLikeDeclaration | ClassMemberDeclaration,
   held?: SourceCallableCaptures,
 ) {
   const callable = cx.resolver!.sourceCallableUnit!(declaration);
@@ -162,7 +166,7 @@ function sourceCallable(
 function closureParameters(contract: IrDirectCallSignature): IrType[] {
   return [
     ...(contract.leadingNewTarget ? [DYNAMIC] : []),
-    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
+    ...Array.from({ length: contract.leadingDerivedFrame ?? 0 }, () => DYNAMIC),
     ...(contract.leadingClassRecord ? [DYNAMIC] : []),
     ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
     ...contract.params,
@@ -207,8 +211,8 @@ function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, nam
 }
 
 /**
- * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which a
- * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
+ * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which
+ * `super(…)` constructs unless the program changes prototypes) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
  * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record
@@ -246,9 +250,10 @@ function defineClass(
   if (isHome) keepPrototypeOfRecord(b, record!, homes.prototype!);
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
+  const keys = record === undefined ? cx : recordScope(cx, node, record);
   for (const member of node.members) {
     const fieldKey = record !== undefined && evaluatedFieldKey(member);
-    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
+    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(keys, fieldKey));
     if (!isClassElement(member)) continue;
     const functionObject = (functionName?: IrValueId) => {
       const element = sourceCallable(cx, member, takesClassRecord(member, true) ? { record } : undefined);
@@ -260,7 +265,7 @@ function defineClass(
     }
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-    const key = elementKey(cx, member);
+    const key = elementKey(keys, member);
     const callable = functionObject(key.functionName);
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
@@ -270,14 +275,20 @@ function defineClass(
   return classValue;
 }
 
+/** (#9031) The scope a class's computed keys evaluate in: a private name of the class is read from its `record`. */
+function recordScope(cx: ClassValueHost, node: ts.ClassLikeDeclaration, record: IrValueId): ClassValueHost {
+  const scope = cx.classScope();
+  scope.bindLocal(classRecordName(node), record);
+  return scope;
+}
+
 /** The slot of a class's record that holds `field`'s key: the field's position among the class's elements. */
 export const fieldKeySlot = (node: ts.ClassLikeDeclaration, field: ts.ClassElement): string =>
   String(node.members.indexOf(field));
 
-type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
-
-const isClassElement = (member: ts.ClassElement): member is ClassElementDeclaration =>
-  isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member);
+/** A member defined as a property of a home: any but the class's constructor (`static constructor() {}` is one). */
+const isClassElement = (member: ts.ClassElement): member is ClassMemberDeclaration =>
+  isClassMemberDeclaration(member) && !isClassConstructor(member);
 
 /**
  * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name
@@ -288,8 +299,9 @@ const isClassElement = (member: ts.ClassElement): member is ClassElementDeclarat
  */
 function elementKey(
   cx: ClassValueHost,
-  member: ClassElementDeclaration,
+  member: ClassMemberDeclaration,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
+  if (ts.isConstructorDeclaration(member)) return { value: text(cx.builder, "constructor") };
   const computed = evaluatedKey(member.name);
   if (!computed) return { value: literalNameKey(cx.builder, member.name) };
   return emitComputedElementKey(cx, computed, true);
@@ -315,9 +327,9 @@ type ElementHome = "ordinary" | "any";
  * DefinePropertyOrThrow(`home`, `key`, descriptor) of a class element (§10.2.8 DefineMethodProperty; §15.4.5 for an
  * accessor; (#8336) §7.3.32 DefineField): `value` as the descriptor's `field`, configurable, a data property writable,
  * and only a field enumerable. The realm's `define-data` / `define-accessor` take an ordinary object only, and a
- * static element's home is a function object, so both homes go through `descriptor-define`,
- * `Object.defineProperty`'s realm half, which takes either. On any other object the define is the whole
- * `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm
+ * static element's home is a function object, so both homes go through `define-element-data` and
+ * `descriptor-define`, `Object.defineProperty`'s realm half, which take either. On any other object the define is the
+ * whole `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm
  * (`realm-record.ts`), without a prototype: ToPropertyDescriptor reads nothing the program can add.
  */
 export function defineElement(
@@ -327,6 +339,11 @@ export function defineElement(
   { field, value, enumerable }: ElementDescriptor,
   homeKind: ElementHome = "ordinary",
 ): void {
+  if (field === "value" && homeKind === "ordinary") {
+    const word = enumerable ? FULL_DATA_DESCRIPTOR : NON_ENUMERABLE_DATA_DESCRIPTOR;
+    emitDefineElementData(b, home, key, b.emitCoerceToExternref(value), word);
+    return;
+  }
   const attributes = emitRecord(b);
   const flag = (name: string, value: boolean) =>
     setRecordSlot(

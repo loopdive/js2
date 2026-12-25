@@ -10,7 +10,7 @@ import { wasmGcStringLiterals } from "./helpers/wat-string-literals.js";
 
 const SLOW = 120_000;
 
-async function compiled(source: string, backend: "wasmgc" | "linear") {
+async function compiled(source: string, backend: "wasmgc" | "linear", deferTopLevelInit = false) {
   const result = await compile(source, {
     ...laneOptions(backend),
     wholeProgram: { kind: "prepared-program-required", version: 1 },
@@ -19,6 +19,7 @@ async function compiled(source: string, backend: "wasmgc" | "linear") {
     scriptGoal: true,
     emitWat: true,
     skipSemanticDiagnostics: true,
+    deferTopLevelInit,
   });
   expect(result.errors.map((error) => error.message)).toEqual([]);
   return result;
@@ -76,6 +77,8 @@ describe("#8853 — the messages of a failed property access", () => {
          function write(o) { o.alpha = 1; o.beta = 2; o.gamma = 3; delete o.alpha; delete o.beta; }
          write({}); read({ alpha: 1 });`,
         "wasmgc",
+        // Else the top-level code runs while compiling, and the module has nothing left of it (#9059).
+        true,
       );
       const messages = wasmGcStringLiterals(wat!).filter((text) =>
         /^Cannot (read|set|assign|create|delete)/.test(text),

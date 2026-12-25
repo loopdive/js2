@@ -7,6 +7,7 @@
 // importing the shared predicate / rule helpers, so behaviour is identical.
 import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { containsArguments, isPropertyKeyName } from "../../shared/identifier-positions.js";
+import { importPhase, isImportExpression } from "../../shared/import-calls.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   isAwaitUsingDeclarationList,
@@ -14,8 +15,9 @@ import {
   isVarDeclarationList,
 } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
-import { refuseMisplacedAwait } from "./misplaced-await.js";
+import { refuseMisplacedAwait, reservesAwait } from "./misplaced-await.js";
 import { registerModuleNameChecks } from "./module-names.js";
+import { registerLegacyOctalChecks } from "./legacy-octals.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
 import {
   collectBindingNames,
@@ -43,6 +45,7 @@ import {
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
+  LINE_TERMINATOR,
   isUsingDeclarationStatement,
   STRICT_RESERVED_WORDS,
 } from "./predicates.js";
@@ -64,31 +67,6 @@ import {
 import { checkDuplicateLabelsInBlock } from "./labels.js";
 import { checkTDZInStatements } from "./tdz.js";
 
-/**
- * #2708 — detect a legacy escape sequence in a string literal's RAW source text.
- *
- * Returns true when `raw` contains a LegacyOctalEscapeSequence (`\1`–`\7`, or
- * `\0` immediately followed by a decimal digit) or a NonOctalDecimalEscapeSequence
- * (`\8`, `\9`) — the escapes ES Annex B §12.9.4 permits only in non-strict code.
- * The lone `\0` NUL escape (not followed by a decimal digit) is intentionally NOT
- * flagged. Consecutive backslashes are handled so an escaped backslash (`\\8`)
- * is not misread as a legacy escape.
- */
-function hasLegacyStringEscape(raw: string): boolean {
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] !== "\\") continue;
-    const next = raw[i + 1];
-    // \1–\9 : LegacyOctal (1–7) or NonOctalDecimal (8,9)
-    if (next >= "1" && next <= "9") return true;
-    // \0 followed by a decimal digit → LegacyOctalEscapeSequence (e.g. \05, \012)
-    if (next === "0") {
-      const after = raw[i + 2];
-      if (after >= "0" && after <= "9") return true;
-    }
-    i++; // consume the escaped character (so "\\8" skips the second backslash)
-  }
-  return false;
-}
 type NodeCheck = (ctx: EarlyErrorContext, node: ts.Node) => void;
 
 /**
@@ -342,7 +320,7 @@ on([ts.SyntaxKind.ArrowFunction], (ctx, node) => {
       let textBetween = ctx.sourceFile.text.substring(paramsEnd, arrowStart);
       const closeParen = textBetween.lastIndexOf(")");
       if (closeParen !== -1) textBetween = textBetween.slice(closeParen + 1);
-      if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+      if (LINE_TERMINATOR.test(textBetween)) {
         ctx.addError(node, "Arrow function parameters and '=>' must be on the same line");
       }
     }
@@ -535,47 +513,13 @@ on([ts.SyntaxKind.SourceFile, ts.SyntaxKind.Block], (ctx, node) => {
 });
 
 registerRequiredSyntaxChecks(on);
+registerLegacyOctalChecks(on);
 registerModuleNameChecks(on);
 
 // Check 'with' statement — SyntaxError in strict mode (all modules are strict)
 on([ts.SyntaxKind.WithStatement], (ctx, node) => {
   if (ts.isWithStatement(node) && isStrictMode(node)) {
     ctx.addError(node, "Strict mode code may not include a with statement");
-  }
-});
-
-// Check legacy octal literals (e.g. 077) and non-octal decimal integers (e.g. 08, 09)
-// — SyntaxError in strict mode
-// ES2015+ octal (0o77) is fine; only legacy forms are illegal
-on([ts.SyntaxKind.NumericLiteral], (ctx, node) => {
-  if (ts.isNumericLiteral(node) && isStrictMode(node)) {
-    const text = node.getText(ctx.sourceFile);
-    // Legacy octal: starts with 0, followed by digits 0-7
-    if (/^0[0-7]+$/.test(text) && text.length > 1) {
-      ctx.addError(node, "Octal literals are not allowed in strict mode");
-    }
-    // Non-octal decimal integer: starts with 0, followed by digits 0-9 (containing 8 or 9)
-    // e.g. 08, 09, 089 — these are "NonOctalDecimalIntegerLiteral" per ES spec
-    if (/^0\d+$/.test(text) && text.length > 1 && !/^0[oOxXbB]/.test(text)) {
-      if (/[89]/.test(text)) {
-        ctx.addError(node, "Decimals with leading zeros are not allowed in strict mode");
-      }
-    }
-  }
-});
-
-// #2708 — Legacy string-literal escapes are a SyntaxError in strict mode
-// (ES Annex B §12.9.4 only enables them in non-strict code). The TS scanner's
-// 1487/1488 errors are downgraded in compiler.ts so sloppy code compiles, so we
-// re-raise them here for strict code — mirroring the numeric-octal check above.
-//   • LegacyOctalEscapeSequence:    \1–\7, \0 followed by an octal/decimal digit
-//   • NonOctalDecimalEscapeSequence: \8 \9
-// The lone `\0` NUL escape (not followed by a decimal digit) stays legal.
-on([ts.SyntaxKind.StringLiteral], (ctx, node) => {
-  if (ts.isStringLiteral(node) && isStrictMode(node)) {
-    if (hasLegacyStringEscape(node.getText(ctx.sourceFile))) {
-      ctx.addError(node, "Octal escape sequences are not allowed in strict mode");
-    }
   }
 });
 
@@ -682,8 +626,8 @@ on([ts.SyntaxKind.ForOfStatement], (ctx, node) => {
         }
       }
     }
-    // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError
-    if (!ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
+    // ES spec: `for (async of ...)` - `async` as LHS before `of` is a SyntaxError; `for await (async of ...)` is none
+    if (!node.awaitModifier && !ts.isVariableDeclarationList(node.initializer) && ts.isIdentifier(node.initializer)) {
       if (node.initializer.text === "async") {
         ctx.addError(node.initializer, "'async' is not allowed as a left-hand side identifier in for-of");
       }
@@ -1540,36 +1484,21 @@ on([ts.SyntaxKind.BreakStatement], (ctx, node) => {
   }
 });
 
-// ── import.X meta-property validation — covers Stage 3 proposals + unknown names ──
-// ES spec (§13.3.10): the only standardized `import.<name>` meta-property is
-// `import.meta`. The Stage 3 proposals add `import.source(...)` (source-phase
-// imports) and `import.defer(...)` (import-defer). Any other meta-property
-// name like `import.UNKNOWN` is a SyntaxError.
-//
-// Test262 has ~190 negative tests under
-// `language/expressions/dynamic-import/syntax/invalid/` covering bare
-// `import.source`, `import.source.X`, `import.UNKNOWN(...)`, `typeof
-// import.source`, etc. The sharded test runner compiles with
-// `skipSemanticDiagnostics: true`, suppressing TS's own diagnostics for these
-// shapes, so the SyntaxError must be emitted by this syntactic pass (#1512).
-//
-// We catch the MetaProperty node itself, which fires for every position the
-// meta-property appears in (call target, bare expression, typeof operand,
-// PropertyAccessExpression base, etc.). The earlier call-only check (#1315)
-// is subsumed by this. The walk runs over the whole AST including
-// unreferenced bodies so we catch dead-code constructs too.
+// ── import.X meta-property validation ──────────────────────────
+// §13.3.12: `import.meta` is the only meta-property of `import`. `import.source` and `import.defer` are the start of an
+// ImportCall (§13.3.10) and nothing else: `typeof import.source` and `import.UNKNOWN()` are SyntaxErrors. The runner
+// compiles without TypeScript's own diagnostics for these shapes (#1512).
 on([ts.SyntaxKind.MetaProperty], (ctx, node) => {
-  if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && node.name.text !== "meta") {
-    const name = node.name.text;
-    if (name === "defer" || name === "source") {
-      ctx.addError(
-        node,
-        `SyntaxError: import.${name}(...) is not supported (Stage 3 proposal — import-defer / source-phase-imports)`,
-      );
-    } else {
-      ctx.addError(node, `SyntaxError: 'import.${name}' is not a valid meta-property; only 'import.meta' is allowed`);
-    }
-  }
+  if (!ts.isMetaProperty(node) || node.keywordToken !== ts.SyntaxKind.ImportKeyword || node.name.text === "meta")
+    return;
+  if (isImportExpression(node.parent) && node.parent.expression === node) return;
+  const { text } = node.name;
+  ctx.addError(
+    node,
+    text === "defer" || text === "source"
+      ? `SyntaxError: 'import.${text}' is only valid as a call`
+      : `SyntaxError: 'import.${text}' is not a valid meta-property; only 'import.meta' is allowed`,
+  );
 });
 
 // ── new import() — always a SyntaxError ────────────────────────
@@ -1642,16 +1571,15 @@ on([ts.SyntaxKind.ClassStaticBlockDeclaration], (ctx, node) => {
 on([ts.SyntaxKind.AwaitExpression], (ctx, node) => {
   if (ts.isAwaitExpression(node)) {
     const operand = node.expression;
-    if (ts.isIdentifier(operand) && operand.text === "") {
-      if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
-        ctx.addError(node, "'await' is not allowed as an identifier in this context");
-      }
+    const isReserved = reservesAwait(node);
+    if (isReserved && ts.isIdentifier(operand) && operand.text === "") {
+      ctx.addError(node, "'await' is not allowed as an identifier in this context");
     }
     // Also check await: label pattern (TS parses await: as AwaitExpression + colon).
     // Don't flag if the await is inside a ConditionalExpression (ternary ? await x : y)
     // — the trailing colon there is the ternary's, not a label colon (mirrors the
     // identical yield-as-label guard below).
-    if (isInsideAsyncFunction(node) || isInsideClassStaticBlock(node)) {
+    if (isReserved) {
       const endPos = node.end;
       const afterText = ctx.sourceFile.text.substring(endPos, endPos + 5).trimStart();
       if (afterText.startsWith(":")) {
@@ -1688,8 +1616,7 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
   if (ts.isYieldExpression(node) && node.asteriskToken && isInsideGeneratorFunction(node)) {
     const yieldEnd = node.getStart(ctx.sourceFile) + 5; // length of "yield"
     const starStart = node.asteriskToken.getStart(ctx.sourceFile);
-    const textBetween = ctx.sourceFile.text.substring(yieldEnd, starStart);
-    if (/[\r\n\u2028\u2029]/.test(textBetween)) {
+    if (LINE_TERMINATOR.test(ctx.sourceFile.text.substring(yieldEnd, starStart))) {
       ctx.addError(node, "A newline may not precede the '*' token in a yield expression");
     }
   }
@@ -1765,7 +1692,7 @@ on(
 // ES spec: ImportCall is not a valid LeftHandSideExpression for assignment.
 // e.g., import('x')++, import('x') = 1, ++import('x')
 on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+  if (isImportExpression(node)) {
     const parent = node.parent;
     if (parent) {
       // import()++ or import()--
@@ -1887,66 +1814,22 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
 // This is checked at the source file level.
 
 // ── import() argument validation ──────────────────────────────
-// ES spec: ImportCall takes exactly one AssignmentExpression (plus an
-// optional second options argument per the import-attributes proposal).
-// import() with 0 args, spread args, or 3+ args is a SyntaxError.
+// §13.3.10: an ImportCall of any phase takes a specifier and, optionally, options (#1512).
 on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-    if (node.arguments.length === 0) {
-      ctx.addError(node, "import() requires at least one argument");
-    }
-    // ES spec / import-attributes proposal: at most 2 arguments (specifier,
-    // options). 3+ args is a SyntaxError — covered by the test262
-    // `not-extensible-args` negative tests (#1512).
-    if (node.arguments.length > 2) {
-      ctx.addError(node, "import() takes at most two arguments (specifier and options)");
-    }
-    for (const arg of node.arguments) {
-      if (ts.isSpreadElement(arg)) {
-        ctx.addError(arg, "import() does not allow spread arguments");
-      }
-    }
-  }
-});
-
-// Same arg-count / spread restrictions for the Stage 3 `import.source(...)` and
-// `import.defer(...)` calls. The meta-property itself is already rejected as a
-// SyntaxError above, but test262 has negative tests that combine the bare
-// proposal with extra args or spread, e.g. `import.source('a', {}, '')`. Emit
-// an additional error so the test still fails parse phase even if the prior
-// meta-property diagnostic is later relaxed for the proposal. (#1512)
-on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (
-    ts.isCallExpression(node) &&
-    ts.isMetaProperty(node.expression) &&
-    node.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
-    (node.expression.name.text === "source" || node.expression.name.text === "defer")
-  ) {
-    const name = node.expression.name.text;
-    if (node.arguments.length === 0) {
-      ctx.addError(node, `import.${name}() requires at least one argument`);
-    }
-    if (node.arguments.length > 2) {
-      ctx.addError(node, `import.${name}() takes at most two arguments`);
-    }
-    for (const arg of node.arguments) {
-      if (ts.isSpreadElement(arg)) {
-        ctx.addError(arg, `import.${name}() does not allow spread arguments`);
-      }
-    }
-  }
+  if (!isImportExpression(node)) return;
+  const phase = importPhase(node);
+  const name = phase === "evaluation" ? "import" : `import.${phase}`;
+  if (node.arguments.length === 0) ctx.addError(node, `${name}() requires at least one argument`);
+  if (node.arguments.length > 2) ctx.addError(node, `${name}() takes at most two arguments (specifier and options)`);
+  for (const arg of node.arguments)
+    if (ts.isSpreadElement(arg)) ctx.addError(arg, `${name}() does not allow spread arguments`);
 });
 
 // ── Escaped 'import' keyword in dynamic import() ──────────────
-// im\u0070ort('x') — escaped form of import keyword is not valid
+// im\u0070ort('x') — escaped form of import keyword is not valid, nor (#9323) of the phase after it
 on([ts.SyntaxKind.CallExpression], (ctx, node) => {
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-    const start = node.getStart(ctx.sourceFile);
-    const rawText = ctx.sourceFile.text.substring(start, start + 15);
-    if (rawText.includes("\\u")) {
-      ctx.addError(node, "Keyword must not contain escaped characters");
-    }
-  }
+  if (isImportExpression(node) && node.expression.getText(ctx.sourceFile).includes("\\u"))
+    ctx.addError(node, "Keyword must not contain escaped characters");
 });
 
 // ── VoidExpression / TypeOfExpression with empty operand ─────────

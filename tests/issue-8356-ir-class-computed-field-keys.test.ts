@@ -5,13 +5,7 @@
 // field under that key: the class's record holds it (`realm-record.ts`), per evaluation of the class. Each compile
 // takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runnerOptions,
-  runPrepared,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -106,18 +100,16 @@ var out = [f(1), f(2), g(B, "x"), g(B, "y")].join();`,
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it(
-  "aborts instead of overwriting a character of a String object under a computed key",
-  async () => {
-    const source = `var k = "0";
+  "throws where it would overwrite a character of a String object under a computed key",
+  () =>
+    agreesWithNode(
+      `var k = "0";
 class P { constructor(a) { return a; } }
 class D extends P { [k] = "q"; }
-try { new D(new String("ab")); } catch (e) {}`;
-    await abortsAtRunTime(
-      source,
+var out = "", s = new String("ab"); try { new D(s); } catch (e) { out = e.name; } out += s[0];`,
+      true,
       runnerOptions(),
-      "an own-property operation on a String object with a key that may be an index",
-    );
-  },
+    ),
   SLOW,
 );
 
@@ -135,19 +127,11 @@ if (log.join() !== "static,instance,field,a") throw new Error(log.join());`;
   SLOW,
 );
 
-it.each([
-  [
-    "a field's computed key that makes a function",
-    "class C { [(() => 'x')()] = 1; }\nnew C();",
-    "has a computed key that makes a function",
-  ],
-  [
-    "an auto-accessor beside a computed key",
-    "var k = 'x';\nclass C { [k] = 1; accessor p = 2; }\nnew C();",
-    "an auto-accessor",
-  ],
-])(
-  "refuses %s at select",
-  async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
+it(
+  "refuses an auto-accessor beside a computed key at select",
+  async () =>
+    expect(await refusal("var k = 'x';\nclass C { [k] = 1; accessor p = 2; }\nnew C();", runnerOptions())).toContain(
+      "an auto-accessor",
+    ),
   SLOW,
 );

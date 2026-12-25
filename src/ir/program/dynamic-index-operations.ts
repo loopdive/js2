@@ -4,6 +4,7 @@
  * (`INDEX_OPERATIONS`), which take the Number and no text key, the same operations on a property that is named by a key
  * or by an index ({@link PropertyName}), and the test of a key known only at run time.
  */
+import type { OwnPropertyKey } from "./own-property-guards.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
@@ -111,7 +112,7 @@ export const createIndex = (object: IrValueId, index: IrValueId, value: IrValueI
   realmCall("js.object.create-index", [object, index, value]);
 
 /** What names a property of an object that is no proxy: its key, or the integer index it is an element at. */
-export type PropertyName = { readonly key: IrValueId } | { readonly index: IrValueId };
+export type PropertyName = OwnPropertyKey | { readonly index: IrValueId };
 
 /** Get(`object`, `name`) with the `this` value `receiver`, which an element's Get takes to be `object`, into `value`. */
 export const getBy = (object: IrValueId, name: PropertyName, receiver: IrValueId, value: IrValueId): IrInstr =>
@@ -130,6 +131,16 @@ export const setBy = (object: IrValueId, name: PropertyName, value: IrValueId, o
   "index" in name
     ? realmCall("js.object.set-index", [object, name.index, value], ok)
     : realmCall("js.object.set", [object, name.key, value, object], ok);
+
+/** The [[Set]] `ordinary`, or that of a TypedArray's element, which converts `value`, where the program holds TypedArrays. */
+export const convertingSet = (
+  { typedArrayWrite }: Pick<MemberAccessBuilders, "typedArrayWrite">,
+  instr: IrInstr,
+  object: IrValueId,
+  name: PropertyName,
+  value: IrValueId,
+  ordinary: Arm,
+): Arm => (typedArrayWrite ? (ok) => typedArrayWrite(instr, object, name, value, ordinary, ok) : ordinary);
 
 /** The [[Delete]] of `object` at `name` into the Boolean `deleted`. */
 export const deleteBy = (object: IrValueId, name: PropertyName, deleted: IrValueId): IrInstr =>

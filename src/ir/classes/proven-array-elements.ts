@@ -9,11 +9,11 @@
  */
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
-import { irDynamic, type IrType, irVal, irVec } from "../core/types.js";
+import { irDynamic, type IrType, irVec } from "../core/types.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import type { SealedArray } from "./sealed-facts.js";
-import { F64, OPTIONAL_NUMBER, type ReferenceStorage, type SealedShapes } from "./sealed-shapes.js";
+import { CARRIER, F64, OPTIONAL_NUMBER, type ReferenceStorage, type SealedShapes } from "./sealed-shapes.js";
 import {
   boxed,
   emitNull,
@@ -51,8 +51,6 @@ const numbers = (builder: IrFunctionBuilder): ArrayElements => ({
   loaded: same,
 });
 
-const CARRIER = irVal({ kind: "externref" });
-
 /** Whether every value of the type is a number, a Boolean or a string. */
 const isPresent = (type: IrType): boolean =>
   type.kind === "string" || (type.kind === "val" && (type.val.kind === "f64" || type.val.kind === "i32"));
@@ -84,7 +82,7 @@ function values(builder: IrFunctionBuilder, element: FieldType, { storageOf }: S
     into(value) {
       const reference = referenceIn(builder, value);
       if (reference !== undefined) return builder.emitBox(reference, irDynamic());
-      const known = fromReference(builder, value, irDynamic(), {
+      const known = fromReference(builder, value, {
         null: ofUndefined,
         undefined: ofNull,
         instance: (content) => builder.emitBox(content, irDynamic()),

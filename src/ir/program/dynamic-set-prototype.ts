@@ -6,7 +6,8 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT } from "./dynamic-value-kinds.js";
+import { whereSourceClosure } from "./dynamic-function-operations.js";
+import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /** The TypeError of a new prototype that is neither an object nor null. */
 export const NOT_A_PROTOTYPE = "Object prototype may only be an Object or null";
@@ -44,8 +45,28 @@ export const unsupportedChange =
   (r) =>
     b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
 
-/** §10.1.2.1. Only a proven ordinary link or null may reach the realm link writer.
- * The current link wins even on a non-extensible object. Every check precedes the single mutation. */
+/** How the realm changes the [[Prototype]] of one kind of target. */
+interface PrototypeLink {
+  /** Whether a new prototype inherits from the target, which would close a cycle. */
+  readonly inherits: "js.object.inherits" | "js.object.function-inherits";
+  readonly store: "js.object.set-prototype-link" | "js.object.link-constructor-heritage";
+  /** Whether the link can hold a function. */
+  readonly holdsFunction: boolean;
+}
+const OBJECT_LINK: PrototypeLink = {
+  inherits: "js.object.inherits",
+  store: "js.object.set-prototype-link",
+  holdsFunction: false,
+};
+/** (#9020) A source function's link: the bag that a derived class's constructor keeps its heritage in. */
+const FUNCTION_LINK: PrototypeLink = {
+  inherits: "js.object.function-inherits",
+  store: "js.object.link-constructor-heritage",
+  holdsFunction: true,
+};
+
+/** §10.1.2.1. Only a link the realm can hold may reach its writer: an ordinary object or null, and (#9020) for a source
+ * function a function. The current link wins even on a non-extensible object. Every check precedes the single mutation. */
 export function ordinarySetPrototype(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -62,8 +83,8 @@ export function ordinarySetPrototype(
       condition:
         | "js.object.same-value"
         | "js.object.is-extensible"
-        | "js.object.inherits"
-        | "js.object.is-ordinary-carrier",
+        | "js.object.is-ordinary-carrier"
+        | PrototypeLink["inherits"],
       args: IrValueId[],
       yes: Arm,
       no: Arm,
@@ -72,48 +93,59 @@ export function ordinarySetPrototype(
       const test = b.fresh();
       return [realmCall(condition, args, test), b.branch(test, yes, no, r, BOOLEAN)];
     };
-  const write: Arm = (r) => [realmCall("js.object.set-prototype-link", [target, proto]), booleanConst(true, r)];
-  const link: Arm = (r) =>
-    b.splitKinds(
-      instr,
-      proto,
-      (k) => k === "null",
-      write,
-      () =>
-        guard(
-          "js.object.is-ordinary-carrier",
-          [proto],
-          guard(
-            "js.object.same-value",
-            [target, proto],
-            denied,
-            guard("js.object.inherits", [proto, target], denied, write),
-          ),
-          unsupported,
-        ),
-      r,
-      BOOLEAN,
+  const whereKind =
+    (value: IrValueId, wanted: CarrierKind, yes: Arm, no: Arm): Arm =>
+    (r) =>
+      b.splitKinds(
+        instr,
+        value,
+        (kind) => kind === wanted,
+        yes,
+        () => no,
+        r,
+        BOOLEAN,
+      );
+  const link = ({ inherits, store, holdsFunction }: PrototypeLink): Arm => {
+    const write: Arm = (r) => [realmCall(store, [target, proto]), booleanConst(true, r)];
+    const acyclic = guard(
+      "js.object.same-value",
+      [target, proto],
+      denied,
+      guard(inherits, [proto, target], denied, write),
     );
-  const change: Arm = (r) => {
-    const root = b.fresh();
-    return [
-      ...objectRoot(b, root),
-      ...guard(
-        "js.object.same-value",
-        [target, root],
-        denied,
-        guard("js.object.is-extensible", [target], unlessTagSource(b, instr, target, link), denied),
-      )(r),
-    ];
+    const object = guard("js.object.is-ordinary-carrier", [proto], acyclic, unsupported);
+    return whereKind(proto, "null", write, holdsFunction ? whereKind(proto, "function", acyclic, object) : object);
   };
-  const ordinary: Arm = (r) => {
-    const current = b.fresh();
-    return [
-      realmCall("js.object.get-prototype-of", [target], current),
-      ...guard("js.object.same-value", [current, proto], answer(true), change)(r),
-    ];
-  };
-  return guard("js.object.is-ordinary-carrier", [target], ordinary, unsupported);
+  const unlessCurrent =
+    (change: Arm): Arm =>
+    (r) => {
+      const current = b.fresh();
+      return [
+        realmCall("js.object.get-prototype-of", [target], current),
+        ...guard("js.object.same-value", [current, proto], answer(true), change)(r),
+      ];
+    };
+  const whereExtensible = (change: Arm): Arm => guard("js.object.is-extensible", [target], change, denied);
+  const unlessRoot =
+    (change: Arm): Arm =>
+    (r) => {
+      const root = b.fresh();
+      return [...objectRoot(b, root), ...guard("js.object.same-value", [target, root], denied, change)(r)];
+    };
+  const ofObject = unlessCurrent(unlessRoot(whereExtensible(unlessTagSource(b, instr, target, link(OBJECT_LINK)))));
+  const ofFunction = whereSourceClosure(
+    b,
+    target,
+    unlessCurrent(whereExtensible(link(FUNCTION_LINK))),
+    unsupported,
+    BOOLEAN,
+  );
+  return guard(
+    "js.object.is-ordinary-carrier",
+    [target],
+    ofObject,
+    whereKind(target, "function", ofFunction, unsupported),
+  );
 }
 
 /** §20.1.2.22. RequireObjectCoercible precedes the prototype check. */

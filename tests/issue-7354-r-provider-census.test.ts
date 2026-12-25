@@ -254,7 +254,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 
   // (#7354 O1) The realm's functions are support receipts like any other: each joins the realm's own completed slot,
   // by index and key, exactly once. (The unaltered realm program presents: `issue-7354-o-objects.test.ts`.)
-  const realmProgram = "function f(){ var o = { a: 1 }; return o.a; } if (f() !== 1) throw 1;";
+  const realmProgram = "function f(o, k){ return o[k]; } if (f({ a: 1 }, 'a') !== 1) throw 1;";
   const realmFunctions = (emitted: EmittedPreparedIrProgram) => emittedNativeRealmSlots(emitted)!.functions;
   it.each([
     [
@@ -334,11 +334,11 @@ describe("#7354 R — the census refuses what joins nothing", () => {
     ],
     [
       "a native global's declared type",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, valueType: f64 } : row)),
     ],
     [
       "a native global's declared mutability",
-      named("__pow10_f64", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
+      named("__decimal_powers", (row) => (row.space === "global" ? { ...row, mutable: !row.mutable } : row)),
     ],
     [
       "the runtime-bound function's declared name",
@@ -484,9 +484,10 @@ describe("#7354 R — the census refuses what joins nothing", () => {
 });
 
 describe("#7354 D1/T — the census on a dynamic-value program", () => {
+  // The argument of an export decides which kind the value has, so no pass settles it at compile time.
   const program =
-    "function id(v: any): any { return v; }\n" +
-    "export function main(): number { return (id(1) === id(1) ? 1 : 0) + (id(undefined) === undefined ? 2 : 0) + (id(1) ? 4 : 0); }";
+    "function pick(n: number): any { return n === 0 ? undefined : n; }\n" +
+    "export function main(one: number): number { return (pick(one) === pick(one) ? 1 : 0) + (pick(one - 1) === undefined ? 2 : 0) + (pick(one) ? 4 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -496,7 +497,7 @@ describe("#7354 D1/T — the census on a dynamic-value program", () => {
   const IDS = ["native.js.value.strict_eq", "native.js.value.to_boolean", "native.js.value.undefined"];
 
   it("presents the unaltered program", async () => {
-    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(7);
+    expect(((await present(program, "entry.ts")).main as (one: number) => number)(1)).toBe(7);
   });
 
   // (#7354 Str) No string reaches the carrier here, so strict equality keeps its string-free body and the setup
@@ -543,9 +544,9 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   // The number and Boolean `typeof` tag tests bind the native value and Boolean resources' existing predicates;
   // (#7354 Str2 merge) the string test is the dynamic-value resources' own.
   const program =
-    "function id(v: any): any { return v; }\n" +
-    'export function main(): number { return (typeof id(1) === "number" ? 1 : 0) + (typeof id(true) === "boolean" ? 2 : 0) +' +
-    ' (typeof id("a") === "string" ? 4 : 0); }';
+    'function pick(n: number): any { return n === 1 ? 1 : n === 2 ? true : "a"; }\n' +
+    'export function main(one: number): number { return (typeof pick(one) === "number" ? 1 : 0) + (typeof pick(one + 1) === "boolean" ? 2 : 0) +' +
+    ' (typeof pick(one + 2) === "string" ? 4 : 0); }';
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -555,7 +556,7 @@ describe("#7354 Ty — the census on typeof comparisons", () => {
   const IDS = ["native.js.value.is_number", "native.js.value.is_boolean", "native.js.value.is_string"];
 
   it("presents the unaltered program", async () => {
-    expect(((await present(program, "entry.ts")).main as () => number)()).toBe(7);
+    expect(((await present(program, "entry.ts")).main as (one: number) => number)(1)).toBe(7);
   });
 
   it.each(IDS)("refuses a census that drops %s", async (id) => {
@@ -629,9 +630,9 @@ describe("#7354 H — the census on a script var in the dynamic home", () => {
 
 describe("#7354 Str — the census on a typed string program", () => {
   const program =
-    "function cat(a: string, b: string): string { return a + b; }\n" +
-    "function eq(a: string, b: string): boolean { return a === b; }\n" +
-    "export function main(): number { const s = cat('a', 'bc'); return (s.length === 3 ? 1 : 0) + (eq(s, 'abc') ? 2 : 0); }";
+    "export function main(): number { let a = 'a'; for (let i = 0; i < 2; i++) a = a + 'x';" +
+    " let b = 'b'; const s = b + 'cd';" +
+    " return (a.length === 3 ? 1 : 0) + (s === 'bcd' ? 2 : 0); }";
   const refusal = async () => {
     const result = await compile(program, options("standalone", "entry.ts"));
     expect(result.success).toBe(false);
@@ -756,7 +757,7 @@ describe("#7354 Str — the census on a typed string program", () => {
 
   it("refuses a native setup that strips the role of one literal global the program uses", async () => {
     census.setup = declarations((row) =>
-      row.role[0] === "literal-global" && String(row.role[1]).endsWith(":abc") ? { ...row, role: ["foreign"] } : row,
+      row.role[0] === "literal-global" && String(row.role[1]).endsWith(":bcd") ? { ...row, role: ["foreign"] } : row,
     );
     expect(await refusal()).toContain(RUNTIME_DEMAND);
   });
@@ -830,7 +831,7 @@ describe("#7354 Str — the census on a typed string program", () => {
       role("output", "concat"),
       role("string-equality", "equals"),
     ],
-    ["two literal globals", role("literal-global", "u16:a"), role("literal-global", "u16:bc")],
+    ["two literal globals", role("literal-global", "u16:a"), role("literal-global", "u16:bcd")],
   ])("refuses a native setup that exchanges role and name of %s", async (_, left, right) => {
     census.setup = exchange(left, right);
     expect(await refusal()).toContain(RUNTIME_DEMAND);

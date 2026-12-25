@@ -4,7 +4,14 @@
  * module give its key: one key comparison proves the property and its place. Then it asks its cache (`record-site-cache`).
  * Every other receiver takes the original call, with the original operands.
  */
-import { ifEmpty, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  ifEmpty,
+  localGet as get,
+  localTee as tee,
+  recordGet as field,
+  nullableRef as nullable,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { forcesMiss } from "../../../shared/contracts/forced-misses.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { GlobalDef, WasmFunction } from "../../../wasm/model/module-records.js";
@@ -12,7 +19,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { Children } from "./compact-record-sites.js";
-import { field, loadValue, nullable, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
+import { loadValue, shapeKey, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { globalLocals } from "./global-locals.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import {
@@ -216,16 +223,14 @@ export function specializeRecordSites<M extends PhysicalModuleStorage<NeutralIns
           : receiver?.op !== "local.get" || receiver.index !== base.index
       )
         return;
+      const stored = count === 4 && value?.op === "local.get" && slotsOf(key.index).length ? value : undefined;
+      if (count === 4 && !stored) return;
+      if (forcesMiss()) return;
       const original = [base, ...operands.slice(1), op];
       const save: NeutralInstr[] = first.op === "local.tee" ? [{ op: "local.set", index: first.index }] : [];
-      if (count === 4) {
-        if (value?.op !== "local.get" || !slotsOf(key.index).length) return;
-        out.length -= count;
-        out.push(...save);
-        return write(base, key, value, original, (at ??= allocate()));
-      }
       out.length -= count;
       out.push(...save);
+      if (stored) return write(base, key, stored, original, (at ??= allocate()));
       return read(base, key, original, globalsOf().variable(base.index), (at ??= allocate()));
     }
     const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();

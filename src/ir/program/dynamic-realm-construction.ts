@@ -5,6 +5,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
+import { abstractConstruction } from "./dynamic-abstract-constructors.js";
 import { dynamicArrayConstruction } from "./dynamic-array-constructors.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicBufferConstruction } from "./dynamic-buffer.js";
@@ -71,6 +72,9 @@ export function dynamicRealmConstruction(
     case "promise":
       return dynamicPromiseConstruction(b, instr, args, allocate);
     case "disposableStack":
-      return dynamicDisposableStackConstruction(b, instr);
+    case "asyncDisposableStack":
+      return dynamicDisposableStackConstruction(b, instr, ctor.family);
+    case "iterator":
+      return abstractConstruction(b, instr, "Iterator")(instr.result!);
   }
 }

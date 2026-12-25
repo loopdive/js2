@@ -3,7 +3,8 @@
 import { closureInvocationKind } from "../core/closure-invocation-callables.js";
 import type { IrClosureSignature, IrFunction, IrType } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { preparedIrTypeKey } from "./abi-signatures.js";
+import { isVectorCallableElement } from "../runtime/vector-callables.js";
+import { preparedIrTypeKey, signatureKey } from "./abi-signatures.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocSiteId, IrValueId } from "../core/nodes.js";
 import { preparedIrDataMismatch, freezePreparedIrRuntimeValue } from "./data.js";
@@ -23,6 +24,8 @@ import {
 export interface NativeSourceClosureSignature {
   readonly id: string;
   readonly signature: IrClosureSignature;
+  /** (#8710) Held for any program, whatever this one uses. */
+  readonly anyProgram?: true;
 }
 export interface NativeSourceClosureShape {
   readonly id: string;
@@ -53,9 +56,17 @@ function invalid(detail: string): never {
 function same(a: unknown, b: unknown, detail: string): void {
   if (preparedIrDataMismatch(a, b) !== undefined) invalid(detail);
 }
-function signatureKey(signature: IrClosureSignature): string {
-  return preparedIrTypeKey({ kind: "closure", signature });
-}
+
+/**
+ * (#8710) The most parameters a dynamically called function or call site has where a program holds the whole runtime.
+ * Beyond it a program lacks its dispatcher or arm, which is a compile error.
+ */
+export const WHOLE_RUNTIME_ARITIES: readonly number[] = Array.from({ length: 16 }, (_, arity) => arity);
+const EXTERNAL: IrType = { kind: "val", val: { kind: "externref" } };
+/** The signatures of every function a dynamic value can hold (`dispatchable`), up to those parameters. */
+const DYNAMIC_SIGNATURES: readonly IrClosureSignature[] = WHOLE_RUNTIME_ARITIES.flatMap((arity) =>
+  [EXTERNAL, null].map((returnType) => ({ params: new Array<IrType>(arity).fill(EXTERNAL), returnType })),
+);
 
 function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureRequirements, "demands"> {
   const signatures: NativeSourceClosureSignature[] = [],
@@ -92,18 +103,21 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
       !type.layout &&
       type.elementType.kind === "val" &&
       !type.elementType.typeRef &&
-      ["f64", "externref"].includes(type.elementType.val.kind)
+      isVectorCallableElement(type.elementType.val.kind)
     )
       return;
     gaps.push({ unitId, detail: `${role} ${type.kind} needs its actual native carrier owner` });
   };
-  const signature = (value: IrClosureSignature, unitId: IrUnitId): string => {
-    const k = signatureKey(value);
-    const prior = signatureIds.get(k);
-    if (prior) return prior;
+  const declare = (value: IrClosureSignature, anyProgram?: true): string => {
     const id = `signature:${signatures.length}`;
-    signatureIds.set(k, id);
-    signatures.push({ id, signature: value });
+    signatureIds.set(signatureKey(value), id);
+    signatures.push({ id, signature: value, ...(anyProgram ? { anyProgram } : {}) });
+    return id;
+  };
+  const signature = (value: IrClosureSignature, unitId: IrUnitId): string => {
+    const prior = signatureIds.get(signatureKey(value));
+    if (prior) return prior;
+    const id = declare(value);
     value.params.forEach((type) => scalar(type, unitId, "closure parameter"));
     if (value.returnType) scalar(value.returnType, unitId, "closure result");
     return id;
@@ -124,6 +138,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   const type = (value: IrType, unitId: IrUnitId): void => {
     if (value.kind === "closure" || value.kind === "callable") signature(value.signature, unitId);
   };
+  if (demands.program.wholeRuntime) for (const value of DYNAMIC_SIGNATURES) declare(value, true);
   for (const owner of demands.owners) {
     for (const fn of [owner.programFunction, owner.projectedFunction]) {
       fn.params.forEach((param) => type(param.type, owner.unitId));

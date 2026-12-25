@@ -113,9 +113,9 @@ it(
 );
 
 it(
-  "ends a string at the named abort",
+  "iterates a string (#9010), like node",
   async () => {
-    await abortsAtRunTime(`${J}\nj("ab");`, { ...preparedOptions(), ...runnerOptions() }, "for-of over a string");
+    await agreesWithNode(`${J}\nvar out = j("ab");`);
   },
   SLOW,
 );
@@ -188,7 +188,7 @@ it.each([
   "refuses an iterable with %s, never a wrong answer",
   async (_, fn) => {
     expect(await abortBodies(`${fn}\nvar out = String(g([1, 2]));`)).toEqual([
-      "g: ir/from-ast: for-of over a dynamic value with an iterable that reads the head name in g",
+      "g: ir/from-ast: the right-hand side of a loop uses the name its head declares in g",
     ]);
   },
   SLOW,

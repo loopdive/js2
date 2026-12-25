@@ -1,47 +1,104 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
+import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { atPosition, SOURCE_POS, type ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
-import { comparableCarriers } from "./comparable-carriers.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import type { InvocationContextSlots, LiteralStringEqualitySlots } from "../../../wasm/model/module-records.js";
+import { closedScalarInterface, type JavaScriptReadModule } from "./closed-projection.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { shareLocalsAndProfile } from "./inline-own-data-read.js";
+import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
-import { replaceTailFrames } from "./tail-frames.js";
-import { outlineFailureArms } from "./cold-branches.js";
+import { outlineFailureArms, outlineRelationalMissArms, outlineTypeErrorThrows } from "./cold-branches.js";
+import { literalEqualities } from "./literal-string-equality.js";
 import { retypeCode, retypeDefinition } from "./retype-module.js";
 import { keepsTypeIdentities } from "./type-identities.js";
+import { replaceTailFrames } from "./tail-frames.js";
+import { fuseBoundTypeTests } from "./bound-type-tests.js";
+import { projectMethodSubtypes } from "./method-subtypes.js";
+import { registeredI31Difference } from "./number-projection.js";
+import { applyTruthinessProfile } from "./truthiness-profile.js";
+import { preparedCallTargets, preparedGuardedCallHeat } from "./call-target-profile.js";
+import { carryRealmState } from "./realm-state.js";
+import { carryLocalReferenceFacts } from "./local-reference-facts.js";
+import { planBuiltinSingletonReads, registeredBuiltinRealm } from "./builtin-singleton-reads.js";
 
-/** `WasmModule.javaScriptExports`, for the storage the projection works on. */
-type JavaScriptReadModule = PhysicalModuleStorage<NeutralInstr> & { readonly javaScriptExports?: ReadonlySet<string> };
+type ClosedProjection = JavaScriptReadModule & {
+  invocationContext?: InvocationContextSlots;
+  literalStringEquality?: LiteralStringEqualitySlots;
+};
 
 /**
  * The passes over a whole program, before its backend decides how objects are stored. (#8731) It is the one switch
  * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
  */
-export function finalizeInternalGcProgram<
-  M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots },
->(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
+export function finalizeInternalGcProgram<M extends ClosedProjection>(
+  mod: M,
+  profiling?: PropertyReadTrainingRequest<M>,
+  compactRecordParentCache = false,
+): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return shareLocalsAndProfile(replaceTailFrames(mod), profiling);
-  // A profile names the module that plain emission writes, which is the retyped one.
+  if (closed === mod) {
+    const complete = replaceTailFrames(mod);
+    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+  }
+  const targetProfile = preparedCallTargets(mod.types);
+  const singletonReads = planBuiltinSingletonReads(mod);
+  const realm = registeredBuiltinRealm(mod.types);
+  const project = (module: M) => {
+    const physical = fuseBoundTypeTests(projectMethodSubtypes(singletonReads?.(module) ?? module));
+    return carryLocalReferenceFacts(realm ? carryRealmState(physical, realm) : physical);
+  };
   const training = profiling && {
     ...profiling,
-    fingerprint: (plain: M) => profiling.fingerprint(comparableCarriers(plain)),
+    fingerprint: (baseline: M) => profiling.fingerprint(replaceTailFrames(project(baseline))),
   };
-  return comparableCarriers(
-    fusePropertyReads(mod, liftInvocationContext(closed), training, (fused) =>
-      replaceTailFrames(specializeNumberRegions(mod, outlineFailureArms(fused))),
+  const projected = applyTruthinessProfile(
+    mod,
+    project(
+      fusePropertyReads(
+        mod,
+        liftInvocationContext(closed, targetProfile),
+        training,
+        (fused, onProject) =>
+          outlineRelationalMissArms(
+            specializeNumberRegions(
+              mod,
+              outlineTypeErrorThrows(outlineFailureArms(fused), mod.invocationContext?.typeError),
+              onProject,
+            ),
+            registeredI31Difference(mod.types),
+          ),
+        compactRecordParentCache,
+        targetProfile,
+        preparedGuardedCallHeat(mod.types),
+      ),
     ),
   );
+  return replaceTailFrames(projected);
 }
 
 const ANY: ValType = { kind: "anyref" };
-const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
+
+/**
+ * Reads the integer that a boolean test would only take out of its box. The input can be any value, while the result
+ * of ToBoolean is always 0 or 1.
+ */
+function booleanTests(mod: ClosedProjection) {
+  const demand = mod.invocationContext?.booleanDemand;
+  if (!demand) return;
+  const calls = directCallMatcher(mod);
+  const check = physicalFunctionIndex(mod, demand.check);
+  const box = physicalFunctionIndex(mod, demand.box);
+  return (op: NeutralInstr, out: NeutralInstr[]): boolean => {
+    const boxed = out.at(-1);
+    if (!boxed || !calls(op, check) || !calls(boxed, box)) return false;
+    out.pop();
+    for (const { [SOURCE_POS]: position } of [boxed, op])
+      out.push(atPosition<NeutralInstr>({ op: "i32.eqz" }, position));
+    return true;
+  };
+}
 
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
@@ -49,31 +106,10 @@ const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
  * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
  * instructions and sharing between nested bodies.
  */
-export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
-  if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
-    return mod;
-  const flat = indexPhysicalTypes(mod.types).entries;
-  const publicTypes = new Set<number>();
-  for (const { name, desc } of mod.exports) {
-    if (mod.javaScriptExports?.has(name)) continue;
-    switch (desc.kind) {
-      case "memory":
-        break;
-      case "global":
-        if (!scalar(mod.globals[desc.index]!.type)) return mod;
-        break;
-      case "func": {
-        const index = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
-        const d = flat[index]!.definition,
-          t = d.kind === "sub" ? d.type : d;
-        if (t.kind !== "func" || !t.params.every(scalar) || !t.results.every(scalar)) return mod;
-        publicTypes.add(index);
-        break;
-      }
-      default:
-        return mod;
-    }
-  }
+export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
+  const boundary = closedScalarInterface(mod);
+  if (!boundary) return mod;
+  const { flat, publicTypes } = boundary;
 
   let eligible = true,
     conversions = 0;
@@ -83,21 +119,18 @@ export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
   };
   const types = mod.types.map((type) => retypeDefinition(type, value));
   if (!eligible) return mod;
-  const code = retypeCode(mod, value, (op) => {
-    switch (op.op) {
-      case "value.from_object":
-      case "value.to_object":
-        conversions++;
-        return undefined;
-      case "value.null":
-        // eqref is a subtype of anyref and has the same null value.
-        return { op: "object.null", type: COMPARABLE_OBJECT };
-      default:
-        return op;
-    }
+  const fuseBooleanTest = booleanTests(mod);
+  const literals = literalEqualities(mod, flat);
+  const code = retypeCode(mod, value, (op, out) => {
+    if (op.op === "value.from_object" || op.op === "value.to_object") conversions++;
+    // eqref is a subtype of anyref and has the same null value.
+    else if (op.op === "value.null") out.push({ op: "object.null", type: COMPARABLE_OBJECT });
+    else if (!fuseBooleanTest?.(op, out) && !literals?.fuse(op, out)) out.push(op);
   });
-  if (!eligible || !conversions) return mod;
-
-  if (!keepsTypeIdentities(mod, types, publicTypes)) return mod;
+  if (!eligible || !conversions || !keepsTypeIdentities(mod, types, publicTypes)) return mod;
+  if (literals) {
+    types.push(...literals.types);
+    code.functions.push(...literals.functions);
+  }
   return { ...mod, types, ...code };
 }

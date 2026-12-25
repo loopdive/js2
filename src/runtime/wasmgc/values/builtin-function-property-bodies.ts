@@ -34,6 +34,11 @@ import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { isHeldGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
+/**
+ * What tells an own miss of a constructor held in part: (#9158) the own keys the realm left out, where all of its keys
+ * are known, so that any other is a miss; else keys it is known to lack.
+ */
+export type OwnMissKeys<Key> = { readonly leftOut: readonly Key[] } | { readonly lacked: readonly Key[] };
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
   /** (#8162) Whether the program makes a module namespace object. */
@@ -62,10 +67,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly arrays?: DenseArrayTypes & { readonly expose: FuncHandle };
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
-  readonly provenOwnMisses: readonly {
-    readonly singleton: number;
-    readonly keys: readonly (readonly NeutralInstr[])[];
-  }[];
+  /** Per constructor held in part, what tells an own miss of it. */
+  readonly partialConstructors: readonly ({ readonly singleton: number } & OwnMissKeys<readonly NeutralInstr[]>)[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -148,8 +151,8 @@ const whereObjectIs = (
   { op: "if", blockType: empty, then },
 ];
 /**
- * (#8551) The abort of a write that would replace a built-in the global object holds, where the front end reads the
- * bare name (`Map`) as the realm's built-in without asking the object.
+ * (#8551) The abort of a write that would replace a built-in the global object holds, where some read
+ * (`Map`) or call (`parseInt()`) of the bare name takes the realm's built-in without asking the object.
  */
 const abortOnHeldGlobalWrite = (d: EffectiveWriteOperands, storage: readonly NeutralInstr[]): NeutralInstr[] =>
   d.globalObject?.holdsNames
@@ -313,9 +316,9 @@ export const testEachKey = (
     call(sameValue),
     ...structuredClone(matched),
   ]);
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a known shape's miss. */
+/** Skip the trap only for a constructor's or a known shape's proven miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): NeutralInstr[] => [
+  const proven = d.partialConstructors.flatMap(({ singleton, ...known }): NeutralInstr[] => [
     get(0),
     { op: "global.get", index: singleton },
     { op: "value.from_object" },
@@ -323,21 +326,19 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     {
       op: "if",
       blockType: empty,
-      // A realm builtin function has no initial indexed own properties. Its live bag has
-      // already missed, so an index continues on the actual prototype, even after deletion.
-      then: [
-        get(1),
-        call(d.arrayIndex),
-        { op: "i64.const", value: 0n },
-        { op: "i64.ge_s" },
-        { op: "br_if", depth: 1 },
-        ...keys.flatMap((key): NeutralInstr[] => [
-          get(1),
-          ...structuredClone(key),
-          call(d.sameValue),
-          { op: "br_if", depth: 1 },
-        ]),
-      ],
+      then:
+        "leftOut" in known
+          ? [...testEachKey(d.sameValue, 1, known.leftOut, [{ op: "br_if", depth: 0 }]), { op: "br", depth: 1 }]
+          : [
+              // A realm builtin function has no initial indexed own properties. Its live bag has
+              // already missed, so an index continues on the actual prototype, even after deletion.
+              get(1),
+              call(d.arrayIndex),
+              { op: "i64.const", value: 0n },
+              { op: "i64.ge_s" },
+              { op: "br_if", depth: 1 },
+              ...testEachKey(d.sameValue, 1, known.lacked, [{ op: "br_if", depth: 1 }]),
+            ],
     },
   ]);
   // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
@@ -368,12 +369,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         { op: "br_if", depth: 0 },
         ...(singleton === d.globalObject?.object
           ? [...mayHaveUnstoredKey(d.globalObject, 1), { op: "br_if", depth: 0 } satisfies NeutralInstr]
-          : hiddenKeys.flatMap((key): NeutralInstr[] => [
-              get(1),
-              ...key,
-              call(d.sameValue),
-              { op: "br_if", depth: 0 },
-            ])),
+          : testEachKey(d.sameValue, 1, hiddenKeys, [{ op: "br_if", depth: 0 }])),
         { op: "br", depth: 1 },
       ],
     },
@@ -765,7 +761,11 @@ export function buildBuiltinFunctionOwnKeys(
   virtual?: VirtualIndices,
   keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
-  const stored = orderedOwnKeys(d, virtual ? 8 : 7);
+  const counter = (field: number): NeutralInstr[] => [...bag(d), { op: "record.get", type: d.objectTypeIdx, field }];
+  const stored = orderedOwnKeys(d, virtual ? 7 : 6, {
+    held: counter(OBJECT_FIELD.count),
+    numbers: counter(OBJECT_FIELD.nextSeq),
+  });
   const virtualPrefix: NeutralInstr[] = virtual
     ? [
         ...virtual.receivers.flatMap(({ typeIdx, count }): NeutralInstr[] => [
@@ -774,13 +774,13 @@ export function buildBuiltinFunctionOwnKeys(
           {
             op: "if",
             blockType: empty,
-            then: [...bag(d), { op: "object.as", type: typeIdx }, ...count, set(7)],
+            then: [...bag(d), { op: "object.as", type: typeIdx }, ...count, set(6)],
           },
         ]),
         ...counterLoopInstrs<NeutralInstr>({
-          i: 5,
-          bound: [get(7)],
-          body: [get(6), get(5), call(virtual.indexKey), call(d.push)],
+          i: 4,
+          bound: [get(6)],
+          body: [get(5), get(4), call(virtual.indexKey), call(d.push)],
         }),
       ]
     : [];
@@ -790,7 +790,6 @@ export function buildBuiltinFunctionOwnKeys(
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
       { name: "previous", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "candidate", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
-      { name: "best", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
       ...(virtual ? [{ name: "virtualIndices", type: { kind: "i32" } } as const] : []),
@@ -803,10 +802,10 @@ export function buildBuiltinFunctionOwnKeys(
       { op: "record.get", type: d.objectTypeIdx, field: 1 },
       set(1),
       call(d.newVector),
-      set(6),
+      set(5),
       ...virtualPrefix,
       ...stored.body,
-      get(6),
+      get(5),
     ],
   };
 }

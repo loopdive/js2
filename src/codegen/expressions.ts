@@ -560,73 +560,26 @@ function wrapAsyncReturn(ctx: CodegenContext, fctx: FunctionContext, resultType:
  * exception (#1150).
  */
 function wrapAsyncCallInTryCatch(ctx: CodegenContext, fctx: FunctionContext, start: number): void {
-  // (#1326 Phase 1B) Standalone-mode rejection. The host
-  // `Promise_reject` import + `__get_caught_exception` are
-  // unsatisfiable in WASI; emit a Wasm-native rejected `$Promise`
-  // construction in the catch_all instead.
-  const promiseTypeIdx = getOrRegisterPromiseType(ctx);
-  // (#3178) Complete the #1326 Phase-1C payload wiring this arm deferred:
-  // catch the native `__exn` tag and use its externref payload — the thrown
-  // JS value (e.g. the TypeError instance a sync-unwound async body threw) —
-  // as the rejection reason ($Promise.value). Before this, the reason was
-  // ALWAYS `ref.null.extern`, so every synchronously-unwinding async-fn
-  // throw rejected with NULL: handlers destructuring the reason
-  // (`({ constructor }) => …`, the for-await-dstr test262 template tail)
-  // then threw their OWN "Cannot destructure 'null' or 'undefined'" — the
-  // ~81-test cluster in the F2 harvest (#3417). catch_all stays as the
-  // reason-less fallback for foreign (non-`__exn`) exceptions only.
-  const tagIdx = ensureExnTag(ctx);
-  const reasonLocal = allocTempLocal(fctx, { kind: "externref" });
+  // (#3178) The reason is the payload of the native `__exn` tag, the value that the async body threw; a foreign
+  // exception (catch_all) has none.
+  const reason = allocTempLocal(fctx, { kind: "externref" });
   const inner = fctx.body.splice(start);
-  const catchExn: Instr[] = [
-    { op: "local.set", index: reasonLocal },
-    { op: "i32.const", value: PROMISE_STATE_REJECTED },
-    { op: "local.get", index: reasonLocal },
-    { op: "ref.null.extern" },
-    closureBagInitInstr(),
-    { op: "i32.const", value: 0 },
-    { op: "struct.new", typeIdx: promiseTypeIdx },
-    { op: "extern.convert_any" },
-  ];
-  const catchAll: Instr[] = [
-    { op: "i32.const", value: PROMISE_STATE_REJECTED },
-    { op: "ref.null.extern" },
-    { op: "ref.null.extern" },
-    closureBagInitInstr(),
-    { op: "i32.const", value: 0 },
-    { op: "struct.new", typeIdx: promiseTypeIdx },
-    { op: "extern.convert_any" },
-  ];
-  const rejectionDispatch = promiseRejectionDispatcher(ctx);
-  const rejectedLocal =
-    rejectionDispatch === undefined ? undefined : allocTempLocal(fctx, { kind: "ref", typeIdx: promiseTypeIdx });
-  if (rejectedLocal !== undefined) {
-    for (const arm of [catchExn, catchAll]) {
-      arm.splice(
-        arm.length - 1,
-        1,
-        { op: "local.set", index: rejectedLocal },
-        ...neutralToGc(
-          buildPromiseRejectionEvent(
-            rejectionDispatch,
-            0,
-            [{ op: "local.get", index: rejectedLocal }],
-            [
-              { op: "local.get", index: rejectedLocal },
-              { op: "record.get", type: promiseTypeIdx, field: 1 },
-            ],
-          ),
-        ),
-        { op: "local.get", index: rejectedLocal },
-        { op: "extern.convert_any" },
-      );
-    }
-  }
+  const rejectWith = (reasonInstrs: Instr[]): Instr[] => {
+    const at = fctx.body.length;
+    emitStandalonePromiseReject(ctx, fctx, reasonInstrs);
+    return fctx.body.splice(at);
+  };
+  const thrown: Instr[] = [{ op: "local.set", index: reason }, ...rejectWith([{ op: "local.get", index: reason }])];
+  const foreign = rejectWith([{ op: "ref.null.extern" }]);
   fctx.body.push(
-    buildTargetTaggedTry({ kind: "val", type: { kind: "externref" } }, inner, [{ tagIdx, body: catchExn }], catchAll),
+    buildTargetTaggedTry(
+      { kind: "val", type: { kind: "externref" } },
+      inner,
+      [{ tagIdx: ensureExnTag(ctx), body: thrown }],
+      foreign,
+    ),
   );
-  releaseTempLocal(fctx, reasonLocal);
-  if (rejectedLocal !== undefined) releaseTempLocal(fctx, rejectedLocal);
+  releaseTempLocal(fctx, reason);
 }
 
 // ── Recursion depth guard ──────────────────────────────────────────────
@@ -1315,20 +1268,6 @@ function compileExpressionInner(
       // the same object when it appears multiple times in the function body.
       fctx.body.push(...fctx.persistentCallbackWritebacks.map((instr) => structuredClone(instr)));
       // Do NOT clear — re-emit after every subsequent call
-    }
-    // Skip async-call detection for `import.defer(...)` / `import.source(...)`:
-    // calling `getResolvedSignature` on these triggers a TypeScript Debug.assert
-    // ("Trying to get the type of `import.defer` in `import.defer(...)`") because
-    // the TS checker explicitly forbids type queries on these meta-properties as
-    // call callees. The compileCallExpression dispatcher (calls.ts) already
-    // reports a clean unsupported-feature error for these patterns; here we just
-    // bypass the async wrap. (#1315)
-    if (
-      ts.isMetaProperty(expr.expression) &&
-      expr.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
-      (expr.expression.name.text === "defer" || expr.expression.name.text === "source")
-    ) {
-      return callResult;
     }
     if (isAsyncCallExpression(ctx, expr)) {
       // (#1313) `await asyncCall()` would otherwise leave a Promise object

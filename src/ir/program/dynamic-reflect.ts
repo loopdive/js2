@@ -15,7 +15,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
-import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import { describedBy, ordinaryDefine } from "./dynamic-define-property.js";
 import { toPropertyDescriptor } from "./dynamic-descriptor-objects.js";
 import {
@@ -28,13 +27,13 @@ import {
 } from "./dynamic-object-statics.js";
 import { withProxies } from "./proxy-dispatch.js";
 import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
-import { reflectConstruct } from "./dynamic-function-operations.js";
+import { notConstructor, whereConstructor } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, callWithList, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, callWithList, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
-import { proxyConstruct } from "./dynamic-proxy-invocation.js";
+import { constructOverList, proxyConstruct, whereBaseConstructs } from "./dynamic-proxy-invocation.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
 /**
@@ -122,7 +121,10 @@ function withOptional(
   ];
 }
 
-/** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
+/**
+ * §28.1.2 steps 1–6 over `list`, an array-like: IsConstructor(target), IsConstructor(newTarget) where one is given
+ * (else it is the target), CreateListFromArrayLike and the target's [[Construct]].
+ */
 function constructOverArrayLike(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -130,15 +132,23 @@ function constructOverArrayLike(
   list: IrValueId,
   newTarget: IrValueId | undefined,
 ): Arm {
+  const { functionOperations } = b;
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const builtin = constructBuiltin(b, instr, realmConstructorOf(target, b.definitions));
+  const typeError = notConstructor(functionOperations, instr);
+  const constructed = withList((values) => constructOverList(b, instr)(target, values, newTarget ?? target));
+  const checked =
+    newTarget === undefined ? constructed : whereBaseConstructs(b, instr, newTarget, constructed, typeError);
+  const ordinary: Arm = (r) => {
+    functionOperations.kinds.learn(r, functionOperations.objects);
+    return whereConstructor(functionOperations, instr, target, checked, typeError)(r);
+  };
   return (r) =>
     b.answeringProxies.splitKinds(
       instr,
       target,
       (kind) => kind === "proxy",
       proxyConstruct(b, instr, target, withList, newTarget),
-      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, builtin, s),
+      () => ordinary,
       r,
       CARRIER,
     );

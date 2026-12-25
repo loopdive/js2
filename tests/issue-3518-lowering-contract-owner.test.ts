@@ -142,12 +142,21 @@ const intEdges = [
   2 ** 32 + 1,
   -(2 ** 32),
   -(2 ** 32) - 1,
+  2 ** 63 - 1024,
+  -(2 ** 63 - 1024),
   2 ** 63,
+  -(2 ** 63),
   2 ** 63 + 2048,
+  -(2 ** 63 + 2048),
   2 ** 64 + 4096,
   2 ** 65 + 8192,
   -(2 ** 64) - 4096,
   2 ** 80,
+  2 ** 84 - 2 ** 31,
+  -(2 ** 84 - 2 ** 31),
+  2 ** 84,
+  -(2 ** 84),
+  2 ** 84 + 2 ** 32,
   1e20,
   -1e20,
   Number.MAX_VALUE,
@@ -210,7 +219,7 @@ describe("exact emitted integer operations", () => {
         expect(body.slice(-3)).toEqual([{ op: "local.get", index: 7 }, { op: "i32.mul" }, { op: "f64.convert_i32_s" }]);
     },
   );
-  it("converts in hardware below 2**63 and shifts the significand from there on", () => {
+  it("converts in hardware below 2**31 and 2**63 and shifts the significand from there on", () => {
     const out: Instr[] = [];
     int32.emitWasmInt32Coercion(out, scratch);
     expect(out.slice(0, -1)).toEqual([
@@ -220,18 +229,28 @@ describe("exact emitted integer operations", () => {
       { op: "i64.shr_u" },
       { op: "i64.const", value: 0x7ffn },
       { op: "i64.and" },
-      { op: "local.tee", index: 4 },
-      { op: "i64.const", value: 1086n },
+      { op: "local.set", index: 4 },
+      { op: "local.get", index: 4 },
+      { op: "i64.const", value: 1054n },
       { op: "i64.lt_u" },
     ]);
     expect(out.at(-1)).toMatchObject({
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: 3 },
-        { op: "f64.reinterpret_i64" },
-        { op: "i64.trunc_sat_f64_s" },
-        { op: "i32.wrap_i64" },
+      then: [{ op: "local.get", index: 3 }, { op: "f64.reinterpret_i64" }, { op: "i32.trunc_f64_s" }],
+      else: [
+        { op: "local.get", index: 4 },
+        { op: "i64.const", value: 1086n },
+        { op: "i64.lt_u" },
+        {
+          op: "if",
+          then: [
+            { op: "local.get", index: 3 },
+            { op: "f64.reinterpret_i64" },
+            { op: "i64.trunc_f64_s" },
+            { op: "i32.wrap_i64" },
+          ],
+        },
       ],
     });
   });
