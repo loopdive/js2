@@ -11,6 +11,7 @@ import type {
   IrUnitId,
 } from "../../shared/contracts/ir-identity.js";
 import type { ts } from "../../ts-api.js";
+import { classFields } from "../../shared/class-syntax.js";
 import { ts as api } from "../../ts-api.js";
 import { knownTypesWhile } from "../analysis/object-flow/known-types.js";
 import { programModules } from "../analysis/object-flow/program-modules.js";
@@ -54,6 +55,10 @@ export interface SealedProgram {
 export interface SealedBodyApart extends SealedBody {
   readonly identity: IrLiftedFunctionArtifactIdentity;
   readonly sites: SealedSites;
+  /** (#9530) `SealedCallable.before`. */
+  readonly before: SealedBody | undefined;
+  /** (#9530) The fields that the body gives their first values, where it is the code of a class's fields. */
+  readonly fields: readonly ts.PropertyDeclaration[];
 }
 
 export interface SealedTextBodies {
@@ -127,8 +132,7 @@ export function prepareSealedProgram(
   { codeStrictness }: Pick<ProgramDynamicContracts, "codeStrictness">,
 ): SealedProgram {
   const isStrict = (code: ts.FunctionLikeDeclaration): boolean => codeStrictness(code).functionCodeStrict === true;
-  const unitOf = ({ layout }: SealedConstructor): IrUnitId =>
-    identity.unitIdByDeclaration.get(codeOf(layout.declaration)!)!;
+  const unitOf = ({ layout }: SealedConstructor): IrUnitId => unitOfCode(codeOf(layout.declaration), identity);
   const homes = new Map<SealedConstructor, ReadonlyMap<string, IrGlobalRef>>();
   if (!storage.sourceMapRequest)
     for (const maker of facts.constructors) {
@@ -155,9 +159,14 @@ export function prepareSealedProgram(
   const byText = new Map<ts.Node, SealedTextBodies>();
   for (const [callable, body] of bodies) {
     const { shared, apart } = byText.get(callable.fn) ?? { shared: undefined, apart: [] };
-    const { isApart } = callable;
-    const own = isApart ? [{ ...body, sites: sitesOf(facts.bodies.get(callable)!) } as SealedBodyApart] : [];
-    byText.set(callable.fn, { shared: isApart ? shared : body, apart: [...apart, ...own] });
+    const { fn, isApart, before } = callable;
+    const bodyApart = (): SealedBodyApart => ({
+      ...(body as SealedBodyApart),
+      sites: sitesOf(facts.bodies.get(callable)!),
+      before: before && bodies.get(before),
+      fields: api.isClassLike(fn) ? classFields(fn, "instance") : [],
+    });
+    byText.set(fn, isApart ? { shared, apart: [...apart, bodyApart()] } : { shared: body, apart });
   }
   const allApart = [...byText.values()].flatMap(({ apart }) => apart);
   const derived = [...bodies.values()].filter(isDerived);
@@ -187,21 +196,28 @@ export function prepareSealedProgram(
 const isDerived = (body: SealedBody): body is SealedBody & { readonly identity: IrLiftedFunctionArtifactIdentity } =>
   body.identity.parentId !== undefined;
 
+/** The unit that the code belongs to: (#9530) that of a class's instance fields is one of its own. */
+const unitOfCode = (
+  code: ts.Node,
+  { unitIdByDeclaration, classInitializersByDeclaration }: IrPlanningIdentityContext,
+): IrUnitId =>
+  api.isClassLike(code) ? classInitializersByDeclaration.get(code)!.instance! : unitIdByDeclaration.get(code)!;
+
 /**
  * The unit of each body: that of the function's text, and one derived from it for each that only direct calls run.
  * (#9410) The unit of a declaration is the code of its function object, so its body is a derived one too.
  */
 function bodyIdentities(
   { bodies }: SealedFacts,
-  { unitIdByDeclaration, unitByUnitId }: IrPlanningIdentityContext,
+  identity: IrPlanningIdentityContext,
 ): (callable: SealedCallable) => IrFunctionIdentity {
   const others = new Map<ts.Node, SealedCallable[]>();
   const isOther = ({ fn, isApart }: SealedCallable): boolean => isApart || api.isFunctionDeclaration(fn);
   for (const callable of bodies.keys())
     if (isOther(callable)) others.set(callable.fn, [...(others.get(callable.fn) ?? []), callable]);
   return (callable) => {
-    const parentId = unitIdByDeclaration.get(callable.fn)!;
-    const { displayName } = unitByUnitId.get(parentId)!;
+    const parentId = unitOfCode(callable.fn, identity);
+    const { displayName } = identity.unitByUnitId.get(parentId)!;
     if (!isOther(callable)) return { unitId: parentId, name: displayName };
     const provenance = { parentId, role: "sealed-body", ordinal: others.get(callable.fn)!.indexOf(callable) } as const;
     return {

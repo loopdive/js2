@@ -9,6 +9,8 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irDynamic } from "../core/types.js";
 import type { IrGlobalRef } from "../core/value-references.js";
+import { JS_TAG_IDS } from "../js-tag-domain.js";
+import { storesPlainField } from "../dynamic/dynamic-member-keys.js";
 import { declarationBindingWritten } from "../bindings/const-binding-writes.js";
 import type { FieldType } from "../analysis/object-flow/sealed-layouts.js";
 import { type ArraySource, lowerArrayCall, makeProvenArray, ProvenArrayMember } from "./proven-array-sites.js";
@@ -16,7 +18,16 @@ import { type SealedAddendLowering, sealedAddendLowering } from "./sealed-addend
 import { runBody, type SealedBodies, type SealedCallLowering, sealedCallLowering } from "./sealed-calls.js";
 import type { SealedView } from "./sealed-facts.js";
 import { hoistedVarStorage, localStorage, parameterStorage } from "./sealed-locals.js";
-import { kept, type MemberSite, namedKey, prototypeSlot, type SealedHomes, SealedMember } from "./sealed-members.js";
+import {
+  kept,
+  type MemberSite,
+  MissingMember,
+  namedKey,
+  prototypeSlot,
+  type SealedHomes,
+  SealedMember,
+} from "./sealed-members.js";
+import { isPrivateAccess } from "./sealed-private-names.js";
 import { BOOLEAN, type SealedShape, type SealedShapes, type SealedSlot, type SlotStorage } from "./sealed-shapes.js";
 import { emptyContent, instanceOf, intoContent, isInstance } from "./sealed-values.js";
 
@@ -91,6 +102,25 @@ function firstInstance(
   );
 }
 
+/** (#9530) Gives the fields of a class their first values on the object `readThis` gives. */
+export function storeFields(
+  builder: IrFunctionBuilder,
+  fields: readonly ts.PropertyDeclaration[],
+  sites: Pick<SealedSites, "member">,
+  readThis: () => IrValueId,
+  source: {
+    lower(initializer: ts.Expression): IrValueId;
+    box(value: IrValueId, initializer: ts.Expression): IrValueId;
+  },
+): void {
+  for (const field of fields) {
+    const { initializer } = field;
+    let value = initializer ? source.lower(initializer) : builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    if (initializer && !storesPlainField(builder.typeOf(value))) value = source.box(value, initializer);
+    sites.member(field)!.write(builder, readThis(), value, false);
+  }
+}
+
 /** What the lowering of one source asks about its sites. */
 export interface SealedSites {
   readonly call: SealedCallLowering;
@@ -157,6 +187,7 @@ export function sealedSites(
     member(node) {
       const access = accesses.get(node);
       if (access) return new SealedMember(access, shapes, homes, bodies);
+      if (isPrivateAccess(node) && facts.isFixed(node.name)) return new MissingMember(node.name.text);
       const array = arrays.accesses.get(node);
       return array && new ProvenArrayMember(node, array, shapes);
     },

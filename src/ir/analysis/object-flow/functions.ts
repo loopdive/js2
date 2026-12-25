@@ -3,6 +3,7 @@
 // (#8869) The functions and classes of a file as objects, and what reaches each of them over all its calls.
 import type ts from "typescript";
 import { skipOuterExpressions } from "../../../shared/binding-writes.js";
+import { privateMethods } from "../../../shared/class-syntax.js";
 import { suspends } from "../loop-counter.js";
 import { ts as api } from "../../../ts-api.js";
 import { AFTER_THE_FILE } from "./clock.js";
@@ -217,6 +218,7 @@ export class Functions {
         (member): member is ts.PropertyDeclaration =>
           api.isPropertyDeclaration(member) && !hasModifier(member, api.ModifierFlags.Static),
       ),
+      privateMethods: privateMethods(node, "instance").map(({ name }) => name.text),
       parameters: ctor?.parameters,
       body: ctor?.body,
       parents: parent && (() => startsOf(object.prototypes)),

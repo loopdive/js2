@@ -7,6 +7,8 @@ import { ts as api } from "../../../ts-api.js";
 /** What runs on a new object, in order: that of a parent with `super(…)`, or first where there is no body. */
 export interface Start {
   readonly fields?: readonly ts.PropertyDeclaration[];
+  /** The texts of the private methods and accessors, which the object gets just before the fields. */
+  readonly privateMethods?: readonly string[];
   readonly parameters?: readonly ts.ParameterDeclaration[];
   readonly body?: ts.ConciseBody;
   /** What a class with a parent can inherit from, or undefined where the file does not show all of it. */
@@ -29,6 +31,9 @@ export type Fields = ReadonlySet<string> | "all";
 /** The fields that are stored whichever of two ways the code went. */
 export const bothFields = (a: Fields, b: Fields): Fields =>
   a === "all" ? b : b === "all" ? a : new Set([...a].filter((name) => b.has(name)));
+
+/** Stands among the fields for a private method, whose text is the key of what the prototype holds in the analysis. */
+export const privateMethodMark = (text: string): string => `${text}()`;
 
 interface Called {
   readonly callee: ts.Expression;
@@ -67,8 +72,9 @@ class Walk {
   }
 
   /** Runs the parent, and then the fields of the class. */
-  #create({ fields = [], parents }: Start): void {
+  #create({ fields = [], privateMethods = [], parents }: Start): void {
     if (parents) this.#oneOf(parents(), (parent) => this.start(parent));
+    for (const text of privateMethods) this.#store(privateMethodMark(text));
     for (const { name, initializer } of fields) {
       this.#read(name);
       if (initializer) this.#read(initializer);
@@ -101,8 +107,10 @@ class Walk {
   readonly #read = (node: ts.Node): void => {
     if (this.#isSeen) return;
     if (api.isBinaryExpression(node) && node.operatorToken.kind === api.SyntaxKind.EqualsToken) this.#assign(node);
-    else if (isFieldOfThis(node)) this.#load(node.name.text);
-    else if (showsThis(node)) this.#isSeen = true;
+    else if (isFieldOfThis(node)) {
+      if (api.isPrivateIdentifier(node.name)) this.#load(privateMethodMark(node.name.text));
+      this.#load(node.name.text);
+    } else if (showsThis(node)) this.#isSeen = true;
     else if (api.isCallExpression(node))
       this.#ways(api.isOptionalChain(node) ? [() => this.#call(node), () => {}] : [() => this.#call(node)]);
     else if (api.isIfStatement(node)) this.#branch(node.expression, node.thenStatement, node.elseStatement);

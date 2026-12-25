@@ -115,7 +115,12 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       "[new B().x, o.y]",
       undefined,
     ],
-    ["fields with initializers", `class A { x = 1; constructor(y) { this.y = y; } }`, "[new A(2).x, new A(2).y]", []],
+    [
+      "fields with initializers",
+      `class A { x = 1; constructor(y) { this.y = y; } }`,
+      "[new A(2).x, new A(2).y]",
+      undefined,
+    ],
     [
       "a spread argument",
       `class A { constructor(a, b) { this.a = a; this.b = b; } }`,
@@ -132,7 +137,7 @@ describe("#9150 instances of classes are structs", { timeout: 120_000 }, () => {
       "private names",
       `class A { #p; constructor(a) { this.#p = a; this.b = 1; } m() { return this.#p; } }`,
       "[new A(3).m(), new A(3).b]",
-      [],
+      undefined,
     ],
     ["`new.target`", `class A { constructor() { this.t = new.target === A; } }`, "[new A().t]", []],
     [

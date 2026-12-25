@@ -85,6 +85,23 @@ export interface MemberSite {
   write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean, key?: IrValueId): void;
 }
 
+/** (#9530) A private name that nothing but null and undefined reaches, on which every access throws. */
+export class MissingMember implements MemberSite {
+  constructor(private readonly key: string) {}
+
+  read(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
+    return builder.emitDynMemberGet(receiver, namedKey(builder, this.key));
+  }
+
+  readDynamic(builder: IrFunctionBuilder, receiver: IrValueId): IrValueId {
+    return this.read(builder, receiver);
+  }
+
+  write(builder: IrFunctionBuilder, receiver: IrValueId, value: IrValueId, sloppy: boolean): void {
+    builder.emitDynMemberSet(receiver, namedKey(builder, this.key), boxed(builder, value), sloppy);
+  }
+}
+
 /** A member access that instances of sealed constructors reach. */
 export class SealedMember implements MemberSite {
   /** How many classes the receivers have to be told apart as: one where all have the key in the same place. */
