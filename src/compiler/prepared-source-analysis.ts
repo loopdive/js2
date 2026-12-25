@@ -19,7 +19,7 @@ export function standaloneSourceAnalysis(scriptGoal: boolean): AnalyzeOptions {
     requireIsOrdinary: true,
     // (#8886) An unannotated parameter is the dynamic value there, unless every call passes one primitive type.
     provenTypes: (checker, sources, entry) => provenTypes(checker, sources, entry, isScript, flows),
-    // (#9554) Then nothing the compiler believes of a JavaScript file rests on TypeScript's inference.
+    // (#9554) What a value of a JavaScript file is does not come from TypeScript's inference.
     findTypes: (source, checker, entry) =>
       foundTypes(flows.get(source) ?? declaredFlow(source, checker, source === entry ? isScript : undefined)),
     // (#9018) So a program with a wrong type does what its JavaScript does.

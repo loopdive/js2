@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#9554) No type of a JavaScript file comes from TypeScript's inference: the checker below throws when it is asked for
-// one. Names, annotations and the library's declarations still do.
+// (#9554) What a value of a JavaScript file is, js2 finds itself: the checker below throws when it is asked for the type
+// of one. It still answers names, annotations, the library's declarations and the signatures of built-in methods.
 import { describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { JS_SOURCE_FILE_RE } from "../src/shared/js-source-file.js";
@@ -70,6 +70,11 @@ const PROGRAMS: Readonly<Record<string, NumberProgram>> = {
     `const points = [new Point(1), new Point(2)]; const add = (k) => (v) => v + k; const list = [3, 1, 2];
      const { x } = points[1]; const names = Object.keys({ a: 1, b: "2" });
      out.push(points[1].twice(), add(1)(x), add("s")(x), list[9], list.map((v) => v * x).join("-"), names.length, "abc".indexOf("c"));`,
+  ),
+  "patterns over arrays": seen(
+    ``,
+    `let a = 1, b = 2; [a, b] = [b, a]; const [first, , third = 7] = [a, b]; let c; [c] = "xy";
+     out.push(a, b, first, third, c, [3, 4].reduce((sum, v) => sum + v, "i"));`,
   ),
   "results of several types": seen(
     `const pick = (n) => (n > 1 ? "x" : n); function maybe(n) { if (n) return 1; } function parsed() { return JSON.parse("[1]"); }`,

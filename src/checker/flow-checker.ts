@@ -2,7 +2,8 @@
 /**
  * (#9554) A program's checker without TypeScript's inference for JavaScript files. TypeScript still says which
  * declaration a name means, what an annotation says and what the library declares. What a value of a JavaScript file is,
- * js2's own flow says; where it finds no single primitive type, the value is `any`.
+ * js2's own flow says; where it finds no single type, the value is `any`. The call of a built-in's method keeps
+ * TypeScript's signature.
  */
 import type { FoundType, FoundTypes } from "../shared/found-types.js";
 import { JS_SOURCE_FILE_RE } from "../shared/js-source-file.js";
@@ -17,13 +18,14 @@ export type FindTypes = (source: ts.SourceFile, checker: ts.TypeChecker, entry: 
 export function flowChecker(checker: ts.TypeChecker, entry: ts.SourceFile, findTypes?: FindTypes): ts.TypeChecker {
   if (!findTypes) return checker;
   const any = checker.getAnyType();
-  const intrinsic: Readonly<Record<FoundType, ts.Type>> = {
+  const typeOf: Readonly<Record<FoundType, ts.Type>> = {
     number: checker.getNumberType(),
     string: checker.getStringType(),
     boolean: checker.getBooleanType(),
     bigint: checker.getBigIntType(),
     undefined: checker.getUndefinedType(),
     null: checker.getNullType(),
+    object: checker.getNonPrimitiveType(),
   };
   const found = new Map<ts.SourceFile, FoundTypes>();
   const inFile = (node: ts.Node): FoundTypes => {
@@ -32,28 +34,27 @@ export function flowChecker(checker: ts.TypeChecker, entry: ts.SourceFile, findT
     if (!types) found.set(source, (types = findTypes(source, checker, entry)));
     return types;
   };
-  const typed = (type: FoundType | undefined): ts.Type => (type ? intrinsic[type] : any);
+  const typed = (type: FoundType | undefined): ts.Type => (type ? typeOf[type] : any);
 
   const ofBinding = (declaration: ts.VariableDeclaration | ts.ParameterDeclaration): ts.Type => {
     if (declaration.type) return checker.getTypeFromTypeNode(declaration.type);
-    if (!ts.isIdentifier(declaration.name)) return any;
-    return typed(
-      ts.isParameter(declaration)
-        ? inFile(declaration).ofParameter(declaration)
-        : inFile(declaration).ofVariable(declaration),
-    );
+    if (ts.isIdentifier(declaration.name)) return typed(inFile(declaration).ofDeclaration(declaration));
+    // A pattern has the type of what it takes apart.
+    return ts.isVariableDeclaration(declaration) && declaration.initializer
+      ? ofExpression(declaration.initializer)
+      : any;
   };
   const resultOf = (fn: ts.SignatureDeclaration): ts.Type =>
     fn.type ? checker.getTypeFromTypeNode(fn.type) : typed(inFile(fn).ofResult(fn));
   /** The function that `call` calls by its name, also an imported one. */
-  const calleeOf = (call: ts.CallLikeExpression): ts.Declaration | undefined => {
+  const calleeOf = (call: ts.Expression | ts.CallLikeExpression): ts.Declaration | undefined => {
     if (!ts.isCallExpression(call)) return undefined;
     const callee = skipOuterExpressions(call.expression);
     const symbol = ts.isIdentifier(callee) ? checker.getSymbolAtLocation(callee) : undefined;
     return symbol && aliasedSymbol(checker, symbol)?.valueDeclaration;
   };
   const ofExpression = (node: ts.Expression): ts.Type => {
-    const callee = ts.isCallExpression(node) ? calleeOf(node) : undefined;
+    const callee = calleeOf(node);
     // The flow sees one file.
     if (callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() !== node.getSourceFile())
       return isInferred(callee) ? resultOf(callee) : checker.getTypeAtLocation(node);

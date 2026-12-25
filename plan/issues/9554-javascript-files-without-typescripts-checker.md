@@ -1,6 +1,6 @@
 ---
 id: 9554
-title: "IR: no type of a JavaScript file comes from TypeScript's inference"
+title: "IR: js2's own flow types the values of JavaScript files, not TypeScript"
 status: done
 sprint: current
 created: 2026-12-25
@@ -22,7 +22,7 @@ assignee: "ttraenkler/claude-drop-typescript"
 origin: "Project lead, 2026-12-25: drop the `typescript` dependency, in five steps. This is the second."
 ---
 
-# #9554 — no type of a JavaScript file comes from TypeScript's inference
+# #9554 — js2's own flow types the values of JavaScript files, not TypeScript
 
 ## Problem
 
@@ -57,7 +57,7 @@ expressions, declarations and results where the checker's type was asked, on two
 | Change | Where |
 | --- | --- |
 | The checker for a graph's JavaScript files: names, annotations and the library from TypeScript, values from the flow, everything else `any` | `src/checker/flow-checker.ts` (new) |
-| What the flow finds, as one primitive type | `src/ir/functions/found-types.ts` (new), over `knownTypes`; the interface in `src/shared/found-types.ts` (new) |
+| What the flow finds, as one primitive type or as an object | `src/ir/functions/found-types.ts` (new), over `knownTypes`; the interface in `src/shared/found-types.ts` (new) |
 | The flow reaches the checker as an option, like `provenTypes`, so `src/checker` does not import `src/ir` | `AnalyzeOptions.findTypes`, given by `standaloneSourceAnalysis` |
 | The flow that `provenTypes` ran over a file of its own is used again | the `flows` it fills |
 | A result that the flow knows as a number and the propagation does not is an `f64` | `propagatedResult` in `source-dynamic-contracts.ts` |
@@ -66,9 +66,9 @@ expressions, declarations and results where the checker's type was asked, on two
 The flow looks at one file. What it gets from another module is unknown to it, except for a call of an imported function,
 which asks the flow of that file.
 
-TypeScript answers `number` for the element of an array of numbers, and for a `var` from its initializer on. The flow
-adds `undefined` in both cases. Every user of these answers already asks for a missing element or an early read itself,
-so `found-types.ts` leaves `undefined` out there.
+TypeScript answers `number` for the element of an array of numbers, and for a variable with a number as its initializer,
+whatever is stored later. The flow adds `undefined` where an element may miss, a `var` is read early or `undefined` is
+stored. Every user of these answers already asks for that itself, so `found-types.ts` leaves `undefined` out there.
 
 ### Acceptance criteria
 
@@ -81,8 +81,8 @@ so `found-types.ts` leaves `undefined` out there.
 
 Measured on 2026-12-25 against the base fab4ca5e1:
 
-- `tests/issue-9554-javascript-without-inference.test.ts` compiles 6 programs on both backends with a checker that throws
-  when it is asked for the type of anything in a JavaScript file.
+- `tests/issue-9554-javascript-without-inference.test.ts` compiles 7 programs on both backends with a checker that throws
+  when it is asked for the type of a value, a variable or a result in a JavaScript file.
 - Of the 529 `.js` programs of the corpus the same 523 compile, 453 to the same bytes. The others differ by -6 to +35
   bytes, all modules together by +0.1 %. The `.ts` programs have the same bytes.
 - 8 speed programs (Fibonacci, Mandelbrot, sieve, n-body, trees, strings, closures, maps) have the same bytes.
@@ -92,8 +92,14 @@ Measured on 2026-12-25 against the base fab4ca5e1:
 - 497 test262 files that passed before, chosen at random without Temporal, Intl and staging: 496 pass, one needs a newer
   Node than the 22 it ran on.
 
+- A review with fresh context ran 145 more programs and found no wrong answer. It found that programs with array patterns
+  grew by 10 to 13 kB, because the flow's answer "an object" was dropped; they now have the size of the base.
+
 ## Not done
 
+- The signature of a call of a built-in's method (`list.map(f)`) still comes from TypeScript, and so does what a TypeScript
+  file reads from a JavaScript module.
+- TypeScript's diagnostics for a JavaScript file still refuse some programs (`var x = 1; function x() {}`).
 - Names still come from the checker. The first trial above shows that the binder's tables suffice; that is the next change.
 - The types of built-ins come from the library files until a table replaces them.
 - TypeScript files keep their checker: their annotations are hints that the third step reads from the text.
