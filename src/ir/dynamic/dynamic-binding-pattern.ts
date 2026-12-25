@@ -92,14 +92,18 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   if (shape.kind === "object") {
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    const keys = shape.properties.flatMap((property) => {
-      // Nothing has a struct that a rest copies, so the key of a slot is not among those it leaves out.
+    const keys: IrValueId[] = [];
+    for (const property of shape.properties) {
+      // (#9495) Nothing that a rest copies is a struct, so a rest never asks for this key.
       const slot = walk.host.resolver?.sealedSites?.member(property.key.parent);
-      const key = slot ? [] : [propertyKey(property.key, walk.host)];
-      const read = slot ? () => slot.readDynamic(builder, source) : () => builder.emitDynMemberGet(source, key[0]!);
-      lowerTarget(property, read, walk);
-      return key;
-    });
+      if (slot) {
+        lowerTarget(property, () => slot.readDynamic(builder, source), walk);
+        continue;
+      }
+      const key = propertyKey(property.key, walk.host);
+      lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
+      keys.push(key);
+    }
     lowerRest(shape.rest, () => objectRest(source, keys, walk.host), walk);
     return;
   }

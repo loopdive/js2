@@ -19,6 +19,7 @@ goal: performance
 related: [8948, 9045, 9425]
 assignee: "ttraenkler/claude-memory-release"
 loc-budget-allow:
+  # 2026-12-25: a body for direct calls binds the patterns of its parameters where it binds the others.
   - src/ir/from-ast.ts
 origin: "Thread 'Free memory statically, collect only leftovers', step 3: objects that a function takes apart at once, 2026-12-25."
 ---
@@ -42,7 +43,8 @@ for a use that a struct cannot answer.
 - `sealed-callables.ts`: a parameter that is a pattern without defaults does not keep a function from having a body for
   direct calls, which takes the struct as it is.
 
-Quality: no second lowering of patterns and no second kind of access.
+Acceptance: every answer as in JavaScript, also where a name gets a value of another type later; the first program below
+takes as long as with `o.w * o.h`. Quality: no second lowering of patterns and no second kind of access.
 
 ## Result
 
@@ -58,9 +60,14 @@ Measured 2026-12-25 on a shared 4-core cloud box, Node 22, `wasm-opt -O3`, 3,000
 
 The programs get smaller: 12,136 to 11,079 bytes for the first on WasmGC, 36,193 to 12,139 for the third.
 
-`tests/helpers/sealed-claims.ts` compares the facts for each part with a run in Node.
+`tests/helpers/sealed-claims.ts` compares the facts for the parts of a pattern in a declaration, a function or a class
+with a run in Node, except for what a default gives.
+
+Simplified: an access and a part ask one function which key they spell, and the analysis and the facts have one rule for a
+default.
 
 ### Limits
 
 - Only programs with a constructor of their own, in one file, have structs so far (#9433).
 - A default in a parameter's pattern keeps the function from having a body of its own. The slots are read all the same.
+- `proven-arrays.ts` still gives up all arrays of a program that has a pattern in a parameter.

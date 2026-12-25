@@ -14,7 +14,7 @@ import type { KnownTypes } from "../analysis/object-flow/known-types.js";
 import { join, type Known, only } from "../analysis/object-flow/known.js";
 import type { AbstractObject } from "../analysis/object-flow/objects.js";
 import type { FieldType, SealedLayouts } from "../analysis/object-flow/sealed-layouts.js";
-import { partKey, takenApart } from "./pattern-parts.js";
+import { onlyNamesParts, takenApart } from "./pattern-parts.js";
 import { codeOf, isPlainClass } from "./sealed-classes.js";
 import type { SealedCall } from "./sealed-invocations.js";
 
@@ -149,14 +149,6 @@ function isTypable(fn: ts.Node, known: KnownTypes): fn is SealedFunction {
     nodesOf(fn.body, (node) => api.isIdentifier(node) && isFromAround(node, fn, known)).length === 0
   );
 }
-
-/** Whether the pattern does nothing but give names to properties. */
-const onlyNamesParts = (pattern: ts.BindingPattern): boolean =>
-  api.isObjectBindingPattern(pattern) &&
-  pattern.elements.every(
-    (part) =>
-      partKey(part) !== undefined && !part.initializer && (api.isIdentifier(part.name) || onlyNamesParts(part.name)),
-  );
 
 /** Whether no name belongs to the function alone, as that of a function expression, and no call around makes it. */
 function hasNoOwnScope(fn: ts.Node): fn is SealedFunction {

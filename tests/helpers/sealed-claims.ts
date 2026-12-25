@@ -11,6 +11,7 @@ import type { FieldType } from "../../src/ir/analysis/object-flow/sealed-layouts
 import type { Context } from "../../src/ir/analysis/object-flow/contexts.ts";
 import type { SealedCallable } from "../../src/ir/classes/sealed-callables.ts";
 import type { SealedConstructor } from "../../src/ir/classes/sealed-constructors.ts";
+import { partKey } from "../../src/ir/classes/pattern-parts.ts";
 import { codeOf } from "../../src/ir/classes/sealed-classes.ts";
 import { type SealedView, sealedFacts } from "../../src/ir/classes/sealed-facts.ts";
 import type { SealedCall } from "../../src/ir/classes/sealed-invocations.ts";
@@ -191,15 +192,14 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
       wrong.add(`${place(node)}: a field of another type`);
     if (!field && maker.keptKeys.has(key)) keep(maker, `prototype.${key}`, content);
   };
-  /** (#9495) The same for each part of a pattern that takes `value` apart. */
+  /** (#9495) The same for each part of a pattern that takes `value` apart. What a default gives is not at hand. */
   const checkParts = (pattern: ts.BindingName, value: unknown, views: readonly SealedView[]): void => {
-    if (!ts.isObjectBindingPattern(pattern)) return;
+    if (!ts.isObjectBindingPattern(pattern) || value === undefined) return;
     if (made.has(value as object)) met += pattern.elements.length;
     for (const part of pattern.elements) {
       for (const view of views) checkReceiver(part, value, view);
-      const key = part.propertyName ?? part.name;
-      if (ts.isIdentifier(key) && !part.initializer && value != null)
-        checkParts(part.name, (value as Record<string, unknown>)[key.text], views);
+      const key = partKey(part);
+      if (key !== undefined && value !== null) checkParts(part.name, (value as Record<string, unknown>)[key], views);
     }
   };
   const runtime = {
@@ -233,9 +233,7 @@ export function checkStructs(source: string, driver = ""): CheckedStructs {
         if (maker.hasOnePrototype) keep(maker, "prototype", Object.getPrototypeOf(self));
       }
       const { parameters } = node as CheckedCode;
-      parameters.forEach(({ name, initializer }, at) => {
-        if (!initializer) checkParts(name, passed[at], viewsAt(node, context));
-      });
+      parameters.forEach(({ name }, at) => checkParts(name, passed[at], viewsAt(node, context)));
       // The body for the context runs for no `new` that makes a prototype.
       for (const callable of new Set([callableAt(node, undefined), callableAt(node, isHeir ? undefined : context)]))
         if (callable) checkInputs(callable, self, passed);

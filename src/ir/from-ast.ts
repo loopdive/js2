@@ -3555,7 +3555,8 @@ function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
     if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
     if (cx.scope.has(leaf.name.text))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
-    bindLocalName(leaf, leaf.name.text, value, isConst, cx);
+    // (#9495) The value of a slot has the type of the slot, and a later store any other.
+    bindLocalName(leaf, leaf.name.text, value, isConst, cx, { widenDynamic: true });
   };
 }
 
