@@ -3,7 +3,7 @@
 // whatever Numbers its operands are. A comparison takes int32 values only.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { INTEGER_BIAS } from "../src/shared/contracts/integer-bias.js";
+import { withoutConversionAdditions } from "./helpers/int32-conversions.js";
 
 const VALUES = [
   ...[0, -0, 0.5, -0.5, 7.9, -7.9, 31, 33, 2 ** 31 - 1, 2 ** 31, -(2 ** 31), -(2 ** 31) - 1, 2 ** 32 - 1, 2 ** 32 + 5],
@@ -101,8 +101,6 @@ describe.each([
     const start = wat.indexOf("(func $run ");
     const body = wat.slice(start, wat.indexOf("(func ", start + 6));
     expect(body).toContain("i32.add");
-    // An addition of f64 belongs to a conversion (#9313), and none to the sum.
-    const additions = body.split("f64.add").slice(0, -1);
-    expect(additions.filter((before) => !before.trimEnd().endsWith(`f64.const ${INTEGER_BIAS}`))).toEqual([]);
+    expect(withoutConversionAdditions(body)).not.toContain("f64.add");
   });
 });
