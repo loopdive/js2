@@ -153,6 +153,10 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
 export const objectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
   kinds.filter((kind) => IS_OBJECT[kind]);
 
+/** The kinds of a property key. */
+export const propertyKeyKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
+  kinds.filter((kind) => kind === "string" || isSymbolKind(kind));
+
 /**
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`
  * NaN, `null` 0), or (O2b) an object's ToPrimitive, whose string reads as a number. (F1b) A function's is its

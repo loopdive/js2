@@ -71,13 +71,10 @@ Acceptance
 | the new row on `"" + Array` compared the built-in's text | compares what the text does not decide |
 | one field `keys` with two opposite meanings | `OwnMissKeys`: `leftOut` or `lacked` |
 | the list of keys was checked for 8 constructors | for every one the catalog lists |
-| `super[k]` reaches an old gap | issue #9170 |
+| `super[k]` reaches an old gap | fixed with this, issue #9170 |
 | `Map.__lookupGetter__` read as a value is `undefined` | old for every object and function, not changed |
 
 ## Not part of this
 
 - `{}.constructor` in a program that nowhere reaches `Object.prototype`, and the `constructor` of a function: named
   aborts of their own.
-- `super[k]` with a computed `k` that names an inherited built-in member the realm left out (#9170): it answers
-  `undefined` below a user's class or `Error` already, and now below the other constructors too, where it ended the
-  program.
