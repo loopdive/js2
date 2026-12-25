@@ -381,8 +381,10 @@ function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]
   return operand !== undefined && stringTyped?.(operand) === true;
 }
 
+const PLAIN_KEY_METHODS: readonly string[] = ["toExponential", "normalize"];
+
 /**
- * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
+ * (#8588) An Annex B HTML method name or one of {@link PLAIN_KEY_METHODS} is common as a plain key: the member `name` names, written
  * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
  */
 function namesOwnKey(
@@ -391,7 +393,7 @@ function namesOwnKey(
 ): boolean {
   const access = name.parent;
   return (
-    (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
+    (isStringHtmlMethod(name.text) || PLAIN_KEY_METHODS.includes(name.text)) &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isStoreOnlyTarget(access) || declaresMember?.(name) === true)
@@ -633,7 +635,7 @@ function reserveObjectFamilies(
 ): void {
   // (#8213) A global function's value may be reached through an alias of the global object.
   if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
-    realmFamilies.add("function");
+    realmFamilies.add("function").add("globalFunction");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   for (const [family, ...implied] of IMPLIED_FAMILIES)
@@ -796,7 +798,9 @@ export function programObjects(
     }
     const written = writtenFamily(node, globals);
     if (written !== undefined) realmFamilies.add(written);
-    if (readsHeldGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
+    // A written "function" is a global function read as a value.
+    if (written === "function" || readsHeldGlobalFunction(node, globals.isPristineGlobal))
+      realmFamilies.add("globalFunction");
     if (lane.generatorObjects) {
       coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
       syncGenerators ||= isSyncGeneratorFunction(node);
