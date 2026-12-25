@@ -617,7 +617,7 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   const result = await compileAfterRpc(
     `
     var count = 0; count++;
-    function leaf(flag: any): any { if (flag > 0) return 7; return 0; }
+    function leaf(flag: any): any { if (flag > 9) return leaf(flag - 9); if (flag > 0) return 7; return 0; }
     function relay(flag: any): any { return leaf(flag); }
     function nonzero(flag: any): any { if (flag > 0) return 7; return 3; }
     function nonempty(flag: any): any { if (flag > 0) return "a"; return "wide"; }
@@ -659,7 +659,7 @@ it("removes a dynamic Number test across real Prepared source-unit returns", asy
   const call = (index: number) => new RegExp(`call ${index}\\s*$`, "m");
   expect(numberTest).toBeGreaterThanOrEqual(0);
   expect(leaf).toBeGreaterThanOrEqual(0);
-  // `relay` is copied into `known`; the call that is left still returns a boxed Number.
+  // `relay` is copied into `known`; the call of the recursive `leaf` is left and still returns a boxed Number.
   expect(known).toMatch(call(leaf));
   expect(known).not.toMatch(call(numberTest));
   expect(mixed).toMatch(call(numberTest));
