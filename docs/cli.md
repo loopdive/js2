@@ -228,6 +228,28 @@ program shares (prototype pollution). Implies `--ir`; from JavaScript: `{ guardK
 js2wasm main.js --guard-keys
 ```
 
+### `--freeze-built-ins`
+
+Freezes the built-ins before the program's own code runs: `Array.prototype`, `Object.prototype`,
+`Function`, `Math`, `Promise`, the iterators' prototypes and all others. No code of the program, a
+package it uses included, can then change what all its code shares. A write fails as on any frozen
+object: a TypeError in strict code, nothing in sloppy code. Implies `--ir`; from JavaScript:
+`{ freezeBuiltIns: true }`.
+
+- An object may still have its own property of a built-in's name: `o.toString = f`, `this.name = "MyError"`
+  in a subclass of Error. With `Object.freeze(Object.prototype)` in JavaScript, both would fail.
+- A program that extends or replaces a built-in stops working: a polyfill, `Array.prototype.last = …`.
+- The global object takes new properties, but the built-ins on it cannot be replaced or deleted.
+- `setTimeout` and the other timer functions, and the methods of `console` where it prints objects, are
+  written in JavaScript themselves. Nobody can replace them, but the functions take new properties.
+- The globals that the program itself adds, and the objects that its modules share, are not frozen.
+
+It goes well with `--guard-keys`, which keeps data from reaching a built-in at all.
+
+```bash
+js2wasm main.js --freeze-built-ins --guard-keys
+```
+
 ### `--utf8-storage`
 
 Dual i8/i16 string storage (#1588): strings proven UTF-8 (literals, JSON,

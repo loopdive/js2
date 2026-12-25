@@ -298,6 +298,7 @@ type SourceObjectSetOperands = Pick<
   | "bag"
   | "isExtensible"
   | "nonExtensibleObjects"
+  | "freezesBuiltIns"
   | "unmodelled"
 > &
   StorageLookupOperands &
@@ -305,13 +306,14 @@ type SourceObjectSetOperands = Pick<
 /**
  * A found property of an OrdinarySet whose value is local 2 and whose receiver is local 3: (#7354 O1) an accessor
  * without a setter answers false, (#7354 O2) one with a setter calls it and answers true; a read-only data property
- * answers false, and a writable one goes on.
+ * answers false, and one with an attribute of `allowed` goes on.
  */
 function refuseUnlessWritable(
   d: Pick<SourceObjectSetOperands, "entryTypeIdx"> & AccessorCallOperands,
   entry: number,
   setter: number,
   vector: number,
+  allowed: number = flags.writable,
 ): NeutralInstr[] {
   const entryFlag = (flag: number): NeutralInstr[] => [
     { op: "local.get", index: entry },
@@ -339,7 +341,7 @@ function refuseUnlessWritable(
         { op: "return" },
       ],
     },
-    ...entryFlag(flags.writable),
+    ...entryFlag(allowed),
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
@@ -393,6 +395,10 @@ export function buildSourceObjectSetDefinition(
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const requireWritable = refuseUnlessWritable(d, entry, setter, vector);
+  // (#9262) What a frozen prototype holds, `toString` say, does not keep the receiver from having its own.
+  const mayOverride = d.freezesBuiltIns
+    ? refuseUnlessWritable(d, entry, setter, vector, flags.writable | flags.frozenBuiltIn)
+    : requireWritable;
   // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
   // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
   const ordinaryDefine = (word: number): NeutralInstr[] => [
@@ -449,7 +455,7 @@ export function buildSourceObjectSetDefinition(
     storage,
     entry,
     vector + 1,
-    lookupWritable(d, status, entry, requireWritable),
+    lookupWritable(d, status, entry, mayOverride),
   );
   return {
     locals: [

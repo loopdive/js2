@@ -23,6 +23,8 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   accessor: 8,
   /** (#8162) An exported binding of a module namespace object (`module-namespace-bodies.ts`). */
   moduleBinding: 16,
+  /** (#9262) A built-in's property that the program's start froze: another object may still have its own of the key. */
+  frozenBuiltIn: 32,
   tombstone: 128,
   nonExtensible: 1,
   sealed: 2,

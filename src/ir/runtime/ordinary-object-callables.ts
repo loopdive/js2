@@ -417,6 +417,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.unheld": declaration("js.object.unheld", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
   // (#9190) Whether a read of a string key reaches what the language, not the program, put there.
   "js.object.finds-built-in": declaration("js.object.finds-built-in", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#9262) Freeze every object and function that the realm holds, before the program's own code runs.
+  "js.object.freeze-built-ins": declaration("js.object.freeze-built-ins", [], []),
   // (#7561) A new wrapper of the already converted primitive, for the wrapper constructor `selector` (its index in
   // `NATIVE_WRAPPER_CONSTRUCTORS`); and what the realm answers of a wrapper (`WRAPPER_DATA`): an object's primitive
   // data, or thisXValue where the method is a held wrapper prototype's `valueOf` / `toString`.

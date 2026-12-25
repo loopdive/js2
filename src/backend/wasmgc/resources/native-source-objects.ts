@@ -83,6 +83,10 @@ import { buildSourceFunctionInitDefinition } from "../../../runtime/wasmgc/value
 import { denseArrayOperations } from "./native-dense-arrays.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
+import {
+  buildFreezeBuiltInsDefinition,
+  isFrozenBuiltIn,
+} from "../../../runtime/wasmgc/values/frozen-built-ins-body.js";
 import { buildFindsBuiltInDefinition, LINK_KEYS } from "../../../runtime/wasmgc/values/built-in-key-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
@@ -384,6 +388,7 @@ function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, t
     ...objectStaticOperands(dependencies, tx, d),
     sameValue: d.sameValue,
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
+    ...(d.freezesBuiltIns && { isFrozenBuiltIn: isFrozenBuiltIn(d) }),
   };
 }
 function sourceFunctionInit(
@@ -1210,6 +1215,10 @@ const ROWS = {
       const linkKeys = { constructor: key("constructor"), prototype: key("prototype") };
       return buildFindsBuiltInDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), linkKeys);
     },
+  },
+  "js.object.freeze-built-ins": {
+    signature: { params: [], results: [] },
+    body: ({ kernel }, tx) => buildFreezeBuiltInsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },

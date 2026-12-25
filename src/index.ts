@@ -842,6 +842,11 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  an ordinary property, `"__proto__"` included. So data cannot reach what all code of the program shares. A program
    *  that picks a built-in by name (`Math[name]`, `list[method]()`) stops working. Implies `ir`. Default false. */
   guardKeys?: boolean;
+  /** (#9262) Freeze the built-ins before the program's own code runs: no code can change what all code shares, such as
+   *  `Array.prototype`, `Object.prototype`, `Math` or `Promise`. A write fails as on any frozen object, but an object may
+   *  still have its own `toString`. A program that extends a built-in (a polyfill) stops working. New globals can be
+   *  added. Implies `ir`. Default false. */
+  freezeBuiltIns?: boolean;
   /** Test-only: emit `__test_str_from_externref` and `__test_str_to_externref`
    *  exports so test code can pass JS strings to/from native-string params (#1187).
    *  Has no effect unless `nativeStrings` is also true. Production builds should
@@ -1255,11 +1260,15 @@ export async function compile(source: string, options?: CompileOptions): Promise
   return withImportObject(await compileSource(source, options));
 }
 
-/** (#9190) Only the IR path guards keys, and a build must not leave a guard out in silence. */
+/** (#9190, #9262) Which run-time guards the options name. Only the IR path has them, and no build leaves one out in silence. */
+const GUARDS = ["guardKeys", "freezeBuiltIns"] as const;
+const guardOf = (options: CompileOptions | undefined) => GUARDS.find((guard) => options?.[guard]);
+
 const takesIrPath = (
   options: CompileOptions | undefined,
-): options is CompileOptions & ({ readonly ir: true } | { readonly guardKeys: true }) =>
-  Boolean(options?.ir || options?.guardKeys);
+): options is CompileOptions &
+  ({ readonly ir: true } | { readonly guardKeys: true } | { readonly freezeBuiltIns: true }) =>
+  Boolean(options?.ir || guardOf(options));
 
 /** Loaded on demand: the default path needs nothing of it. */
 async function compileIr(program: IrPathProgram, options: CompileOptions): Promise<CompileResult> {
@@ -1419,7 +1428,8 @@ export async function compileToWat(source: string): Promise<string> {
  * suitable for use with a Wasm linker.
  */
 export function compileToObject(source: string, options?: CompileOptions) {
-  if (options?.guardKeys) throw new Error("compileToObject does not support the option 'guardKeys'");
+  const guard = guardOf(options);
+  if (guard) throw new Error(`compileToObject does not support the option '${guard}'`);
   return compileToObjectSource(source, options);
 }
 
@@ -1548,10 +1558,10 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 } {
   const service = new IncrementalLanguageService();
   let projectService: IncrementalProjectLanguageService | undefined;
-  const guardsKeys = (options?: CompileOptions) => ({ ...defaultOptions, ...options }).guardKeys;
+  const isGuarded = (options?: CompileOptions) => guardOf({ ...defaultOptions, ...options }) !== undefined;
   return {
     compile(source: string, options?: CompileOptions): Promise<CompileResult> {
-      if (guardsKeys(options)) return compile(source, { ...defaultOptions, ...options });
+      if (isGuarded(options)) return compile(source, { ...defaultOptions, ...options });
       return compileSource(
         source,
         withIrCompileRoute({ ...defaultOptions, ...options }, "incremental.compile"),
@@ -1563,7 +1573,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
       entryFile: string,
       options?: CompileOptions,
     ): Promise<CompileResult> {
-      if (guardsKeys(options)) return compileMulti(files, entryFile, { ...defaultOptions, ...options });
+      if (isGuarded(options)) return compileMulti(files, entryFile, { ...defaultOptions, ...options });
       projectService ??= new IncrementalProjectLanguageService();
       return withImportObject(
         await compileMultiSource(

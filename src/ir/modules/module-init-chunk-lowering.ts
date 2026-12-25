@@ -25,7 +25,7 @@ import {
   type FunctionValueHost,
 } from "../functions/function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -54,6 +54,8 @@ export interface ModuleInitResolver {
   importMetaHome?(): ModuleBindingGlobal | undefined;
   /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
   realmBuiltinCaller?(): boolean;
+  /** (#9262) This initializer is the first of the program's own: it freezes the built-ins (`CompileOptions`). */
+  freezesBuiltIns?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
   realmJobs?(): boolean;
   /** (#8722) No other initializer runs after this one: the queued jobs run after it (§9.5), not between two modules. */
@@ -162,6 +164,8 @@ function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
   const importMeta = cx.resolver?.importMetaHome?.();
   if (importMeta) emitImportMeta(cx.builder, importMeta);
   if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
+  if (cx.resolver?.freezesBuiltIns?.() === true)
+    cx.builder.emitCall(irIntrinsicFuncRef("js.object.freeze-built-ins"), [], null);
   const chunks = planModuleInitChunks(statements.map((node) => ({ node })));
   if (chunks.length <= 1) {
     for (const statement of statements) lowerStatement(statement, cx);

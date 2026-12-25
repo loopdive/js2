@@ -602,6 +602,8 @@ export interface DynamicSourceInput {
   readonly omitsFunctionSource?: boolean;
   /** (#9190) `CompileOptions.guardKeys`. */
   readonly guardsKeys?: boolean;
+  /** (#9262) `CompileOptions.freezeBuiltIns`. */
+  readonly freezesBuiltIns?: boolean;
   /** Explicit goal for the entry only. */
   readonly entrySourceGoal?: "script" | "module";
   readonly codeStrictness?: (node: ts.Node) => boolean;

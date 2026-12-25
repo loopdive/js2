@@ -226,7 +226,11 @@ interface OwnKeyCompleteness {
   readonly partialReceivers: readonly PartialOwnKeyReceiver[];
 }
 
-type IntegrityOperands = OwnKeyWalkOperands & OwnKeyCompleteness;
+type IntegrityOperands = OwnKeyWalkOperands &
+  OwnKeyCompleteness & {
+    /** (#9262) Where the program freezes the built-ins: whether the object is one of them (`isFrozenBuiltIn`). */
+    readonly isFrozenBuiltIn?: readonly NeutralInstr[];
+  };
 
 const INTEGRITY_OBJECT = 0;
 const INTEGRITY_FROZEN = 1;
@@ -252,6 +256,12 @@ const attributesAboveLevel = (): NeutralInstr[] => [
   { op: "i32.and" },
 ];
 
+/** A frozen built-in has every level, also where the realm does not know all of its own keys. */
+const returnAtFrozenBuiltIn = ({ isFrozenBuiltIn }: IntegrityOperands): NeutralInstr[] =>
+  isFrozenBuiltIn
+    ? [...isFrozenBuiltIn, { op: "if", blockType: { kind: "empty" }, then: [n(1), { op: "return" }] }]
+    : [];
+
 /** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
 export function buildTestIntegrityDefinition(
   d: IntegrityOperands & { readonly isExtensible: FuncHandle },
@@ -261,6 +271,7 @@ export function buildTestIntegrityDefinition(
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
+      ...returnAtFrozenBuiltIn(d),
       ...object,
       call(d.isExtensible),
       returnFalse,
@@ -310,6 +321,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
+      ...returnAtFrozenBuiltIn(d),
       ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
