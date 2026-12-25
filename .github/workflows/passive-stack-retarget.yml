@@ -61,6 +61,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/enqueue-green-prs.mjs
+            scripts/lib
             scripts/retarget-stacked-pr-children.mjs
           sparse-checkout-cone-mode: false
 

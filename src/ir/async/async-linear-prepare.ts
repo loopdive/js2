@@ -15,7 +15,7 @@
 
 import { ASYNC_RUNTIME_FEATURES } from "../async-runtime-providers.js";
 import { asAsyncHandlerId, asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "../analysis/async-plan.js";
-import { asyncPlanLiveIn, suspendLiveValues } from "../analysis/async-plan-graph.js";
+import { asyncPlanLiveIn, handlerLiveValues, suspendLiveValues } from "../analysis/async-plan-graph.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { effectsArePure, effectsOf } from "../analysis/effects.js";
 import { generatorAbi, generatorRuntimeIntents } from "../analysis/generator-plan-abi.js";
@@ -504,16 +504,22 @@ export function prepareLinearSuspendingIrFunction(
     ...(state.handler === undefined ? {} : { handler: asAsyncHandlerId(state.handler) }),
     terminator: state.terminator!,
   }));
-  const handlers: IrAsyncHandler[] = graph.handlers.map((handler) => ({
+  const graphHandlers: IrAsyncHandler[] = graph.handlers.map((handler) => ({
     id: asAsyncHandlerId(handler.id),
     kind: "catch",
     entry: asAsyncStateId(handler.entry.id),
     ...(handler.returnEntry ? { returnEntry: asAsyncStateId(handler.returnEntry.id) } : {}),
     parent: handler.parent === null ? null : asAsyncHandlerId(handler.parent),
+    live: [],
   }));
-  const handlerIds = new Map(handlers.map((handler) => [handler.id, handler] as const));
+  const handlerIds = new Map(graphHandlers.map((handler) => [handler.id, handler] as const));
   const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates }, handlerIds);
   const requiredSpills = new Set(phis);
+  const handlers = graphHandlers.map((handler) => {
+    const live = sortedValues(handlerLiveValues(handler, graphStates, liveIn));
+    for (const value of live) requiredSpills.add(value);
+    return { ...handler, live };
+  });
   const planStates = graphStates.map((state) => {
     if (state.terminator.kind !== "suspend") return state;
     const live = sortedValues(suspendLiveValues(state, liveIn, handlerIds));

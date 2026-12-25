@@ -5,7 +5,7 @@
  * passes {@link canonicalKey} first, which makes that SameValueZero.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { slotLoop, successor } from "./dynamic-index-loop.js";
+import { slotLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -62,7 +62,8 @@ export function entryOf(
 
 /**
  * `step` of the index of each live entry of `collection` once, in insertion order, with the entries added while it
- * runs. The storage answers the next live index at or after one (-1 at the end), so a deleted entry is passed over.
+ * runs. The storage answers the first live entry behind a place (-1 at the end), so a deleted entry is passed over. The
+ * place behind the current entry is taken before `step`, which may make the entries move.
  * `stop`: a Boolean `step` defines; where it holds, that entry is the last.
  */
 export function forEachEntry(
@@ -74,10 +75,7 @@ export function forEachEntry(
 ): IrInstr[] {
   const [zero, first] = [b.fresh(), b.fresh()];
   const nextFrom = (from: IrValueId, r: IrValueId) => realmCall("js.object.collection-next", [collection, from], r);
-  const following = (index: IrValueId, next: IrValueId): IrInstr[] => {
-    const after = b.fresh();
-    return [...successor(b, index, after), nextFrom(after, next)];
-  };
+  const after = b.fresh();
   return [
     numberConst(0, zero),
     nextFrom(zero, first),
@@ -87,14 +85,15 @@ export function forEachEntry(
       first,
       (index, live) => [booleanOf("f64.ge", index, zero, live)],
       (index, next) => [
+        realmCall("js.object.collection-after", [collection, index], after),
         ...step(index),
         ...(stop === undefined
-          ? following(index, next)
+          ? [nextFrom(after, next)]
           : [
               b.branch(
                 stop,
                 (r) => [numberConst(-1, r)],
-                (r) => following(index, r),
+                (r) => [nextFrom(after, r)],
                 next,
                 F64,
               ),

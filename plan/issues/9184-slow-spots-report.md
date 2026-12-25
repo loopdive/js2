@@ -62,3 +62,6 @@ Limits:
 
 Review with fresh context: it found that the shared helpers (`o[k]`, `+`, `<`, `===`) were not recognized and that a store
 could blame the stored value. Both are fixed, with a test per kind of work. `isLoop` moved to `node-questions.ts`.
+
+**2026-12-25 ([#9476](9476-performance-report.md)):** `annotate:ir --slow` is now `js2wasm explain <file>`, and every compile
+writes the same findings as `<name>.performance.json`.
