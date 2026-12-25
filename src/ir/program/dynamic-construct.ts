@@ -1,16 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8585) `new callee(…args)` of a dynamic callee (§13.3.5.1.1). A callee the site names as a realm constructor is
- * constructed there, but for a TypedArray of a value that may be an object (`callsShared`). Any other is one of four,
- * tested in this order: a proxy, a held realm constructor, a TypedArray constructor, a source function. The program
- * writes that general form once per operand count, as a shared function (`objects/shared-functions.ts`), but where it is
- * short (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
+ * constructed there, but for a TypedArray of a value that may be an object (`callsShared`). Any other is a source
+ * function, a proxy, a held realm constructor or a TypedArray constructor. The program writes that general form once per
+ * operand count, as a shared function (`objects/shared-functions.ts`), but where it is short (`callsShared`); (#9328) all
+ * but the source function in a second one. A site that reads a source binding whose function has a direct entry keeps
+ * that call.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { isTypedArrayFamily } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
-import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
+import {
+  constructOther,
+  constructSourceClosure,
+  constructValue,
+  whereSourceClosure,
+  type Construct,
+} from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
@@ -21,22 +28,31 @@ import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
-import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
+import { CONSTRUCT_OTHER_HELPER, CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
+/** The names of the two shared functions by helper prefix. */
+const CONSTRUCT_FUNCTIONS = {
+  [CONSTRUCT_HELPER]: "__construct",
+  [CONSTRUCT_OTHER_HELPER]: "__construct_other",
+};
 
 /**
  * The shared function a construct helper symbol names, if it is one: a third family beside the conversions and the
  * built-ins (`objects/shared-functions.ts`), under the same program flag, `sharedToPrimitive`.
  */
 export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
-  const arity = taggedArity(symbol, CONSTRUCT_HELPER);
-  if (arity === undefined) return undefined;
-  const args = Array.from({ length: arity }, (_, index) => `argument${index}`);
-  return { name: `__construct:${arity}`, parameters: ["callee", ...args] };
+  for (const [helper, name] of Object.entries(CONSTRUCT_FUNCTIONS)) {
+    const arity = taggedArity(symbol, helper);
+    if (arity === undefined) continue;
+    const args = Array.from({ length: arity }, (_, index) => `argument${index}`);
+    return { name: `${name}:${arity}`, parameters: ["callee", ...args] };
+  }
+  return undefined;
 };
+
+export const isConstructHelper = (symbol: string): boolean => sharedConstruct(symbol) !== undefined;
 
 /** `instr` at its site. `candidate` is the direct entry of the source binding the callee is read from, if any. */
 export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, candidate: string | undefined): IrInstr[] {
@@ -46,23 +62,31 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (ctor !== undefined && !(isTypedArrayFamily(ctor.family) && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
-  const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
   const beyondSource = constructsBeyondSource(b, callee);
   const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
-    return generalConstruct(b, instr, ofSource);
+    return generalConstruct(b, instr, constructValue(b.functionOperations, instr, callee, args, candidate));
   const symbol = CONSTRUCT_HELPER + args.length;
   const shared: Arm = (r) => [sharedCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
-  return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);
+  const ofClosure = constructSourceClosure(b.functionOperations, instr, callee, args, candidate);
+  return whereSourceClosure(b.functionOperations, callee, ofClosure, shared)(result);
 }
 
-/** The body of the shared function a call of its helper symbol stands for. */
-export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
+/**
+ * The body of the shared function a call of its helper `symbol` stands for. (#9328) Where a callee may be more than a source
+ * function, one of those is constructed there and any other in a second function, whose many locals would cost each call.
+ */
+export function constructFunction(b: ObjectStaticBuilders, call: Call, symbol: string): IrInstr[] {
   const [callee, ...args] = call.args as [IrValueId, ...IrValueId[]];
   const instr: Construct = { kind: "dyn.construct", callee, args, result: call.result, resultType: CARRIER };
-  return generalConstruct(b, instr, constructValue(b.functionOperations, instr, callee, args));
+  const f = b.functionOperations;
+  if (taggedArity(symbol, CONSTRUCT_OTHER_HELPER) !== undefined)
+    return generalConstruct(b, instr, constructOther(f, instr, callee));
+  if (!constructsBeyondSource(b, callee)) return generalConstruct(b, instr, constructValue(f, instr, callee, args));
+  const other: Arm = (r) => [sharedCall(instr, CONSTRUCT_OTHER_HELPER + args.length, call.args, r, CARRIER)];
+  return whereSourceClosure(f, callee, constructSourceClosure(f, instr, callee, args), other)(call.result!);
 }
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>

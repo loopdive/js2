@@ -16,7 +16,9 @@ interface Program {
 }
 
 const module = new WebAssembly.Module(readFileSync(process.argv[3] ?? new URL("server.wasm", import.meta.url)));
-const program = splitValueBridge(new WebAssembly.Instance(module, {}).exports, true).wrapped as unknown as Program;
+// `new Date()` asks the host for the time.
+const imports = { env: { __date_now: Date.now } };
+const program = splitValueBridge(new WebAssembly.Instance(module, imports).exports, true).wrapped as unknown as Program;
 
 const sockets = new Map<number, Socket>();
 let timer: NodeJS.Timeout | undefined;
