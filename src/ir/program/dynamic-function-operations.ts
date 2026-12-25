@@ -188,7 +188,7 @@ export const callWithVector =
   (fn, object, answer) =>
     callWithList(fn, object)(vector)(answer);
 
-const notConstructor = (b: Builders, instr: IrInstr) =>
+export const notConstructor = (b: Builders, instr: IrInstr) =>
   throwing(b, "Value is not a constructor", (r) => b.intrinsic(instr, "js.value.undefined", [], r));
 
 /** `then` where `value` is a function value, else `otherwise` (without a dispatcher where it holds none). */
@@ -384,27 +384,6 @@ const constructorBit =
       b.branch(isProxy, (s) => b.abort(instr, "[[Construct]] of a bound proxy", s), bit, r, CARRIER),
     ];
   };
-
-/**
- * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
- * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and `construct`, the
- * [[Construct]] of the target over that list ({@link constructList}). A bound constructor substitutes its target only for a matching newTarget.
- */
-export function reflectConstruct(
-  b: Builders,
-  instr: IrInstr,
-  target: IrValueId,
-  newTarget: IrValueId | undefined,
-  withList: (then: (list: IrValueId) => Arm) => Arm,
-  construct: ListConstruct,
-  result: IrValueId,
-): IrInstr[] {
-  b.kinds.learn(result, b.objects);
-  const typeError = notConstructor(b, instr);
-  const constructed = withList((list) => construct(target, list, newTarget ?? target));
-  const checked = newTarget === undefined ? constructed : whereConstructor(b, instr, newTarget, constructed, typeError);
-  return whereConstructor(b, instr, target, checked, typeError)(result);
-}
 
 /** Construct(target, list, newTarget) over operands that passed their checks. */
 export type ListConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;

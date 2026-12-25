@@ -189,7 +189,8 @@ import {
   superConstructList,
 } from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
-import { constructListFunction, constructSpread } from "./dynamic-reflect.js";
+import { constructListFunction } from "./dynamic-proxy-invocation.js";
+import { constructSpread } from "./dynamic-reflect.js";
 import {
   ARGUMENT_ARRAY_HELPER,
   BIGINT_LITERAL_HELPER,

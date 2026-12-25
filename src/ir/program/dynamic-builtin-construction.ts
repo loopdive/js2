@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The [[Construct]] of a realm built-in with a newTarget of its own: (#8441) SuperCall of a built-in parent
- * (§13.3.7.1) and (#8593) `Reflect.construct` (§28.1.2). Either is the construction the built-in's family writes for
- * its own `new` (`dynamic-realm-construction.ts`), whose object takes its [[Prototype]] from newTarget
- * (GetPrototypeFromConstructor, §10.1.14).
+ * The [[Construct]] of a realm built-in with a newTarget of its own: (#8441) SuperCall of a built-in parent (§13.3.7.1)
+ * and (#8593) `Reflect.construct` (§28.1.2), as which (#9280) a proxy passes its own on (§10.5.13). Either is the
+ * construction the built-in's family writes for its own `new` (`dynamic-realm-construction.ts`), whose object takes its
+ * [[Prototype]] from newTarget (GetPrototypeFromConstructor, §10.1.14).
  *
  * The two differ in when that prototype is read ({@link Operands}). `super(…)` has it already: a class's `prototype` is
  * fixed, so reading it early runs no program code. `Reflect.construct` reads it off newTarget, where it may be an accessor, so each
@@ -27,7 +27,7 @@ import { abstractConstructorTest, reachesTypedArrayConstructor } from "./dynamic
 import { argumentArray } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dateOfArguments } from "./dynamic-date.js";
-import { getPrototype, type ListConstruct } from "./dynamic-function-operations.js";
+import type { ListConstruct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentCount,
@@ -70,7 +70,7 @@ const OBJECT = realmConstructorId("Object") as ConcreteConstructor;
 
 /** A constructor whose own construction makes the object. %Iterator%'s makes none for itself (`iteratorConstruct`). */
 type ConcreteConstructor = Exclude<NamedConstructor, { readonly family: "iterator" }>;
-/** `ProgramObjects.newTargetConstructors`: what the program "names" as a class heritage or a `Reflect.construct` target. */
+/** What "the program names" below: `ProgramObjects.newTargetConstructors`. */
 const namedConstructors = (b: ObjectStaticBuilders): ConcreteConstructor[] =>
   [...(b.program.objects.newTargetConstructors ?? [])].filter((ctor) => ctor.family !== "iterator");
 
@@ -133,8 +133,13 @@ function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, prototy
 }
 
 /** (#8397) %Iterator%'s object for `newTarget`, by default an heir of %IteratorPrototype%; for itself the TypeError. */
-function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId): Arm {
-  const heir = beforeAll(() => prototypeOf(b, instr, newTarget))((r) => {
+function iteratorConstruct(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  newTarget: IrValueId,
+  prototype: () => PrototypeRead,
+): Arm {
+  const heir = beforeAll(prototype)((r) => {
     const root = b.fresh();
     return [...b.realmIntrinsic(ITERATOR_PROTOTYPE_ID, root), realmCall("js.object.create-with-prototype", [root], r)];
   });
@@ -143,14 +148,20 @@ function iteratorConstruct(b: ObjectStaticBuilders, instr: IrInstr, newTarget: I
 }
 
 /**
- * (#8593) `Reflect.construct`'s [[Construct]] of a built-in target: a TypedArray constructor, which any value may be,
- * or one the program names; only `known` where the call spells its target. RegExp is not served: it reads newTarget's
- * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
+ * (#8593) The [[Construct]] of a built-in target of `Reflect.construct` or (#9280) of a proxy without a trap: a
+ * TypedArray constructor, which any value may be, or one the program names; only `known` where the call spells its
+ * target. RegExp is not served: it reads newTarget's `prototype` between its reads of the pattern, and its construction
+ * refuses a program that names `Symbol`.
  */
 export const constructBuiltin =
-  (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): ListConstruct =>
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    known: RealmConstructor | undefined,
+    readPrototype: (newTarget: IrValueId) => Arm,
+  ): ListConstruct =>
   (callee, list, newTarget) => {
-    const prototype = (): PrototypeRead => prototypeOf(b, instr, newTarget);
+    const prototype = (): PrototypeRead => prototypeOf(b, instr, readPrototype(newTarget));
     const object = (intrinsic: Arm): Arm => {
       const plain = beforeAll(prototype)((r) => [realmCall("js.object.create-default", [], r)]);
       return builtinMethodChain(b, [() => identityTest(b, instr, OBJECT.id, newTarget, intrinsic)], plain, CARRIER);
@@ -163,7 +174,7 @@ export const constructBuiltin =
       .map((ctor) => () => identityTest(b, instr, ctor.id, callee, constructed(b, operands, ctor)));
     const iterator =
       (known === undefined || known.family === "iterator") && reachesIteratorConstructor(b.program)
-        ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget))]
+        ? [() => identityTest(b, instr, ITERATOR_ID, callee, iteratorConstruct(b, instr, newTarget, prototype))]
         : [];
     return builtinMethodChain(
       b,
@@ -173,11 +184,11 @@ export const constructBuiltin =
     );
   };
 
-/** newTarget's `prototype`; an object made before it keeps the built-in's own where that is no object. */
-function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId): PrototypeRead {
+/** newTarget's `prototype`, which `read` finds; an object made before it keeps the built-in's own where that is no object. */
+function prototypeOf(b: ObjectStaticBuilders, instr: IrInstr, read: Arm): PrototypeRead {
   const prototype = b.fresh();
   return {
-    instrs: getPrototype(b.functionOperations, newTarget, prototype),
+    instrs: read(prototype),
     link: (object) =>
       b.kindChain(
         instr,
