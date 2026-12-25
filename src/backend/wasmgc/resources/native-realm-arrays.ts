@@ -261,7 +261,7 @@ type Requests = NativeBuiltinFunctionReservations["requests"];
 type PartialReceiverRow = OwnKeyListContract | "js.object.set-integrity" | "js.object.test-integrity";
 /**
  * The rows that refuse a partial receiver, their parameter 0, before they walk its own keys, each with the held
- * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) the realm does not hold all of. Omitted catalog keys
+ * receivers whose own keys of the row's kind (`OWN_KEY_LISTS`) it needs and the realm does not hold all of. Omitted catalog keys
  * are non-enumerable: an enumerable list refuses none.
  */
 const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requests) => readonly string[]>> = {
@@ -269,8 +269,8 @@ const PARTIAL_RECEIVER_ROWS: Readonly<Record<PartialReceiverRow, (requests: Requ
   "js.object.own-enumerable-names": () => [],
   "js.object.own-symbols": (requests) => requests.partialOwnKeys,
   "js.object.own-keys": (requests) => requests.partialOwnKeys,
-  // (#9249) A key the realm leaves out is one no access of the program reaches, so only a row whose stored keys do not
-  // carry their attributes is refused.
+  // (#9249) A key the realm leaves out has a named stop at every access (`js.object.unheld`), a write past a frozen
+  // object too, so only a row whose stored keys do not carry their attributes is refused.
   "js.object.set-integrity": ({ requirements, partialOwnKeys }) => {
     const refused = new Set(rowsWithoutAttributes(requirements).map(({ id }) => id));
     return partialOwnKeys.filter((id) => refused.has(id));
