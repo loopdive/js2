@@ -616,7 +616,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     }
     // After NaN normalization, the empty branch returns before the f64 result
     // bound; the final guard protects only non-empty i32 rope construction.
-    expect(NATIVE_STRING_MAX_LENGTH).toBe(0x40000000);
+    expect(NATIVE_STRING_MAX_LENGTH).toBe(0x1fffffe8);
 
     addNativeRepeatProbe(ctx, index, "repeat_nonempty", ["a".charCodeAt(0)]);
     addNativeRepeatProbe(ctx, index, "repeat_empty", []);
