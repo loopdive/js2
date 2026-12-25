@@ -2,8 +2,8 @@
 /**
  * (#8679) The built-in globals a program may reach as properties of the global object by a name it spells beside that
  * object: `verify(this, "Map")`, `Object.getOwnPropertyDescriptor(globalThis, "Map")`, (#9132) or as a member of a name it
- * gives the object (`root.Map`). A member read of the object itself (`globalThis.Map`) stores none: it is the built-in
- * where no code may write the key, else it aborts; the test262 runner lists 21 of them in every program. Nor does a presence test
+ * gives the object (`root.Map`). A member read of the object itself (`globalThis.Map`) stores none: (#9345) it is the
+ * built-in unless a source writes the key (`unchangedGlobalMember`). Nor does a presence test
  * (`"Map" in this`), which needs no value: (#8414) the object's key table answers it.
  *
  * The realm stores these on its global object, (#8762) and the built-ins the program writes. The set decides coverage,
@@ -11,7 +11,7 @@
  * aborts by name. Which names the program writes, and which a bare reference reads from the object, is
  * `builtin-global-binding.ts`'s answer.
  */
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { namedValue, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { planTopLevelThis } from "../functions/this-binding.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
@@ -56,20 +56,13 @@ function globalObjectNames(source: ts.SourceFile): ReadonlySet<string> {
     return (ts.isIdentifier(node) && names.has(node.text)) || spellsGlobalObject(node) || callsReturnThis(node);
   };
   const visit = (node: ts.Node): void => {
-    const [name, value] = ts.isVariableDeclaration(node)
-      ? [node.name, node.initializer]
-      : isAssignment(node)
-        ? [node.left, node.right]
-        : [];
-    if (name && value && ts.isIdentifier(name) && mayBeGlobalObject(value)) names.add(name.text);
+    const [name, value] = namedValue(node) ?? [];
+    if (name && value && mayBeGlobalObject(value)) names.add(name.text);
     ts.forEachChild(node, visit);
   };
   visit(source);
   return names;
 }
-
-const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
-  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken;
 
 const ANSWERS_AN_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.BarBarToken,
@@ -77,12 +70,31 @@ const ANSWERS_AN_OPERAND: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.QuestionQuestionToken,
 ]);
 
-/** The literal keys `node` uses with the global object: a call that takes both, or a member of one of its `names`. */
+/** (#9345) Whether the member `node` is asked of its object: it is called there (`globalThis.String(1)`) or optional. */
+const asksItsObject = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+  const use = outermostParenthesized(node);
+  return node.questionDotToken !== undefined || (ts.isCallExpression(use.parent) && use.parent.expression === use);
+};
+
+/**
+ * The literal keys `node` uses with the global object: a call that takes both, a member of one of its `names`, (#9345) a
+ * member the object itself is asked for, or a pattern that takes the object apart (`const { Map } = globalThis`).
+ */
 function keysBesideGlobalObject(node: ts.Node, names: ReadonlySet<string>): readonly string[] {
   const isNamed = (object: ts.Expression) => ts.isIdentifier(object) && names.has(object.text);
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-    const key = isNamed(skipOuterExpressions(node.expression)) ? literalFieldName(node) : undefined;
+    const object = skipOuterExpressions(node.expression);
+    const key =
+      isNamed(object) || (spellsGlobalObject(object) && asksItsObject(node)) ? literalFieldName(node) : undefined;
     return key === undefined ? [] : [key];
+  }
+  if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
+    const object = skipOuterExpressions(node.initializer);
+    if (!isNamed(object) && !spellsGlobalObject(object)) return [];
+    return node.name.elements.flatMap(({ propertyName, name }) => {
+      const key = propertyName ?? name;
+      return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? [key.text] : [];
+    });
   }
   if (!ts.isCallExpression(node)) return [];
   const operands = node.arguments.map(skipOuterExpressions);

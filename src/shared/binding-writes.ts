@@ -429,6 +429,16 @@ function isOne(node: ts.Expression): boolean {
   return ts.isNumericLiteral(node) && Number(node.text) === 1;
 }
 
+/** The name and the value of `var x = v` or `x = v`, no pattern's. */
+export function namedValue(node: ts.Node): readonly [name: ts.Identifier, value: ts.Expression] | undefined {
+  const [target, value] = ts.isVariableDeclaration(node)
+    ? [node.name, node.initializer]
+    : ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ? [node.left, node.right]
+      : [];
+  return target && value && ts.isIdentifier(target) ? [target, value] : undefined;
+}
+
 /** The identifier an assignment of any operator or an update writes, no pattern's: `x = 1`, `(x) ??= 1`, `x++`. */
 export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);

@@ -47,6 +47,7 @@ import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { isGlobalFunctionValueSite } from "../realm/global-function-values.js";
 import { isImportCall } from "../modules/dynamic-imports.js";
 import { isImportMeta } from "../../shared/new-target-reads.js";
+import { borrowsArrayMethodForString } from "./borrowed-array-methods.js";
 import {
   holdsDisposableStacks,
   holdsIteratorFamily,
@@ -462,7 +463,7 @@ export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
-  /** (#9010) Whether an iterated value, or the one a pattern takes apart, may be a string: by its type, or for want of one. */
+  /** (#9010) Whether an iterated value, the one a pattern takes apart, or (#9345) a method's receiver may be a string: by its type, or for want of one. */
   readonly iteratesAsString?: (node: ts.Expression | ts.ArrayBindingPattern) => boolean;
   /**
    * (#8537) Tells the functions whose body takes the place of their call: the program creates no value for them.
@@ -702,6 +703,7 @@ export function programObjects(
   let derivedClasses = false;
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
+  const borrowsForString = () => borrowsArrayMethodForString(sourceFiles, lane.iteratesAsString);
   let computedRead = false;
   let resizableBuffers = false;
   const namedEntries = new Set<string>();
@@ -916,7 +918,7 @@ export function programObjects(
   if (readsString) methodNames.stringStatics.forEach((name) => methodValues.add(name));
   if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
     PRIMITIVE_OBJECT_CONSTRUCTORS.forEach((kind) => wrappers.add(kind));
-  const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
+  const escapes = readsGlobal("Object") || sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some(makesRealmArray)) realmFamilies.add("array");
   if (heldStatics.has("assign")) wrappers.add("String");
@@ -935,7 +937,7 @@ export function programObjects(
   // (#8347) A RegExp replace's function replacement takes the captures as an argument list; without the RegExp family
   // no search value is a RegExp.
   if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
-  reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
+  reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues, borrowsForString);
   const holdsIterator = iteratorKey || namesArrayIterationKind || syncGenerators;
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
   const iterators = iteratorReach(realmFamilies, methodValues, holdsIterator, readsConstructor);
@@ -1284,6 +1286,7 @@ function reserveArrayWrappers(
   wrappers: Set<PrimitiveObjectConstructor>,
   memberNames: ReadonlySet<string>,
   methodValues: ReadonlySet<string>,
+  borrowsForString: () => boolean,
 ): void {
   // Array.prototype.toLocaleString performs GetV on each live element. Its wrapper and the inherited
   // Object.prototype.toLocaleString are observable even when the source names neither constructor.
@@ -1295,14 +1298,14 @@ function reserveArrayWrappers(
   // (#8590) %TypedArray%.prototype.toLocaleString performs GetV on each Number element.
   if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString))
     holdWrapper(wrappers, realmFamilies, OBJECT_OF_PRIMITIVE.number);
-  // A borrowed array method boxes every primitive receiver but a String, which can escape through an inherited length
-  // accessor. (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value,
-  // though no call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan
-  // lacks. Number's and Boolean's cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array
-  // family's last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
+  // A borrowed array method boxes every primitive receiver, which can escape through an inherited length accessor.
+  // (#9345) String's wrapper is held where a call may pass a string. (#7694) Number's and Boolean's are held whenever an
+  // array method is read as a value, though no call may pass one; they cost about 8 KB per such program (measured in the
+  // #7694 issue notes). It follows the Array family's last source (including RegExp.prototype.exec) so a borrowed call
+  // there still boxes.
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     for (const name of PRIMITIVE_OBJECT_CONSTRUCTORS)
-      if (name !== "String" || methodValues.has("concat")) wrappers.add(name);
+      if (name !== "String" || methodValues.has("concat") || borrowsForString()) wrappers.add(name);
   }
 }
 

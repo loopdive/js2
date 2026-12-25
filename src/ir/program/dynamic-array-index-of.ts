@@ -121,8 +121,7 @@ const elementSearch =
           ),
         ];
       };
-    const onString = `Array.prototype.${method} on a String: the realm lacks its index properties`;
-    return elements.receive(find, result, (r) => b.abort(instr, onString, r));
+    return elements.receive(find, result);
   };
 
 /** Up from the relative index of fromIndex. */
