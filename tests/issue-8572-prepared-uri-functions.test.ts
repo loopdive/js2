@@ -5,7 +5,7 @@
 // standalone natives share (`tests/issue-2500-uri-encoding.test.ts`).
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -69,17 +69,8 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
   // A bare name reads the intrinsic, so a program that changes the global's property must not go on (#8679).
   const mine = 'function (x) { return "mine"; }';
   it.each([
-    ["a write", `var g = globalThis; g.encodeURIComponent = ${mine}; encodeURIComponent("a b");`],
-    ["a write through `this`", `var root = this; root.encodeURI = ${mine}; encodeURI("a b");`],
     ["a write in a function", `function patch(o) { o.decodeURI = ${mine}; } patch(globalThis); decodeURI("%41");`],
-    [
-      "a write beside a read as a value",
-      `var f = encodeURI, g = globalThis; g.encodeURI = ${mine}; f("a"); encodeURI("a");`,
-    ],
     ["a write under a computed key", `var g = globalThis, k = ["encodeURI"][0]; g[k] = ${mine}; encodeURI("a b");`],
-    ["a delete", `var g = globalThis; delete g.decodeURI; typeof decodeURI;`],
-    ["a define", `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); encodeURI("a b");`],
-    ["a define of a getter", `var g = globalThis; Object.defineProperty(g, "encodeURI", { get: ${mine} }); encodeURI;`],
   ])(
     "%s of the global object's property is the named abort, not a wrong answer",
     async (_route, source) => {
@@ -87,6 +78,26 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
       const frame = await abortsAtRunTime(source, runnerOptions(), undefined, node);
       expect(frame).toContain("unmodelled:%GlobalObject%");
     },
+    240_000,
+  );
+
+  // (#8897) A name spelled beside the global object, or (#9132) as a member of a name for it, is read from there.
+  it.each([
+    ["a write", `var g = globalThis; g.encodeURIComponent = ${mine}; add(encodeURIComponent("a b"));`],
+    ["a write through `this`", `var root = this; root.encodeURI = ${mine}; add(encodeURI("a b"));`],
+    [
+      "a write beside a read as a value",
+      `var f = encodeURI, g = globalThis; g.encodeURI = ${mine}; add(f("a b")); add(encodeURI("a b"));`,
+    ],
+    ["a delete", `var g = globalThis; delete g.decodeURI; add(typeof decodeURI);`],
+    [
+      "a define",
+      `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); add(encodeURI("a b"));`,
+    ],
+    ["a define of a getter", `var g = this; Object.defineProperty(g, "encodeURI", { get: ${mine} }); add(encodeURI);`],
+  ])(
+    "%s of the global object's property is what the bare name reads",
+    async (_route, body) => agreesWithNode(`${ADD}\n${body}`, true, runnerOptions(), scriptRealmOut),
     240_000,
   );
 
