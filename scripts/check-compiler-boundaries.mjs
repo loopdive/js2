@@ -121,6 +121,19 @@ function validatePolicy(policy, error) {
   }
 }
 
+/**
+ * Activated entries that were deleted on purpose. A `removals` row names the file and the issue that decided it, so
+ * deleting an entry without one still fails as a demotion, and so does a row for a file that still exists.
+ */
+function removedEntries(policy, error) {
+  const removed = new Set();
+  for (const { path, issue } of policy.removals ?? []) {
+    if (!safePath(path) || !Number.isInteger(issue) || removed.has(path)) error("invalid-removal", path);
+    removed.add(path);
+  }
+  return removed;
+}
+
 function buildPolicyIndex(policy, error) {
   const layers = new Map();
   for (const layer of policy.layers) {
@@ -168,16 +181,17 @@ function buildPolicyIndex(policy, error) {
       error("external-policy", entry.name);
     packages.set(entry.name, entry);
   }
+  const removed = removedEntries(policy, error);
   for (const activation of policy.activationHistory) {
     const layer = layers.get(activation.layer);
     if (
       layer?.status !== "active" ||
       layer.minModules < activation.minModules ||
-      activation.entries?.some((path) => !layer.entries.includes(path))
+      activation.entries?.some((path) => !layer.entries.includes(path) && !removed.has(path))
     )
       error("activation-demoted", activation.layer);
   }
-  return { layers, files, packages };
+  return { layers, files, packages, removed };
 }
 
 function inventory(root, policy, error) {
@@ -388,7 +402,7 @@ export function checkCompilerBoundaries({
   }
   validatePolicy(policy, error);
   if (errors.length) return { report, exitCode: 2 };
-  const { layers, files, packages } = buildPolicyIndex(policy, error);
+  const { layers, files, packages, removed } = buildPolicyIndex(policy, error);
   if (errors.length) return { report, exitCode: 2 };
   const requestedBase = base ?? "HEAD";
   const baseRevision = git(root, ["rev-parse", "--verify", "--end-of-options", requestedBase + "^{commit}"])?.trim();
@@ -423,7 +437,7 @@ export function checkCompilerBoundaries({
     try {
       const previous = JSON.parse(previousText);
       validatePolicy(previous, (code, detail) => error("comparison-" + code, detail));
-      // An entry may leave only for the entry that `moves` names as its new home, in the same layer.
+      // An entry may leave only for the entry that `moves` names as its new home, in the same layer, or by `removals`.
       const newHome = new Map(policy.moves.filter(({ symbols }) => !symbols).map(({ from, to }) => [from, to]));
       for (const prior of previous.layers ?? []) {
         const now = layers.get(prior.id);
@@ -431,7 +445,9 @@ export function checkCompilerBoundaries({
           prior.status === "active" &&
           (now?.status !== "active" ||
             now.minModules < prior.minModules ||
-            prior.entries.some((entry) => ![entry, newHome.get(entry)].some((home) => now.entries.includes(home))))
+            prior.entries.some(
+              (entry) => !removed.has(entry) && ![entry, newHome.get(entry)].some((home) => now.entries.includes(home)),
+            ))
         )
           error("activation-demoted", prior.id);
       }
@@ -455,6 +471,7 @@ export function checkCompilerBoundaries({
   const { modules, assets } = inventory(root, policy, error);
   for (const path of modules.keys()) if (!files.has(path)) error("unclassified-module", path);
   for (const path of files.keys()) if (!modules.has(path)) error("stale-classification", path);
+  for (const path of removed) if (modules.has(path)) error("removal-still-present", path);
   const activatedRoots = [];
   const plannedLayers = [];
   for (const layer of layers.values()) {
