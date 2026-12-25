@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { RemainderFastPathPlan } from "../analysis/remainder-fast-path.js";
+import { forcesMiss } from "../../shared/contracts/forced-misses.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irVal, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { emitF64IsIntegral } from "./numeric-slot-coercion.js";
@@ -35,6 +36,7 @@ export function emitNumberRemainder(
 
   if (plan.kind === "none") return exactFallback();
   if (plan.kind === "direct-i64") return fastI64();
+  if (forcesMiss()) return exactFallback();
 
   let condition: IrValueId | undefined;
   const andCondition = (clause: IrValueId): void => {

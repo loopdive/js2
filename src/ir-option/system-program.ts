@@ -99,15 +99,21 @@ export function isBareProcess(name: ts.Identifier): boolean {
   return name.text === "process" && !(ts.isBindingElement(parent) && parent.propertyName === name);
 }
 
-/** Whether `process` is no name of the program's own; without Node's types the checker knows none. */
+/**
+ * Whether `process` is no name of the program's own. Without Node's types the checker knows none, or takes the
+ * `process` of `process.exitCode = 1` in JavaScript for its declaration.
+ */
 const isGlobalProcess = (node: ts.Identifier, symbol: ts.Symbol | undefined): boolean =>
-  isBareProcess(node) && (symbol?.declarations ?? []).every(isAmbient);
+  isBareProcess(node) && (symbol?.declarations ?? []).every((it) => ts.isIdentifier(it) || isAmbient(it));
 
 /** TypeScript's "Cannot find name", "namespace" and "module", also with the advice to install node's types. */
 const MISSING_TYPES: readonly number[] = [2304, 2307, 2503, 2580, 2591];
 /** "Module has no exported member": the checker's declaration of `node:fs` knows an import by its new name alone. */
 const MISSING_MEMBER: readonly number[] = [2305, 2614, 2724];
-/** "Property does not exist on type": the checker's own declarations of `process` know few of its members. */
+/**
+ * "Property does not exist on type": the checker's own declarations of `process` know few of its members, and those it
+ * takes from an assignment in JavaScript only that one.
+ */
 const MISSING_PROPERTY: readonly number[] = [2339, 2551];
 
 /** Whether `diagnostic` misses the types of what the library has. What it lacks itself is in {@link SystemUse.missing}. */
@@ -115,7 +121,7 @@ export function missesSystem({ code, file, messageText, start = 0, length = 0 }:
   if (!file) return false;
   const message = ts.flattenDiagnosticMessageText(messageText, "");
   if (MISSING_MEMBER.includes(code)) return /"node:(?:fs|process)"/.test(message);
-  if (MISSING_PROPERTY.includes(code)) return /\bNodeJS_/.test(message);
+  if (MISSING_PROPERTY.includes(code)) return /\bNodeJS_|'typeof process'/.test(message);
   const name = file.text.slice(start, start + length).replace(/["']/g, "");
   return MISSING_TYPES.includes(code) && (name === "NodeJS" || systemModule(name) !== undefined);
 }
