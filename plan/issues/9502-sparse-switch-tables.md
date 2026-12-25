@@ -48,7 +48,8 @@ that both the selection of the missing value and the lowering ask.
 
 | | main | this change |
 |---|--:|--:|
-| TypeScript 5.9.3 scan, parse, bind: best round of each of three runs (main `89807192de`) | 1233, 1282, 1289 ms | 1184, 1210, 1238 ms |
+| TypeScript 5.9.3 scan, parse, bind: best round of each of six runs, `954f8c6c3a` | 1151 to 1227 ms, median 1190 | 1042 to 1066 ms, median 1054 |
+| its module | 6,969,323 bytes | 6,945,684 bytes |
 | Acorn, both backends (`pnpm run check:speed`, main `954f8c6c3a`) | 1.00 | 1.00 |
 | Octane deltablue | 1.00 | 1.03 |
 | the other five Octane programs | | same code |
