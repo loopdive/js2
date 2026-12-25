@@ -43,7 +43,7 @@ one module for the program, one for the run, no compile options outside `run.mts
 ## Result
 
 TypeScript 5.9.3, measured 2026-12-25 on main `89fea0ec9` with the open PRs 8905, 8955, 9062, 9086, 9098, 9137 and
-9139 merged, on 4 cores with 16 GB. Every answer is the same as Node's.
+9139 merged, on 4 cores with 16 GB. The last row also has PR 9186 (#9290, less memory), PR 9121, #9321 and #9335. Every answer is the same as Node's.
 
 | Stage | Lines | Inputs | Compile | Peak memory | Wasm |
 | --- | --- | --- | --- | --- | --- |
@@ -52,15 +52,19 @@ TypeScript 5.9.3, measured 2026-12-25 on main `89fea0ec9` with the open PRs 8905
 | binder | 47,000 | 5 | 740 s | 12.4 GB | 8.9 MB |
 | checker, `--called-only`, programs 0 to 2 | 70,000 of 136,500 | 3 | 760 s | 11.8 GB | 21.5 MB |
 | checker, `--called-only`, programs 3 to 6 | 88,000 of 136,500 | 4 | 841 s | 12.4 GB | 26.4 MB |
+| checker, whole | 136,500 | 7 | 951 s | 10.6 GB | 38.9 MB |
 
 The checker's inputs are type-checked against TypeScript's own `lib.es2015` files and emitted, for targets from ES5 to
 ESNext. They use decorators, private fields, conditional and template literal types, generators, `async`, JSX, CommonJS,
 source maps, JavaScript with JSDoc types, and syntax errors. The first run of each takes 3 to 4 times as long as in Node
 (0.4 to 1.2 s).
 
-In everything up to `program.ts` (127,000 lines) five functions throw when called: four that `require` a Node module,
-and `scanAlternative` (`Number.parseInt`). The whole checker does not fit in 16 GB yet; its memory is #8538's work.
+In the whole compiler five functions throw when called: four that `require` a Node module, and `scanAlternative`
+(`Number.parseInt`). So `tsc` with real files does not run yet; the inputs read their files from memory.
 
-The figures were taken with the same programs before this tool was cleaned up for the repository; the tool itself has
-run the four programs in Node and compiled the scanner with `--called-only` on main `214fdac77` alone (64 s, 4.9 GB, 5 of
+All seven programs of the whole checker, in one process: 3.5 s in the first round and 2.5 s from the third on. Node takes
+0.8 s and 0.3 to 0.5 s.
+
+The last row is a run of this tool. The others were taken with the same programs before it was cleaned up. It also
+compiled the scanner with `--called-only` on main `214fdac77` alone (64 s, 4.9 GB, 5 of
 5 answers the same).
