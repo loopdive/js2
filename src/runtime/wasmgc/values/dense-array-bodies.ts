@@ -32,7 +32,14 @@ import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "
 import { filledStorageFields } from "./ordinary-object-storage-bodies.js";
 
 /** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
-const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2, filling: 3, holes: 4 } as const);
+const DENSE_ARRAY_SLOT = Object.freeze({
+  elements: 0,
+  size: 1,
+  lengthEntry: 2,
+  filling: 3,
+  first: 4,
+  count: 5,
+} as const);
 
 /** The length is a small integer, one more than the last index. */
 export const LARGEST_DENSE_LENGTH = 2 ** 30 - 1;
@@ -67,7 +74,8 @@ export const denseArraySlots = ({
   { name: "[[Size]]", type: I32, mutable: true },
   { name: "[[LengthEntry]]", type: { kind: "ref" as const, typeIdx: entryTypeIdx }, mutable: false },
   { name: "[[Filling]]", type: nullable(elementsTypeIdx), mutable: true },
-  { name: "[[Holes]]", type: I32, mutable: true },
+  { name: "[[First]]", type: I32, mutable: true },
+  { name: "[[Count]]", type: I32, mutable: true },
 ];
 
 /** `[array] -> [field]`: one of the array's own fields. */
@@ -140,18 +148,24 @@ export const denseLocals = (d: DenseArrayTypes, first: number) => ({
 });
 
 /**
- * `otherwise`, which leaves, unless the sequence of a filling array in the local `filling` holds an element at the index in
- * the local `index`. A null `filling` is that of any other array.
+ * `otherwise`, which leaves, unless the array in the local `array` is filling and holds an element at the index in the
+ * local `index`. The sequence goes to the local `filling`, and the element's place in it to the local `index`.
  */
 export const requireFillingElement = (
   d: DenseArrayTypes,
-  { filling, index }: { readonly filling: number; readonly index: number },
+  { array, filling, index }: Readonly<Record<"array" | "filling" | "index", number>>,
   otherwise: NeutralInstr[],
 ): NeutralInstr[] => [
-  get(filling),
+  get(array),
+  denseArrayField(d, "filling"),
+  tee(filling),
   { op: "object.is_null" },
   ifEmpty(otherwise),
   get(index),
+  get(array),
+  denseArrayField(d, "first"),
+  { op: "i32.sub" },
+  tee(index),
   get(filling),
   { op: "sequence.length" },
   { op: "i32.ge_u" },
@@ -172,27 +186,24 @@ export function buildDenseArrayFind(
     readonly findOwn: FuncHandle;
   },
 ): Definition {
-  const at = { index: 2, filling: 3 };
-  const array: NeutralInstr[] = [get(0), { op: "object.as", type: d.arrayTypeIdx }];
+  const at = { index: 2, filling: 3, array: 4 };
   return {
     locals: [
       { name: "index", type: I32 },
       { name: "filling", type: nullable(d.elementsTypeIdx) },
+      { name: "array", type: nullable(d.arrayTypeIdx) },
     ],
     body: [
       get(1),
       call(d.arrayIndex),
       { op: "i32.wrap_i64" },
       tee(at.index), // That of no index, -1, is above every size.
-      ...array,
+      get(0),
+      { op: "object.as", type: d.arrayTypeIdx },
+      tee(at.array),
       denseArrayField(d, "size"),
       { op: "i32.ge_u" },
-      ifEmpty([
-        ...array,
-        denseArrayField(d, "filling"),
-        set(at.filling),
-        ...requireFillingElement(d, at, [{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }]),
-      ]),
+      ifEmpty(requireFillingElement(d, at, [{ op: "object.null", type: d.entryTypeIdx }, { op: "return" }])),
       get(0),
       call(d.expose),
       get(0),
@@ -261,6 +272,9 @@ export function buildDenseArrayExpose(
             get(0),
             { op: "value.from_object" },
             get(index),
+            get(at.array),
+            denseArrayField(d, "first"), // 0 in a dense array.
+            { op: "i32.add" },
             call(d.indexKey),
             ...element,
             f64Const(FULL_DATA_DESCRIPTOR),
@@ -630,7 +644,8 @@ export function newArray(
     get(entry),
     { op: "object.non_null" },
     { op: "object.null", type: d.elementsTypeIdx }, // filling
-    i32Const(0), // holes
+    i32Const(0), // first
+    i32Const(0), // count
     { op: "record.new", type: d.arrayTypeIdx },
     { op: "value.from_object" },
   ];

@@ -407,6 +407,7 @@
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/tail-frames.ts",
+        "src/backend/wasmgc/program/word-operations.ts",
         "src/backend/wasmgc/program/clean-entries.ts",
         "src/backend/wasmgc/program/function-names.ts",
         "src/backend/wasmgc/program/compact-record-access.ts",

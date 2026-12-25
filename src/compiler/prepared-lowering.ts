@@ -12,6 +12,7 @@ import { hostAreaEnd, toWasiCommand } from "../runtime/platform/wasi/command-mod
 import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
 import { type ColdRegionProfile, outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
 import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
+import { operateOnWords } from "../backend/wasmgc/program/word-operations.js";
 import { bundleArtifactHash } from "../bundle-manifest.js";
 import { evaluateStartup } from "../backend/wasmgc/startup/evaluated-startup.js";
 import { emitBinary } from "../emit/binary.js";
@@ -90,8 +91,11 @@ export function lowerPreparedProgram(
   // (#9477) A program that runs once gains back neither the passes nor a start ahead of time.
   const { optimizes } = buildLimits(options.prefer);
   // (#8757) Behind every pass: one may add locals, or ask whether a local is written once. The profiles name this form.
-  const finish = (passed: NeutralProgram, start?: StartModule): WasmModule =>
-    optimizes ? lower(shareLocals(start ? withEmptiedArray(passed, KEPT_INDEX_TEXTS) : passed), start) : lower(passed);
+  const finish = (passed: NeutralProgram, start?: StartModule): WasmModule => {
+    if (!optimizes) return lower(passed);
+    const words = operateOnWords(passed);
+    return lower(shareLocals(start ? withEmptiedArray(words, KEPT_INDEX_TEXTS) : words), start);
+  };
   // The passes are for a closed module, and a library (#8635) is finished already.
   if (onLibrary) return { module: finish(program), started: false };
   // What a caller asked to be told about property reads comes from those passes too.

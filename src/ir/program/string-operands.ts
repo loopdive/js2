@@ -8,9 +8,9 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import { type Arm, type ChainBuilders, I32 } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { positions } from "./string-positions.js";
+import { type Positions, positions } from "./string-positions.js";
 
 /** ToString of an argument into the native string `result`. */
 export const argumentText = (
@@ -103,51 +103,66 @@ export function codeUnitAt(
 export const [LEADING_SURROGATE, TRAILING_SURROGATE, SURROGATE_COUNT, SUPPLEMENTARY] = [0xd800, 0xdc00, 0x400, 0x10000];
 
 /**
- * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`: the code units there and after
- * it (`next`), and `choose`, which answers `pair` where they are a leading and a trailing surrogate, else `single`.
+ * Append CodePointAt (§11.1.4) of the string carrier `text` at the i32 `at` to `body`: `single` of the code unit there,
+ * or `pair` of it and the one after it where they are a leading and a trailing surrogate. An i32.
  */
-function surrogatesAt(
+function whereSurrogates(
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
   text: IrValueId,
   at: IrValueId,
-  one: IrValueId,
-) {
+  pair: (p: Positions, unit: IrValueId, next: IrValueId) => IrValueId,
+  single: (p: Positions, unit: IrValueId) => IrValueId,
+): IrValueId {
   const p = positions(b.fresh, body);
   const unit = codeUnitAt(b, body, text, at);
-  const leading = p.inRange(unit, LEADING_SURROGATE, SURROGATE_COUNT);
-  const next = codeUnitAt(b, body, text, p.add(at, one));
-  const trailing = p.inRange(next, TRAILING_SURROGATE, SURROGATE_COUNT);
-  const choose = (pair: IrValueId, single: IrValueId): IrValueId =>
-    p.select(leading, p.select(trailing, pair, single), single);
-  return { unit, next, choose };
+  const elseValue = single(p, unit);
+  const [then, result] = [[] as IrInstr[], b.fresh()];
+  // Text is rarely past U+FFFF, so only a leading surrogate has the next unit read.
+  const cond = p.inRange(unit, LEADING_SURROGATE, SURROGATE_COUNT);
+  const inside = positions(b.fresh, then);
+  const next = codeUnitAt(b, then, text, inside.add(at, inside.constant(1)));
+  const isPair = inside.inRange(next, TRAILING_SURROGATE, SURROGATE_COUNT);
+  const thenValue = inside.select(isPair, pair(inside, unit, next), elseValue);
+  body.push({ kind: "if", cond, then, thenValue, else: [], elseValue, result, resultType: I32 });
+  return result;
 }
 
-/** Append how many code units the code point of `text` at the i32 `at` spans to `body`: an i32, two for a pair. */
-export function codePointWidth(
+/** Append how many units the code point of `text` at the i32 `at` spans to `body`: an i32, 2 for a pair. */
+export const codePointWidth = (
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
   text: IrValueId,
   at: IrValueId,
-): IrValueId {
-  const p = positions(b.fresh, body);
-  const [one, two] = [p.constant(1), p.constant(2)];
-  return surrogatesAt(b, body, text, at, one).choose(two, one);
-}
+): IrValueId =>
+  whereSurrogates(
+    b,
+    body,
+    text,
+    at,
+    (p) => p.constant(2),
+    (p) => p.constant(1),
+  );
 
 /** Append the code point of `text` at the i32 `at`, an index of it, to `body`: an i32. */
-export function codePointValue(
+export const codePointValue = (
   b: Pick<ObjectStaticBuilders, "fresh">,
   body: IrInstr[],
   text: IrValueId,
   at: IrValueId,
-): IrValueId {
-  const p = positions(b.fresh, body);
-  const { unit, next, choose } = surrogatesAt(b, body, text, at, p.constant(1));
-  // UTF16SurrogatePairToCodePoint (§11.1.3), its constants folded into one.
-  const bias = p.constant(SUPPLEMENTARY - LEADING_SURROGATE * SURROGATE_COUNT - TRAILING_SURROGATE);
-  return choose(p.add(p.add(p.times(unit, p.constant(SURROGATE_COUNT)), next), bias), unit);
-}
+): IrValueId =>
+  whereSurrogates(
+    b,
+    body,
+    text,
+    at,
+    (p, unit, next) => {
+      // UTF16SurrogatePairToCodePoint (§11.1.3), its constants folded into one.
+      const bias = p.constant(SUPPLEMENTARY - LEADING_SURROGATE * SURROGATE_COUNT - TRAILING_SURROGATE);
+      return p.add(p.add(p.times(unit, p.constant(SURROGATE_COUNT)), next), bias);
+    },
+    (_, unit) => unit,
+  );
 
 /** Append the search of `literal` in the string carrier `haystack` from the i32 `start` to `body`: its position, or -1. */
 export function indexOfLiteral(

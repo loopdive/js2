@@ -6,6 +6,7 @@
  * helper of the index row.
  */
 import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import { builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildIndexOperationDefinition } from "../../../runtime/wasmgc/values/index-operation-bodies.js";
 import {
   buildSourceObjectHasDefinition,
@@ -61,8 +62,9 @@ function byIndex(operation: IndexOperation): Row {
   return {
     signature: INDEX_SIGNATURES[operation],
     ...("body" in by && { own: [{ ...by, name: `${operation}-by-key`, servedAs }] }),
-    body: (dependencies, _tx, _helpers, [helper]) =>
+    body: (dependencies, tx, _helpers, [helper]) =>
       buildIndexOperationDefinition(operation, {
+        undefinedValue: builtinUndefined(nativeBuiltinFunctionOperands(tx, dependencies.kernel)),
         numberKey: dependencies.indexKeys!.numberKey!.handle,
         general: "binds" in by ? by.binds(dependencies).handle : helper!,
         ...(dependencies.arrays && { arrays: denseArrayOperations(dependencies.arrays.dense) }),
