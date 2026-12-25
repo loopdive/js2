@@ -32,7 +32,7 @@ seed 8549) were refused before they ran.
   `fs_event_wrap`, `uv`, `blob`, `permission`, `tcp_wrap`, `pipe_wrap`, `udp_wrap`, `tty_wrap`, `stream_wrap`, `cares_wrap`,
   `block_list`, `worker`, `locks`, `process_wrap`, `spawn_sync`; more names in `messaging`, `options`, `performance`,
   `symbols` and `util`.
-- **`fs`** is the file system of a program without a system: an empty root that nothing can be written to. Each operation
+- **`fs`** (replaced by #9405) is the file system of a program without a system: an empty root that nothing can be written to. Each operation
   ends with the error of Node's C++ for that (`ENOENT`, `EROFS`, `EBADF`), thrown, given to the callback or as a promise.
   Operations on descriptors 0 to 2 throw by name. A binding over WASI replaces it (step 5 of #9038).
 - **Sockets, processes, threads, terminals**: constants, and classes that throw by name when a program makes one.
@@ -47,5 +47,5 @@ no other program changes; one helper gives every operation its outcome.
 
 - All four modules load in js2, and with them the unmodified `test/common/index.js` (measured with the runner of #8549,
   see #9319). Of the 138 tests in scope, 52 now have every module that they load; before, none had.
-- `tests/issue-9319-node-program-environment.test.ts` compares the errors of `fs` with those of the Node that runs it.
+- `tests/issue-9405-node-files-connections-http.test.ts` compares the outcomes of `fs` with those of the Node that runs it.
 - Not there: a file system that can be written to (tests with `test/common/tmpdir.js`), sockets, other processes.

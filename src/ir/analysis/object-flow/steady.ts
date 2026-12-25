@@ -36,6 +36,8 @@ export function onlyStored(read: ts.PropertyAccessExpression, known: KnownTypes)
 }
 
 function isSilent(node: ts.Expression, known: KnownTypes): boolean {
+  // The constructor of a derived class has no `this` until `super()` has returned.
+  if (node.kind === api.SyntaxKind.ThisKeyword) return !api.findAncestor(node, api.isConstructorDeclaration);
   if (api.isIdentifier(node)) {
     const declaration = known.declarationOf(node);
     // A `let`, a `const` or a class throws where it is read too early.

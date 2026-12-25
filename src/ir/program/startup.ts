@@ -19,8 +19,8 @@ export interface IrModuleInitInvocationPolicy {
   readonly exactlyOnce: boolean;
 }
 
-/** A block-function home is initialized when its block starts, (#8955) a template home when its site first runs. */
-export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "block-function" | "template";
+/** (#8955) A template home is initialized when its site first runs. */
+export type IrModuleBindingDeclarationKind = "var" | "let" | "const" | "template";
 
 export interface IrModuleInitBindingIntent {
   readonly declarationOrdinal: number;
@@ -107,7 +107,7 @@ export interface IrModuleInitPlan {
   readonly readsUnstoredGlobalKey?: true;
   /**
    * (#8855) The initializer has a prologue, which no statement of the source asks for: it makes the source's function
-   * objects or installs the realm's built-in caller (`startup-prologues.ts`).
+   * objects, installs the realm's built-in caller or only owns template homes (`startup-prologues.ts`).
    */
   readonly prologue?: true;
   /**
@@ -122,9 +122,9 @@ export interface IrModuleInitPlan {
     readonly unseeded: readonly string[];
     readonly pinned: readonly string[];
   };
-  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  /** (#8862) The source owns a global of the dynamic value, which a module-init sets to `undefined` first (`instantiatingUnit`). */
   readonly storesUndefined?: true;
-  /** (#8894) An `import()` may answer the module's namespace object, which its init makes. */
+  /** (#8894) An `import()` may answer the module's namespace object, so its init runs, if only to say that it has. */
   readonly importable?: true;
 }
 

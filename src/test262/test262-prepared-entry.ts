@@ -25,6 +25,8 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import type { WrittenOver } from "../shared/written-over-source.js";
+import { type Graph, markedAsWritten, withInlinedEvals } from "./prepared-inlined-evals.js";
 import { type ForcedMisses, withForcedMisses } from "../shared/contracts/forced-misses.js";
 import { importableNames, linkedGraph } from "./prepared-importable-modules.js";
 import {
@@ -580,7 +582,11 @@ function present(
     multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
   const source = exactFiles[entryFile]!;
   const readable = mayRewriteScript ? readableScript(source) : undefined;
-  let libraries: readonly SourceSupply[] = [];
+  // What stands in the graph under analysis besides its supplied texts.
+  const analysis: { libraries: readonly SourceSupply[]; writtenOver: ReadonlyMap<string, WrittenOver> } = {
+    libraries: [],
+    writtenOver: new Map(),
+  };
   const analyze = (graph: Record<string, string>) => {
     const ast = analyzeMultiSource(
       graph,
@@ -595,11 +601,12 @@ function present(
       },
       options.projectResolutions,
     );
-    markLibrarySources(ast.sourceFiles, libraries);
-    if (readable) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
+    markLibrarySources(ast.sourceFiles, analysis.libraries);
+    // The places of a text that evals were written into are its own.
+    if (readable && analysis.writtenOver.size === 0) keepSourcePlaces(ast.entryFile, source, readable.positionMap);
     return withoutDiagnostics(
-      ast,
-      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(libraries, diagnostic),
+      markedAsWritten(ast, analysis.writtenOver),
+      (diagnostic) => isPrivateChainDiagnostic(diagnostic) || missesLibraryGlobal(analysis.libraries, diagnostic),
     );
   };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
@@ -609,16 +616,40 @@ function present(
     analyze,
     options,
   );
-  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
-  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
+  // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
+  // A text is a JavaScript root, which only an allowJs program holds.
+  const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
+  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
+  const elidedFiles = elide(parserFiles, suppliedAst, profile, options, importable);
+  const elidedAst = elidedFiles === parserFiles ? suppliedAst : analyze(elidedFiles);
+  const compileWritten = (graph: Graph): CompileResult => {
+    const joins = (libraries: readonly SourceSupply[]) =>
+      Object.assign(analysis, { libraries, writtenOver: graph.writtenOver });
+    joins([]);
+    return presentWithTexts(request, graph, analyze, joins);
+  };
+  const asSupplied: Graph = { files: elidedFiles, ast: elidedAst, writtenOver: new Map() };
+  if (!standalone || options.allowJs !== true) return compileWritten(asSupplied);
+  // (#9075) A text of an eval that may never run can refuse the program, a guessed one above all.
+  const inlined = withInlinedEvals(elidedFiles, elidedAst, analyze, options);
+  const result = compileWritten(inlined);
+  if (result.success || inlined.writtenOver.size === 0) return result;
+  const supplied = compileWritten(asSupplied);
+  return supplied.success ? supplied : result;
+}
+/** `present`'s compile of one written graph, with the scripts of its dynamic code and the realm libraries it demands. */
+function presentWithTexts(
+  request: PresentRequest,
+  { files: analyzedFiles, ast: analyzedAst }: Graph,
+  analyze: (graph: Record<string, string>) => MultiTypedAST,
+  joins: (libraries: readonly SourceSupply[]) => void,
+): CompileResult {
+  const { entryFile, options, scriptGoal, isolatedEval } = request;
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
   const entryKey = Object.keys(analyzedFiles).find(
     (key) => normalizeMultiFileName(key) === normalizeMultiFileName(entryFile),
   )!;
-  // Module code is strict, so no direct eval in it runs as a sloppy Script, but a `Function` text is one everywhere.
-  // A text is a JavaScript root, which only an allowJs program holds.
-  const isolatedEval = singleSource && scriptGoal && standalone && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.allowJs !== true
       ? []
@@ -638,10 +669,10 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, scriptGoal, singleSource, profile, unlowerableBodies, pipeline, located, isolatedEval, importable };
   // (#8373) The realm libraries join after F0 too, and before the dynamic-code sources, whose texts may name one.
   const compileWith = ({ sources, compiled }: DemandedLibraries, onSourcesLowered?: SitesReader): CompileResult => {
-    libraries = joinWebLibrary(sources);
+    const libraries = joinWebLibrary(sources);
+    joins(libraries);
     const programFiles = libraries.length ? withLibrarySources(analyzedFiles, libraries) : analyzedFiles;
     const programAst = libraries.length ? analyze(programFiles) : analyzedAst;
     return withLiteralDynamicCodeSources(programFiles, programAst, codeTexts, analyze, options, (graph, ast, added) =>
@@ -695,7 +726,7 @@ interface PresentRequest {
   /** The modules only an `import()` loads. */
   readonly importable: ReadonlySet<string>;
   readonly pipeline: Pipeline;
-  /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
+  /** The discovery's `allowPublication`: pairing numbers the entry's sites by the same rules. */
   readonly isolatedEval: boolean;
 }
 /** `ast`, or a copy without the diagnostics that refuse valid JavaScript. */

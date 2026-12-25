@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8162) Module namespace objects (§10.4.6) on the Prepared path. A module whose namespace some code reads as a value
- * (`Object.keys(ns)`, `ns[k]`, `ns.x = 1`) has one: a null-prototype object its module-init makes before its first
- * statement and keeps in the module's `*namespace*` home, with one entry per export, sorted, that reads the export's
+ * (`Object.keys(ns)`, `ns[k]`, `ns.x = 1`) has one: a null-prototype object that a module-init makes before its first
+ * statement (`instantiatingUnit`) and keeps in the module's `*namespace*` home, with one entry per export, sorted, that reads the export's
  * home (`js.object.bind-export`), and `@@toStringTag`. A member read that names an export reads that home directly
  * (`ModuleExports.namespaceMember`).
  */
@@ -17,7 +17,7 @@ import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helpe
 import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
-import { emitInitializedCheck, initializeModuleBinding } from "../realm/throw-reference-error.js";
+import { emitInitializedCheck } from "../realm/throw-reference-error.js";
 import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 
 const DYNAMIC = irDynamic();
@@ -68,7 +68,7 @@ export function emitModuleNamespaceObject(
   const fixed = hasValue | writableSpecified | enumerableSpecified | configurableSpecified;
   emitDefineDataProperty(builder, object, tag, builder.emitCoerceToExternref(builder.emitStringConst("Module")), fixed);
   builder.emitCall(irIntrinsicFuncRef("js.object.prevent-extensions"), [object], irVal({ kind: "i32", boolean: true }));
-  initializeModuleBinding(builder, namespace.home, builder.emitBox(object, DYNAMIC));
+  builder.emitGlobalSet(namespace.home.globalRef, builder.emitBox(object, DYNAMIC));
 }
 
 /** The function that answers the export's current value, or throws while its binding is uninitialized. */

@@ -33,7 +33,6 @@ import {
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
   nativeCollectionMembers,
-  type KeyedCollection,
   type KeyedCollectionName,
 } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
@@ -777,15 +776,22 @@ const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAM
 /** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
 export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
 
+type HeldGlobal = Pick<RealmConstructor | RealmObject, "name" | "id"> & { readonly family: RealmFamily };
+
 /**
  * (#8551) The built-ins a read of the global object by a computed name holds, by name. Not a plain object whose members the
- * realm holds only where the source names one (`console`).
+ * realm holds only where the source names one (`console`), nor a function of the object's own row (`GLOBAL_FUNCTION_IDS`).
  */
-export const HELD_GLOBALS: ReadonlyMap<string, RealmConstructor | RealmObject> = new Map(
-  [...REALM_CONSTRUCTORS.values(), ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined)].map((row) => [
-    row.name,
-    row,
-  ]),
+export const HELD_GLOBALS: ReadonlyMap<string, HeldGlobal> = new Map(
+  [
+    ...REALM_CONSTRUCTORS.values(),
+    ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
+    ...REALM_STRING_FUNCTION_NAMES.filter((name) => !GLOBAL_FUNCTION_IDS.has(name)).map((name) => ({
+      name,
+      id: intrinsicId(name),
+      family: "globalFunction" as const,
+    })),
+  ].map((row) => [row.name, row]),
 );
 
 /**
@@ -891,9 +897,12 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   statics: HELD_OBJECT_STATICS,
 } as const);
 const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
-/** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
-const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
-  KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
+/** (#7933) The names of the keyed collections' native methods and (#9201) statics. */
+export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
+  KEYED_COLLECTIONS.flatMap((collection) =>
+    [...nativeCollectionMembers(collection), ...collection.statics].map(([name]) => name),
+  ),
+);
 const ITERATOR_HELPER_NAMES = ITERATOR_HELPERS.map(([name]) => name);
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
@@ -937,14 +946,10 @@ export const familiesOfMethodValue = (name: string): readonly RealmFamily[] =>
     ? []
     : [
         ...REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name)).map((row) => row.family),
-        ...(collectionsOfMethod(name).length > 0 ? (["collection"] as const) : []),
+        ...(COLLECTION_MEMBER_NAMES.has(name) ? (["collection"] as const) : []),
         ...FAMILY_PROTOTYPE_METHODS.filter(([, methods]) => methods.includes(name)).map(([family]) => family),
         ...(ERROR_FUNCTION_NAMES.has(name) ? (["error"] as const) : []),
       ];
-/** The names of the keyed collections' methods and statics. */
-export const COLLECTION_MEMBER_NAMES: ReadonlySet<string> = new Set(
-  KEYED_COLLECTIONS.flatMap((collection) => nativeCollectionMembers(collection).map(([name]) => name)),
-);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
   ...UNGATED_VALUE_NAMES,
   ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
