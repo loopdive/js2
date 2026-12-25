@@ -27,6 +27,7 @@ import {
   IrFunction,
   IrGlobalRef,
   IrInstr,
+  IrInstrRegExpLiteral,
   IrInstrGenYield,
   IrLabelId,
   IrObjectShape,
@@ -1649,20 +1650,12 @@ export class IrFunctionBuilder {
 
   /** The source plan supplies the realm carrier type for a native literal. */
   emitRegExpLiteral(
-    pattern: string,
-    flags: string,
+    literal: Pick<IrInstrRegExpLiteral, "pattern" | "flags" | "shared">,
     resultType: IrType = { kind: "extern", className: "RegExp" },
   ): IrValueId {
     const result = this.freshValue(resultType);
     const alloc = this.allocId("extern", resultType);
-    this.pushInstr({
-      kind: "extern.regex",
-      pattern,
-      flags,
-      result,
-      resultType,
-      alloc,
-    });
+    this.pushInstr({ kind: "extern.regex", ...literal, result, resultType, alloc });
     return result;
   }
 

@@ -8,7 +8,6 @@
 // Wasm module, then the same registered callbacks are run natively and in Wasm
 // so a compile-only card can never masquerade as runtime evidence.
 
-import "../../scripts/lib/direct-path.mjs";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, basename } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -189,57 +188,7 @@ function transformSource({ source, filePath, packageRoot, generatedDirectory, na
   // rejected Promise that a synchronous Wasm callback cannot await.
   transformed = transformed.replace(/\basync\s*(?=\([^)]*\)\s*=>)/g, "");
 
-  // TypeScript's Array#forEach callback registration is a useful compact way
-  // to express a table-driven test, but the callback dispatcher is not yet
-  // reliable in every Wasm host path. Expand only registration-shaped
-  // forEach calls into an equivalent counted loop. The callback body itself
-  // remains the original upstream source, and this keeps the native and Wasm
-  // registration counts identical (uuid's v35 file has 6 such cases).
-  transformed = expandForEachRegistrations(transformed, filePath);
-
   return { source: transformed, dependencies };
-}
-
-function expandForEachRegistrations(source, filePath) {
-  const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const replacements = [];
-  let serial = 0;
-  function visit(node) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "forEach"
-    ) {
-      const callback = node.arguments[0];
-      if (
-        callback &&
-        (ts.isFunctionExpression(callback) || ts.isArrowFunction(callback)) &&
-        ts.isBlock(callback.body)
-      ) {
-        const collection = node.expression.expression;
-        const collectionText = source.slice(collection.getStart(sourceFile), collection.end);
-        const bodyText = source.slice(callback.body.getStart(sourceFile), callback.body.end);
-        const params = callback.parameters.map((parameter) =>
-          source.slice(parameter.name.getStart(sourceFile), parameter.name.end),
-        );
-        const indexName = `__uuidForEachIndex${serial++}`;
-        const bindings = params
-          .map((name, index) => `const ${name} = ${index === 0 ? `${collectionText}[${indexName}]` : indexName};`)
-          .join(" ");
-        replacements.push({
-          start: node.getStart(sourceFile),
-          end: node.end,
-          text: `for (let ${indexName} = 0; ${indexName} < ${collectionText}.length; ${indexName}++) { ${bindings} ${bodyText} }`,
-        });
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(sourceFile);
-  for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
-    source = source.slice(0, replacement.start) + replacement.text + source.slice(replacement.end);
-  }
-  return source;
 }
 
 function helperSource(source, packageRoot, generatedDirectory) {

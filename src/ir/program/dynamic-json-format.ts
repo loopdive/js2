@@ -9,7 +9,7 @@ import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachEqual, literal, root, serialize, textOfKind, unwrapped } from "./dynamic-json-stringify.js";
+import { forEachEqual, jsonText, literal, root, serialize, textOfKind, unwrapped } from "./dynamic-json-stringify.js";
 import type { Format } from "./dynamic-json-text.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { dataObject, operand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
@@ -127,8 +127,8 @@ function readSpace(b: ObjectStaticBuilders, instr: IrInstr, argument: IrValueId,
  */
 export function jsonStringify(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const value = operand(b, instr, args[0]);
+  if (args.length < 2) return [...value.instrs, ...jsonText(b, instr, value.value, result)];
   const { key, stack, instrs } = root(b);
-  if (args.length < 2) return [...value.instrs, ...instrs, serialize(instr, value.value, key, { stack }, result)];
   const space = operand(b, instr, args[2]);
   const [gap, indent, holder] = Array.from({ length: 3 }, b.fresh);
   const { replacer, names, instrs: read } = readReplacer(b, instr, args[1]!);

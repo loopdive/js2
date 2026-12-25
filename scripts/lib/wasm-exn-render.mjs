@@ -25,7 +25,7 @@
 // so there is now one implementation and a parity test
 // (`tests/issue-3613-render-parity.test.ts`) that pins the two lanes to it.
 
-import { thrownKinds, thrownText } from "../../src/shared/contracts/native-output.ts";
+import { irThrownText, thrownKinds, thrownText } from "../../src/shared/contracts/native-output.ts";
 
 /**
  * (#2870) Stringify a thrown payload WITHOUT ever letting a host TypeError
@@ -96,7 +96,7 @@ export function renderHarnessThrownText(error, instance) {
       const name = payload.name;
       const message = payload.message;
       if (typeof name === "string") return `${name}${message ? `: ${String(message)}` : ""}`;
-      const native = tryNativeExnRender(instance, payload);
+      const native = tryNativeExnRender(instance, payload) ?? irThrownText(instance.exports, payload);
       if (native != null) return native;
     }
     if (payload !== null) return safeStringifyThrown(payload);

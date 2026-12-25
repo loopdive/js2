@@ -1,13 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import {
-  forEachNestedBuffer,
-  type AllocSiteId,
-  type IrInstr,
-  type IrInstrCall,
-  type IrInstrStringConst,
-} from "../core/nodes.js";
+import type { AllocSiteId, IrInstr, IrInstrCall, IrInstrStringConst } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
@@ -20,6 +14,7 @@ import { numberFormatEntries } from "./formatter-support.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
   collectNativeStringValueDemands,
+  forEachChildBuffer,
   type NativeStringValueBuffer,
   type NativeStringValuePresence,
 } from "./native-string-value-demands.js";
@@ -124,18 +119,16 @@ function supportEvidence(
           }),
         );
       }
-      let childBufferIndex = 0;
-      forEachNestedBuffer(instruction, (child) => {
-        const coordinate = Object.freeze({ instructionIndex, childBufferIndex: childBufferIndex++ });
-        visit(child, blockIndex, blockId, Object.freeze([...path, coordinate]));
-      });
+      forEachChildBuffer(instruction, instructionIndex, path, (child, childPath) =>
+        visit(child, blockIndex, blockId, childPath),
+      );
     }
     active.delete(instructions);
   }
   for (let index = 0; index < body.blocks.length; index++) {
     const block = body.blocks[index];
     if (!Object.hasOwn(body.blocks, index) || !block) fail("sparse support block population");
-    visit(block.instrs, index, block.id, Object.freeze([]));
+    visit(block.instrs, index, block.id, undefined);
   }
   return { supportBuffers: Object.freeze(supportBuffers), literals: Object.freeze(literals) };
 }

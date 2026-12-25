@@ -39,7 +39,7 @@ const entries = {
     'var r=/a/g;var v={};v["valueOf"]=function(){n++;return 1};r.lastIndex=v;return scan(r,"ba")*100+n*10+r.lastIndex;',
 };
 
-it("tests the live RegExp directly only before a pure argument read and keeps original effects on a miss", async () => {
+it("tests the live RegExp directly where its methods are the realm's, and keeps original effects on a miss", async () => {
   const cases = Object.entries(entries);
   const source =
     "var runs=0;\n" +
@@ -82,6 +82,8 @@ it("tests the live RegExp directly only before a pure argument read and keeps or
     ).toBe(true);
     block.body.splice(-1, 0, ...counter(mod, "regexpHits"));
     probe.body.splice(1, 0, ...counter(mod, "regexpMisses"));
+    const method = mod.functions.find((fn) => fn.name.endsWith("source-objects:js.object.own-regexp-method"));
+    method!.body.splice(1, 0, ...counter(mod, "otherMethods"));
     for (const name of ["__regexp_indexed_test", "__realm_regexp_match", "__regex_search"]) {
       const fn = mod.functions.find((fn) => fn.name === name);
       if (!fn) throw new Error("Missing " + name);
@@ -103,9 +105,12 @@ it("tests the live RegExp directly only before a pure argument read and keeps or
       else if (name.startsWith("indexed")) expect(counts[0], name).toBe(0);
       const hits = (exports.regexpHits as WebAssembly.Global).value;
       const misses = (exports.regexpMisses as WebAssembly.Global).value;
-      if (name === "parser" || name === "postWrite" || name === "deleteTest") expect([hits, misses]).toEqual([1, 1]);
-      if (name === "receiverGetter") expect([hits, misses]).toEqual([1, 0]);
-      if (name === "argument" || name === "indexObject") expect([hits, misses]).toEqual([0, 1]);
+      const others = (exports.otherMethods as WebAssembly.Global).value;
+      if (name === "parser" || name === "postWrite" || name === "deleteTest")
+        expect([hits, misses, others]).toEqual([1, 1, 0]);
+      if (name === "receiverGetter") expect([hits, misses, others]).toEqual([1, 0, 0]);
+      if (name === "argument") expect([hits, misses, others]).toEqual([0, 2, 0]);
+      if (name === "indexObject") expect([hits, misses, others]).toEqual([0, 1, 0]);
     }
   } finally {
     spy.mockRestore();

@@ -14,7 +14,8 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.js";
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
-import { lowerRegExpLineTerminatorRange, regexpBooleanProbe } from "../regexp/regexp-range-test-lowering.js";
+import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
+import { isRegExpMethod, lowerRegExpMethodCall } from "../regexp/regexp-method-call-lowering.js";
 import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
@@ -112,8 +113,13 @@ export interface FunctionObjectLoweringHost {
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   /** `expected` is a hint, by default the dynamic value. */
   readonly lowerExpression: (source: ts.Expression, expected?: IrType) => IrValueId;
-  /** A non-throwing read of a plain local or a literal string, safe to speculate. */
-  readonly lowerPureStringCandidate?: (source: ts.Expression) => IrValueId | undefined;
+  /**
+   * (#9231) The one RegExp object that stands for a literal without `g` and `y`, whose `lastIndex` no search moves, in
+   * questions that js2 asks by itself.
+   */
+  readonly sharedRegExp: (source: ts.Expression) => IrValueId | undefined;
+  /** (#9204) `source` is a string literal or a local variable of its own, which nobody sees being read. */
+  readonly runsNoCode: (source: ts.Expression) => boolean;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
   /** `String(v)`'s conversion of the evaluated `source`. */
   readonly toStringOf: (value: IrValueId, source: ts.Expression) => IrValueId;
@@ -662,40 +668,48 @@ export function lowerDynamicMemberCall(
     "optional/spread function-object member call is unsupported",
     cx,
   );
-  const receiver = cx.builder.made(
-    createsFunctionObjects(cx) ? functionObjectDynamicValue(lowerReceiver(), access.expression, cx) : lowerReceiver(),
-  );
-  const readCallee = () => dynamicMemberRead(access, receiver, cx);
-  if (!createsFunctionObjects(cx))
-    return applyDynamicCallee(readCallee(), receiver, expr.arguments, notCallable("Value is not callable"), cx);
-
-  const ordinary = (callee: IrValueId) =>
-    nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
-  // Receiver and speculative argument are side-effect-free after this
-  // point. On a miss, the old Get still precedes the source argument read.
+  if (!createsFunctionObjects(cx)) {
+    const receiver = cx.builder.made(lowerReceiver());
+    const callee = dynamicMemberRead(access, receiver, cx);
+    return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+  }
+  const evaluateReceiver = () => cx.builder.made(functionObjectDynamicValue(lowerReceiver(), access.expression, cx));
+  const range = planRegExpLineTerminatorRange(expr);
   if (
+    range === undefined &&
     ts.isPropertyAccessExpression(access) &&
-    access.name.text === "test" &&
+    isRegExpMethod(access.name.text) &&
     expr.arguments.length === 1 &&
+    !hasSpreadArgument(expr) &&
     hasRegExpLiteral(expr.getSourceFile())
   ) {
-    const argument = skipOuterExpressions(expr.arguments[0]!);
-    const pure = cx.lowerPureStringCandidate?.(argument);
-    if (pure !== undefined) {
-      const subject = functionObjectDynamicValue(pure, argument, cx);
-      return regexpBooleanProbe(cx.builder, "js.object.try-regexp-test", [receiver, subject], () =>
-        ordinary(readCallee()),
-      );
-    }
+    const [argument] = expr.arguments;
+    return lowerRegExpMethodCall(cx.builder, access.name.text, {
+      shared: () => cx.sharedRegExp(access.expression),
+      receiver: evaluateReceiver,
+      callee: (receiver) => dynamicMemberRead(access, receiver, cx),
+      argumentRunsNoCode: cx.runsNoCode(argument!),
+      argument: () => functionObjectDynamicValue(cx.lowerExpression(argument!), argument!, cx),
+      call: (callee, receiver, subject) =>
+        callFunctionObject(
+          cx.builder,
+          callee,
+          receiver,
+          [cx.builder.emitCoerceToExternref(subject)],
+          prototypeMethodCandidate(access),
+        ),
+    });
   }
-  const callee = readCallee();
+  const receiver = evaluateReceiver();
+  const callee = dynamicMemberRead(access, receiver, cx);
+  const ordinary = (method: IrValueId) =>
+    nativeClosureCall(method, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
   if (ts.isPropertyAccessExpression(access) && access.name.text === "replace") {
     const fast = lowerRegExpLiteralReplaceNoMatch(cx.builder, expr.arguments, receiver, callee, () => ordinary(callee));
     if (fast !== undefined) return fast;
   }
-  const plan = planRegExpLineTerminatorRange(expr);
-  return plan
-    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), () =>
+  return range
+    ? lowerRegExpLineTerminatorRange(cx.builder, range, receiver, callee, cx.lowerExpression(range.receiver), () =>
         ordinary(callee),
       )
     : ordinary(callee);

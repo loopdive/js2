@@ -930,7 +930,7 @@ export interface CompileOptions extends PreparedProfileOptions {
    *  packageName/worldName options. */
   wit?: boolean | { packageName?: string; worldName?: string };
   /** Run Binaryen wasm-opt post-processing on the output binary (default: false).
-   *  Requires either the 'binaryen' npm package or wasm-opt on PATH.
+   *  Needs a `wasm-opt`: the native one npm installs with js2, one on PATH, or the 'binaryen' npm package.
    *  Set to true for -O3 defaults, or pass a number (1-4) for a specific level. */
   optimize?: boolean | 1 | 2 | 3 | 4;
   /**

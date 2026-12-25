@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { JAVASCRIPT_LANE, laneRows, WASM_LANES } from "../scripts/lib/acorn-benchmark.mjs";
 import { buildHistory } from "../benchmarks/report.js";
 import {
   landingAuxiliaryRuntimeSource,
@@ -153,6 +154,13 @@ function fixtureRoot(): string {
     { name: "Interpreter", path: "bench", value: 3_000, label: "3.0 kB", jsUs: 500 },
     { name: "Engine", path: "bench", value: 15_000_000, label: "15.0 MB", jsUs: 500 },
   ]);
+
+  const times = { start: 1, first: 50, warm: 10 };
+  writeJson(resolve(results, "acorn-benchmark.json"), {
+    benchmarks: [JAVASCRIPT_LANE, ...WASM_LANES.map(({ name }) => name)].flatMap((name) =>
+      laneRows(name, { times }, times),
+    ),
+  });
 
   write(resolve(results, "loadtime/bench.mjs"), new Uint8Array(1_000).fill(1));
   write(resolve(results, "loadtime/bench.wasm"), new Uint8Array(1_000).fill(2));
@@ -519,6 +527,7 @@ describe("benchmark artifact lifecycle", () => {
       "loadtime-benchmarks.json",
       "wasm-host-wasmtime-hot-runtime.json",
       "wasm-host-wasmtime-module-size-per-test.json",
+      "acorn-benchmark.json",
       "loadtime",
     ]) {
       expect(cleanup).toContain(artifact);

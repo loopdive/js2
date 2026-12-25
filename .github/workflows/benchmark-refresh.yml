@@ -220,6 +220,7 @@ jobs:
               "$results/playground-benchmark-sidebar-no-jit.json" \
               "$results/size-benchmarks.json" \
               "$results/loadtime-benchmarks.json" \
+              "$results/acorn-benchmark.json" \
               "$results/wasm-host-wasmtime-hot-runtime.json" \
               "$results/wasm-host-wasmtime-module-size-per-test.json"
             rm -rf "$results/loadtime"
@@ -239,6 +240,7 @@ jobs:
           set -euo pipefail
           pnpm --dir candidate run refresh:benchmarks
           pnpm --dir candidate run refresh:benchmarks:wasmtime
+          pnpm --dir candidate run refresh:benchmarks:acorn
           lifecycle="$GITHUB_WORKSPACE/candidate/scripts/benchmark-lifecycle.mjs"
           node "$lifecycle" package \
             --root "$GITHUB_WORKSPACE/candidate" \

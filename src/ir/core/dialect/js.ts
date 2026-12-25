@@ -832,6 +832,8 @@ export interface IrInstrRegExpLiteral extends IrInstrBase {
   readonly kind: "extern.regex";
   readonly pattern: string;
   readonly flags: string;
+  /** (#9231) Every evaluation gives the same object, which only js2's own questions may see. */
+  readonly shared?: true;
   /**
    * (#7106 lever R) A host-free lane's in-module construction, `() -> externref`
    * (`ensureIrRegExpLiteralHelper`, `codegen/regexp-standalone.ts`), attached by `attachIrExternSupport`.

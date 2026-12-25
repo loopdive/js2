@@ -295,6 +295,8 @@ function proofFor(
   const holdsAfterChange = (changed: Quantity, change: Change, claim: Claim): boolean => {
     const { node } = change;
     if (change.kind === "value") return holdsForValue(storedBy(change), changed, claim);
+    // What the array is filled with is evaluated after its size.
+    if (change.kind === "measures") return holdsForValue(operandOf(change.size, node), changed, claim);
     if (claim.kind === "integer") return change.kind === "step" && holdsAfterParts(node, claim);
     const { least, greatest, slack } = claim;
     if (least === greatest) return false;

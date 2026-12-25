@@ -37,12 +37,13 @@ import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
-import { irNativeStringDemands } from "../ir/program/runtime-demands.js";
+import { irNativeStringDemands, irStringConcatManyDemand } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
 import {
   NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_RUNTIME_FEATURES,
   STRING_CONCAT_RUNTIME_FEATURES,
   STRING_CONST_RUNTIME_FEATURES,
   STRING_EQ_RUNTIME_FEATURES,
@@ -92,6 +93,7 @@ export function preparedPresentationPolicy(
         stringEq: { eq: "native" },
         stringLen: { len: "native" },
         stringConcat: { concat: "native" },
+        stringConcatMany: { batch: "native" },
       }
     : { backend, target };
 }
@@ -296,6 +298,7 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
   ...STRING_CONCAT_RUNTIME_FEATURES,
+  ...STRING_CONCAT_MANY_RUNTIME_FEATURES,
   NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
@@ -304,7 +307,7 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
  * validator relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
-  const { constant, eq, len, concat, stdoutAppend } = irNativeStringDemands(functions);
+  const { constant, eq, len, concat, concatMany, stdoutAppend } = irNativeStringDemands(functions);
   const demanded: [boolean, RuntimeFeature][] = [
     [constant.literal, STRING_CONST_RUNTIME_FEATURES[0]],
     [constant.utf16, STRING_CONST_RUNTIME_FEATURES[1]],
@@ -312,6 +315,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
     [len, STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [concatMany.arities.length > 0, STRING_CONCAT_MANY_RUNTIME_FEATURES[0]],
     [stdoutAppend, NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
@@ -409,7 +413,8 @@ function literalUsesJoin(
  * what implements it in the native setup:
  * - the literal storage: `literalUsesJoin`;
  * - the length field: exactly one string carrier type (the canonical provider names its field);
- * - a by-instruction callable: exactly one setup function of the provider's role, named by the provider's symbol.
+ * - a by-instruction callable: exactly one setup function of the provider's role, named by the provider's symbol;
+ * - the joins of several strings: exactly one setup function per number of strings the calls join.
  * Every role read here is the one its completed slot was reserved under (`nativeSlots`); the only intrinsic-bound
  * setup function is such a callable.
  */
@@ -430,17 +435,33 @@ function stringProvidersJoin(
   )
     return false;
   const roled = stringRoleLookup(slots);
-  const owners = providers.flatMap(({ feature }) => roled(STRING_PROVIDER_ROLES[feature] ?? []));
+  const rolesOf = (feature: string): readonly (readonly string[])[] => {
+    if (feature === STRING_CONCAT_MANY_RUNTIME_FEATURES[0])
+      return irStringConcatManyDemand(projection.prepared.functions).arities.map((arity) => [
+        "output",
+        "batch",
+        String(arity),
+      ]);
+    const role = STRING_PROVIDER_ROLES[feature];
+    return role ? [role] : [];
+  };
+  const ownersOf = (feature: string) => rolesOf(feature).flatMap(roled);
+  const owners = providers.flatMap(({ feature }) => ownersOf(feature));
   if (!slots.every((slot) => slot.binding.reference.binding.kind !== "intrinsic" || owners.includes(slot)))
     return false;
   return providers.every(({ feature, implementation }) => {
     if (implementation.kind === "native-global") return literalUsesJoin(projection, program, setup, roled, utf8Storage);
     if (implementation.kind === "carrier-field") return roled(["string-type", "any"]).length === 1;
-    // The remaining canonical string providers are the by-instruction callables.
-    const named = roled(STRING_PROVIDER_ROLES[feature] ?? []).map(({ declaration }) =>
+    // The remaining canonical string providers are callables: one, or one per number of joined strings.
+    const named = ownersOf(feature).map(({ declaration }) =>
       runtimeCallable(declaration.space === "function" ? declaration.name : ""),
     );
-    return samePopulation(named, [implementation]);
+    return samePopulation(
+      named,
+      implementation.kind === "runtime-callable-family"
+        ? rolesOf(feature).map(([, , arity]) => runtimeCallable(implementation.symbolPrefix + arity))
+        : [implementation],
+    );
   });
 }
 /**
