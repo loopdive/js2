@@ -60,4 +60,24 @@ module's text was changed by hand; wall time per run, mean of 4 processes with 6
 
 ## Result (2026-12-25)
 
-Measured below in the second commit.
+Wasm-opt O4, node 22.24, base `51b6bceb2f`, alternating processes on a shared box (load about 11). splay: 6 processes with 60 windows
+of 5 runs each, ms per run, minimum / median / mean:
+
+| splay | wall | CPU | collector, wall, mean |
+| --- | --: | --: | --: |
+| base | 2.58 / 5.26 / 5.97 | 3.77 / 6.88 / 8.49 | 4.18 |
+| literals as structs | 0.57 / 2.65 / 2.91 | 0.57 / 4.14 / 4.16 | 1.85 |
+| V8 | 0.24 / 0.44 / 1.31 | 0.24 / 0.44 / 1.73 | 0.83 |
+
+300 runs need 49 scavenges instead of 88. The mean is the honest number: the minimum is a window in which no collection fell.
+
+CPU in µs per run, minimum / median, 4 processes: richards 75 / 109 → 75 / 100, deltablue 294 / 322 → 186 / 249, raytrace
+814 / 1142 → 836 / 1227 (noise). earley-boyer has the same size as before, so nothing in it changes. navier-stokes and crypto change
+by about 90 bytes and were timed once only.
+
+- An iteration reads `next`, `done` and `value` by itself. The analysis did not count that as a general use, so an iterator's result from
+  a literal ended in the run-time abort. `iterators` in `program-flow.ts` counts it now, also for instances of constructors.
+- A literal in a helper that start-up code calls several times makes several objects of the analysis, and stays ordinary.
+- `tests/helpers/sealed-claims.ts` compares each object of such a literal with the facts while the program runs in node, for the
+  programs of the fixtures and Octane.
+- Not built: the array in each leaf still takes three objects with 176 bytes, since every element is a double and a header holds the vector.
