@@ -110,6 +110,7 @@ import {
   type RealmTypedArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
 import { buildTypedArrayCopyDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-copy.js";
+import { buildTypedArrayFillDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-fill.js";
 import { buildTypedArraySearchDefinition } from "../../../runtime/wasmgc/values/realm-typed-array-search.js";
 import {
   buildTypedArrayKeyDefinition,
@@ -193,6 +194,7 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-byte-offset": buildTypedArrayByteOffsetDefinition,
   "js.object.typed-array-copy": buildTypedArrayCopyDefinition,
   "js.object.typed-array-search": buildTypedArraySearchDefinition,
+  "js.object.typed-array-fill": buildTypedArrayFillDefinition,
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
   "js.object.uint8-array-decoded-length": buildUint8ArrayDecodedLengthDefinition,
   "js.object.uint8-array-decode": buildUint8ArrayDecodeDefinition,
