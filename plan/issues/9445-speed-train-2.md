@@ -62,7 +62,8 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
 - `issue-9377`, "an Array of the program": the method's result became a Wasm array (#9383), which the row did not mean to test. The
   row returns an array of a call instead.
 - Moved to keep the files below the size limit: `arrayTypes` to `source-number-vectors.ts`, `knownClosureSignature` to
-  `known-closures.ts`, `passedOn` and `destructuredValue` to `value-places.ts`.
+  `known-closures.ts`, `passedOn` and `destructuredValue` to `value-destinations.ts`,
+  where #9436 has put them too.
 
 ## Found by the tests and the speed guard on the finished merge
 
@@ -85,3 +86,17 @@ Acceptance: the changed tests of every PR pass, the speed guard shows no loss, a
 - `issue-9302`, "a filled array": an array that `Array(n).fill(x)` makes and a function hands over is the realm's; the answer is right.
 - Three rows were red on main already and are up to date: `issue-8036` (names of the typed entries), `issue-8537` (a `let` behind
   the call to a closure compiles and throws a ReferenceError) and `issue-9025` (this program has no site of a module variable).
+
+## Joined with the trains in front (#9489, #9436, #9424)
+
+The branch stands on `claude/train-second`, `claude/train-builtins-second` and `claude/train-guards`.
+
+- **`ProgramGoal`** (`proven-types.ts`) holds what a build knows of its program: a Script, a shared realm (#8635), guarded keys (#9190).
+  With one of the last two there are no proofs from the object flow and no structs. It replaces the second analysis of #9190.
+- **`string-char-code-at`** takes a native string since #9110. The bridge calls (`compiler-calls.ts`), `localeCompare` and
+  `normalize` convert the carrier; no type error shows a caller that does not.
+- **#8373**: the checker asks for the proven types before the libraries among the sources are marked, and the parts of a program
+  were remembered from then. So a program's `var Math` was no longer refused beside a library that reads `Math`.
+  `markLibrarySource` forgets the parts.
+- `issue-8084`: both classes of the program are structs now. A read by a computed key keeps them general objects.
+- `issue-7874`, `issue-8218`, `issue-8317`, `issue-3525`: they expected refusals or a signature that the trains in front changed.
