@@ -7,7 +7,7 @@
 // primitive`), and `log += v` / `n++` on a script `var` inside a function aborted (`undeclared`). Now each is
 // JavaScript's value: the cell is shared by the function and every closure that captures it.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
@@ -114,10 +114,10 @@ describe("#7354 L0c — closures and functions that write outer bindings", () =>
     );
   });
 
-  it("ends at the run-time abort where a closure of the head itself writes the head's let", async () => {
-    await abortsAtRunTime(
+  // (#9101) The head's closure keeps the bindings from before the first iteration, which no iteration reads.
+  it("writes a loop head's let from a closure of the head itself", async () => {
+    await agrees(
       'function t() { var r = ""; for (let i = 0, f = function () { i++; }; i < 3; i++) { f(); r += i; } return r; }\nvar out = t();',
-      runnerOptions(),
     );
   });
 });
