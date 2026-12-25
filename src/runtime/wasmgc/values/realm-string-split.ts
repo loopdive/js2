@@ -251,9 +251,9 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
       { op: "sequence.new_default", type: d.array },
       put(offsets),
     ],
+    // The first match from the cursor on is what trying one position after the other finds. Only a Unicode pattern
+    // tries them here, because its positions are code points.
     find: [
-      get(CURSOR),
-      put(START),
       ...matcher(RE_FIELD_PROG),
       ...matcher(RE_FIELD_CLASS_TABLE),
       get(slots),
@@ -261,17 +261,21 @@ function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, rang
       ...flat(1),
       ...flat(0),
       get(CURSOR),
-      i32(1),
+      get(unicode),
       get(offsets),
       call(d.search),
-      { op: "if", blockType: { kind: "val", type: I32 }, then: at([i32(1)]), else: [i32(-1)] },
-      put(END),
+      {
+        op: "if",
+        blockType: empty,
+        then: [...at([i32(0)]), put(START), ...at([i32(1)]), put(END)],
+        else: [get(CURSOR), get(SIZE), get(unicode), { op: "select" }, put(START), i32(-1), put(END)],
+      },
     ],
     advance: [
       ...advanceStringIndexInstrs(
         { nativeStr: strings.nativeStrTypeIdx, dataTypeIdx: strings.nativeStrDataTypeIdx },
         SUBJECT,
-        CURSOR,
+        START,
         unicode,
       ),
       put(CURSOR),
